@@ -41,3 +41,15 @@ test("selection by an existing cut vertex reopens its adjacent region and invali
  expect(bindArtPoint(result.artMesh!,{x:10,y:80})).not.toBeNull();expect(bindArtPoint(result.artMesh!,{x:90,y:10})).toBeNull();
  expect(()=>editArtTopology(object,{type:"autoEdges",ids:["missing"]})).toThrow();expect(JSON.stringify(object)).toBe(before);
 });
+
+test("manual mesh with all faces erased reconnects a newly authored interior point",()=>{
+ let object={...createDemoPreset().objects[0],width:100,height:100,artMesh:generateRegularArt(2,2,100,100)};
+ object={...object,artMesh:{...object.artMesh,manualEdges:[["v0","v1"],["v1","v3"],["v3","v2"],["v2","v0"]],manualFaces:[...object.artMesh.triangles]}};
+ const faces=[...object.artMesh.triangles];
+ for(const face of faces)object=editArtTopology(object,{type:"removeFace",ids:face}) as typeof object;
+ expect(object.artMesh.triangles).toHaveLength(0);
+ const next=editArtTopology(object,{type:"create",point:{x:50,y:50},connect:true});
+ expect(next.artMesh!.triangles.some(face=>face.includes("v4"))).toBe(true);
+ expect(bindArtPoint(next.artMesh!,{x:50,y:50})).not.toBeNull();
+ expect(next.artMesh!.manualEdges).toEqual(object.artMesh.manualEdges);
+});

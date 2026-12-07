@@ -1,5 +1,14 @@
 import {ChevronDown} from "lucide-react";
-import type {ReactNode} from "react";
+import {useEffect,useId,useState,type ReactNode} from "react";
+const OPEN_EVENT="scene-tool-options-open";
 export function SceneToolOptions({label,active,onClick,icon,children}:{label:string;active:boolean;onClick:()=>void;icon:ReactNode;children:ReactNode}){
- return <div className="scene-tool-options"><button aria-label={label} title={label} className={active?"active":""} onClick={onClick}>{icon}<ChevronDown size={9}/></button><div className="scene-tool-popover" role="group" aria-label={`Настройки: ${label}`}>{children}</div></div>;
+ const id=useId(),[open,setOpen]=useState(false);
+ const show=()=>{window.dispatchEvent(new CustomEvent(OPEN_EVENT,{detail:id}));setOpen(true);};
+ useEffect(()=>{
+  const other=(event:Event)=>{if((event as CustomEvent).detail!==id)setOpen(false);};
+  const close=()=>setOpen(false);
+  window.addEventListener(OPEN_EVENT,other);window.addEventListener("blur",close);
+  return()=>{window.removeEventListener(OPEN_EVENT,other);window.removeEventListener("blur",close);};
+ },[id]);
+ return <div className={`scene-tool-options${open?" options-open":""}`} onMouseEnter={show} onMouseLeave={()=>setOpen(false)} onFocus={show} onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node|null))setOpen(false);}} onKeyDown={event=>{if(event.key==="Escape"){setOpen(false);event.stopPropagation();}}}><button aria-label={label} title={label} aria-expanded={open} className={active?"active":""} onClick={()=>{show();onClick();}}>{icon}<ChevronDown size={9}/></button><div className="scene-tool-popover" role="group" aria-label={`Настройки: ${label}`}>{children}</div></div>;
 }

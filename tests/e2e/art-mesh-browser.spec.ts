@@ -586,3 +586,13 @@ test("dynamic brush redraws its footprint during a captured stroke",async({page}
   await expect.poll(()=>canvas.evaluate(el=>{const p=(el as any).__brushCircle;return p?Math.hypot(p.x-170,p.y-100):Infinity;})).toBeLessThan(1);
  }finally{await page.mouse.up();}
 });
+
+test("tool settings are mutually exclusive even while the other tool retains focus",async({page})=>{
+ await open(page,project());
+ const mirror=page.getByRole("button",{name:"Симметрия артмеша",exact:true}),brush=page.getByRole("button",{name:"Кисть артмеша",exact:true});
+ const mirrorOptions=page.getByRole("group",{name:"Настройки: Симметрия артмеша",exact:true}),brushOptions=page.getByRole("group",{name:"Настройки: Кисть артмеша",exact:true});
+ await mirror.click();await expect(mirrorOptions).toBeVisible();
+ await brush.hover();await expect(brushOptions).toBeVisible();await expect(mirrorOptions).toBeHidden();
+ await brush.click();await mirror.hover();await expect(mirrorOptions).toBeVisible();await expect(brushOptions).toBeHidden();
+ await page.locator(".scene-title").hover();await expect(mirrorOptions).toBeHidden();
+});

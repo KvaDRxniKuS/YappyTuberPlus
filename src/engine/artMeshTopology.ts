@@ -36,7 +36,13 @@ export function editArtTopology(object:RigObject,command:ArtTopologyCommand):Rig
  // Reopen a cut before inserting, so UV and all authored/state offsets are
  // interpolated from the restored surface instead of inventing a loose point.
  if(command.type==="create"&&command.connect&&mesh.excludedFaces?.some(face=>cutContains(restById,face,command.point))){
-  mesh=rebuildArtTriangles({...mesh,excludedFaces:mesh.excludedFaces.filter(face=>!cutContains(restById,face,command.point))});
+  // Restore the authored cut triangles for insertion first. A preliminary
+  // global triangulation can choose different diagonals and leave the point
+  // outside the surviving surface of an adjacent cut. Sample the original
+  // triangle for UV/poses, then rebuild once with the new vertex present.
+  const reopened=mesh.excludedFaces.filter(face=>cutContains(restById,face,command.point));
+  const key=(face:string[])=>[...face].sort().join(":");
+  mesh={...mesh,excludedFaces:mesh.excludedFaces.filter(face=>!reopened.includes(face)),triangles:[...new Map([...mesh.triangles,...reopened].map(face=>[key(face),face])).values()]};
  }
  if(command.type==="triangulate"){
   if(mesh.triangles.length)throw new Error("Автосоединение доступно только для свободных точек без граней.");

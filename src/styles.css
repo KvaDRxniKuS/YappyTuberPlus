@@ -2365,7 +2365,7 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 10px; heigh
 .scene-tool-options { position:relative; display:inline-flex; }
 .scene-tool-options > button { display:flex; align-items:center; gap:2px; }
 .scene-tool-popover { display:none; position:absolute; z-index:100; top:100%; left:0; width:210px; padding:14px; background:#1b242d; border:1px solid #415365; border-radius:8px; box-shadow:0 8px 28px #0009; white-space:normal; }
-.scene-tool-options:hover .scene-tool-popover,.scene-tool-options:focus-within .scene-tool-popover { display:flex; flex-direction:column; gap:12px; }
+.scene-tool-options.options-open .scene-tool-popover { display:flex; flex-direction:column; gap:12px; }
 .scene-tool-popover label { display:flex; flex-direction:column; gap:6px; font-size:11px; color:#b4c8d7; }
 .scene-tool-popover input,.scene-tool-popover select { width:100%; min-height:28px; padding:4px; background:#10161e; color:#e2ecf2; border:1px solid #3d5264; border-radius:4px; }
 .deformation-sources { display:flex; flex-direction:column; gap:8px; }
