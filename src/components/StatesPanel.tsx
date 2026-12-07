@@ -1,5 +1,5 @@
 import {mirrorStateKey,pasteStateKey,copyStateKey,heldStateKey} from "../engine/stateKeyActions";
-import {artPosePoints} from "../engine/artMeshBlend";
+import {addInterpolatedKey,artPosePoints} from "../engine/artMeshBlend";
 import type {ArtOffsets,ArtDeformation} from "../engine/artDeformation";
 import {artRecordFromBase} from "../engine/artMeshStates";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -653,7 +653,7 @@ export function StatesPanel(props: StatesPanelProps) {
     if (!layer?.param) return false;
     const point = round3(value);
     if (keyAt(layer, point) >= 0) return false;
-    const next = addKey(layer, point);
+    const next = addInterpolatedKey(layer, point);
     const index = next.poses.findIndex((item) => item.at === point);
     apply(patchLayer(states, layerIndex, next), layerIndex, index);
     setAt(point);

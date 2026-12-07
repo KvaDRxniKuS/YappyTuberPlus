@@ -1,5 +1,5 @@
 import type {ArtOffsets} from "./artDeformation";
-import {weightsAt,type StateLayer} from "./states";
+import {addKey,keyAt,poseAt,toPosePoints,weightsAt,type StateLayer} from "./states";
 
 /** Vertex layers blend whole poses, not separate nonzero coordinates.
  * A missing vertex/coordinate is neutral, but its pose still carries weight.
@@ -23,4 +23,13 @@ export function blendArtLayer(layer:StateLayer,weights:readonly number[]):ArtOff
 }
 export function artPosePoints(layer:StateLayer,at:number):ArtOffsets {
  return blendArtLayer(layer,weightsAt(layer,at));
+}
+
+/** Insert a sampled key without replacing an existing authored key. */
+export function addInterpolatedKey(layer:StateLayer,at:number):StateLayer {
+ if(keyAt(layer,at)>=0)return layer;
+ const pose=poseAt(layer,at),points=toPosePoints(artPosePoints(layer,at));
+ const next=addKey(layer,at,pose);
+ if(!points||!Object.keys(points).length)return next;
+ return {...next,poses:next.poses.map(key=>key.at===at?{...key,points}:key)};
 }
