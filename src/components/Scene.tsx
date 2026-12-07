@@ -1181,6 +1181,10 @@ export function Scene(props: SceneProps) {
               const pressure=brush?brushPressure(event,brush.pressure):1;
               if(brush?.dynamic){
                 const world=scenePoint(event),last=artEditorPoint(drag.object,brush.last,drag.matrix);
+                // Drag returns before the idle hover handler. Keep the displayed
+                // footprint at the same center used for dynamic influence,
+                // even if no vertices move (zero pressure / empty region).
+                hover.current=world;markDirty();
                 const step={x:cursor.x-last.x,y:cursor.y-last.y};
                 const center={x:drag.object.width/2,y:drag.object.height/2};
                 const reflect=reflectArtVector({x:cursor.x-center.x,y:cursor.y-center.y},brush.angle??0);

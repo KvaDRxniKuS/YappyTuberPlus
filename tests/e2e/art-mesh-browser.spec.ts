@@ -564,3 +564,25 @@ test("editor and read-only overlay draw inherited child layer below its zero-lay
  try{await overlay.goto("/overlay.html?overlay=1");await expect.poll(()=>pixel(overlay,true)).toEqual([0,0,255,255]);}
  finally{await overlay.close();}
 });
+
+test("dynamic brush redraws its footprint during a captured stroke",async({page})=>{
+ await open(page,project());await page.keyboard.press("KeyB");
+ const brush=page.getByRole("button",{name:"Кисть артмеша",exact:true});await brush.hover();
+ await page.getByLabel("Радиус кисти артмеша").fill("25");await page.getByLabel("Режим кисти артмеша").selectOption("dynamic");
+ const canvas=page.locator(".scene-viewport canvas").first(),box=(await canvas.boundingBox())!;
+ const z=Math.max(.05,Math.min((box.width-70)/400,(box.height-70)/300,2));
+ const x=box.x+(box.width-400*z)/2+100*z,y=box.y+(box.height-300*z)/2+80*z;
+ await canvas.evaluate((el:HTMLCanvasElement)=>{
+  const ctx=el.getContext("2d")!,arc=ctx.arc.bind(ctx);
+  (el as any).__brushCircle=null;
+  ctx.arc=(...args:Parameters<CanvasRenderingContext2D["arc"]>)=>{
+   if(args[2]===25&&(ctx.strokeStyle as string)==="#b3e5db")(el as any).__brushCircle={x:args[0],y:args[1]};
+   return arc(...args);
+  };
+ });
+ await page.mouse.move(x,y);await page.mouse.down();
+ try{
+  await page.mouse.move(x+70*z,y+20*z,{steps:8});
+  await expect.poll(()=>canvas.evaluate(el=>{const p=(el as any).__brushCircle;return p?Math.hypot(p.x-170,p.y-100):Infinity;})).toBeLessThan(1);
+ }finally{await page.mouse.up();}
+});
