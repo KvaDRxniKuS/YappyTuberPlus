@@ -847,7 +847,7 @@ export function Scene(props: SceneProps) {
           {/* Деформация — отдельной группой: зона и углы это разные правки,
               и в работе они не должны пересекаться. */}
           <span className="tool-separator" />
-          <button className={props.tool==="transform"?"active":""} title="Базовый трансформ (G) · Ctrl — рамка · Alt — пивот · Shift — центр" onClick={()=>props.onTool("transform")}><Scan size={15}/></button>
+          <button className={props.tool==="transform"?"active":""} title="Базовый трансформ (G) · Ctrl — рамка · Alt — пивот · Shift — пропорции / центр" onClick={()=>props.onTool("transform")}><Scan size={15}/></button>
           <button
             className={props.tool === "warp" ? "active" : ""}
             title="Деформация артмеша (T)"
@@ -1421,7 +1421,7 @@ export function Scene(props: SceneProps) {
 }
 
 const TOOL_HINT: Record<SceneTool, string> = {
-  transform: "Трансформ: точки — масштаб · грани — skew · крутилки — поворот · Ctrl — рамка · Alt — пивот · Shift — центр",
+  transform: "Трансформ: точки — масштаб · грани — skew · крутилки — поворот · Ctrl — рамка · Alt — пивот · Shift — пропорции / центр",
   brush: "Кисть точек (B): перемещение вершин без смены режима; где нет редактируемых точек — без действия",
   move: "Перемещение меняет базовую позу",
   marquee: "Тяните рамку; Shift — добавить к выборке",

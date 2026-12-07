@@ -43,6 +43,13 @@ export function transformGesture(object:RigObject,values:ObjectFrame,zone:Affine
   if(handle.kind==="scale"){
    if(handle.x!==.5)local.a=safe(1+(p.x-s.x)/safe(handle.x-anchor.x));
    if(handle.y!==.5)local.d=safe(1+(p.y-s.y)/safe(handle.y-anchor.y));
+   if(options.shift){
+    // A side handle supplies its one active axis; a corner uses the larger
+    // relative change. Apply one signed factor to both axes to preserve ratio.
+    const factor=handle.x===.5?local.d:handle.y===.5?local.a:
+      Math.abs(local.a-1)>=Math.abs(local.d-1)?local.a:local.d;
+    local.a=factor;local.d=factor;
+   }
   }
   if(handle.kind==="skew"){
    if(handle.x===.5)local.c=(p.x-s.x)/safe(handle.y-anchor.y);

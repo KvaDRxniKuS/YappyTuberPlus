@@ -38,3 +38,15 @@ for(const alt of [false,true])for(const shift of [false,true]){
   }
  });
 }
+
+for(const ctrl of [false,true])for(const alt of [false,true])test(`Shift keeps proportions for corners and sides ctrl=${ctrl} alt=${alt}`,()=>{
+ const o=object();o.base={...o.base,rotation:23,sizeX:1.7,sizeY:.8,skewX:12};
+ const v=staticValues(o),z=worldZone(o,v),anchor=alt?{x:.2,y:.3}:{x:.5,y:.5};
+ for(const [x,y] of [[1,1],[1,.5],[.5,0],[0,0]]){
+  const start=transformPoint(z,x,y),end=transformPoint(z,x+.25,y+.1);
+  const r=transformGesture(o,v,z,{kind:"scale",x,y},start,end,{ctrl,alt,shift:true});
+  const next=worldZone({...o,...(r.base?{base:r.base}:{}),...(r.frame?{transformFrame:r.frame}:{})},v);
+  expect(Math.hypot(next.a,next.b)/Math.hypot(next.c,next.d)).toBeCloseTo(Math.hypot(z.a,z.b)/Math.hypot(z.c,z.d),6);
+  close(transformPoint(next,anchor.x,anchor.y),transformPoint(z,anchor.x,anchor.y));
+ }
+});
