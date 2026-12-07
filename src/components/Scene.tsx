@@ -1,3 +1,4 @@
+import {brushPressure,pressureTravel} from "../engine/brushPressure";
 import {worldZone,hitTransform,transformGesture,transformHandles,type TransformHandle} from "../engine/transformTool";
 import {SceneToolOptions} from "./SceneToolOptions";
 import {rebuildArtTriangles} from "../engine/artMeshQuality";
@@ -204,6 +205,7 @@ export function Scene(props: SceneProps) {
   const artBrush=props.tool==="brush"||((props.tool==="warp"||props.tool==="deform"||props.tool==="pen")&&props.artSelectionTool==="brush");
   const artPickMode=artBrush||props.artSelectionTool==="brush"?"move":props.artSelectionTool==="marquee"?"rect":props.artSelectionTool??"move";
   const artArea=useRef<{objectId:string;shape:"rect"|"lasso";path:Vec2[];points:ArtSelectionPoint[];previous:Set<string>;mode:"replace"|"add"|"subtract"}|null>(null);
+  const [artPressure,setArtPressure]=useState(true);
   const [artHardness,setArtHardness]=useState(.5);
   const [artDynamic,setArtDynamic]=useState(false);
   const [artRadius,setArtRadius]=useState(80);
@@ -214,7 +216,7 @@ export function Scene(props: SceneProps) {
   const artEdgeAnchor=useRef<{objectId:string;id:string}|null>(null);
   const artSelection=useRef<{objectId:string;ids:Set<string>}>({objectId:"",ids:new Set()});
   const transformDrag=useRef<{object:RigObject;values:ReturnType<typeof staticValues>;zone:Affine;handle:TransformHandle;start:Vec2;ctrl:boolean}|null>(null);
-  const artDrag=useRef<{object:RigObject;matrix:Affine;mode:"rest"|"pose";deform?:((point:Vec2)=>Vec2);vertices:Array<{id:string;start:Vec2;seed:Vec2;weight:number;mirrored?:boolean}>;cursor:Vec2;shape?:{itemId:string;smoothing:number[]};brush?:{dynamic:boolean;radius:number;hardness:number;angle?:number;last:Vec2;deltas:ArtOffsets};symmetry?:{axis:number;pairs:Map<string,string>}}|null>(null);
+  const artDrag=useRef<{object:RigObject;matrix:Affine;mode:"rest"|"pose";deform?:((point:Vec2)=>Vec2);vertices:Array<{id:string;start:Vec2;seed:Vec2;weight:number;mirrored?:boolean}>;cursor:Vec2;shape?:{itemId:string;smoothing:number[]};brush?:{pressure:boolean;travel:Vec2;dynamic:boolean;radius:number;hardness:number;angle?:number;last:Vec2;deltas:ArtOffsets};symmetry?:{axis:number;pairs:Map<string,string>}}|null>(null);
   /** Курсор в мировых координатах: по нему кисть показывает свой радиус. */
   const hover = useRef<Point | null>(null);
   const spaceDown = useRef(false);
@@ -830,6 +832,7 @@ export function Scene(props: SceneProps) {
            <SceneToolOptions label="Кисть артмеша" active={artBrush} icon={<Brush size={15}/>} onClick={()=>props.onTool("brush")}>
             <label>Радиус<input aria-label="Радиус кисти артмеша" type="number" min={1} max={1000} value={artRadius} onChange={e=>setArtRadius(Math.max(1,Math.min(1000,Number(e.target.value)||1)))}/></label>
             <label>Жёсткость<input aria-label="Жёсткость кисти артмеша" type="range" min={0} max={1} step={.01} value={artHardness} onChange={e=>setArtHardness(Number(e.target.value))}/></label>
+            <label title="Нажим стилуса управляет силой сдвига; мышь всегда использует полную силу"><input type="checkbox" aria-label="Нажим пера — сила кисти" checked={artPressure} onChange={e=>setArtPressure(e.target.checked)}/>Нажим пера → сила</label>
             <label>Режим<select aria-label="Режим кисти артмеша" value={artDynamic?"dynamic":"static"} onChange={e=>setArtDynamic(e.target.value==="dynamic")}><option value="static">Статичная</option><option value="dynamic">Динамичная</option></select></label>
            </SceneToolOptions>
            <SceneToolOptions label="Симметрия артмеша" active={artSymmetry} icon={<FlipHorizontal2 size={15}/>} onClick={()=>setArtSymmetry(v=>!v)}>
@@ -1025,7 +1028,7 @@ export function Scene(props: SceneProps) {
               const vertices=candidates.filter(v=>artBrush?(artDynamic||v.weight>0):selected.has(v.id)).map(v=>({...v,weight:artBrush?v.weight:1}));
               if(vertices.length){
                 const symmetry=!artSymmetry?undefined:{axis:artSymmetryAngle,pairs:artSymmetryPairs(artObject.artMesh,{angle:artSymmetryAngle,center:{x:artObject.width/2,y:artObject.height/2}})};
-                if(!shapeBrush)current.onDragStart();artDrag.current={shape:shapeBrush,object:artObject,matrix,mode:rest?"rest":"pose",deform,vertices,cursor:artEditorPoint(artObject,point,matrix),symmetry:artBrush?undefined:symmetry,brush:artBrush?{dynamic:artDynamic,radius:artRadius,hardness:artHardness,angle:artSymmetry?artSymmetryAngle:undefined,last:point,deltas:{}}:undefined};markDirty();}
+                if(!shapeBrush)current.onDragStart();artDrag.current={shape:shapeBrush,object:artObject,matrix,mode:rest?"rest":"pose",deform,vertices,cursor:artEditorPoint(artObject,point,matrix),symmetry:artBrush?undefined:symmetry,brush:artBrush?{pressure:artPressure,travel:{x:0,y:0},dynamic:artDynamic,radius:artRadius,hardness:artHardness,angle:artSymmetry?artSymmetryAngle:undefined,last:point,deltas:{}}:undefined};markDirty();}
               return;
             }
             if(current.tool==="warp"||current.tool==="deform"||artBrush)return;
@@ -1175,6 +1178,7 @@ export function Scene(props: SceneProps) {
               const cursor=artEditorPoint(drag.object,scenePoint(event),drag.matrix);
               const deltas:ArtOffsets={};
               const brush=drag.brush;
+              const pressure=brush?brushPressure(event,brush.pressure):1;
               if(brush?.dynamic){
                 const world=scenePoint(event),last=artEditorPoint(drag.object,brush.last,drag.matrix);
                 const step={x:cursor.x-last.x,y:cursor.y-last.y};
@@ -1185,7 +1189,7 @@ export function Scene(props: SceneProps) {
                   const before=brush.deltas[vertex.id]??{x:0,y:0},source={x:vertex.start.x+before.x,y:vertex.start.y+before.y},shown=drag.deform?drag.deform(source):source;
                   const p=transformPoint(drag.matrix,shown.x-drag.object.pivot.x*drag.object.width,shown.y-drag.object.pivot.y*drag.object.height);
                   const a=Math.hypot(p.x-world.x,p.y-world.y),b=brush.angle===undefined?Infinity:Math.hypot(p.x-mirror.x,p.y-mirror.y);
-                  const weight=artBrushWeight(Math.min(a,b),brush.radius,brush.hardness),movement=b<a?reflectArtVector(step,brush.angle!):step;
+                  const weight=artBrushWeight(Math.min(a,b),brush.radius,brush.hardness)*pressure,movement=b<a?reflectArtVector(step,brush.angle!):step;
                   const target={x:shown.x+movement.x*weight,y:shown.y+movement.y*weight},local=inverseArtEditorPoint(target,source,drag.deform);
                   if(local)brush.deltas[vertex.id]={x:local.x-vertex.start.x,y:local.y-vertex.start.y};
                 }
@@ -1193,9 +1197,14 @@ export function Scene(props: SceneProps) {
                 const next=editArtVertices(drag.object.artMesh!,drag.object.artPose??{},brush.deltas,drag.mode,{width:drag.object.width,height:drag.object.height});
                 applyArtDrag(drag,next.mesh,next.pose);return;
               }
+              if(brush){
+                const last=artEditorPoint(drag.object,brush.last,drag.matrix);
+                brush.travel=pressureTravel(brush.travel,{x:cursor.x-last.x,y:cursor.y-last.y},pressure);
+                brush.last=scenePoint(event);
+              }
               for(const vertex of drag.vertices){
                 const origin=drag.deform?drag.deform(vertex.start):vertex.start;
-                const delta={x:cursor.x-drag.cursor.x,y:cursor.y-drag.cursor.y};
+                const delta=brush?brush.travel:{x:cursor.x-drag.cursor.x,y:cursor.y-drag.cursor.y};
                 const movement=brush&&vertex.mirrored&&brush.angle!==undefined?reflectArtVector(delta,brush.angle):delta;
                 const target={x:origin.x+movement.x*vertex.weight,y:origin.y+movement.y*vertex.weight};
                 const local=inverseArtEditorPoint(target,vertex.seed,drag.deform);
