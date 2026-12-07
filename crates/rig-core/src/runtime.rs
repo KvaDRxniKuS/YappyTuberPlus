@@ -2458,11 +2458,13 @@ impl Rig {
                 })
             }
             "smooth" => {
-                if !self.arity(name, args.len(), 2) {
+                if args.len() != 2 && args.len() != 3 {
+                    self.diagnostics.insert(format!("smooth ожидает 2 или 3 аргумента, получено {}", args.len()));
                     return Value::Number(0.0);
                 }
                 let target = self.numeric(&args[0], context);
-                let halflife = self.numeric(&args[1], context).max(0.001) / 1000.0;
+                let down = self.numeric(&args[1], context);
+                let up = if args.len() == 3 { self.numeric(&args[2], context) } else { down };
                 let key = StateKey {
                     node: context.clone(),
                     call_id,
@@ -2471,6 +2473,7 @@ impl Rig {
                     Some(RuntimeState::Smooth(value)) => *value,
                     _ => target,
                 };
+                let halflife = (if target < previous { down } else { up }).max(0.001) / 1000.0;
                 let factor = 0.5f64.powf(self.dt.min(0.05) / halflife);
                 let value = target + (previous - target) * factor;
                 self.states.insert(key, RuntimeState::Smooth(value));
@@ -3814,6 +3817,21 @@ mod tests {
             inputs.values.insert((*key).to_string(), *value);
         }
         rig.tick(time, inputs, false, false, None)
+    }
+
+    #[test]
+    fn smooth_supports_separate_fall_and_rise_halflives() {
+        let mut rig = Rig::new(preset(vec![object("o", None,
+            "x = smooth(mouse.x, 15, 40)\ny = smooth(mouse.x, 40)\nrotation = smooth(mouse.x, 40, 40)")], "")).unwrap();
+        let first = tick_with(&mut rig, 0.0, &[("mouse.x", 0.0)]);
+        assert_eq!(first.objects["o"]["x"], 0.0);
+        let rise = tick_with(&mut rig, 0.04, &[("mouse.x", 1.0)]);
+        assert!((rise.objects["o"]["x"] - 0.5).abs() < 1e-8);
+        assert!((rise.objects["o"]["y"] - rise.objects["o"]["rotation"]).abs() < 1e-8);
+        let fall = tick_with(&mut rig, 0.055, &[("mouse.x", 0.0)]);
+        assert!((fall.objects["o"]["x"] - 0.25).abs() < 1e-8);
+        assert!((fall.objects["o"]["y"] - fall.objects["o"]["rotation"]).abs() < 1e-8);
+        assert!(fall.diagnostics.is_empty(), "{:?}", fall.diagnostics);
     }
 
     #[test]

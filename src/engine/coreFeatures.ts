@@ -39,6 +39,7 @@ export interface CoreFeature {
    * автор, поэтому проверка отдельная (см. `hasLocalAssignment`).
    */
   localAssignment?: boolean;
+  directionalSmooth?: boolean;
   /** Виды объектов, которым признак обязателен. */
   kinds?: ObjectKind[];
   /** Поля объекта: признак нужен, только если поле есть. */
@@ -83,6 +84,7 @@ export const BASE_FUNCTIONS: readonly string[] = [
  * интерфейс), строки не получает — иначе таблица перестанет быть таблицей.
  */
 export const CORE_FEATURES: readonly CoreFeature[] = [
+  {id:"directional-smooth",label:"smooth с разным временем вниз/вверх",since:29,directionalSmooth:true},
   {
     id: "hold",
     label: "`hold` в блоке события",
@@ -379,7 +381,7 @@ export function needsReport(preset: RigPreset): NeedsReport {
     const byField = feature.fields?.some((field) => preset.objects.some((object) => Boolean(object[field])));
     const byFunction = feature.functions?.some((name) => calls.includes(name));
     const byWord = feature.words?.some((name) => new RegExp(`\\b${name}\\b`).test(code));
-    const bySyntax = feature.syntax?.some((pattern) => pattern.test(code));
+    const bySyntax = feature.syntax?.some((pattern) => pattern.test(code)) || (feature.directionalSmooth && hasDirectionalSmooth(code));
     const byLocal = feature.localAssignment ? objectLocals : false;
     return Boolean(byKind || byField || byFunction || byWord || bySyntax || byLocal);
   };
@@ -425,4 +427,17 @@ export function needsReason(report: NeedsReport): string {
   const top = Math.max(...report.reasons.map((reason) => reason.since));
   const labels = report.reasons.filter((reason) => reason.since === top).map((reason) => reason.label);
   return labels.join(", ");
+}
+
+/** Count top-level arguments, ignoring commas in nested calls. Input is stripped code. */
+function hasDirectionalSmooth(code:string):boolean {
+  const calls=/\bsmooth\s*\(/g;
+  for(const match of code.matchAll(calls)){
+    let depth=1,commas=0;
+    for(let i=match.index!+match[0].length;i<code.length;i++){
+      if(code[i]==="(")depth++;
+      else if(code[i]===")"){if(--depth===0){if(commas>=2)return true;break;}}
+      else if(code[i]===","&&depth===1)commas++;
+    }
+  }return false;
 }

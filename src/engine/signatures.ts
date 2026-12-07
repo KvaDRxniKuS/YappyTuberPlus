@@ -65,7 +65,7 @@ export const SIGNATURES: Record<string, FunctionSignature> = {
   uvv: { params: ["v", "sizeVec"], summary: "пиксельный вектор в UV-вектор", group: "vector" },
 
   // Физика и сглаживание: stateful, живут между кадрами
-  smooth: { params: ["target", "halflifeMs"], summary: "догоняет target; за halflifeMs проходит половину пути", group: "physics" },
+  smooth: { params: ["target", "downMs", "upMs"], optional: ["upMs"], summary: "сглаживание вниз за downMs, вверх за upMs; без upMs обе стороны используют downMs (время полуперехода)", group: "physics" },
   spring: { params: ["target", "frequencyHz", "damping"], summary: "пружина; frequencyHz — частота, damping — затухание 0..1", group: "physics" },
 
   // Случайность
