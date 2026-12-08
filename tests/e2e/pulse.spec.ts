@@ -27,3 +27,16 @@ test('signal parameter fields preserve source names when normalizing saved modul
  expect(restored.config).toMatchObject({frequency:'speed',curve:-2,invert:true});
  expect(pulseConfig([restored])[0].bindings.frequency).toBe('speed');
 });
+
+test('signal scope scrolls actual samples and resets on engine clock restart',async()=>{
+ const {SignalHistory}=await import('../../src/modules/signalHistory');
+ const history=new SignalHistory();
+ expect(history.push(10,0)).toEqual([{x:399,y:60}]);
+ const moved=history.push(11,1);
+ expect(moved[0].x).toBeCloseTo(299.5);
+ expect(moved[1]).toEqual({x:399,y:11});
+ expect(history.push(11,2)).toHaveLength(2);
+ expect(history.push(16,3)).toHaveLength(1);
+ expect(history.push(0,0)).toEqual([{x:399,y:60}]);
+ expect(history.push(1,NaN)).toEqual([]);
+});

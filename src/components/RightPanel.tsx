@@ -30,6 +30,7 @@ interface RightPanelProps {
   globals: string[];
   globalScript: string;
   frame: RigFrame | null;
+  frameRef?:import("react").RefObject<RigFrame|null>;
   engineError: string | null;
   inputs: InputValues;
   modules: ModuleInstance[];
@@ -279,7 +280,7 @@ export function RightPanel(props: RightPanelProps) {
           onChange={props.onObject}
         />
       ) : tab === "modules" ? (
-        <ModulesPanel frame={props.frame}
+        <ModulesPanel frame={props.frame} frameRef={props.frameRef}
           modules={props.modules}
           physicsVariables={[...localNames(props.globalScript),...props.objects.flatMap(o=>localNames(o.script).map(name=>`${o.id}.${name}`))]}
           devices={props.devices}

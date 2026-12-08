@@ -42,6 +42,7 @@ interface ModulesPanelProps extends CalibrationApi {
   modules: ModuleInstance[];
   physicsVariables?: string[];
   frame?:RigFrame|null;
+  frameRef?:import("react").RefObject<RigFrame|null>;
   devices: DeviceOption[];
   /** Мониторы для модуля мыши: у каждого свой номер и размер. */
   monitors?: MonitorOption[];
@@ -407,7 +408,7 @@ export function ModulesPanel(props: ModulesPanelProps) {
                     />
                   )}
 
-                  {definition.kind === "pulse" && <SignalPreview module={module} frame={props.frame}/> }
+                  {definition.kind === "pulse" && <SignalPreview module={module} frame={props.frame} frameRef={props.frameRef}/> }
                   {definition.kind === "physics" && <PhysicsEditor module={module} modules={props.modules} variables={props.physicsVariables} onConfig={(config,label)=>patch(module.name,{config},label)}/>}
                   {definition.kind === "autoblink" && (
                     <AutoBlinkEditor

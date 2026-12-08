@@ -1693,6 +1693,7 @@ export default function App() {
           globals={globalNames}
           globalScript={preset.globals}
           frame={engine.snapshot}
+          frameRef={engine.frameRef}
           engineError={engine.error}
           inputs={moduleInputs.inputs}
           modules={preset.modules}
