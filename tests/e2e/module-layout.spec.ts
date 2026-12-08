@@ -51,3 +51,16 @@ test('full-width cards are barriers and changing width only changes placement',a
  expect(narrow.columns).toBe(1);expect(narrow.boxes.map(b=>b.width)).toEqual([350,350,350,350]);
  expect(items.map(i=>i.height)).toEqual([100,60,40,25]);expect(moduleMasonry(800,400,[]).height).toBe(0);
 });
+
+test('column count prefers two filled columns over three dominated by tall modules',async()=>{
+ const {chooseModuleColumns,moduleMasonry}=await import('../../src/components/useModuleMasonry');
+ const items=[{height:900},{height:900},...Array.from({length:4},()=>({height:100}))];
+ const candidates=[1,2,3].map(columns=>moduleMasonry(1000,300,items,8,columns));
+ expect(chooseModuleColumns(candidates)).toBe(2);
+ expect(chooseModuleColumns([{columns:1,height:1800},{columns:2,height:1000},{columns:3,height:1000}])).toBe(2);
+});
+test('balanced short modules still use three columns, and actual wider-card heights count',async()=>{
+ const {chooseModuleColumns}=await import('../../src/components/useModuleMasonry');
+ expect(chooseModuleColumns([{columns:1,height:640},{columns:2,height:316},{columns:3,height:208}])).toBe(3);
+ expect(chooseModuleColumns([{columns:1,height:1400},{columns:2,height:700},{columns:3,height:1100}])).toBe(2);
+});
