@@ -1,5 +1,6 @@
 mod model;
 mod physics;
+mod pulse;
 mod parser;
 mod runtime;
 
@@ -28,7 +29,8 @@ mod runtime;
 /// 30 — avg(a, b, …), среднее арифметическое.
 /// 31 — именованные вложенные числовые выходы модулей (physics.chain.node).
 /// 32 — физические цепочки в общем Rig::tick, снимок physics в кадре.
-pub const CORE_GENERATION: u32 = 32;
+/// 33 — генератор импульсов и независимые тестовые входы X/Y/вращения.
+pub const CORE_GENERATION: u32 = 33;
 
 /// Старейшее поколение сценариев, которое это ядро ещё понимает без потерь.
 ///

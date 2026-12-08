@@ -573,6 +573,7 @@ export interface MediaCue {
 }
 
 export interface RigFrame {
+  pulses?: Record<string,number>;
   physics?: Record<string,import("./modules/physics").PhysicsPose[]>;
   /** Editor-only values hidden by the structure eye (before enabled masking).
    * Sparse and absent in ordinary frames; allows reversible edits while frozen. */
@@ -662,7 +663,7 @@ export interface InputMeta {
  * настройки, а поведение выбирается по этому полю.
  */
 export type ModuleKind =
-  | "physics" | "loudness" | "manual" | "autoblink" | "viseme" | "keyboard" | "key" | "mouse"
+  | "pulse" | "physics" | "loudness" | "manual" | "autoblink" | "viseme" | "keyboard" | "key" | "mouse"
   /** Значения из сети: WebSocket (и позже HTTP/OSC) по таблице отображения. */
   | "external"
   /** Пресеты одежды и эмоций: список, переменная и события из наград. */

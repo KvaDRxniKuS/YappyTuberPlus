@@ -978,6 +978,10 @@ impl Rig {
                 self.physics_pose = self.physics.step(&self.preset.physics, &mut self.inputs.values, 0.);
             }
             frame.physics = self.physics_pose.clone();
+            if reset_clock {
+                frame.pulses=crate::pulse::evaluate(&self.preset.pulses,self.time);
+                self.inputs.values.extend(frame.pulses.clone());
+            }
             // Стоп-кадр считает базу текста: `text = "привет"` видно сразу после
             // «Стопа», а не только после «Продолжить». Переопределения из событий
             // здесь уже сняты (reset_clock), поэтому в кадре именно база.
@@ -1000,6 +1004,8 @@ impl Rig {
         };
         // Physics sources use a single previous-frame snapshot of script variables.
         // This explicitly breaks feedback cycles. Physics locals are included in watch.
+        let pulses = crate::pulse::evaluate(&self.preset.pulses,self.time+self.dt);
+        inputs.values.extend(pulses.clone());
         let mut physics_values = inputs.values.clone();
         for (name,value) in &self.previous.globals {physics_values.insert(name.clone(),*value);}
         for (id,vars) in &self.previous.vars {for (name,value) in vars {physics_values.insert(format!("{}.{}",id,name),*value);}}
@@ -1080,6 +1086,7 @@ impl Rig {
         let texts = self.texts_now();
 
         let mut frame = Frame {
+            pulses,
             physics: self.physics_pose.clone(),
             seq: self.seq,
             time: self.time,
@@ -3471,6 +3478,7 @@ mod tests {
             globals: globals.into(),
             constants: BTreeMap::new(),
             physics: Vec::new(),
+            pulses: Vec::new(),
         }
     }
 
@@ -3858,6 +3866,18 @@ mod tests {
             inputs.values.insert((*key).to_string(), *value);
         }
         rig.tick(time, inputs, false, false, None)
+    }
+
+    #[test]
+    fn pulse_is_a_shared_clock_input_not_a_frontend_timer() {
+        let mut config=preset(vec![object("o",None,"rotation = oscillator.value")], "");
+        config.pulses=serde_json::from_value(json!([{"name":"oscillator","frequency":1,"amplitude":30}])).unwrap();
+        let mut rig=Rig::new(config).unwrap();tick(&mut rig,0.);
+        let frame=tick(&mut rig,0.25);
+        assert!((frame.objects["o"]["rotation"]-30.).abs()<1e-9);
+        assert_eq!(frame.pulses["oscillator.value"],frame.objects["o"]["rotation"]);
+        let frozen=rig.tick(5.,InputValues::default(),true,false,None);
+        assert_eq!(frame.pulses,frozen.pulses);
     }
 
     #[test]

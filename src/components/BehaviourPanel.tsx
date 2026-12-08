@@ -31,6 +31,7 @@ interface BehaviourPanelProps {
   onColors?: (objects: RigObject[]) => void;
   /** Модули пресета: из них вкладка берёт список пресетов одежды и эмоций. */
   modules?: ModuleInstance[];
+  parameters?: string[];
 }
 
 function Row({ label, hint, value, min, max, step, unit, onCommit }: {
@@ -303,7 +304,7 @@ function TextSettings({ spec, onPatch, open, onToggle }: {
  * переписывает блок в скрипте объекта, поэтому вкладка «Объект» всегда
  * показывает, что именно считается.
  */
-export function BehaviourPanel({ object, selection, onChange, onText, onColors, modules }: BehaviourPanelProps) {
+export function BehaviourPanel({parameters = [], object, selection, onChange, onText, onColors, modules }: BehaviourPanelProps) {
   const behaviour = useMemo(
     () => (object ? readBehaviour(object.script) : { ...DEFAULT_BEHAVIOUR }),
     [object?.script],
@@ -667,6 +668,7 @@ export function BehaviourPanel({ object, selection, onChange, onText, onColors, 
 
       <section className={foldClass("rotation")}>
         <div className="section-title"><SectionToggle id="rotation" open={isOpen("rotation")} onToggle={toggleSection}><RotateCw size={13} /> Доворот и пределы</SectionToggle></div>
+        <label className="behaviour-state">Источник поворота<select aria-label="Источник поворота" value={behaviour.rotationSource} onChange={e=>patch({rotationSource:e.target.value})}><option value="">Нет</option>{[...new Set([behaviour.rotationSource,...parameters,...(modules??[]).flatMap(m=>instanceInputs(m).map(input=>`${m.name}.${input.name}`))])].filter(Boolean).map(name=><option key={name} value={name}>{name}</option>)}</select></label>
         {hasVoice && (
           <>
             <Row label="Поворот при речи" hint="максимум, 0 — выключено" unit="°" value={behaviour.dragAngle}

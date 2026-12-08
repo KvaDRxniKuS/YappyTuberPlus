@@ -47,9 +47,13 @@ impl Physics {
         let inputs=values.clone();
         for c in chains {
             let prefix=format!("__physics_test.{}",c.name);
-            let root=if inputs.get(&format!("{}.enabled",prefix)).copied().unwrap_or(0.)>0. {
-                Pose{x:*inputs.get(&format!("{}.x",prefix)).unwrap_or(&0.),y:*inputs.get(&format!("{}.y",prefix)).unwrap_or(&0.),angle:*inputs.get(&format!("{}.rotation",prefix)).unwrap_or(&0.),value:0.}
-            }else{Pose{x:mix(&c.x,&inputs)*c.gain_x,y:mix(&c.y,&inputs)*c.gain_y,angle:mix(&c.rotation,&inputs)*c.gain_rotation,value:0.}};
+            let xy=inputs.get(&format!("{}.xyEnabled",prefix)).copied().unwrap_or(0.)>0.;
+            let turn=inputs.get(&format!("{}.rotationEnabled",prefix)).copied().unwrap_or(0.)>0.;
+            let root=Pose{
+                x:if xy {*inputs.get(&format!("{}.x",prefix)).unwrap_or(&0.)}else{mix(&c.x,&inputs)*c.gain_x},
+                y:if xy {*inputs.get(&format!("{}.y",prefix)).unwrap_or(&0.)}else{mix(&c.y,&inputs)*c.gain_y},
+                angle:if turn {*inputs.get(&format!("{}.rotation",prefix)).unwrap_or(&0.)}else{mix(&c.rotation,&inputs)*c.gain_rotation},value:0.
+            };
             let state=self.states.entry(c.name.clone()).or_insert_with(||{
                 let (mut x,mut y,mut angle)=(root.x,root.y,root.angle);
                 let nodes=c.nodes.iter().map(|n|{angle=if n.rest_space=="world" {n.rest}else{angle+n.rest};x+=angle.to_radians().sin()*n.length;y+=angle.to_radians().cos()*n.length;Particle{x,y,px:x,py:y}}).collect();
@@ -166,6 +170,20 @@ mod tests {
         let n=&mut c.nodes[0];n.rest=0.;n.limit_space="world".into();n.min=Some(-20.);n.max=Some(20.);n.output="angle".into();
         let mut solver=Physics::default();let mut values=BTreeMap::from([("turn".into(),1.)]);solver.step(&[c.clone()],&mut values,0.);solver.step(&[c],&mut values,1./120.);
         assert!((values["physics.tail.tip"]+25.).abs()<1e-9);
+    }
+
+    #[test] fn test_axes_are_independent() {
+        let mut c=chain();c.rotation=vec![Source{param:"turn".into(),min:-1.,max:1.,weight:1.,mode:"sum".into(),..Source::default()}];
+        let mut solver=Physics::default();let mut values=BTreeMap::from([
+            ("turn".into(),1.),("__physics_test.physics.tail.xyEnabled".into(),1.),
+            ("__physics_test.physics.tail.x".into(),12.)]);
+        let poses=solver.step(&[c.clone()],&mut values,0.);
+        assert_eq!(poses["physics.tail"][0].x,12.);assert_eq!(poses["physics.tail"][0].angle,45.);
+        solver.reset();values.insert("__physics_test.physics.tail.xyEnabled".into(),0.);
+        values.insert("__physics_test.physics.tail.rotationEnabled".into(),1.);
+        values.insert("__physics_test.physics.tail.rotation".into(),-30.);
+        let poses=solver.step(&[c],&mut values,0.);
+        assert_eq!(poses["physics.tail"][0].x,0.);assert_eq!(poses["physics.tail"][0].angle,-30.);
     }
 
 }

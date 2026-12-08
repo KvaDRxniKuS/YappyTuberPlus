@@ -1,0 +1,147 @@
+{
+  "id": "oscillator",
+  "title": "Импульсы",
+  "description": "Периодический источник в общем цикле движка: форма, частота, амплитуда, смещение и воспроизводимый шум.",
+  "kind": "pulse",
+  "format": 5,
+  "audio": false,
+  "inputs": [
+    {
+      "name": "value",
+      "label": "Импульс",
+      "min": -1,
+      "max": 1,
+      "kind": "level"
+    }
+  ],
+  "fields": [
+    {
+      "key": "wave",
+      "label": "Форма",
+      "type": "select",
+      "options": [
+        {
+          "value": "sine",
+          "label": "Синус"
+        },
+        {
+          "value": "linear",
+          "label": "Линейный (пила)"
+        },
+        {
+          "value": "triangle",
+          "label": "Треугольный"
+        },
+        {
+          "value": "quadratic",
+          "label": "Квадратичный"
+        },
+        {
+          "value": "cubic",
+          "label": "Кубический"
+        },
+        {
+          "value": "square",
+          "label": "Прямоугольный"
+        }
+      ],
+      "default": "sine"
+    },
+    {
+      "key": "frequency",
+      "label": "Частота, Гц",
+      "type": "number",
+      "min": 0,
+      "max": 100,
+      "step": 0.01,
+      "default": 1
+    },
+    {
+      "key": "amplitude",
+      "label": "Амплитуда",
+      "type": "number",
+      "min": -10000,
+      "max": 10000,
+      "step": 0.01,
+      "default": 1
+    },
+    {
+      "key": "offset",
+      "label": "Смещение",
+      "type": "number",
+      "min": -10000,
+      "max": 10000,
+      "step": 0.01,
+      "default": 0
+    },
+    {
+      "key": "phase",
+      "label": "Фаза, °",
+      "type": "number",
+      "min": -360,
+      "max": 360,
+      "step": 1,
+      "default": 0
+    },
+    {
+      "key": "duty",
+      "label": "Доля импульса",
+      "type": "number",
+      "min": 0.001,
+      "max": 0.999,
+      "step": 0.01,
+      "default": 0.5,
+      "showWhen": {
+        "wave": "square"
+      }
+    },
+    {
+      "key": "amplitudeNoise",
+      "label": "Шум амплитуды",
+      "type": "number",
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "default": 0
+    },
+    {
+      "key": "frequencyNoise",
+      "label": "Шум частоты",
+      "type": "number",
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "default": 0
+    },
+    {
+      "key": "noiseFrequency",
+      "label": "Частота шума, Гц",
+      "type": "number",
+      "min": 0.001,
+      "max": 100,
+      "step": 0.01,
+      "default": 1
+    },
+    {
+      "key": "seed",
+      "label": "Семя шума",
+      "type": "number",
+      "min": 0,
+      "max": 100000,
+      "step": 1,
+      "default": 1
+    }
+  ],
+  "defaults": {
+    "wave": "sine",
+    "frequency": 1,
+    "amplitude": 1,
+    "offset": 0,
+    "phase": 0,
+    "duty": 0.5,
+    "amplitudeNoise": 0,
+    "frequencyNoise": 0,
+    "noiseFrequency": 1,
+    "seed": 1
+  }
+}

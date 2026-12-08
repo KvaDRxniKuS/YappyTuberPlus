@@ -125,7 +125,7 @@ export function InputsPanel(props: InputsPanelProps) {
                 <span>{definition.title}</span>
               </button>
               <small>
-                {!module.enabled ? "выключен" : live ? "микрофон" : auto ? "авто" : pointer ? "ввод" : external ? "источник" : "ручной"}
+                {!module.enabled ? "выключен" : live ? "микрофон" : auto ? "авто" : pointer ? "ввод" : external ? "источник" : definition.kind === "pulse" ? "генератор" : definition.kind === "physics" ? "физика" : "ручной"}
               </small>
               <div className="module-group-tools">
                 <button
@@ -202,12 +202,13 @@ export function InputsPanel(props: InputsPanelProps) {
               // выбранного состояния и флаги, которые выводит движок входов.
               const enumMode = definition.kind === "manual" && manualMode(module) === "enum";
               const physics = definition.kind === "physics";
+              const pulse = definition.kind === "pulse";
               const physicsValue = physics ? physicsChains(module).flatMap(chain=>
                 chain.nodes.map((node,index)=>({key:`${module.name}.${chain.name}.${node.name}`,value:physicsPreview.get(`${module.name}.${chain.name}`)?.[index+1]?.value??0})),
               ).find(output=>output.key===key)?.value??0 : 0;
               const value = !module.enabled || !on
                 ? undefined
-                : physics ? physicsValue : enumMode
+                : pulse ? props.frame?.pulses?.[key]??0 : physics ? physicsValue : enumMode
                   ? props.inputs.values[key] ?? 0
                   : pointer || external
                     ? props.inputs.values[key] ?? 0
@@ -231,7 +232,7 @@ export function InputsPanel(props: InputsPanelProps) {
                     step={range.step}
                     mode={enumMode
                       ? spec.name === "value" ? "enum" : "state"
-                      : physics || live || auto || pointer || external || presets ? "read" : module.config.mode === "flag" && definition.kind === "manual" ? "flag" : "slider"}
+                      : pulse || physics || live || auto || pointer || external || presets ? "read" : module.config.mode === "flag" && definition.kind === "manual" ? "flag" : "slider"}
                     states={enumMode ? enumStates(module) : undefined}
                     stateIndex={enumMode ? stateIndex(module, props.inputs.values[inputKey(module, "value")]) : undefined}
                     reason={!module.enabled ? "модуль выключен" : !on ? "вход выключен" : null}

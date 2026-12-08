@@ -1,3 +1,4 @@
+import {pulseConfig} from "../modules/pulse";
 import {physicsConfig,physicsWatch} from "../modules/physics";
 import {presetObjectDataIssues} from "./presetDataCheck";
 import {readArtMesh,readArtOffsets} from "./artMeshRuntime";
@@ -665,6 +666,7 @@ export function engineStructure(preset: RigPreset): string {
   return JSON.stringify({
     canvas: preset.canvas,
     physics: physicsConfig(preset.modules),
+    pulses: pulseConfig(preset.modules),
     // Глобальный скрипт с управляемыми блоками пресетов: события «награда →
     // пресет» модуль пишет сам, пользователь их не набирает.
     globals: presetGlobals(preset.modules, preset.globals),

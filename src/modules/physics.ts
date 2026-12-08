@@ -23,12 +23,12 @@ export function physicsChains(module:ModuleInstance):PhysicsChain[]{
 }
 export interface PhysicsPose {x:number;y:number;angle:number;value:number}
 export const physicsPreview=new Map<string,PhysicsPose[]>();
-export const physicsTest=new Map<string,{x:number;y:number;rotation:number}>();
+export const physicsTest=new Map<string,{x:number;y:number;rotation:number;xyEnabled?:boolean;rotationEnabled?:boolean}>();
 /** Only Rust owns simulation state. JS keeps the latest frame for editor readers. */
 export function readPhysicsFrame(frame:RigFrame){
  physicsPreview.clear();for(const [key,pose] of Object.entries(frame.physics??{}))physicsPreview.set(key,pose);
 }
 export function physicsConfig(modules:ModuleInstance[]){return modules.filter(m=>m.enabled&&m.type==="physics").flatMap(m=>physicsChains(m).map(c=>({...c,name:`${m.name}.${c.name}`})));}
-export function physicsTestInputs(){const values:Record<string,number>={};for(const [key,p] of physicsTest){const prefix=`__physics_test.${key}`;values[`${prefix}.enabled`]=1;values[`${prefix}.x`]=p.x;values[`${prefix}.y`]=p.y;values[`${prefix}.rotation`]=p.rotation;}return values;}
+export function physicsTestInputs(){const values:Record<string,number>={};for(const [key,p] of physicsTest){const prefix=`__physics_test.${key}`;values[`${prefix}.xyEnabled`]=p.xyEnabled?1:0;values[`${prefix}.rotationEnabled`]=p.rotationEnabled?1:0;values[`${prefix}.x`]=p.x;values[`${prefix}.y`]=p.y;values[`${prefix}.rotation`]=p.rotation;}return values;}
 export function physicsWatch(modules:ModuleInstance[],id:string){return [...new Set(physicsConfig(modules).flatMap(c=>[...c.x,...c.y,...c.rotation]).filter(s=>s.param.startsWith(`${id}.`)).map(s=>s.param.slice(id.length+1)).filter(s=>/^[A-Za-z_]\w*$/.test(s)))];}
 export function physicsInputs(module:ModuleInstance){return physicsChains(module).flatMap(c=>c.nodes.map(n=>({name:`${c.name}.${n.name}`,label:`${c.name} / ${n.name}`,min:n.output==="angle"?-180:n.output==="projection"?-n.length:-1,max:n.output==="angle"?180:n.output==="projection"?n.length:1,step:.01,kind:"level" as const})));}

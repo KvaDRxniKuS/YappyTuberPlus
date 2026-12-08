@@ -61,6 +61,7 @@ export interface Behaviour {
    */
   smoothInherit: boolean;
   /** Сглаживание поворота. */
+  rotationSource: string;
   rotationSmooth: number;
   /** Пружина на повороте. */
   rotationSpring: number;
@@ -219,6 +220,7 @@ export const DEFAULT_BEHAVIOUR: Behaviour = {
   smooth: 0,
   spring: 0,
   smoothInherit: false,
+  rotationSource: "",
   rotationSmooth: 0,
   rotationSpring: 0,
   scaleX: 1,
@@ -380,7 +382,7 @@ export function heavyAngle(pivot: Vec2): number | null {
 
 /** Ничего не настроено — блок не нужен, скрипт остаётся как есть. */
 export function isDefault(behaviour: Behaviour): boolean {
-  return behaviour.smooth === 0 && behaviour.spring === 0
+  return behaviour.rotationSource === "" && behaviour.smooth === 0 && behaviour.spring === 0
     && behaviour.rotationSmooth === 0 && behaviour.rotationSpring === 0
     && behaviour.scaleX === 1 && behaviour.scaleY === 1
     && behaviour.squash === 0 && behaviour.bounce === 0
@@ -422,6 +424,7 @@ export function readBehaviour(script: string): Behaviour {
         merged.dragAngle = Math.min(180, Math.abs(legacyDrag));
         merged.dragMode = legacyDrag < 0 ? "left" : "right";
       }
+      merged.rotationSource = typeof merged.rotationSource === "string" ? merged.rotationSource : "";
       merged.physRotation = typeof merged.physRotation === "number" ? merged.physRotation : null;
       merged.physSpace = merged.physSpace === "parent" ? "parent" : "world";
       merged.dragMode = (["right", "left", "random", "alternate"] as const)
@@ -773,7 +776,8 @@ export function behaviourBlock(behaviour: Behaviour, object: RigObject): string 
   } * ${dragDirection()}`;
   const dragPush = `${speak} * ${dragAmount}`;
   const followTurn = follow?.rotation ?? null;
-  const deviation = [drag ? dragPush : null, wiggleRot, followTurn].filter(Boolean) as string[];
+  const rotationSource = /^(?:[A-Za-z_]\w*)(?:\.[A-Za-z_]\w*){0,2}$/.test(behaviour.rotationSource) ? behaviour.rotationSource : null;
+  const deviation = [rotationSource, drag ? dragPush : null, wiggleRot, followTurn].filter(Boolean) as string[];
 
   // Фильтр поворота — отдельная функция: он ставится и на наследуемый угол,
   // и на собственное отклонение. Две независимые цепочки (у каждой свой узел

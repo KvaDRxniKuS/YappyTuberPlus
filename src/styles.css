@@ -2426,3 +2426,8 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 10px; heigh
 
 .physics-editor .physics-node-title label { display:flex; gap:6px; }
 .physics-editor .physics-node-title input { width:120px; height:24px; }
+.physics-viewport { position:relative; }
+.physics-editor .physics-xy-toggle { display:flex; gap:5px; padding:4px 6px; position:absolute; top:8px; left:8px; z-index:1; background:#181b20dd; border:1px solid var(--border); border-radius:4px; font-size:10px; }
+.physics-test-turn { display:flex; flex-direction:column; gap:5px; }
+.physics-test-turn .physics-range { grid-template-columns:65px minmax(0,1fr) 65px; }
+.physics-editor input[type=range] { padding:0; accent-color:var(--accent); border:0; background:transparent; }

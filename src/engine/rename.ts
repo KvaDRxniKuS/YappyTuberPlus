@@ -279,7 +279,8 @@ export function renameBehaviourChange(
   if (!raw || typeof raw !== "object") return null;
   const source = raw as Record<string, unknown>;
   if (!Array.isArray(source.visibility)) return null;
-  let touched = false;
+  let touched = source.rotationSource === from;
+  const rotationSource = touched ? to : source.rotationSource;
   const visibility = source.visibility.map((item) => {
     if (!item || typeof item !== "object") return item;
     const entry = item as Record<string, unknown>;
@@ -292,7 +293,7 @@ export function renameBehaviourChange(
   return {
     from: lineStart,
     to: end,
-    insert: `${indent}${BEHAVIOUR_META}${JSON.stringify({ ...source, visibility })}`,
+    insert: `${indent}${BEHAVIOUR_META}${JSON.stringify({ ...source, visibility, ...(rotationSource !== undefined ? {rotationSource} : {}) })}`,
   };
 }
 

@@ -248,7 +248,7 @@ export function RightPanel(props: RightPanelProps) {
       {tab === "parameters" ? (
         <div className="inspector-slot">{props.inspector}</div>
       ) : tab === "behaviour" ? (
-        <BehaviourPanel
+        <BehaviourPanel parameters={[...localNames(props.globalScript),...props.objects.flatMap(o=>localNames(o.script).map(name=>o.id===props.selected?.id?name:`${o.id}.${name}`))]}
           object={props.selected}
           selection={props.selectedObjects}
           onChange={props.onBehaviour}

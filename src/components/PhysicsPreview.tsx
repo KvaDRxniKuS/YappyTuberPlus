@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from "react";
 import {physicsPreview,physicsTest,type PhysicsChain} from "../modules/physics";
 
-export function PhysicsPreview({chain,chainKey,testing}:{chain:PhysicsChain;chainKey:string;testing:boolean}) {
+export function PhysicsPreview({chain,chainKey,testing,onTestingChange}:{chain:PhysicsChain;chainKey:string;testing:boolean;onTestingChange:(enabled:boolean)=>void}) {
  const [camera,setCamera]=useState({x:0,y:150,scale:1});
  const [selected,select]=useState<number[]>([]);
  const [box,setBox]=useState<{x:number;y:number;endX:number;endY:number}|null>(null);
@@ -22,8 +22,9 @@ export function PhysicsPreview({chain,chainKey,testing}:{chain:PhysicsChain;chai
  useEffect(()=>{if(!panning)return;const block=(e:WheelEvent)=>e.preventDefault();document.addEventListener("wheel",block,{passive:false,capture:true});return()=>document.removeEventListener("wheel",block,true);},[panning]);
  const cross=(x:number,y:number,angle:number,label:string,color:string,active=false)=><g transform={`translate(${x} ${y}) rotate(${-angle})`} stroke={color} opacity={active?1:.28} strokeWidth={(active?1.5:1)/camera.scale} strokeDasharray={active?undefined:`${3/camera.scale} ${4/camera.scale}`} fill="none" pointerEvents="none"><title>{label}: {angle.toFixed(1)}°</title><path d={`M ${-16/camera.scale} 0 H ${16/camera.scale} M 0 ${-12/camera.scale} V ${30/camera.scale}`}/><path d={`M ${-4/camera.scale} ${24/camera.scale} L 0 ${30/camera.scale} L ${4/camera.scale} ${24/camera.scale}`}/></g>;
  const finish=()=>{const d=drag.current;if(d?.mode==="box"&&box){const inside=(pose??[]).flatMap((p,i)=>p.x>=Math.min(box.x,box.endX)&&p.x<=Math.max(box.x,box.endX)&&p.y>=Math.min(box.y,box.endY)&&p.y<=Math.max(box.y,box.endY)?[i]:[]);select(prev=>d.add?[...new Set([...prev,...inside])]:inside);}drag.current=null;setBox(null);setPanning(false);};
- return <div>
-  <div className="physics-actions"><button onClick={()=>setCamera({x:0,y:150,scale:1})}>Сбросить вид</button><small>Колесо — масштаб · СКМ / Alt — панорама · Ctrl — несколько точек · Shift — рамка</small></div>
+ return <div className="physics-graph">
+  <div className="physics-actions"><button onClick={()=>setCamera({x:0,y:150,scale:1})}>Сбросить вид</button><small>Колесо — масштаб · СКМ — панорама · Ctrl — несколько точек · Shift — рамка</small></div>
+  <div className="physics-viewport"><label className="physics-xy-toggle"><input type="checkbox" checked={testing} onChange={e=>onTestingChange(e.target.checked)}/>Тест X/Y — тянуть основание</label>
   <svg ref={svgRef} viewBox={`${camera.x-250/camera.scale} ${camera.y-180/camera.scale} ${500/camera.scale} ${360/camera.scale}`} className="physics-preview" aria-label="Предпросмотр общей симуляции" onContextMenu={e=>e.preventDefault()}
    onPointerDown={e=>{
     if(e.button!==0&&e.button!==1)return;e.preventDefault();e.currentTarget.setPointerCapture(e.pointerId);
@@ -33,11 +34,11 @@ export function PhysicsPreview({chain,chainKey,testing}:{chain:PhysicsChain;chai
     const pan=e.button===1||e.altKey;
     if(!pan&&!e.shiftKey&&hit<0&&!e.ctrlKey&&!e.metaKey)select([]);
     if(!pan&&!e.shiftKey&&hit>=0){select(prev=>e.ctrlKey||e.metaKey?prev.includes(hit)?prev.filter(i=>i!==hit):[...prev,hit]:[hit]);if(!(testing&&hit===0&&!e.ctrlKey&&!e.metaKey))return;}
-    const mode=pan?"pan":e.shiftKey?"box":testing?"root":"pan";
+    const mode=pan?"pan":e.shiftKey?"box":testing&&hit===0?"root":"pan";
     drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,mode,startX:p.x,startY:p.y,add:e.ctrlKey||e.metaKey};
     if(mode==="box")setBox({x:p.x,y:p.y,endX:p.x,endY:p.y});if(mode==="pan")setPanning(true);
    }}
-   onPointerMove={e=>{const d=drag.current;if(!d||d.id!==e.pointerId)return;const p=point(e.currentTarget,e.clientX,e.clientY),previous=point(e.currentTarget,d.x,d.y);if(d.mode==="pan")setCamera(c=>({...c,x:c.x+previous.x-p.x,y:c.y+previous.y-p.y}));else if(d.mode==="box")setBox({x:d.startX,y:d.startY,endX:p.x,endY:p.y});else physicsTest.set(chainKey,{...(physicsTest.get(chainKey)??{rotation:0}),x:p.x,y:p.y});d.x=e.clientX;d.y=e.clientY;}}
+   onPointerMove={e=>{const d=drag.current;if(!d||d.id!==e.pointerId)return;const p=point(e.currentTarget,e.clientX,e.clientY),previous=point(e.currentTarget,d.x,d.y);if(d.mode==="pan")setCamera(c=>({...c,x:c.x+previous.x-p.x,y:c.y+previous.y-p.y}));else if(d.mode==="box")setBox({x:d.startX,y:d.startY,endX:p.x,endY:p.y});else physicsTest.set(chainKey,{...(physicsTest.get(chainKey)??{rotation:0}),xyEnabled:true,x:p.x,y:p.y});d.x=e.clientX;d.y=e.clientY;}}
    onPointerUp={finish} onPointerCancel={()=>{drag.current=null;setBox(null);setPanning(false);}} onLostPointerCapture={()=>{drag.current=null;setBox(null);setPanning(false);}}>
    {cross(0,0,0,"Мировые оси", "#7891a0")}
    {pose&&<>
@@ -47,6 +48,6 @@ export function PhysicsPreview({chain,chainKey,testing}:{chain:PhysicsChain;chai
     {pose.map((p,i)=><g key={i}><circle cx={p.x} cy={p.y} r={(i?4:6)/camera.scale} fill={i?"#dcebf3":"#ffcd7a"} stroke={selected.includes(i)?"#b4a0ff":"none"} strokeWidth={3/camera.scale}/><text x={p.x+9/camera.scale} y={p.y-8/camera.scale} fill="#cddfe8" fontSize={11/camera.scale}>{i?`${chain.nodes[i-1]?.name}: ${p.value.toFixed(2)}`:"основание"}</text></g>)}
    </>}
    {box&&<rect x={Math.min(box.x,box.endX)} y={Math.min(box.y,box.endY)} width={Math.abs(box.endX-box.x)} height={Math.abs(box.endY-box.y)} fill="#ac9aff22" stroke="#ac9aff" strokeWidth={1/camera.scale}/>}
-  </svg><small>Жёлтый — основание · фиолетовый — покой звена. Выберите точку, чтобы подсветить её оси.</small>
+  </svg></div><small>Жёлтый — основание · фиолетовый — покой звена. Выберите точку, чтобы подсветить её оси.</small>
  </div>;
 }

@@ -1,3 +1,4 @@
+import {pulseInputs} from "./pulse";
 import {physicsInputs} from "./physics";
 import type { InputMeta, InputTextLine, InputValues, ModuleInstance, RigPreset } from "../types";
 import { DEFAULT_MODULES } from "../types";
@@ -44,6 +45,7 @@ export function instanceInputs(module: ModuleInstance): ModuleInputSpec[] {
   // Свет из экрана: то же самое, только на точку выборки.
   if (definition.kind === "ambient") return ambientInputs(module);
   // Моргание: по входу на вывод модуля.
+  if (definition.kind === "pulse") return pulseInputs(module);
   if (definition.kind === "autoblink") return autoBlinkInputs(module);
   if (definition.kind === "keyboard") {
     return keyboardKeys(module).map((key) => ({

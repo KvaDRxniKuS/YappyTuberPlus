@@ -3,12 +3,12 @@ import {instanceInputs} from "../modules/values";
 import {inputRange} from "../modules/registry";
 import {useEffect,useState,useId} from "react";
 import type {ModuleConfig,ModuleInstance} from "../types";
-import {newPhysicsChain,newPhysicsNode,physicsChains,physicsTest,type PhysicsChain,type PhysicsNode,type PhysicsSource} from "../modules/physics";
+import {newPhysicsChain,newPhysicsNode,physicsChains,physicsPreview,physicsTest,type PhysicsChain,type PhysicsNode,type PhysicsSource} from "../modules/physics";
 const nameOf=(s:string)=>s.replace(/[^A-Za-z0-9_]/g,"").replace(/^[0-9]+/,"");
 export function PhysicsEditor({module,modules,variables=[],onConfig}:{module:ModuleInstance;modules:ModuleInstance[];variables?:string[];onConfig:(config:ModuleConfig,label:string)=>void}){
  const listId=useId();
  const parameters=[...variables.map(name=>({name,min:-1,max:1})),...modules.flatMap(m=>instanceInputs(m).map(spec=>({name:`${m.name}.${spec.name}`,...inputRange(m,spec)})))];
- const chains=physicsChains(module),[selected,setSelected]=useState(0),[,refresh]=useState(0),[testing,setTesting]=useState(false);
+ const chains=physicsChains(module),[selected,setSelected]=useState(0),[,refresh]=useState(0),[testing,setTesting]=useState(false),[turnRange,setTurnRange]=useState({min:-180,max:180});
  const chain=chains[selected],key=`${module.name}.${chain?.name}`;
  useEffect(()=>{const timer=setInterval(()=>refresh(n=>n+1),50);return()=>clearInterval(timer);},[]);
  useEffect(()=>{setTesting(false);return()=>{physicsTest.delete(key);};},[key]);
@@ -23,10 +23,10 @@ export function PhysicsEditor({module,modules,variables=[],onConfig}:{module:Mod
   <div className="physics-actions"><select aria-label="Цепочка физики" value={selected} onChange={e=>setSelected(Number(e.target.value))}>{chains.map((c,i)=><option key={i} value={i}>{c.name}</option>)}</select><button onClick={()=>{let name="chain";let i=1;while(chains.some(c=>c.name===name))name=`chain_${i++}`;save([...chains,newPhysicsChain(name)]);setSelected(chains.length);}}>+ Цепочка</button>{chain&&<button onClick={()=>{save(chains.filter((_,i)=>i!==selected));setSelected(Math.max(0,selected-1));}}>Удалить цепочку</button>}</div>
   {chain&&<>
    <label>Имя цепочки<input value={chain.name} onChange={e=>{const name=nameOf(e.target.value);if(name&&!chains.some((c,i)=>i!==selected&&c.name===name))patch({name});}}/></label>
-   <PhysicsPreview key={key} chain={chain} chainKey={key} testing={testing}/>
-   <label><input type="checkbox" checked={testing} onChange={e=>{setTesting(e.target.checked);if(e.target.checked)physicsTest.set(key,{x:0,y:0,rotation:0});else physicsTest.delete(key);}}/>Тестовый ввод (подменяет X/Y/поворот этой цепочки)</label>
-   {testing&&number("Тестовый поворот, °",test.rotation,rotation=>{physicsTest.set(key,{...test,rotation});refresh(n=>n+1);})}
-   <small>Перетаскивайте основание в предпросмотре. Симуляция работает только при общем запуске; пауза/стоп — общие кнопки приложения.</small>
+   <PhysicsPreview key={key} chain={chain} chainKey={key} testing={testing} onTestingChange={enabled=>{setTesting(enabled);const root=physicsPreview.get(key)?.[0];physicsTest.set(key,{...test,...(enabled&&root?{x:root.x,y:root.y}:{}),xyEnabled:enabled});}}/>
+   <div className="physics-test-turn"><label><input type="checkbox" checked={!!test.rotationEnabled} onChange={e=>{physicsTest.set(key,{...test,rotationEnabled:e.target.checked,rotation:Math.max(turnRange.min,Math.min(turnRange.max,0))});refresh(n=>n+1);}}/>Тест поворота: {test.rotation.toFixed(1)}°</label>
+    <div className="physics-range"><input aria-label="Нижняя граница тестового поворота" type="number" value={turnRange.min} onChange={e=>{const min=Math.min(turnRange.max,Number(e.target.value));setTurnRange(r=>({...r,min}));physicsTest.set(key,{...test,rotation:Math.max(min,test.rotation)});}}/><input aria-label="Тестовый поворот" type="range" min={turnRange.min} max={turnRange.max} step="0.1" value={test.rotation} disabled={!test.rotationEnabled} onChange={e=>{physicsTest.set(key,{...test,rotation:Number(e.target.value)});refresh(n=>n+1);}}/><input aria-label="Верхняя граница тестового поворота" type="number" value={turnRange.max} onChange={e=>{const max=Math.max(turnRange.min,Number(e.target.value));setTurnRange(r=>({...r,max}));physicsTest.set(key,{...test,rotation:Math.min(max,test.rotation)});}}/></div>
+   </div>
    <div className="physics-grid">{(["x","y","rotation"] as const).map(axis=><fieldset key={axis}><legend>{axis==="rotation"?"Вращение":`Смещение ${axis.toUpperCase()}`}</legend>
     {number("Масштаб воздействия",chain[axis==="x"?"gainX":axis==="y"?"gainY":"gainRotation"],n=>patch({[axis==="x"?"gainX":axis==="y"?"gainY":"gainRotation"]:n}))}
     {chain[axis].map((s,i)=>{const update=(p:Partial<PhysicsSource>)=>patch({[axis]:chain[axis].map((v,j)=>j===i?{...v,...p}:v)});return <div className="physics-source" key={i}>

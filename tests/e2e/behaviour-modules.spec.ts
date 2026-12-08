@@ -249,3 +249,10 @@ test("«сглаживать и наследство» возвращает пр
   expect(merged).toContain("+ inherit");
   expect(merged).toMatch(/- inherit\)/);
 });
+
+test('rotation source supports physics, ordinary inputs and variables with smoothing',()=>{
+ expect(block({rotationSource:'physics.tail.tip'})).toContain('rotation_behaviour = physics.tail.tip');
+ expect(block({rotationSource:'oscillator.value',rotationSmooth:.5})).toContain('smooth(oscillator.value,');
+ expect(block({rotationSource:'turn'})).toContain('rotation_behaviour = turn');
+ expect(block({rotationSource:'x); text("oops")'})).not.toContain('rotation_behaviour =');
+});

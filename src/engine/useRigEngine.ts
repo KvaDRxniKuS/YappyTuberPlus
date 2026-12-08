@@ -1,3 +1,4 @@
+import {pulseConfig} from "../modules/pulse";
 import {physicsConfig,physicsWatch,physicsTestInputs,readPhysicsFrame,physicsPreview} from "../modules/physics";
 import {observeFrameRetention} from "./frameRetention";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
@@ -122,7 +123,7 @@ export function useRigEngine(
     const current = frameRef.current;
     if (!current) return;
     readPhysicsFrame(response.frame);
-    const stopped: RigFrame = { ...current, physics:response.frame.physics, texts: response.frame.texts, seq: nextFrameSeq() };
+    const stopped: RigFrame = { ...current, physics:response.frame.physics, pulses:response.frame.pulses, texts: response.frame.texts, seq: nextFrameSeq() };
     frameRef.current = stopped;
     setSnapshot(stopped);
     frameSinkRef?.current?.(stopped);
@@ -144,6 +145,7 @@ export function useRigEngine(
     const config = {
       canvas: current.canvas,
       physics: physicsConfig(current.modules),
+      pulses: pulseConfig(current.modules),
       // Пресеты: к авторскому глобальному скрипту добавляются события модулей
       // («награда → пресет»). Пишет их модуль, в скрипте пользователя их нет.
       globals: presetGlobals(current.modules, current.globals),
