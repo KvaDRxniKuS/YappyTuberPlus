@@ -1,3 +1,5 @@
+import {BrowserPresetAssetsDialog} from "./components/BrowserPresetAssetsDialog";
+import {missingBrowserAssetIds} from "./engine/browserPresetAssets";
 import {pasteArtMesh,type ArtMeshClip,type ArtMeshPasteScale} from "./engine/artMeshClipboard";
 import {replaceArtMeshes,replaceArtObjectMesh,type ArtMeshReplacement} from "./engine/artMeshBatch";
 import {editArtTopology,type ArtTopologyCommand} from "./engine/artMeshTopology";
@@ -153,6 +155,7 @@ function clamp(value: number, min: number, max: number): number {
 export default function App() {
   useEffect(()=>{countAppCommit();});
   const [preset, setPreset] = useState<RigPreset>(loadPreset);
+  const [browserImport,setBrowserImport]=useState<{preset:RigPreset;fileName:string;report:CompatibilityReport;missing:string[]}|null>(null);
   useEffect(() => {
     const closeOutputs = () => {
       void Promise.all([closeOverlayWindow(), closeCaptureWindow()]);
@@ -1412,6 +1415,13 @@ export default function App() {
     commit({ ...current, objects }, { label: parentId ? "Вложение в группу" : "Открепление от группы" });
   };
 
+  const finishBrowserImport=(next:RigPreset,fileName:string,report:CompatibilityReport)=>{
+    setBrowserImport(null);
+    applyOpenedPreset(next,null);
+    notify("Пресет загружен из файла");
+    if(report.issues.length)setIncompatible({report,fileName,opened:true});
+  };
+
   /** Загрузка файла через input — путь для браузерного режима разработки. */
   const importPreset = async (file: File | undefined) => {
     if (!file) return;
@@ -1424,10 +1434,10 @@ export default function App() {
       }
       // Файлы пресета распаковываются в хранилище: редактор работает со ссылками.
       const extracted = await externalizePreset(migrateDemoPreset(parsed));
-      applyOpenedPreset(extracted.preset, null);
-      notify("Пресет загружен из файла");
       const report = presetCompatibility(raw);
-      if (report.issues.length) setIncompatible({ report, fileName: file.name, opened: true });
+      const missing=await missingBrowserAssetIds(extracted.preset);
+      if(missing.length){setBrowserImport({preset:extracted.preset,fileName:file.name,report,missing});return;}
+      finishBrowserImport(extracted.preset,file.name,report);
     } catch (reason) {
       if (explainOpenError(reason, file.name)) return;
       notify(reason instanceof Error ? reason.message : "Ошибка загрузки пресета");
@@ -1837,6 +1847,7 @@ export default function App() {
         onChange={(event) => { void importFiles(event.target.files); event.target.value = ""; }}
       />
       <input ref={presetInput} type="file" accept=".json,.yappy.json,application/json" hidden onChange={(event) => { void importPreset(event.target.files?.[0]); event.target.value = ""; }} />
+      {browserImport&&<BrowserPresetAssetsDialog preset={browserImport.preset} fileName={browserImport.fileName} missing={browserImport.missing} onOpen={()=>finishBrowserImport(browserImport.preset,browserImport.fileName,browserImport.report)} onCancel={()=>setBrowserImport(null)}/>}
       {pending && <ModuleApplyDialog
         modules={pending.preset.modules}
         onApply={() => resolvePending("apply")}

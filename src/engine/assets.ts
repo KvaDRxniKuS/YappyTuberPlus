@@ -426,11 +426,11 @@ export async function readAssetBlob(id: string): Promise<Blob | null> {
 }
 
 /** Кладёт прочитанный файл в хранилище под тем же id. */
-async function rememberBlob(id: string, blob: Blob): Promise<void> {
+async function rememberBlob(id: string, blob: Blob, metadata?: {name:string;mime:string}): Promise<void> {
   const db = await openDb();
   if (!db) return;
   try {
-    const meta = diskIndex.get(id);
+    const meta = metadata ?? diskIndex.get(id);
     const name = meta?.name || id;
     const mime = meta?.mime || blob.type || "application/octet-stream";
     const createdAt = Date.now();
@@ -441,6 +441,14 @@ async function rememberBlob(id: string, blob: Blob): Promise<void> {
   } catch {
     // Кэш — не обязательный шаг: на отрисовку он не влияет.
   }
+}
+
+/** Restore sidecar bytes under their existing preset ID (never generate a new ID). */
+export async function restoreAssetBlob(id:string,blob:Blob,metadata:{name:string;mime:string}):Promise<void>{
+  // A pending failed lookup must not mark the restored file missing afterwards.
+  await pending.get(id)?.catch(()=>{});
+  acceptAssetBlob(id,blob,true);
+  await rememberBlob(id,blob,metadata);
 }
 
 function newId(): string {
