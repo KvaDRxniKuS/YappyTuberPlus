@@ -5,15 +5,22 @@ export function moduleMasonry(width:number,minWidth:number,items:readonly Masonr
  const capacity=Math.max(1,Math.floor((Math.max(0,width)+gap)/(Math.max(1,minWidth)+gap)));
  const columns=Math.max(1,Math.min(capacity,columnCount??capacity));
  const cardWidth=Math.max(0,(width-gap*(columns-1))/columns),bottom=Array(columns).fill(0) as number[];
- const boxes=items.map(item=>{
-  if(item.fullWidth){const top=Math.max(...bottom);const end=top+item.height+gap;bottom.fill(end);return {left:0,top,width,height:item.height};}
-  const top=Math.min(...bottom),column=bottom.indexOf(top);bottom[column]=top+item.height+gap;
-  return {left:column*(cardWidth+gap),top,width:cardWidth,height:item.height};
+ const boxes=Array<{left:number;top:number;width:number;height:number}>(items.length);
+ let group:number[]=[];
+ const flush=()=>{
+  // Longest first prevents a tracker from starting below several short cards.
+  // Only positions change; boxes stay indexed by the canonical model array.
+  if(columns>1)group.sort((a,b)=>items[b].height-items[a].height||a-b);
+  for(const index of group){const item=items[index],top=Math.min(...bottom),column=bottom.indexOf(top);bottom[column]=top+item.height+gap;boxes[index]={left:column*(cardWidth+gap),top,width:cardWidth,height:item.height};}
+  group=[];
+ };
+ items.forEach((item,index)=>{
+  if(!item.fullWidth){group.push(index);return;}
+  flush();const top=Math.max(...bottom);bottom.fill(top+item.height+gap);boxes[index]={left:0,top,width,height:item.height};
  });
+ flush();
  return {columns,cardWidth,boxes,height:items.length?Math.max(0,...bottom)-gap:0};
 }
-/** Penalize extra columns unless they actually shorten the page. Tall cards
- * dominating every candidate must not create several nearly empty columns. */
 export function chooseModuleColumns(candidates:readonly {columns:number;height:number}[]){
  let best=1,score=Infinity;
  for(const candidate of [...candidates].sort((a,b)=>a.columns-b.columns)){
@@ -23,40 +30,51 @@ export function chooseModuleColumns(candidates:readonly {columns:number;height:n
  return best;
 }
 
-/** Equal-width, height-aware placement. DOM and model order never change. */
+/** Measure alternatives offscreen, never by repeatedly resizing live widgets. */
 export function useModuleMasonry(key:string){
  const ref=useRef<HTMLDivElement>(null);
  useLayoutEffect(()=>{
-  const root=ref.current;if(!root)return;let queued=0,disposed=false;
+  const root=ref.current;if(!root)return;let queued=0,disposed=false,lastGeometry='';
   const cards=()=>Array.from(root.children).filter((el):el is HTMLElement=>el instanceof HTMLElement&&el.hasAttribute('data-module-card'));
+  const geometry=(elements:HTMLElement[])=>`${root.clientWidth}|${elements.map(el=>`${el.offsetWidth}:${el.offsetHeight}`).join('|')}`;
   const layout=()=>{
-   queued=0;if(disposed)return;const elements=cards(),width=root.clientWidth;if(!width)return;if(!elements.length){delete root.dataset.masonry;root.style.height='';return;}
+   queued=0;if(disposed)return;const elements=cards(),width=root.clientWidth;if(!width)return;
+   if(!elements.length){delete root.dataset.masonry;root.style.height='';return;}
+   const signature=geometry(elements);if(signature===lastGeometry)return;
    const minimum=Math.max(260,...elements.filter(el=>el.dataset.fullWidth!=='true').map(el=>Number(el.dataset.minWidth)||260));
    const capacity=Math.min(Math.max(1,elements.filter(el=>el.dataset.fullWidth!=='true').length),moduleMasonry(width,minimum,[]).columns);
-   root.dataset.masonry='true';
-   const measure=(columns:number)=>{
-    const sizing=moduleMasonry(width,minimum,[],8,columns);
-    for(const el of elements){const w=el.dataset.fullWidth==='true'?width:sizing.cardWidth;const css=`${w}px`;if(el.style.width!==css)el.style.width=css;}
-    const items=elements.map(el=>({height:el.getBoundingClientRect().height,fullWidth:el.dataset.fullWidth==='true'}));
-    const result=moduleMasonry(width,minimum,items,8,columns);
-    // Full-width barriers occupy the same height in every candidate. They
-    // should not bias the column count of the automatic cards towards one.
-    const fixed=items.filter(item=>item.fullWidth).reduce((sum,item)=>sum+item.height+8,0);
-    return {...result,balanceHeight:Math.max(0,result.height-fixed)};
-   };
-   // Measure at each real candidate width: fields can wrap inside wider cards,
-   // so reusing heights measured for narrow columns gives the wrong answer.
-   const candidates=[];
-   for(let columns=1;columns<=capacity;columns++)candidates.push(measure(columns));
-   const columns=chooseModuleColumns(candidates.map(c=>({columns:c.columns,height:c.balanceHeight})));
-   const result=measure(columns);
-   result.boxes.forEach((box,i)=>{const el=elements[i];el.style.left=`${box.left}px`;el.style.top=`${box.top}px`;});
-   root.dataset.columns=String(columns);
-   const height=`${result.height}px`;if(root.style.height!==height)root.style.height=height;
+   const probe=root.cloneNode(false) as HTMLDivElement;
+   probe.removeAttribute('id');probe.setAttribute('aria-hidden','true');probe.setAttribute('inert','');probe.dataset.masonry='true';
+   probe.style.cssText=`position:fixed;left:-100000px;top:0;width:${width}px;height:0;visibility:hidden;pointer-events:none;contain:layout style;`;
+   const copies=elements.map(el=>{
+    const copy=el.cloneNode(true) as HTMLElement;copy.removeAttribute('id');
+    copy.querySelectorAll('[id]').forEach(node=>node.removeAttribute('id'));
+    copy.querySelectorAll('[autofocus]').forEach(node=>node.removeAttribute('autofocus'));
+    copy.querySelectorAll('audio,video,iframe,object,embed').forEach(node=>node.remove());
+    probe.append(copy);return copy;
+   });
+   root.parentElement?.append(probe);
+   let selected=1;
+   try{
+    const candidates=[];
+    for(let columns=1;columns<=capacity;columns++){
+     const sizing=moduleMasonry(width,minimum,[],8,columns);
+     copies.forEach((el,i)=>{el.style.width=`${elements[i].dataset.fullWidth==='true'?width:sizing.cardWidth}px`;});
+     const items=copies.map((el,i)=>({height:el.getBoundingClientRect().height,fullWidth:elements[i].dataset.fullWidth==='true'}));
+     const result=moduleMasonry(width,minimum,items,8,columns);
+     const fixed=items.filter(item=>item.fullWidth).reduce((sum,item)=>sum+item.height+8,0);
+     candidates.push({columns,height:Math.max(0,result.height-fixed)});
+    }
+    selected=chooseModuleColumns(candidates);
+   }finally{probe.remove();}
+   root.dataset.masonry='true';root.dataset.columns=String(selected);
+   const sizing=moduleMasonry(width,minimum,[],8,selected);
+   elements.forEach(el=>{el.style.width=`${el.dataset.fullWidth==='true'?width:sizing.cardWidth}px`;});
+   const result=moduleMasonry(width,minimum,elements.map(el=>({height:el.getBoundingClientRect().height,fullWidth:el.dataset.fullWidth==='true'})),8,selected);
+   result.boxes.forEach((box,i)=>{elements[i].style.left=`${box.left}px`;elements[i].style.top=`${box.top}px`;});
+   root.style.height=`${result.height}px`;lastGeometry=geometry(elements);
   };
   const schedule=()=>{if(!queued&&!disposed)queued=requestAnimationFrame(layout);};
-  // ResizeObserver reports final geometry only; measuring intermediate widths
-  // synchronously does not schedule a separate render for every candidate.
   const observer=new ResizeObserver(schedule);observer.observe(root);cards().forEach(el=>observer.observe(el));layout();
   return()=>{disposed=true;observer.disconnect();cancelAnimationFrame(queued);delete root.dataset.masonry;delete root.dataset.columns;root.style.height='';for(const el of cards()){el.style.width='';el.style.left='';el.style.top='';}};
  },[key]);

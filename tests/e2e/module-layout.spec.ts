@@ -40,7 +40,7 @@ test('height packing fills short columns with equal-width cards without changing
  const {moduleMasonry}=await import('../../src/components/useModuleMasonry');
  const layout=moduleMasonry(808,400,[{height:300},{height:80},{height:90},{height:60}]);
  expect(layout.columns).toBe(2);expect(layout.boxes.map(b=>b.width)).toEqual([400,400,400,400]);
- expect(layout.boxes.map(b=>[b.left,b.top])).toEqual([[0,0],[408,0],[408,88],[408,186]]);
+ expect(layout.boxes.map(b=>[b.left,b.top])).toEqual([[0,0],[408,98],[408,0],[408,186]]);
  expect(layout.height).toBe(300);
 });
 test('full-width cards are barriers and changing width only changes placement',async()=>{
@@ -63,4 +63,21 @@ test('balanced short modules still use three columns, and actual wider-card heig
  const {chooseModuleColumns}=await import('../../src/components/useModuleMasonry');
  expect(chooseModuleColumns([{columns:1,height:640},{columns:2,height:316},{columns:3,height:208}])).toBe(3);
  expect(chooseModuleColumns([{columns:1,height:1400},{columns:2,height:700},{columns:3,height:1100}])).toBe(2);
+});
+
+
+test('a late tall tracker is placed at the top instead of below preceding small modules',async()=>{
+ const {moduleMasonry}=await import('../../src/components/useModuleMasonry');
+ const items=[{height:70},{height:80},{height:90},{height:900},{height:600}];
+ const result=moduleMasonry(808,400,items,8,2);
+ expect(result.boxes[3]).toMatchObject({top:0,left:0});
+ expect(result.boxes[4]).toMatchObject({top:0,left:408});
+ expect(result.height).toBe(900);
+ expect(items.map(i=>i.height)).toEqual([70,80,90,900,600]);
+});
+
+test('single-column view returns to manual order, not height priority',async()=>{
+ const {moduleMasonry}=await import('../../src/components/useModuleMasonry');
+ const result=moduleMasonry(350,400,[{height:70},{height:80},{height:900}]);
+ expect(result.boxes.map(b=>b.top)).toEqual([0,78,166]);
 });
