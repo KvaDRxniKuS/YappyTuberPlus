@@ -51,6 +51,8 @@ export interface ModuleInputSpec {
  * разработчик модуля — у названия строки и у одного числа они разные.
  */
 export interface ModuleEditorSpec {
+  /** Minimum card width for adaptive rows; separate from table width. */
+  cardMinWidth?:number;
   /** Минимальная ширина всей таблицы: меньше — прокрутка внутри блока. */
   minWidth?: number;
   /** Минимальная ширина колонки по её роли (`input`, `path`, `label`…). */
@@ -151,6 +153,7 @@ function normalizeEditor(raw: unknown): ModuleEditorSpec | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const source = raw as Record<string, unknown>;
   const minWidth = readNumber(source.minWidth);
+  const cardMinWidth=readNumber(source.cardMinWidth);
   const columns: Record<string, number> = {};
   if (source.columns && typeof source.columns === "object") {
     for (const [key, value] of Object.entries(source.columns as Record<string, unknown>)) {
@@ -159,8 +162,9 @@ function normalizeEditor(raw: unknown): ModuleEditorSpec | undefined {
       if (key && width !== undefined && width >= 24) columns[key] = Math.round(width);
     }
   }
-  if (minWidth === undefined && Object.keys(columns).length === 0) return undefined;
+  if (minWidth === undefined && cardMinWidth === undefined && Object.keys(columns).length === 0) return undefined;
   return {
+    cardMinWidth:cardMinWidth===undefined?undefined:Math.max(240,Math.round(cardMinWidth)),
     minWidth: minWidth === undefined ? undefined : Math.max(120, Math.round(minWidth)),
     columns: Object.keys(columns).length ? columns : undefined,
   };

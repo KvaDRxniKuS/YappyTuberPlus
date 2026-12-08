@@ -229,7 +229,7 @@ export function FaceTrackerEditor(props: FaceTrackerEditorProps) {
     || field.key.toLowerCase().includes(needle));
 
   return (
-    <div className="external-editor">
+    <div className="external-editor face-tracker-editor">
       <div className="external-status">
         <span className={`external-dot ${props.status?.state ?? "idle"}`} />
         <b>{STATUS_LABEL[props.status?.state ?? "idle"]}</b>
@@ -244,11 +244,12 @@ export function FaceTrackerEditor(props: FaceTrackerEditorProps) {
         {props.status?.message && <span className="external-status-message">{props.status.message}</span>}
       </div>
 
+      <fieldset className="tracker-block"><legend>Подключение телефона</legend>
       <p className="module-hint">
         {info.setup}. {info.note}
       </p>
 
-      <div className="module-fields">
+      <div className="module-fields tracker-network-fields">
         <div className="module-field" title="Адрес телефона в вашей сети. Пусто — рукопожатие идёт широковещательно, а адрес запомнится из первого кадра. Адрес хранится в профиле приложения и в файл рига не попадает.">
           <span className="module-field-label">Телефон</span>
           <div className="module-field-value">
@@ -325,10 +326,12 @@ export function FaceTrackerEditor(props: FaceTrackerEditorProps) {
         </div>
       )}
 
+      </fieldset>
+
       {/* Положение телефона: телефон может лежать как угодно — персонаж должен
           стоять ровно. Эталон снимается текущим кадром и живёт в профиле
           приложения: оно у стола своё, а риг переносят. */}
-      <div className="tracker-calibration">
+      <fieldset className="tracker-block tracker-calibration"><legend>Калибровка</legend>
         <div className="tracker-calibration-head">
           <span className="module-field-label">Положение телефона</span>
           <span className="muted">{calibrationState}</span>
@@ -356,7 +359,7 @@ export function FaceTrackerEditor(props: FaceTrackerEditorProps) {
           Эталон вычитается из головы и глаз; мимика приходит как есть и от положения
           телефона не зависит.
         </p>
-      </div>
+      </fieldset>
 
       {props.logs && props.logs.length > 0 && (
         <div className="external-log">
@@ -465,7 +468,7 @@ export function FaceTrackerEditor(props: FaceTrackerEditorProps) {
         )}
       </div>
 
-      <div className="external-mapping">
+      <div className="external-mapping"><h4 className="tracker-block-title">Отображение входов</h4>
         {/* Прокрутка внутри блока: таблица не должна уводить панель за край. */}
         <div className="external-mapping-scroll">
           <div

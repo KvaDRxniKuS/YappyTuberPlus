@@ -588,7 +588,9 @@ export function normalizeModules(value: unknown): ModuleInstance[] {
     const presetConfig = definition.kind === "presets" || Array.isArray(rawConfig.presets)
       ? normalizePresetsConfig(item.config)
       : null;
+    const layout=item.layout&&typeof item.layout==="object"?item.layout as Record<string,unknown>:null;
     const normalized: ModuleInstance = {
+      ...(layout?{layout:{collapsed:layout.collapsed===true,inputsCollapsed:layout.inputsCollapsed===true,fullWidth:layout.fullWidth===true}}:{}),
       name,
       type,
       enabled: item.enabled !== false,

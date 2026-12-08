@@ -20,7 +20,8 @@
   "editor": {
     "columns": {
       "path": 104
-    }
+    },
+    "cardMinWidth": 620
   },
   "defaults": {
     "source": {

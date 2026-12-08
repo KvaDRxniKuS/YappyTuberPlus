@@ -1,10 +1,12 @@
+import {moveItem,MODULE_DRAG} from "./orderedLayout";
+import {SignalPreview} from "./SignalPreview";
 import {PhysicsEditor} from "./PhysicsEditor";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown, Copy, Keyboard, Mic, MonitorSmartphone, MousePointerClick, Palette, Plus, RefreshCw, Search,
   SlidersHorizontal, Trash2, Wifi, X,
 } from "lucide-react";
-import type { ModuleInstance, ModuleKind } from "../types";
+import type { ModuleInstance, ModuleKind, RigFrame } from "../types";
 import { deviceChoice, type DeviceOption } from "../modules/audio";
 import type { MonitorOption } from "../modules/pointer";
 import {
@@ -38,6 +40,7 @@ import { useVisemeRecorder, type CalibrationApi } from "./VisemeCalibration";
 interface ModulesPanelProps extends CalibrationApi {
   modules: ModuleInstance[];
   physicsVariables?: string[];
+  frame?:RigFrame|null;
   devices: DeviceOption[];
   /** Мониторы для модуля мыши: у каждого свой номер и размер. */
   monitors?: MonitorOption[];
@@ -79,7 +82,13 @@ export function ModulesPanel(props: ModulesPanelProps) {
   const [query, setQuery] = useState("");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
-  const [collapsed, setCollapsed] = useState<string[]>([]);
+  const collapsed=props.modules.filter(m=>m.layout?.collapsed).map(m=>m.name);
+  const dragModule=useRef<string|null>(null);
+  const setCollapsed=(update:string[]|((current:string[])=>string[]))=>{
+    const next=typeof update==="function"?update(collapsed):update;
+    if(next.length===collapsed.length&&next.every(n=>collapsed.includes(n)))return;
+    props.onChange(props.modules.map(m=>({...m,layout:{...m.layout,collapsed:next.includes(m.name)}})),"Раскладка модулей");
+  };
   const library = useModuleLibrary();
   const recorder = useVisemeRecorder(props);
   // Сброс настроек спрашивает подтверждение: вместе с полями шаблона пропадут
@@ -125,13 +134,6 @@ export function ModulesPanel(props: ModulesPanelProps) {
     }, "Сброс настроек модуля");
   };
 
-  useEffect(() => {
-    // Свёрнутость живёт в компоненте: после перезапуска карточки снова раскрыты.
-    setCollapsed((current) => {
-      const next = current.filter((name) => props.modules.some((module) => module.name === name));
-      return next.length === current.length ? current : next;
-    });
-  }, [props.modules]);
 
   const problems = validateModules(props.modules);
   const isCollapsed = (name: string) => collapsed.includes(name);
@@ -211,6 +213,8 @@ export function ModulesPanel(props: ModulesPanelProps) {
         <button className={`button primary module-add-button ${paletteOpen ? "active" : ""}`} onClick={() => setPaletteOpen(!paletteOpen)}>
           <Plus size={14} /> Добавить модуль
         </button>
+        <button className="button secondary" onClick={()=>setCollapsed(props.modules.map(m=>m.name))}>Свернуть все</button>
+        <button className="button secondary" onClick={()=>setCollapsed([])}>Развернуть все</button>
       </div>
       <div className="module-search">
         <Search size={13} />
@@ -241,11 +245,15 @@ export function ModulesPanel(props: ModulesPanelProps) {
           const fields = definition.fields.filter((field) => fieldVisible(field, module.config));
           return (
             <section
-              className={`module-card ${module.enabled ? "" : "disabled"} ${open ? "" : "collapsed"} ${highlight === module.name ? "focused" : ""}`}
+              style={{flexBasis:module.layout?.fullWidth?"100%":`${open?(definition.editor?.cardMinWidth??480):260}px`,minWidth:0}}
+              className={`module-card ${module.layout?.fullWidth?"full-width":""} ${module.enabled ? "" : "disabled"} ${open ? "" : "collapsed"} ${highlight === module.name ? "focused" : ""}`}
               key={module.name}
+              onDragOver={e=>{if(e.dataTransfer.types.includes(MODULE_DRAG)){e.preventDefault();e.dataTransfer.dropEffect="move";}}}
+              onDrop={e=>{if(!e.dataTransfer.types.includes(MODULE_DRAG)||!dragModule.current)return;e.preventDefault();e.stopPropagation();const from=props.modules.findIndex(m=>m.name===dragModule.current),to=props.modules.indexOf(module),r=e.currentTarget.getBoundingClientRect(),source=cardRefs.current[dragModule.current]?.getBoundingClientRect();const after=source&&Math.abs(source.top-r.top)<20?e.clientX>r.left+r.width/2:e.clientY>r.top+r.height/2;props.onChange(moveItem(props.modules,from,to,after),"Порядок модулей");dragModule.current=null;}}
               ref={(element) => { cardRefs.current[module.name] = element; }}
             >
               <header>
+                <button type="button" className="icon-button order-handle" draggable title="Перетащить модуль" onDragStart={e=>{dragModule.current=module.name;e.dataTransfer.setData(MODULE_DRAG,module.name);e.dataTransfer.effectAllowed="move";}} onDragEnd={()=>{dragModule.current=null;}}>⠿</button>
                 <Switch
                   checked={module.enabled}
                   title={module.enabled ? "Выключить модуль" : "Включить модуль"}
@@ -264,6 +272,7 @@ export function ModulesPanel(props: ModulesPanelProps) {
                 {/* Кнопки стоят до сводки: сводка уходит на свою строку и не
                     сдвигает их при сворачивании карточки. */}
                 <div className="module-actions">
+                  <button className={`icon-button ${module.layout?.fullWidth?"active":""}`} title={module.layout?.fullWidth?"Автоматическая ширина модуля":"Модуль на полную ширину"} onClick={()=>patch(module.name,{layout:{...module.layout,fullWidth:!module.layout?.fullWidth}},"Ширина модуля")}>↔</button>
                   <button
                     className={`icon-button module-collapse ${open ? "open" : ""}`}
                     title={open ? "Свернуть модуль" : "Развернуть модуль"}
@@ -395,6 +404,7 @@ export function ModulesPanel(props: ModulesPanelProps) {
                     />
                   )}
 
+                  {definition.kind === "pulse" && <SignalPreview module={module} frame={props.frame}/> }
                   {definition.kind === "physics" && <PhysicsEditor module={module} modules={props.modules} variables={props.physicsVariables} onConfig={(config,label)=>patch(module.name,{config},label)}/>}
                   {definition.kind === "autoblink" && (
                     <AutoBlinkEditor

@@ -3,7 +3,7 @@ export type Space="parent"|"world";
 export interface PhysicsSource {param:string;min:number;max:number;invert:boolean;weight:number;mode:"sum"|"average"}
 export interface PhysicsNode {name:string;length:number;rest:number;restSpace:Space;min:number|null;max:number|null;limitSpace:Space;stiffness:number;damping:number;output:"angle"|"sin"|"projection"|"normalized";outputSpace:Space}
 export interface PhysicsChain {name:string;x:PhysicsSource[];y:PhysicsSource[];rotation:PhysicsSource[];gainX:number;gainY:number;gainRotation:number;nodes:PhysicsNode[]}
-export const newPhysicsNode=(name="tip"):PhysicsNode=>({name,length:60,rest:0,restSpace:"parent",min:-90,max:90,limitSpace:"parent",stiffness:30,damping:6,output:"angle",outputSpace:"parent"});
+export const newPhysicsNode=(name="node_1"):PhysicsNode=>({name,length:60,rest:0,restSpace:"parent",min:-90,max:90,limitSpace:"parent",stiffness:30,damping:6,output:"angle",outputSpace:"parent"});
 export const newPhysicsChain=(name="tail"):PhysicsChain=>({name,x:[],y:[],rotation:[],gainX:100,gainY:100,gainRotation:45,nodes:[newPhysicsNode()]});
 const clampAngle=(v:number)=>Math.max(-180,Math.min(180,v));
 const finite=(v:unknown,fallback:number)=>typeof v==="number"&&Number.isFinite(v)?v:fallback;

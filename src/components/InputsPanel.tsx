@@ -1,5 +1,6 @@
+import {moveItem,MODULE_DRAG} from "./orderedLayout";
 import {physicsChains,physicsPreview} from "../modules/physics";
-import { useState } from "react";
+import { useState,useRef } from "react";
 import { ArrowUpRight, AudioLines, ChevronDown, Code2, Trash2 } from "lucide-react";
 import type { EnumState, InputValues, ModuleInstance, RigFrame, VisemeEntry } from "../types";
 import { frameValue, type AudioFrame } from "../modules/audio";
@@ -57,7 +58,9 @@ interface InputsPanelProps extends CalibrationApi {
  * модели есть включённый микрофонный модуль.
  */
 export function InputsPanel(props: InputsPanelProps) {
-  const [collapsed, setCollapsed] = useState<string[]>([]);
+  const collapsed=props.modules.filter(m=>m.layout?.inputsCollapsed).map(m=>m.name);
+  const dragModule=useRef<string|null>(null);
+  const setCollapsed=(update:string[]|((names:string[])=>string[]))=>{const next=typeof update==="function"?update(collapsed):update;props.onModules(props.modules.map(m=>({...m,layout:{...m.layout,inputsCollapsed:next.includes(m.name)}})),"Раскладка входов");};
   // «Действия» — список готовых блоков событий для модуля.
   const [actions, setActions] = useState<string[]>([]);
   const recorder = useVisemeRecorder(props);
@@ -99,7 +102,8 @@ export function InputsPanel(props: InputsPanelProps) {
         <p className="muted">Модулей нет. Добавьте их на вкладке «Модули» — входы появятся здесь.</p>
       )}
 
-      {props.modules.map((module) => {
+      <div className="input-layout-actions"><button className="button secondary" onClick={()=>setCollapsed(props.modules.map(m=>m.name))}>Свернуть все</button><button className="button secondary" onClick={()=>setCollapsed([])}>Развернуть все</button></div>
+      <div className="input-module-list">{props.modules.map((module) => {
         const definition = moduleDefinition(module.type);
         const live = module.enabled && module.source === "live" && definition.audio === true;
         const auto = definition.kind === "autoblink";
@@ -112,8 +116,9 @@ export function InputsPanel(props: InputsPanelProps) {
         const presets = definition.kind === "presets";
         const specs = instanceInputs(module);
         return (
-          <section className={`module-group ${module.enabled ? "" : "disabled"}`} key={module.name}>
+          <section className={`module-group ${module.enabled ? "" : "disabled"}`} key={module.name} data-module-name={module.name} style={{flexBasis:module.layout?.fullWidth?"100%":isCollapsed(module.name)?260:340}} onDragOver={e=>{if(e.dataTransfer.types.includes(MODULE_DRAG))e.preventDefault();}} onDrop={e=>{if(!e.dataTransfer.types.includes(MODULE_DRAG)||!dragModule.current)return;e.preventDefault();e.stopPropagation();const from=props.modules.findIndex(m=>m.name===dragModule.current),to=props.modules.indexOf(module),r=e.currentTarget.getBoundingClientRect(),source=[...(e.currentTarget.parentElement?.children??[])].find(el=>el.getAttribute("data-module-name")===dragModule.current)?.getBoundingClientRect();const after=source&&Math.abs(source.top-r.top)<20?e.clientX>r.left+r.width/2:e.clientY>r.top+r.height/2;props.onModules(moveItem(props.modules,from,to,after),"Порядок модулей");dragModule.current=null;}}>
             <div className={`module-group-head ${isCollapsed(module.name) ? "collapsed" : ""}`}>
+              <button type="button" className="icon-button order-handle" draggable title="Перетащить модуль" onDragStart={e=>{dragModule.current=module.name;e.dataTransfer.setData(MODULE_DRAG,module.name);}} onDragEnd={()=>{dragModule.current=null;}}>⠿</button>
               <button
                 type="button"
                 className="module-group-toggle"
@@ -127,7 +132,7 @@ export function InputsPanel(props: InputsPanelProps) {
               <small>
                 {!module.enabled ? "выключен" : live ? "микрофон" : auto ? "авто" : pointer ? "ввод" : external ? "источник" : definition.kind === "pulse" ? "генератор" : definition.kind === "physics" ? "физика" : "ручной"}
               </small>
-              <div className="module-group-tools">
+              <div className="module-group-tools"><button className="icon-button" title={module.layout?.fullWidth?"Автоматическая ширина":"На полную ширину"} onClick={()=>props.onModules(props.modules.map(m=>m===module?{...m,layout:{...m.layout,fullWidth:!m.layout?.fullWidth}}:m),"Ширина модуля")}>↔</button>
                 <button
                   type="button"
                   className={`tool-chip ${isActionsOpen(module.name) ? "active" : ""}`}
@@ -292,7 +297,7 @@ export function InputsPanel(props: InputsPanelProps) {
             })()}
           </section>
         );
-      })}
+      })}</div>
 
       <div className="globals-monitor">
         <div className="section-title"><span>Глобальные значения</span><small>LIVE</small></div>

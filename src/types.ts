@@ -906,6 +906,7 @@ export interface BlinkOutputSpec {
 
 /** Экземпляр модуля. Имя — префикс входов: `mic` → `mic.talking`. */
 export interface ModuleInstance {
+  layout?: {collapsed?:boolean;inputsCollapsed?:boolean;fullWidth?:boolean};
   /** Уникальное имя латиницей: буквы, цифры и `_`; точка в скрипте. */
   name: string;
   type: ModuleType;

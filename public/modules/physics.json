@@ -1,1 +1,16 @@
-{"id":"physics","title":"Физика","description":"MVP: цепочки узлов X/Y/поворот. Один расчёт приложения, предпросмотр читает его состояние. Выход: physics.tail.tip.","kind":"physics","format":5,"audio":false,"inputs":[],"fields":[],"defaults":{"chains":[]}}
+{
+  "id": "physics",
+  "title": "Физика",
+  "description": "MVP: цепочки узлов X/Y/поворот. Один расчёт приложения, предпросмотр читает его состояние. Выход: physics.tail.tip.",
+  "kind": "physics",
+  "format": 5,
+  "audio": false,
+  "inputs": [],
+  "fields": [],
+  "defaults": {
+    "chains": []
+  },
+  "editor": {
+    "cardMinWidth": 420
+  }
+}

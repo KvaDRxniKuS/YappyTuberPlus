@@ -279,7 +279,7 @@ export function RightPanel(props: RightPanelProps) {
           onChange={props.onObject}
         />
       ) : tab === "modules" ? (
-        <ModulesPanel
+        <ModulesPanel frame={props.frame}
           modules={props.modules}
           physicsVariables={[...localNames(props.globalScript),...props.objects.flatMap(o=>localNames(o.script).map(name=>`${o.id}.${name}`))]}
           devices={props.devices}

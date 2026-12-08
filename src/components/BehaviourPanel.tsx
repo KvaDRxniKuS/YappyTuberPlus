@@ -1,3 +1,4 @@
+import {SourcePicker} from "./SourcePicker";
 import { useMemo, useState, type ReactNode } from "react";
 import {
   ChevronDown, Lightbulb, MousePointer2, Palette, Plus, RotateCcw, RotateCw, Shirt, Spline, Trash2, Waves, Wind, X,
@@ -668,7 +669,7 @@ export function BehaviourPanel({parameters = [], object, selection, onChange, on
 
       <section className={foldClass("rotation")}>
         <div className="section-title"><SectionToggle id="rotation" open={isOpen("rotation")} onToggle={toggleSection}><RotateCw size={13} /> Доворот и пределы</SectionToggle></div>
-        <label className="behaviour-state">Источник поворота<select aria-label="Источник поворота" value={behaviour.rotationSource} onChange={e=>patch({rotationSource:e.target.value})}><option value="">Нет</option>{[...new Set([behaviour.rotationSource,...parameters,...(modules??[]).flatMap(m=>instanceInputs(m).map(input=>`${m.name}.${input.name}`))])].filter(Boolean).map(name=><option key={name} value={name}>{name}</option>)}</select></label>
+        <div className="behaviour-source-row"><span>Источник поворота<small>Значение в градусах</small></span><SourcePicker placeholder="Источник поворота" emptyLabel="Нет" value={behaviour.rotationSource} options={[behaviour.rotationSource,...parameters,...(modules??[]).flatMap(m=>instanceInputs(m).map(input=>`${m.name}.${input.name}`))].filter(Boolean).map(value=>({value}))} allowCustom onChange={rotationSource=>patch({rotationSource})}/></div>
         {hasVoice && (
           <>
             <Row label="Поворот при речи" hint="максимум, 0 — выключено" unit="°" value={behaviour.dragAngle}
