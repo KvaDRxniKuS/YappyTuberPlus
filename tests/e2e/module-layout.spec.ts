@@ -35,3 +35,19 @@ test('signal generator provides an SVG preview without starting a second runtime
  const module={name:'oscillator',type:'oscillator',enabled:true,config:{}} as ModuleInstance;
  const html=renderToStaticMarkup(createElement(SignalPreview,{module}));expect(html).toContain('<polyline');expect(html).toContain('Генератор сигнала');
 });
+
+test('height packing fills short columns with equal-width cards without changing data order',async()=>{
+ const {moduleMasonry}=await import('../../src/components/useModuleMasonry');
+ const layout=moduleMasonry(808,400,[{height:300},{height:80},{height:90},{height:60}]);
+ expect(layout.columns).toBe(2);expect(layout.boxes.map(b=>b.width)).toEqual([400,400,400,400]);
+ expect(layout.boxes.map(b=>[b.left,b.top])).toEqual([[0,0],[408,0],[408,88],[408,186]]);
+ expect(layout.height).toBe(300);
+});
+test('full-width cards are barriers and changing width only changes placement',async()=>{
+ const {moduleMasonry}=await import('../../src/components/useModuleMasonry');
+ const items=[{height:100},{height:60},{height:40,fullWidth:true},{height:25}];
+ const wide=moduleMasonry(808,400,items),narrow=moduleMasonry(350,400,items);
+ expect(wide.boxes[2]).toMatchObject({left:0,top:108,width:808});expect(wide.boxes[3].top).toBe(156);
+ expect(narrow.columns).toBe(1);expect(narrow.boxes.map(b=>b.width)).toEqual([350,350,350,350]);
+ expect(items.map(i=>i.height)).toEqual([100,60,40,25]);expect(moduleMasonry(800,400,[]).height).toBe(0);
+});

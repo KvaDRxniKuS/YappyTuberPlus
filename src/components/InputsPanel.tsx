@@ -1,3 +1,4 @@
+import {useModuleMasonry} from "./useModuleMasonry";
 import {moveItem,MODULE_DRAG} from "./orderedLayout";
 import {physicsChains,physicsPreview} from "../modules/physics";
 import { useState,useRef } from "react";
@@ -87,6 +88,7 @@ export function InputsPanel(props: InputsPanelProps) {
     ? Math.min(...liveModules.map((module) => props.audio[module.name]?.db ?? -80))
     : -60;
 
+  const masonryRef=useModuleMasonry(props.modules.map(m=>`${m.name}:${!!m.layout?.inputsCollapsed}:${!!m.layout?.fullWidth}`).join('|'));
   return (
     <div className="inputs-panel">
       {recorder.error && <div className="inline-error">{recorder.error}</div>}
@@ -103,7 +105,7 @@ export function InputsPanel(props: InputsPanelProps) {
       )}
 
       <div className="input-layout-actions"><button className="button secondary" onClick={()=>setCollapsed(props.modules.map(m=>m.name))}>Свернуть все</button><button className="button secondary" onClick={()=>setCollapsed([])}>Развернуть все</button></div>
-      <div className="input-module-list">{props.modules.map((module) => {
+      <div className="input-module-list" ref={masonryRef}>{props.modules.map((module) => {
         const definition = moduleDefinition(module.type);
         const live = module.enabled && module.source === "live" && definition.audio === true;
         const auto = definition.kind === "autoblink";
@@ -116,7 +118,7 @@ export function InputsPanel(props: InputsPanelProps) {
         const presets = definition.kind === "presets";
         const specs = instanceInputs(module);
         return (
-          <section className={`module-group ${module.enabled ? "" : "disabled"}`} key={module.name} data-module-name={module.name} style={{flexBasis:module.layout?.fullWidth?"100%":isCollapsed(module.name)?260:340}} onDragOver={e=>{if(e.dataTransfer.types.includes(MODULE_DRAG))e.preventDefault();}} onDrop={e=>{if(!e.dataTransfer.types.includes(MODULE_DRAG)||!dragModule.current)return;e.preventDefault();e.stopPropagation();const from=props.modules.findIndex(m=>m.name===dragModule.current),to=props.modules.indexOf(module),r=e.currentTarget.getBoundingClientRect(),source=[...(e.currentTarget.parentElement?.children??[])].find(el=>el.getAttribute("data-module-name")===dragModule.current)?.getBoundingClientRect();const after=source&&Math.abs(source.top-r.top)<20?e.clientX>r.left+r.width/2:e.clientY>r.top+r.height/2;props.onModules(moveItem(props.modules,from,to,after),"Порядок модулей");dragModule.current=null;}}>
+          <section className={`module-group ${module.enabled ? "" : "disabled"}`} key={module.name} data-module-card data-full-width={!!module.layout?.fullWidth} data-min-width={isCollapsed(module.name)?260:340} data-module-name={module.name} style={{flexBasis:module.layout?.fullWidth?"100%":isCollapsed(module.name)?260:340}} onDragOver={e=>{if(e.dataTransfer.types.includes(MODULE_DRAG))e.preventDefault();}} onDrop={e=>{if(!e.dataTransfer.types.includes(MODULE_DRAG)||!dragModule.current)return;e.preventDefault();e.stopPropagation();const from=props.modules.findIndex(m=>m.name===dragModule.current),to=props.modules.indexOf(module),r=e.currentTarget.getBoundingClientRect(),source=[...(e.currentTarget.parentElement?.children??[])].find(el=>el.getAttribute("data-module-name")===dragModule.current)?.getBoundingClientRect();const after=source&&Math.abs(source.top-r.top)<20?e.clientX>r.left+r.width/2:e.clientY>r.top+r.height/2;props.onModules(moveItem(props.modules,from,to,after),"Порядок модулей");dragModule.current=null;}}>
             <div className={`module-group-head ${isCollapsed(module.name) ? "collapsed" : ""}`}>
               <button type="button" className="icon-button order-handle" draggable title="Перетащить модуль" onDragStart={e=>{dragModule.current=module.name;e.dataTransfer.setData(MODULE_DRAG,module.name);}} onDragEnd={()=>{dragModule.current=null;}}>⠿</button>
               <button

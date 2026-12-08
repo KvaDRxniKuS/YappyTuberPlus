@@ -1,3 +1,4 @@
+import {useModuleMasonry} from "./useModuleMasonry";
 import {moveItem,MODULE_DRAG} from "./orderedLayout";
 import {SignalPreview} from "./SignalPreview";
 import {PhysicsEditor} from "./PhysicsEditor";
@@ -207,6 +208,7 @@ export function ModulesPanel(props: ModulesPanelProps) {
       [definition.title, definition.id, definition.description].join(" ").toLowerCase().includes(paletteNeedle));
   }, [library.definitions, paletteQuery]);
 
+  const masonryRef=useModuleMasonry(visibleModules.map(m=>`${m.name}:${!!m.layout?.collapsed}:${!!m.layout?.fullWidth}:${moduleDefinition(m.type).editor?.cardMinWidth??480}`).join('|'));
   return (
     <div className={`modules-panel ${paletteOpen ? "palette-open" : ""}`}>
       <div className="module-add module-add-top">
@@ -231,7 +233,7 @@ export function ModulesPanel(props: ModulesPanelProps) {
       {props.error && <div className="inline-error">{props.error}</div>}
       {problems.length > 0 && <div className="inline-error">{problems.join(" · ")}</div>}
 
-      <div className="module-list">
+      <div className="module-list" ref={masonryRef}>
         {props.modules.length === 0 && (
           <p className="muted">Модулей нет. Добавьте шаблон из библиотеки — входы появятся во вкладке «Входы».</p>
         )}
@@ -245,6 +247,7 @@ export function ModulesPanel(props: ModulesPanelProps) {
           const fields = definition.fields.filter((field) => fieldVisible(field, module.config));
           return (
             <section
+              data-module-card data-full-width={!!module.layout?.fullWidth} data-min-width={open?(definition.editor?.cardMinWidth??480):260}
               style={{flexBasis:module.layout?.fullWidth?"100%":`${open?(definition.editor?.cardMinWidth??480):260}px`,minWidth:0}}
               className={`module-card ${module.layout?.fullWidth?"full-width":""} ${module.enabled ? "" : "disabled"} ${open ? "" : "collapsed"} ${highlight === module.name ? "focused" : ""}`}
               key={module.name}
