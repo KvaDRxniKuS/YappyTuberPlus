@@ -2614,6 +2614,16 @@ impl Rig {
     }
 
     fn eval_numeric_function(&mut self, name: &str, args: &[Expr], context: &NodeKey) -> Value {
+        if name == "avg" {
+            if args.is_empty() {
+                self.diagnostics.insert("avg ожидает хотя бы один аргумент".into());
+                return Value::Number(0.0);
+            }
+            let values = self.numbers(args, context);
+            // Divide before summation to avoid overflowing for e.g. avg(1e308,1e308).
+            let count = values.len() as f64;
+            return Value::Number(values.iter().map(|value| value / count).sum());
+        }
         if name == "min" || name == "max" {
             if args.is_empty() {
                 self.diagnostics
@@ -3817,6 +3827,22 @@ mod tests {
             inputs.values.insert((*key).to_string(), *value);
         }
         rig.tick(time, inputs, false, false, None)
+    }
+
+    #[test]
+    fn avg_is_variadic_and_composes_with_smooth() {
+        let mut rig = Rig::new(preset(vec![object("o", None,
+            "x = avg(2, 4, 9)\ny = avg(-4)\nrotation = smooth(avg(mouse.x, mouse.y), 40)")], "")).unwrap();
+        let first = tick_with(&mut rig, 0.0, &[("mouse.x", 0.0), ("mouse.y", 0.0)]);
+        assert!((first.objects["o"]["x"] - 5.0).abs() < 1e-8);
+        assert_eq!(first.objects["o"]["y"], -4.0);
+        let next = tick_with(&mut rig, 0.04, &[("mouse.x", 2.0), ("mouse.y", 6.0)]);
+        assert!((next.objects["o"]["rotation"] - 2.0).abs() < 1e-8);
+        assert!(next.diagnostics.is_empty(), "{:?}", next.diagnostics);
+        let mut invalid = Rig::new(preset(vec![object("o", None, "x = avg()")], "")).unwrap();
+        let frame = tick(&mut invalid, 0.0);
+        assert_eq!(frame.objects["o"]["x"], 0.0);
+        assert!(frame.diagnostics.iter().any(|message| message.contains("avg")));
     }
 
     #[test]

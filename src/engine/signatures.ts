@@ -41,6 +41,7 @@ export const SIGNATURES: Record<string, FunctionSignature> = {
   tand: { params: ["x"], summary: "тангенс, градусы", group: "math" },
   atan2: { params: ["y", "x"], summary: "угол вектора (y, x), радианы", group: "math" },
   mod: { params: ["a", "b"], summary: "остаток от деления", group: "math" },
+  avg: { params: ["a"], variadic: true, summary: "среднее арифметическое одного или нескольких чисел", group: "math" },
   lerp: { params: ["a", "b", "t"], summary: "линейная интерполяция a..b, t 0..1", group: "math" },
   smoothstep: { params: ["e0", "e1", "x"], summary: "плавный переход 0..1 между e0 и e1", group: "math" },
   deg: { params: ["x"], summary: "радианы в градусы", group: "math" },

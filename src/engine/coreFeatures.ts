@@ -84,6 +84,7 @@ export const BASE_FUNCTIONS: readonly string[] = [
  * интерфейс), строки не получает — иначе таблица перестанет быть таблицей.
  */
 export const CORE_FEATURES: readonly CoreFeature[] = [
+  {id:"average-function",label:"среднее арифметическое avg(a, b, …)",since:30,functions:["avg"]},
   {id:"directional-smooth",label:"smooth с разным временем вниз/вверх",since:29,directionalSmooth:true},
   {
     id: "hold",
