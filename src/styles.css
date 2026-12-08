@@ -2400,23 +2400,29 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 10px; heigh
 .script-rename-note[aria-label="Область переименования"]>span { flex:1 1 220px; }
 .script-rename-note[aria-label="Область переименования"] button { padding:4px 8px; border:1px solid #425766; border-radius:5px; background:#21313d; color:#d3e9f4; cursor:pointer; font-size:11px; }
 .script-rename-note[aria-label="Область переименования"] button:hover { background:#304b5d; }
-.physics-editor { display:flex; flex-direction:column; gap:12px; padding:10px; min-width:0; }
-.physics-editor p,.physics-editor small { font-size:11px; color:#9eb0bd; line-height:1.5; }
-.physics-editor label { display:flex; align-items:center; gap:8px; justify-content:space-between; font-size:11px; }
-.physics-editor input:not([type=checkbox]),.physics-editor select { min-width:0; max-width:65%; padding:5px; background:#121b23; border:1px solid #344959; border-radius:5px; color:#d4e4ef; }
-.physics-editor fieldset { display:flex; flex-direction:column; gap:9px; border:1px solid #344959; border-radius:7px; padding:12px; min-width:0; }
-.physics-editor legend { color:#96d6c7; font-size:12px; }
-.physics-editor button { padding:6px 9px; background:#223440; color:#cce0ee; border:1px solid #3a5669; border-radius:5px; cursor:pointer; }
-.physics-source { display:flex; flex-direction:column; gap:6px; padding:8px; background:#101820; border-radius:5px; }
-.physics-actions { display:flex; flex-wrap:wrap; gap:6px; }
-.physics-preview { width:100%; height:260px; background:#101921; border:1px solid #344959; border-radius:8px; touch-action:none; }
-/* Physics uses its panel width, not the window width, to choose columns. */
-.physics-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); gap:10px; align-items:start; }
-.physics-grid fieldset { margin:0; }
-.physics-nodes { grid-template-columns:repeat(auto-fit,minmax(min(100%,370px),1fr)); }
-.physics-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; }
-.physics-row label { flex:1 1 115px; justify-content:flex-start; }
-.physics-row input[type=number] { width:70px; flex:1; }
-.physics-row select { flex:1; }
-.physics-editor .physics-preview { margin-top:7px; height:280px; }
-.physics-source > .physics-row label { flex-basis:75px; }
+.physics-editor { display:flex; flex-direction:column; gap:8px; padding:0; min-width:0; font-size:11px; }
+.physics-editor p,.physics-editor small { margin:0; font-size:10px; color:var(--muted); line-height:1.45; }
+.physics-editor label { display:grid; grid-template-columns:112px minmax(0,1fr); align-items:center; gap:6px; font-size:11px; margin:0; }
+.physics-editor input:not([type=checkbox]),.physics-editor select { box-sizing:border-box; min-width:0; width:100%; max-width:none; height:26px; padding:2px 6px; background:#181b20; border:1px solid #313740; border-radius:4px; color:var(--text); font-size:11px; }
+.physics-editor input[type=checkbox] { margin:0; }
+.physics-editor label:has(>input[type=checkbox]) { display:flex; justify-content:flex-start; }
+.physics-editor fieldset { display:flex; flex-direction:column; gap:6px; border:1px solid var(--border); border-radius:5px; padding:8px; min-width:0; margin:0; }
+.physics-editor legend { color:var(--muted); font-size:11px; padding:0 4px; }
+.physics-editor button { min-height:26px; padding:3px 7px; background:#23272d; color:var(--text); border:1px solid var(--border); border-radius:4px; font-size:11px; }
+.physics-editor button:hover { background:#303640; }
+.physics-source { display:flex; flex-direction:column; gap:6px; padding:6px; background:#181b20; border:1px solid var(--border); border-radius:4px; }
+.physics-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.physics-editor .physics-actions select { width:auto; flex:1; }
+.physics-preview { display:block; width:100%; height:280px; margin:6px 0; background:#15191f; border:1px solid var(--border); border-radius:5px; touch-action:none; overscroll-behavior:contain; user-select:none; }
+.physics-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr)); gap:8px; align-items:start; }
+.physics-nodes { grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr)); }
+.physics-row { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr)); align-items:center; gap:6px; }
+.physics-row label { grid-template-columns: minmax(75px,112px) minmax(0,1fr); }
+.physics-limit { grid-template-columns:minmax(0,1.4fr) minmax(110px,1fr); }
+.physics-range { display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:center; gap:5px; }
+.physics-range span { color:var(--muted); text-align:center; }
+.physics-editor input[type=number] { appearance:textfield; -moz-appearance:textfield; }
+.physics-editor input[type=number]::-webkit-inner-spin-button,.physics-editor input[type=number]::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
+
+.physics-editor .physics-node-title label { display:flex; gap:6px; }
+.physics-editor .physics-node-title input { width:120px; height:24px; }

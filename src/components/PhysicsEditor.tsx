@@ -4,10 +4,10 @@ import {inputRange} from "../modules/registry";
 import {useEffect,useState,useId} from "react";
 import type {ModuleConfig,ModuleInstance} from "../types";
 import {newPhysicsChain,newPhysicsNode,physicsChains,physicsTest,type PhysicsChain,type PhysicsNode,type PhysicsSource} from "../modules/physics";
-const nameOf=(s:string)=>s.replace(/[^A-Za-z0-9_]/g,"");
-export function PhysicsEditor({module,modules,onConfig}:{module:ModuleInstance;modules:ModuleInstance[];onConfig:(config:ModuleConfig,label:string)=>void}){
+const nameOf=(s:string)=>s.replace(/[^A-Za-z0-9_]/g,"").replace(/^[0-9]+/,"");
+export function PhysicsEditor({module,modules,variables=[],onConfig}:{module:ModuleInstance;modules:ModuleInstance[];variables?:string[];onConfig:(config:ModuleConfig,label:string)=>void}){
  const listId=useId();
- const parameters=modules.filter(m=>m.type!=="physics").flatMap(m=>instanceInputs(m).map(spec=>({name:`${m.name}.${spec.name}`,...inputRange(m,spec)})));
+ const parameters=[...variables.map(name=>({name,min:-1,max:1})),...modules.flatMap(m=>instanceInputs(m).map(spec=>({name:`${m.name}.${spec.name}`,...inputRange(m,spec)})))];
  const chains=physicsChains(module),[selected,setSelected]=useState(0),[,refresh]=useState(0),[testing,setTesting]=useState(false);
  const chain=chains[selected],key=`${module.name}.${chain?.name}`;
  useEffect(()=>{const timer=setInterval(()=>refresh(n=>n+1),50);return()=>clearInterval(timer);},[]);
@@ -31,17 +31,16 @@ export function PhysicsEditor({module,modules,onConfig}:{module:ModuleInstance;m
     {number("Масштаб воздействия",chain[axis==="x"?"gainX":axis==="y"?"gainY":"gainRotation"],n=>patch({[axis==="x"?"gainX":axis==="y"?"gainY":"gainRotation"]:n}))}
     {chain[axis].map((s,i)=>{const update=(p:Partial<PhysicsSource>)=>patch({[axis]:chain[axis].map((v,j)=>j===i?{...v,...p}:v)});return <div className="physics-source" key={i}>
      <label>Параметр<input list={listId} placeholder="mouse.x / имя переменной" value={s.param} onChange={e=>{const param=e.target.value,meta=parameters.find(p=>p.name===param);update({param,...(meta?{min:meta.min,max:meta.max}:{})});}}/></label>
-     <div className="physics-row">{number("Min",s.min,n=>update({min:n}))}{number("Max",s.max,n=>update({max:n}))}{number("Вес",s.weight,n=>update({weight:n}))}</div>
+     <div className="physics-row"><div className="physics-range"><input aria-label="Минимум источника" type="number" value={s.min} onChange={e=>update({min:Number(e.target.value)})}/><span>−</span><input aria-label="Максимум источника" type="number" value={s.max} onChange={e=>update({max:Number(e.target.value)})}/></div>{number("Вес",s.weight,n=>update({weight:n}))}</div>
      <select aria-label="Смешивание источника" value={s.mode} onChange={e=>update({mode:e.target.value as PhysicsSource["mode"]})}><option value="sum">Сумма</option><option value="average">Нормализованный</option></select>
      <label><input type="checkbox" checked={s.invert} onChange={e=>update({invert:e.target.checked})}/>Инверсия</label><button onClick={()=>patch({[axis]:chain[axis].filter((_,j)=>j!==i)})}>Убрать вход</button>
     </div>;})}
     <button onClick={()=>patch({[axis]:[...chain[axis],{param:"",min:-1,max:1,invert:false,weight:1,mode:"sum"}]})}>+ Источник</button>
    </fieldset>)}</div>
-   <div className="physics-grid physics-nodes">{chain.nodes.map((n,i)=><fieldset key={i}><legend>Узел {i+1}: {n.name}</legend>
-    <label>Имя выхода<input value={n.name} onChange={e=>{const name=nameOf(e.target.value);if(name&&!chain.nodes.some((v,j)=>j!==i&&v.name===name))node(i,{name});}}/></label>
+   <div className="physics-grid physics-nodes">{chain.nodes.map((n,i)=><fieldset key={i}><legend className="physics-node-title"><label>Узел {i+1}:<input aria-label={`Имя выхода узла ${i+1}`} value={n.name} onChange={e=>{const name=nameOf(e.target.value);if(name&&!chain.nodes.some((v,j)=>j!==i&&v.name===name))node(i,{name});}}/></label></legend>
     {number("Длина",n.length,length=>node(i,{length}),1,10000)}
     <div className="physics-row">{space("Покой",n.restSpace,restSpace=>node(i,{restSpace}))}{number("Угол, °",n.rest,rest=>node(i,{rest}),-180,180)}</div>
-    <div className="physics-row">{space("Ограничение угла",n.limitSpace,limitSpace=>node(i,{limitSpace}))}{number("Min, °",n.min,min=>node(i,{min}),-180,n.max)}<span>—</span>{number("Max, °",n.max,max=>node(i,{max}),n.min,180)}</div>
+    <div className="physics-row physics-limit">{space("Ограничение угла",n.limitSpace,limitSpace=>node(i,{limitSpace}))}<div className="physics-range"><input aria-label="Минимальный угол" type="number" placeholder="min" min={-180} max={n.max??180} value={n.min??""} onChange={e=>node(i,{min:e.target.value===""?null:Math.max(-180,Math.min(n.max??180,Number(e.target.value)))})}/><span>−</span><input aria-label="Максимальный угол" type="number" placeholder="max" min={n.min??-180} max={180} value={n.max??""} onChange={e=>node(i,{max:e.target.value===""?null:Math.min(180,Math.max(n.min??-180,Number(e.target.value)))})}/></div></div>
     <div className="physics-row">{number("Жёсткость",n.stiffness,stiffness=>node(i,{stiffness}),0,1000)}{number("Демпфирование",n.damping,damping=>node(i,{damping}),0,100)}</div>
     <div className="physics-row">{space("Выход",n.outputSpace,outputSpace=>node(i,{outputSpace}))}<select aria-label="Режим выхода" value={n.output} onChange={e=>node(i,{output:e.target.value as PhysicsNode["output"]})}><option value="angle">Угол, °</option><option value="sin">sin(угла), −1…1</option><option value="projection">Длина × sin(угла)</option><option value="normalized">По ограничениям, −1…1</option></select></div>
     <code>{module.name}.{chain.name}.{n.name}</code><button onClick={()=>patch({nodes:chain.nodes.filter((_,j)=>j!==i)})}>Удалить узел</button>

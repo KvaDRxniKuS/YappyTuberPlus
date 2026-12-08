@@ -187,6 +187,8 @@ pub struct RigObject {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RigPreset {
     #[serde(default)]
+    pub physics: Vec<crate::physics::Chain>,
+    #[serde(default)]
     pub canvas: CanvasConfig,
     #[serde(default)]
     pub objects: Vec<RigObject>,
@@ -508,6 +510,8 @@ impl MediaCue {
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Frame {
+    #[serde(default, skip_serializing_if="BTreeMap::is_empty")]
+    pub physics: BTreeMap<String,Vec<crate::physics::Pose>>,
     pub seq: u64,
     pub time: f64,
     pub dt: f64,

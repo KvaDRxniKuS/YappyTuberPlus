@@ -573,6 +573,7 @@ export interface MediaCue {
 }
 
 export interface RigFrame {
+  physics?: Record<string,import("./modules/physics").PhysicsPose[]>;
   /** Editor-only values hidden by the structure eye (before enabled masking).
    * Sparse and absent in ordinary frames; allows reversible edits while frozen. */
   enabledVisibility?: Record<string, number>;

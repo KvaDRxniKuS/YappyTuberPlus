@@ -292,6 +292,8 @@ enum RuntimeState {
 }
 
 pub struct Rig {
+    physics: crate::physics::Physics,
+    physics_pose: BTreeMap<String,Vec<crate::physics::Pose>>,
     preset: RigPreset,
     expressions: HashMap<NodeKey, Arc<Expr>>,
     object_indices: HashMap<String, usize>,
@@ -923,6 +925,8 @@ impl Rig {
             started: false,
             compile_diagnostics,
             persistent_globals,
+            physics: crate::physics::Physics::default(),
+            physics_pose: BTreeMap::new(),
             inputs: InputValues::default(),
             now: 0.0,
             time: 0.0,
@@ -943,7 +947,7 @@ impl Rig {
     pub fn tick(
         &mut self,
         now: f64,
-        inputs: InputValues,
+        mut inputs: InputValues,
         paused: bool,
         reset_clock: bool,
         step_dt: Option<f64>,
@@ -969,6 +973,11 @@ impl Rig {
             self.diagnostics.clear();
             let mut frame = self.previous.clone();
             frame.dt = 0.0;
+            if reset_clock {
+                self.physics.reset();
+                self.physics_pose = self.physics.step(&self.preset.physics, &mut self.inputs.values, 0.);
+            }
+            frame.physics = self.physics_pose.clone();
             // Стоп-кадр считает базу текста: `text = "привет"` видно сразу после
             // «Стопа», а не только после «Продолжить». Переопределения из событий
             // здесь уже сняты (reset_clock), поэтому в кадре именно база.
@@ -989,6 +998,22 @@ impl Rig {
         } else {
             0.0
         };
+        // Physics sources use a single previous-frame snapshot of script variables.
+        // This explicitly breaks feedback cycles. Physics locals are included in watch.
+        let mut physics_values = inputs.values.clone();
+        for (name,value) in &self.previous.globals {physics_values.insert(name.clone(),*value);}
+        for (id,vars) in &self.previous.vars {for (name,value) in vars {physics_values.insert(format!("{}.{}",id,name),*value);}}
+        // Chain feedback is also sampled from the previous tick, never from a
+        // manual placeholder or from a chain evaluated earlier in this tick.
+        for chain in &self.preset.physics {for node in &chain.nodes {
+            let key=format!("{}.{}",chain.name,node.name);
+            physics_values.insert(key.clone(),self.inputs.values.get(&key).copied().unwrap_or(0.));
+        }}
+        self.physics_pose = self.physics.step(&self.preset.physics, &mut physics_values, self.dt);
+        for chain in &self.preset.physics {for node in &chain.nodes {
+            let key=format!("{}.{}",chain.name,node.name);
+            if let Some(value)=physics_values.get(&key) {inputs.values.insert(key,*value);}
+        }}
         self.time += self.dt;
         self.seq += 1;
         // Прошлый кадр нужен полям `.up/.down/.change`: значения входов
@@ -1055,6 +1080,7 @@ impl Rig {
         let texts = self.texts_now();
 
         let mut frame = Frame {
+            physics: self.physics_pose.clone(),
             seq: self.seq,
             time: self.time,
             dt: self.dt,
@@ -3444,6 +3470,7 @@ mod tests {
             objects,
             globals: globals.into(),
             constants: BTreeMap::new(),
+            physics: Vec::new(),
         }
     }
 
@@ -3831,6 +3858,29 @@ mod tests {
             inputs.values.insert((*key).to_string(), *value);
         }
         rig.tick(time, inputs, false, false, None)
+    }
+
+    #[test]
+    fn physics_outputs_are_evaluated_in_the_shared_tick_and_pause_preserves_state() {
+        let mut config=preset(vec![object("o",None,"x = physics.tail.tip")], "");
+        config.physics=serde_json::from_value(json!([{
+            "name":"physics.tail","gainX":100,"gainRotation":45,
+            "x":[{"param":"mouse.x","min":-1,"max":1,"weight":1,"mode":"sum"}],
+            "nodes":[{"name":"tip","length":60,"rest":30,"stiffness":30,"damping":6,"output":"angle"}]
+        }])).unwrap();
+        let mut rig=Rig::new(config).unwrap();
+        let first=tick_with(&mut rig,0.,&[("mouse.x",0.)]);
+        assert!((first.objects["o"]["x"]-30.).abs()<1e-9);
+        let moving=tick_with(&mut rig,0.1,&[("mouse.x",1.)]);
+        let held=moving.physics["physics.tail"][1];
+        let frozen=rig.tick(10.,InputValues::default(),true,false,None);
+        assert_eq!(frozen.physics["physics.tail"][1].x,held.x);
+        let mut inputs=InputValues::default();inputs.values.insert("mouse.x".into(),1.);
+        // Clock resets also happen on resume; they must not reset the physical pose.
+        let resumed=rig.tick(10.,inputs,false,true,None);
+        assert_eq!(resumed.physics["physics.tail"][1].x,held.x);
+        let reset=rig.tick(10.,InputValues::default(),true,true,None);
+        assert!((reset.physics["physics.tail"][1].angle-30.).abs()<1e-9);
     }
 
     #[test]

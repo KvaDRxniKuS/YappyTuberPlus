@@ -1,3 +1,4 @@
+import {physicsConfig,physicsWatch} from "../modules/physics";
 import {presetObjectDataIssues} from "./presetDataCheck";
 import {readArtMesh,readArtOffsets} from "./artMeshRuntime";
 import { childScript, rootScript } from "../data/demoPreset";
@@ -663,6 +664,7 @@ export function baseUpdates(preset: RigPreset) {
 export function engineStructure(preset: RigPreset): string {
   return JSON.stringify({
     canvas: preset.canvas,
+    physics: physicsConfig(preset.modules),
     // Глобальный скрипт с управляемыми блоками пресетов: события «награда →
     // пресет» модуль пишет сам, пользователь их не набирает.
     globals: presetGlobals(preset.modules, preset.globals),
@@ -673,7 +675,7 @@ export function engineStructure(preset: RigPreset): string {
       id, kind, parentId, script, width, height,
       // Переменные, которые читает редактор, а не скрипт: их просит список
       // `watch`, и ядро отдаёт значения в `vars` кадра.
-      watch: watchNames(readStates(script)),
+      watch: [...new Set([...watchNames(readStates(script)),...physicsWatch(preset.modules,id)])],
       // Ядру нужны только стартовые значения: с чего начать и как громко.
       media: media ? { autoplay: media.autoplay, speed: media.speed, volume: media.volume } : null,
     })),

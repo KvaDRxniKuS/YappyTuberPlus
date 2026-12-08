@@ -1,3 +1,4 @@
+import {localNames} from "../engine/rename";
 import type {ArtOffsets} from "../engine/artDeformation";
 import { useEffect, useState, type ReactNode } from "react";
 import { Blocks, Braces, ChevronRight, CircleAlert, Crosshair, Gauge, Globe2, Layers, Shapes, SlidersHorizontal, Spline } from "lucide-react";
@@ -280,6 +281,7 @@ export function RightPanel(props: RightPanelProps) {
       ) : tab === "modules" ? (
         <ModulesPanel
           modules={props.modules}
+          physicsVariables={[...localNames(props.globalScript),...props.objects.flatMap(o=>localNames(o.script).map(name=>`${o.id}.${name}`))]}
           devices={props.devices}
           monitors={props.monitors}
           error={props.audioError}

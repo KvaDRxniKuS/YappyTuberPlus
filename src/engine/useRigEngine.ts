@@ -1,4 +1,4 @@
-import {PhysicsRuntime} from "../modules/physics";
+import {physicsConfig,physicsWatch,physicsTestInputs,readPhysicsFrame,physicsPreview} from "../modules/physics";
 import {observeFrameRetention} from "./frameRetention";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { InputMark, InputValues, RigFrame, RigPreset } from "../types";
@@ -48,8 +48,7 @@ export function useRigEngine(
   const frameRef = useRef<RigFrame | null>(null);
   const handleRef = useRef<number | null>(null);
   const presetRef = useRef(preset);
-  const physics=useRef(new PhysicsRuntime());
-  const physicsInputs=useRef<{current:InputValues}>({get current(){const raw=inputsRef.current;return {...raw,values:{...raw.values,...physics.current.step(presetRef.current.modules,raw.values,frameRef.current,performance.now(),pausedRef.current)}};}});
+  const physicsInputs=useRef<{current:InputValues}>({get current(){const raw=inputsRef.current;return {...raw,values:{...raw.values,...physicsTestInputs()}};}});
   const marksRef = useRef(marks);
   marksRef.current = marks;
   const pausedRef = useRef(paused);
@@ -122,7 +121,8 @@ export function useRigEngine(
     if (!response?.ok || !response.frame) return;
     const current = frameRef.current;
     if (!current) return;
-    const stopped: RigFrame = { ...current, texts: response.frame.texts, seq: nextFrameSeq() };
+    readPhysicsFrame(response.frame);
+    const stopped: RigFrame = { ...current, physics:response.frame.physics, texts: response.frame.texts, seq: nextFrameSeq() };
     frameRef.current = stopped;
     setSnapshot(stopped);
     frameSinkRef?.current?.(stopped);
@@ -143,6 +143,7 @@ export function useRigEngine(
     // чужие объекты разбирает и исполняет сам движок.
     const config = {
       canvas: current.canvas,
+      physics: physicsConfig(current.modules),
       // Пресеты: к авторскому глобальному скрипту добавляются события модулей
       // («награда → пресет»). Пишет их модуль, в скрипте пользователя их нет.
       globals: presetGlobals(current.modules, current.globals),
@@ -154,7 +155,7 @@ export function useRigEngine(
         image: null,
         media: object.media ? { ...object.media, src: null } : undefined,
         // Переменные, нужные слоям состояний: ядро отдаёт их в `vars` кадра.
-        watch: watchNames(readStates(object.script)),
+        watch: [...new Set([...watchNames(readStates(object.script)),...physicsWatch(current.modules,object.id)])],
       })),
       // Состояния enum приходят в ядро числами: в скрипте `manual.value == walk`
       // читается по имени, а не по номеру.
@@ -171,7 +172,7 @@ export function useRigEngine(
       }
       const previous = handleRef.current;
       handleRef.current = response.handle;
-      resetClockRef.current = true;physics.current.reset();
+      resetClockRef.current = true;physicsPreview.clear();
       await backend.call({ op: "updateBase", handle: response.handle, bases: baseUpdates(presetRef.current) });
       if (previous !== null && previous !== response.handle) {
         void backend.call({ op: "dispose", handle: previous });
@@ -301,6 +302,7 @@ export function useRigEngine(
       ...prepareFrame(presetRef.current, response.frame, textsRef?.current, visibility),
       seq: nextFrameSeq(),
     };
+    readPhysicsFrame(gated);
     const preparedAt=performance.now();
     observeFrameRetention("prepared",gated);
     frameRef.current = gated;

@@ -37,6 +37,7 @@ import { useVisemeRecorder, type CalibrationApi } from "./VisemeCalibration";
 
 interface ModulesPanelProps extends CalibrationApi {
   modules: ModuleInstance[];
+  physicsVariables?: string[];
   devices: DeviceOption[];
   /** Мониторы для модуля мыши: у каждого свой номер и размер. */
   monitors?: MonitorOption[];
@@ -394,7 +395,7 @@ export function ModulesPanel(props: ModulesPanelProps) {
                     />
                   )}
 
-                  {definition.kind === "physics" && <PhysicsEditor module={module} modules={props.modules} onConfig={(config,label)=>patch(module.name,{config},label)}/>}
+                  {definition.kind === "physics" && <PhysicsEditor module={module} modules={props.modules} variables={props.physicsVariables} onConfig={(config,label)=>patch(module.name,{config},label)}/>}
                   {definition.kind === "autoblink" && (
                     <AutoBlinkEditor
                       module={module}

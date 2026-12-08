@@ -1,0 +1,159 @@
+//! Fixed-step chain solver, owned and advanced exclusively by Rig::tick.
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all="camelCase", default)]
+pub struct Chain {
+    pub name: String,
+    pub x: Vec<Source>, pub y: Vec<Source>, pub rotation: Vec<Source>,
+    pub gain_x: f64, pub gain_y: f64, pub gain_rotation: f64,
+    pub nodes: Vec<Node>,
+}
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct Source { pub param:String, pub min:f64, pub max:f64, pub invert:bool, pub weight:f64, pub mode:String }
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all="camelCase", default)]
+pub struct Node {
+    pub name:String, pub length:f64, pub rest:f64, pub rest_space:String,
+    pub min:Option<f64>, pub max:Option<f64>, pub limit_space:String,
+    pub stiffness:f64, pub damping:f64, pub output:String, pub output_space:String,
+}
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+pub struct Pose { pub x:f64, pub y:f64, pub angle:f64, pub value:f64 }
+#[derive(Debug, Clone, Copy, Default)]
+struct Particle { x:f64,y:f64,px:f64,py:f64 }
+#[derive(Debug, Clone, Default)]
+struct State { root:Pose, nodes:Vec<Particle>, acc:f64 }
+#[derive(Debug, Clone, Default)]
+pub struct Physics { states:BTreeMap<String,State> }
+fn wrap(v:f64)->f64 { (v+180.).rem_euclid(360.)-180. }
+fn mix(sources:&[Source],values:&BTreeMap<String,f64>)->f64 {
+    let (mut sum,mut avg,mut weights)=(0.,0.,0.);
+    for s in sources {
+        let raw=match values.get(&s.param) {Some(v) if v.is_finite()=>*v,_=>continue};
+        let mut v=if s.max>s.min {(2.*(raw-s.min)/(s.max-s.min)-1.).clamp(-1.,1.)}else{0.};
+        if s.invert {v= -v;}
+        if s.mode=="average" {avg+=v*s.weight;weights+=s.weight.abs();}else{sum+=v*s.weight;}
+    }
+    sum+if weights>0. {avg/weights}else{0.}
+}
+impl Physics {
+    pub fn reset(&mut self) {self.states.clear();}
+    pub fn step(&mut self,chains:&[Chain],values:&mut BTreeMap<String,f64>,dt:f64)->BTreeMap<String,Vec<Pose>> {
+        let mut poses=BTreeMap::new();
+        // Inputs are sampled together before outputs, so ordering chains cannot add feedback.
+        let inputs=values.clone();
+        for c in chains {
+            let prefix=format!("__physics_test.{}",c.name);
+            let root=if inputs.get(&format!("{}.enabled",prefix)).copied().unwrap_or(0.)>0. {
+                Pose{x:*inputs.get(&format!("{}.x",prefix)).unwrap_or(&0.),y:*inputs.get(&format!("{}.y",prefix)).unwrap_or(&0.),angle:*inputs.get(&format!("{}.rotation",prefix)).unwrap_or(&0.),value:0.}
+            }else{Pose{x:mix(&c.x,&inputs)*c.gain_x,y:mix(&c.y,&inputs)*c.gain_y,angle:mix(&c.rotation,&inputs)*c.gain_rotation,value:0.}};
+            let state=self.states.entry(c.name.clone()).or_insert_with(||{
+                let (mut x,mut y,mut angle)=(root.x,root.y,root.angle);
+                let nodes=c.nodes.iter().map(|n|{angle=if n.rest_space=="world" {n.rest}else{angle+n.rest};x+=angle.to_radians().sin()*n.length;y+=angle.to_radians().cos()*n.length;Particle{x,y,px:x,py:y}}).collect();
+                State{root,nodes,acc:0.}
+            });
+            // Bound pathological clock jumps, not ordinary frame deltas.
+            state.acc+=if dt.is_finite() {dt.clamp(0.,1.)}else{0.};
+            let steps=((state.acc+1e-10)*120.).floor() as usize;
+            state.acc-=steps as f64/120.;
+            for k in 0..steps {
+                let t=(k+1) as f64/steps as f64;
+                let mut parent=Pose{x:state.root.x+(root.x-state.root.x)*t,y:state.root.y+(root.y-state.root.y)*t,angle:state.root.angle+wrap(root.angle-state.root.angle)*t,value:0.};
+                for (n,p) in c.nodes.iter().zip(state.nodes.iter_mut()) {
+                    let length=n.length.max(0.01);
+                    let rest=if n.rest_space=="world" {n.rest}else{parent.angle+n.rest};
+                    let tx=parent.x+rest.to_radians().sin()*length;
+                    let ty=parent.y+rest.to_radians().cos()*length;
+                    let damping=(-n.damping.max(0.)/120.).exp();
+                    let stiffness=n.stiffness.clamp(0.,14400.);
+                    let x=p.x+(p.x-p.px)*damping+(tx-p.x)*stiffness/14400.;
+                    let y=p.y+(p.y-p.py)*damping+(ty-p.y)*stiffness/14400.;
+                    let origin=if n.limit_space=="world" {0.}else{parent.angle};
+                    let lo=n.min.unwrap_or(-180.).clamp(-180.,180.);
+                    let hi=n.max.unwrap_or(180.).clamp(lo,180.);
+                    let angle=origin+wrap((x-parent.x).atan2(y-parent.y).to_degrees()-origin).clamp(lo,hi);
+                    p.px=p.x;p.py=p.y;p.x=parent.x+angle.to_radians().sin()*length;p.y=parent.y+angle.to_radians().cos()*length;
+                    parent=Pose{x:p.x,y:p.y,angle,value:0.};
+                }
+            }
+            if steps>0 {state.root=root;}
+            let mut pose=vec![state.root];
+            for (i,n) in c.nodes.iter().enumerate() {
+                let p=state.nodes[i];let parent=pose[i];
+                let absolute=(p.x-parent.x).atan2(p.y-parent.y).to_degrees();
+                let angle=wrap(absolute-if n.output_space=="world" {0.}else{parent.angle});
+                let rest=if n.rest_space=="world" {n.rest}else{parent.angle+n.rest};
+                let origin=if n.limit_space=="world" {0.}else{parent.angle};
+                let offset=wrap(absolute-rest);
+                // Keep +/-180 endpoints distinct; wrapping them individually loses the upper half.
+                let rest_in_limits=wrap(rest-origin);
+                let min=n.min.unwrap_or(-180.).clamp(-180.,180.);
+                let max=n.max.unwrap_or(180.).clamp(min,180.);
+                let low=min-rest_in_limits;
+                let high=max-rest_in_limits;
+                let value=match n.output.as_str() {
+                    "sin"=>angle.to_radians().sin(),"projection"=>n.length*angle.to_radians().sin(),
+                    "normalized"=>(if offset<0. {offset/(-low).max(0.001)}else{offset/high.max(0.001)}).clamp(-1.,1.),_=>angle,
+                };
+                values.insert(format!("{}.{}",c.name,n.name),value);
+                pose.push(Pose{x:p.x,y:p.y,angle:absolute,value});
+            }
+            poses.insert(c.name.clone(),pose);
+        }
+        poses
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn chain()->Chain {serde_json::from_value(serde_json::json!({"name":"physics.tail","gainX":100,"gainY":100,"gainRotation":45,"nodes":[{"name":"tip","length":60,"rest":40,"restSpace":"parent","min":-90,"max":90,"limitSpace":"parent","stiffness":30,"damping":6,"output":"sin","outputSpace":"parent"}]})).unwrap()}
+    #[test] fn weighted_mix() {
+        let sources:Vec<Source>=serde_json::from_value(serde_json::json!([
+            {"param":"a","min":0,"max":10,"weight":1,"mode":"average"},
+            {"param":"b","min":0,"max":10,"weight":3,"mode":"average"},
+            {"param":"a","min":0,"max":10,"weight":1,"mode":"sum"}
+        ])).unwrap();
+        assert_eq!(mix(&sources,&BTreeMap::from([("a".into(),10.),("b".into(),0.)])),0.5);
+    }
+    #[test] fn fixed_steps_and_output() {
+        let run=|fps:usize|{let mut solver=Physics::default();let mut values=BTreeMap::new();for i in 0..=fps {solver.step(&[chain()],&mut values,if i==0 {0.}else{1./fps as f64});}values["physics.tail.tip"]};
+        assert!((run(30)-run(120)).abs()<1e-10);
+        assert!((run(60)-40_f64.to_radians().sin()).abs()<1e-10);
+    }
+    #[test] fn normalized_unbounded_endpoints() {
+        let mut c=chain();c.nodes[0].output="normalized".into();c.nodes[0].rest=0.;c.nodes[0].min=None;c.nodes[0].max=None;
+        let mut physics=Physics::default();let mut values=BTreeMap::new();let poses=physics.step(&[c],&mut values,0.);
+        assert_eq!(poses["physics.tail"][1].value,0.);
+        physics.reset();assert!(physics.states.is_empty());
+    }
+    #[test] fn moving_root_has_same_fixed_step_trajectory() {
+        let mut c=chain();c.x=vec![Source{param:"input".into(),min:-1.,max:1.,weight:1.,mode:"sum".into(),..Source::default()}];
+        c.nodes.push(c.nodes[0].clone());c.nodes[1].name="second".into();
+        let run=|fps:usize| {let mut solver=Physics::default();let mut poses=BTreeMap::new();for i in 0..=fps {
+            let mut values=BTreeMap::from([("input".into(),i as f64/fps as f64)]);
+            poses=solver.step(&[c.clone()],&mut values,if i==0 {0.}else{1./fps as f64});
+        }poses};
+        let a=run(30);let b=run(120);
+        for (a,b) in a["physics.tail"].iter().zip(b["physics.tail"].iter()) {assert!((a.x-b.x).abs()<1e-8);assert!((a.y-b.y).abs()<1e-8);}
+    }
+    #[test] fn spaces_and_asymmetric_normalized_output() {
+        let mut c=chain();let n=&mut c.nodes[0];n.rest=10.;n.min=Some(-20.);n.max=Some(40.);n.output="normalized".into();
+        let mut solver=Physics::default();let mut values=BTreeMap::new();solver.step(&[c.clone()],&mut values,0.);
+        // Place the shared particle at +25 degrees: halfway from rest 10 to max 40.
+        let state=solver.states.get_mut("physics.tail").unwrap();state.nodes[0].x=25_f64.to_radians().sin()*60.;state.nodes[0].y=25_f64.to_radians().cos()*60.;
+        solver.step(&[c.clone()],&mut values,0.);assert!((values["physics.tail.tip"]-0.5).abs()<1e-9);
+        c.nodes[0].rest_space="world".into();c.nodes[0].rest=30.;c.nodes[0].output_space="world".into();c.nodes[0].output="projection".into();
+        solver.reset();solver.step(&[c],&mut values,0.);assert!((values["physics.tail.tip"]-30.).abs()<1e-9);
+    }
+    #[test] fn independent_world_limits_and_parent_output() {
+        let mut c=chain();c.rotation=vec![Source{param:"turn".into(),min:-1.,max:1.,weight:1.,mode:"sum".into(),..Source::default()}];
+        let n=&mut c.nodes[0];n.rest=0.;n.limit_space="world".into();n.min=Some(-20.);n.max=Some(20.);n.output="angle".into();
+        let mut solver=Physics::default();let mut values=BTreeMap::from([("turn".into(),1.)]);solver.step(&[c.clone()],&mut values,0.);solver.step(&[c],&mut values,1./120.);
+        assert!((values["physics.tail.tip"]+25.).abs()<1e-9);
+    }
+
+}

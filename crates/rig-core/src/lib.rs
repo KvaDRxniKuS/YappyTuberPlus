@@ -1,4 +1,5 @@
 mod model;
+mod physics;
 mod parser;
 mod runtime;
 
@@ -26,7 +27,8 @@ mod runtime;
 /// 29 — smooth(target, downMs, upMs), разное сглаживание по направлению.
 /// 30 — avg(a, b, …), среднее арифметическое.
 /// 31 — именованные вложенные числовые выходы модулей (physics.chain.node).
-pub const CORE_GENERATION: u32 = 31;
+/// 32 — физические цепочки в общем Rig::tick, снимок physics в кадре.
+pub const CORE_GENERATION: u32 = 32;
 
 /// Старейшее поколение сценариев, которое это ядро ещё понимает без потерь.
 ///
