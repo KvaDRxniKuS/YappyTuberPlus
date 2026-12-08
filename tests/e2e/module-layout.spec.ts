@@ -92,3 +92,13 @@ test('one wide tracker does not force collapsed cards to inherit its minimum wid
  expect(new Set(result.boxes.slice(1).map(b=>b.left)).size).toBe(3);
  expect(moduleCardWidths(808,2,[260,260],[true,false])[0]).toEqual({fullWidth:true,width:808});
 });
+
+test('physics node heading displays the complete source path beside its editable suffix',async()=>{
+ const {PhysicsEditor}=await import('../../src/components/PhysicsEditor');
+ const module={name:'physics',type:'physics',enabled:true,config:{chains:[newPhysicsChain('chain')]}} as ModuleInstance;
+ const html=renderToStaticMarkup(createElement(PhysicsEditor,{module,modules:[],onConfig:()=>{}}));
+ const legend=html.match(/<legend class="physics-node-title">([\s\S]*?)<\/legend>/)?.[1]??'';
+ expect(legend).toContain('class="physics-node-prefix">physics.chain.');
+ expect(legend).toContain('aria-label="Имя выхода узла 1"');expect(legend).toContain('value="node_1"');
+ expect(html).not.toContain('<code>physics.chain.node_1</code>');
+});
