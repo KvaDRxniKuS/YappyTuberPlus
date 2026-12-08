@@ -16,7 +16,7 @@ import {
 } from "../engine/signatures";
 import { useFavorites } from "../hooks/useFavorites";
 import { isVariableIdentifier, SCRIPT_PARAMETERS, SCRIPT_WORDS, TEXT_PARAMETER } from "../engine/scriptNames";
-import { localNames, planRename, renameBehaviourChange, type RenameTyping } from "../engine/rename";
+import { localNames, planRename, renameInScript, renameBehaviour, type RenameTyping } from "../engine/rename";
 
 const language = StreamLanguage.define({
   token(stream) {
@@ -353,9 +353,8 @@ export function ScriptEditor({
    * же переименование, а не начинает новое.
    */
   const renameRef = useRef<RenameTyping | null>(null);
-  /** Что осталось переименовать в скриптах объектов (глобальная переменная). */
-  const globalRename = useRef<{ from: string; to: string } | null>(null);
-  const renameTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [renameQuestion,setRenameQuestion]=useState<{from:string;to:string}|null>(null);
+  const resolveRename=useRef<(scope:"all"|"text"|"none")=>void>(()=>{});
   const noteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** Наша собственная замена вхождений: её не надо принимать за правку автора. */
   const ownRename = useRef(false);
@@ -446,49 +445,24 @@ export function ScriptEditor({
      * незачем, важен последний вариант имени. `notify = false` — вызов при уходе
      * с вкладки, когда показывать строку уже некому.
      */
-    const flushGlobalRename = (notify = true) => {
-      if (renameTimer.current) {
-        clearTimeout(renameTimer.current);
-        renameTimer.current = null;
+    // Refactoring is opt-in. Merely editing a duplicate declaration must never
+    // rename the original declaration or references in this/other scripts.
+    resolveRename.current=(scope)=>{
+      const pending=renameRef.current,editor=view.current;
+      if(scope!=="none"&&pending&&editor&&isVariableIdentifier(pending.to)){
+        const before=editor.state.doc.toString();
+        const after=renameBehaviour(renameInScript(before,pending.from,pending.to).text,pending.from,pending.to);
+        ownRename.current=true;
+        if(after!==before)editor.dispatch({changes:{from:0,to:editor.state.doc.length,insert:after}});
+        ownRename.current=false;
+        if(scope==="all"&&(checkData.current.scope??"globals")==="globals"){
+          const report=renameCallback.current?.(pending.from,pending.to);
+          if(report)setRenameNote(`Обновлено в ${report.objects} ${objectsWord(report.objects)}`);
+        }
       }
-      const pending = globalRename.current;
-      const callback = renameCallback.current;
-      if (!pending || !callback) return;
-      if ((checkData.current.scope ?? "globals") !== "globals") return;
-      if (pending.from === pending.to || !isVariableIdentifier(pending.to)) return;
-      const report = callback(pending.from, pending.to);
-      // Объекты теперь держат новое имя: следующая буква продолжает с него.
-      globalRename.current = null;
-      if (!notify) return;
-      const parts = [report.objects > 0
-        ? `обновлено в ${report.objects} ${objectsWord(report.objects)}`
-        : "в скриптах объектов этого имени не было"];
-      if (report.skipped.length > 0) {
-        parts.push(`пропущено: ${report.skipped.join(", ")} — своя переменная`);
-      }
-      setRenameNote(parts.join(" · "));
-      if (noteTimer.current) clearTimeout(noteTimer.current);
-      noteTimer.current = setTimeout(() => setRenameNote(null), 6000);
+      renameRef.current=null;setRenameQuestion(null);
     };
 
-    /**
-     * Переименование переменной по правке её объявления.
-     *
-     * Переменная объявляется присваиванием (`eye_target = …`), поэтому «поменять
-     * имя» — это правка левой части. Замечаем её и заменяем остальные вхождения
-     * сами: иначе десяток формул остаётся со старым именем, и это ошибка ядра, а
-     * не подсказка.
-     *
-     * Что считается началом переименования: удаление или замена части уже
-     * написанного имени. Набор **нового** объявления с нуля (`newname = 1`) —
-     * это insertions, и трогать чужие совпадения нельзя: имя ещё не выбрано.
-     * Дальше набранные буквы продолжают то же переименование (`renameRef`).
-     *
-     * Замена уходит отдельной транзакцией в следующем кадре: dispatch внутри
-     * updateListener поднял бы его заново. Группа истории CodeMirror склеивает
-     * правку и замену (они идут подряд, в пределах 500 мс), поэтому Ctrl+Z
-     * возвращает и имя, и формулу.
-     */
     const renameDeclaration = (update: ViewUpdate) => {
       if (ownRename.current) return;
       const before = update.startState.doc.toString();
@@ -503,36 +477,20 @@ export function ScriptEditor({
       // меняли, а переписывать половину скрипта по догадке нельзя.
       if (count !== 1 || !edit) {
         renameRef.current = null;
+        setRenameQuestion(null);
         return;
       }
       const plan = planRename(before, after, edit, renameRef.current);
       if (!plan) {
         renameRef.current = null;
+        setRenameQuestion(null);
         return;
       }
       // Последовательность продолжается даже тогда, когда менять нечего: имя
       // ещё недописано, и следующая буква должна продолжить то же самое.
       renameRef.current = plan.pending;
-      if (plan.changes.length === 0) return;
-      const changes = [...plan.changes];
-      // Ссылка из настроек поведения — снимок имени в строке блока, а не в коде:
-      // без этой замены источник видимости читал бы ноль.
-      const behaviour = renameBehaviourChange(after, plan.current, plan.next);
-      if (behaviour) changes.push(behaviour);
-      // Глобальная переменная видна всем объектам: их скрипты переписывает
-      // приложение, а не этот редактор (пауза — в конце набора).
-      if ((checkData.current.scope ?? "globals") === "globals") {
-        globalRename.current = { from: globalRename.current?.from ?? plan.current, to: plan.next };
-        if (renameTimer.current) clearTimeout(renameTimer.current);
-        renameTimer.current = setTimeout(flushGlobalRename, 420);
-      }
-      requestAnimationFrame(() => {
-        const editor = view.current;
-        if (!editor || editor.state.doc.toString() !== after) return;
-        ownRename.current = true;
-        editor.dispatch({ changes });
-        ownRename.current = false;
-      });
+      if(isVariableIdentifier(plan.next)&&plan.from!==plan.next)setRenameQuestion({from:plan.from,to:plan.next});
+      else setRenameQuestion(null);
     };
 
     /** Объявленные события: из пропсов плюс уже написанные в этом тексте. */
@@ -764,9 +722,8 @@ export function ScriptEditor({
       if (timer.current) clearTimeout(timer.current);
       if (checkTimer.current) clearTimeout(checkTimer.current);
       if (noteTimer.current) clearTimeout(noteTimer.current);
-      // Уходим со вкладки, не дождавшись паузы, — доделываем молча: иначе
-      // последняя буква имени осталась бы только в глобальном скрипте.
-      flushGlobalRename(false);
+      // Unanswered refactoring suggestions never modify other text on unmount.
+      renameRef.current=null;
       editor.destroy();
       view.current = null;
     };
@@ -930,6 +887,12 @@ export function ScriptEditor({
       )}
       {/* Отчёт о переименовании: имя могло уехать в чужие скрипты, и об этом
           надо сказать — иначе правка выглядит как «ничего не произошло». */}
+      {renameQuestion && <div className="script-rename-note" role="group" aria-label="Область переименования">
+        <span>«{renameQuestion.from}» → «{renameQuestion.to}»: изменить ссылки?</span>
+        <button onClick={()=>resolveRename.current("all")}>Изменить везде</button>
+        <button onClick={()=>resolveRename.current("text")}>В этом тексте</button>
+        <button onClick={()=>resolveRename.current("none")}>Нигде</button>
+      </div>}
       {renameNote && (
         <div className="script-rename-note" title="Имя переменной обновлено везде, где оно встречается">
           <span className="script-rename-icon">↔</span>

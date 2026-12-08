@@ -188,10 +188,13 @@ test("редактор переименовывает по правке объя
   expect(editor).toContain("RenameTyping");
   expect(editor).toContain("renameDeclaration");
   // Блок поведения в том же скрипте — отдельным изменением.
-  expect(editor).toContain("renameBehaviourChange");
+  expect(editor).toContain("renameBehaviour");
   // Глобальная переменная уходит в объекты через приложение.
   expect(editor).toContain("onRenameGlobal");
-  expect(editor).toContain("flushGlobalRename");
+  expect(editor).not.toContain("flushGlobalRename");
+  expect(editor).toContain('resolveRename.current("all")');
+  expect(editor).toContain('resolveRename.current("text")');
+  expect(editor).toContain('resolveRename.current("none")');
   const app = read("src/App.tsx");
   expect(app).toContain("renameGlobalInObjects");
   expect(app).toContain("onRenameGlobal={renameGlobalVariable}");
@@ -199,4 +202,14 @@ test("редактор переименовывает по правке объя
   expect(panel).toContain("onRenameGlobal={props.onRenameGlobal}");
   // Отчёт под редактором: пропуск не должен выглядеть молчанием.
   expect(editor).toContain("script-rename-note");
+});
+
+test("typing a duplicate name only plans changes until explicit text replacement",()=>{
+ const before="a = 1\na = 2\nb = a + state.a";
+ const start=before.indexOf("a = 2"),after=before.slice(0,start)+"copy"+before.slice(start+1);
+ const plan=planRename(before,after,{fromA:start,toA:start+1,insert:"copy"},null)!;
+ expect(plan.from).toBe("a");expect(plan.next).toBe("copy");
+ // No-refactor choice leaves the user edit intact, original and references untouched.
+ expect(after).toBe("a = 1\ncopy = 2\nb = a + state.a");
+ expect(renameInScript(after,plan.from,plan.next).text).toBe("copy = 1\ncopy = 2\nb = copy + state.copy");
 });

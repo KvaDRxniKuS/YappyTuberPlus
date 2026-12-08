@@ -2396,3 +2396,7 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 10px; heigh
 .visibility-add select { flex:1; width:0; padding:9px 0; border:0; background:transparent; color:inherit; font-size:12px; cursor:pointer; }
 .visibility-add:focus-within { outline:1px solid #75bedb; outline-offset:2px; }
 .visibility-add select option { background:#182129; color:#dce7ef; }
+.script-rename-note[aria-label="Область переименования"] { flex-wrap:wrap; gap:7px; align-items:center; }
+.script-rename-note[aria-label="Область переименования"]>span { flex:1 1 220px; }
+.script-rename-note[aria-label="Область переименования"] button { padding:4px 8px; border:1px solid #425766; border-radius:5px; background:#21313d; color:#d3e9f4; cursor:pointer; font-size:11px; }
+.script-rename-note[aria-label="Область переименования"] button:hover { background:#304b5d; }
