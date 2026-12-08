@@ -33,14 +33,6 @@
           "label": "Треугольный"
         },
         {
-          "value": "quadratic",
-          "label": "Квадратичный"
-        },
-        {
-          "value": "cubic",
-          "label": "Кубический"
-        },
-        {
           "value": "square",
           "label": "Прямоугольный"
         }
@@ -48,9 +40,25 @@
       "default": "sine"
     },
     {
+      "key": "curve",
+      "label": "Степень кривой",
+      "type": "parameter",
+      "min": -20,
+      "max": 20,
+      "step": 0.1,
+      "default": 1,
+      "hint": "1 — линейная, 2 — квадрат, 3 — куб; отрицательное значение изгибает дугу в другую сторону."
+    },
+    {
+      "key": "invert",
+      "label": "Инвертировать",
+      "type": "flag",
+      "default": false
+    },
+    {
       "key": "frequency",
       "label": "Частота, Гц",
-      "type": "number",
+      "type": "parameter",
       "min": 0,
       "max": 100,
       "step": 0.01,
@@ -59,7 +67,7 @@
     {
       "key": "amplitude",
       "label": "Амплитуда",
-      "type": "number",
+      "type": "parameter",
       "min": -10000,
       "max": 10000,
       "step": 0.01,
@@ -68,7 +76,7 @@
     {
       "key": "offset",
       "label": "Смещение",
-      "type": "number",
+      "type": "parameter",
       "min": -10000,
       "max": 10000,
       "step": 0.01,
@@ -77,7 +85,7 @@
     {
       "key": "phase",
       "label": "Фаза, °",
-      "type": "number",
+      "type": "parameter",
       "min": -360,
       "max": 360,
       "step": 1,
@@ -86,7 +94,7 @@
     {
       "key": "duty",
       "label": "Доля импульса",
-      "type": "number",
+      "type": "parameter",
       "min": 0.001,
       "max": 0.999,
       "step": 0.01,
@@ -98,7 +106,7 @@
     {
       "key": "amplitudeNoise",
       "label": "Шум амплитуды",
-      "type": "number",
+      "type": "parameter",
       "min": 0,
       "max": 1,
       "step": 0.01,
@@ -107,7 +115,7 @@
     {
       "key": "frequencyNoise",
       "label": "Шум частоты",
-      "type": "number",
+      "type": "parameter",
       "min": 0,
       "max": 1,
       "step": 0.01,
@@ -116,7 +124,7 @@
     {
       "key": "noiseFrequency",
       "label": "Частота шума, Гц",
-      "type": "number",
+      "type": "parameter",
       "min": 0.001,
       "max": 100,
       "step": 0.01,
@@ -125,7 +133,7 @@
     {
       "key": "seed",
       "label": "Семя шума",
-      "type": "number",
+      "type": "parameter",
       "min": 0,
       "max": 100000,
       "step": 1,
@@ -142,7 +150,9 @@
     "amplitudeNoise": 0,
     "frequencyNoise": 0,
     "noiseFrequency": 1,
-    "seed": 1
+    "seed": 1,
+    "curve": 1,
+    "invert": false
   },
   "editor": {
     "cardMinWidth": 320

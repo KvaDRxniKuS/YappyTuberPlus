@@ -21,7 +21,7 @@ export function PhysicsEditor({module,modules,variables=[],onConfig}:{module:Mod
  const space=(label:string,value:string,change:(s:"parent"|"world")=>void)=><label>{label}<select value={value} onChange={e=>change(e.target.value as "parent"|"world")}><option value="parent">Родитель</option><option value="world">Мир</option></select></label>;
  const test=physicsTest.get(key)??{x:0,y:0,rotation:0};
  return <div className="physics-editor">
-  <p>Ось покоя 0° направлена вниз, +90° вправо. Выход узла: <code>{module.name}.{chain?.name??"цепочка"}.имя</code>. Для MVP используйте буквенные имена.</p>
+  <p>Ось покоя 0° направлена вниз, +90° влево (как поворот спрайта). Выход узла: <code>{module.name}.{chain?.name??"цепочка"}.имя</code>. Для MVP используйте буквенные имена.</p>
   <div className="physics-actions"><select aria-label="Цепочка физики" value={selected} onChange={e=>setSelected(Number(e.target.value))}>{chains.map((c,i)=><option key={i} value={i}>{c.name}</option>)}</select><button onClick={()=>{let name="chain";let i=1;while(chains.some(c=>c.name===name))name=`chain_${i++}`;save([...chains,newPhysicsChain(name)]);setSelected(chains.length);}}>+ Цепочка</button>{chain&&<button onClick={()=>{save(chains.filter((_,i)=>i!==selected));setSelected(Math.max(0,selected-1));}}>Удалить цепочку</button>}</div>
   {chain&&<>
    <label>Имя цепочки<input value={chain.name} onChange={e=>{const name=nameOf(e.target.value);if(name&&!chains.some((c,i)=>i!==selected&&c.name===name))patch({name});}}/></label>

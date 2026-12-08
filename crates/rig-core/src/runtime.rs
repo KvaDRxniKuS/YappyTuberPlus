@@ -292,6 +292,7 @@ enum RuntimeState {
 }
 
 pub struct Rig {
+    signal_runtime: crate::pulse::PulseRuntime,
     physics: crate::physics::Physics,
     physics_pose: BTreeMap<String,Vec<crate::physics::Pose>>,
     preset: RigPreset,
@@ -926,6 +927,7 @@ impl Rig {
             compile_diagnostics,
             persistent_globals,
             physics: crate::physics::Physics::default(),
+            signal_runtime: crate::pulse::PulseRuntime::default(),
             physics_pose: BTreeMap::new(),
             inputs: InputValues::default(),
             now: 0.0,
@@ -979,7 +981,8 @@ impl Rig {
             }
             frame.physics = self.physics_pose.clone();
             if reset_clock {
-                frame.pulses=crate::pulse::evaluate(&self.preset.pulses,self.time);
+                self.signal_runtime.reset();
+                frame.pulses=self.signal_runtime.step(&self.preset.pulses,self.time,0.,&self.inputs.values);
                 self.inputs.values.extend(frame.pulses.clone());
             }
             // Стоп-кадр считает базу текста: `text = "привет"` видно сразу после
@@ -1004,7 +1007,17 @@ impl Rig {
         };
         // Physics sources use a single previous-frame snapshot of script variables.
         // This explicitly breaks feedback cycles. Physics locals are included in watch.
-        let pulses = crate::pulse::evaluate(&self.preset.pulses,self.time+self.dt);
+        let mut signal_sources=self.inputs.values.clone();
+        signal_sources.extend(inputs.values.clone());
+        signal_sources.extend(self.previous.globals.clone());
+        for (id,vars) in &self.previous.vars {for(name,value)in vars {signal_sources.insert(format!("{}.{}",id,name),*value);}}
+        for p in &self.preset.pulses {let key=format!("{}.value",p.name);signal_sources.insert(key.clone(),self.inputs.values.get(&key).copied().unwrap_or(0.));}
+        for c in &self.preset.physics {for n in &c.nodes {let key=format!("{}.{}",c.name,n.name);signal_sources.insert(key.clone(),self.inputs.values.get(&key).copied().unwrap_or(0.));}}
+        let mut signal_diagnostics=Vec::new();
+        for p in &self.preset.pulses {for name in p.bindings.values(){
+            if name!="time"&&!signal_sources.contains_key(name){signal_diagnostics.push(format!("Генератор {}: источник {} не найден, используется числовое значение по умолчанию",p.name,name));}
+        }}
+        let pulses = self.signal_runtime.step(&self.preset.pulses,self.time+self.dt,self.dt,&signal_sources);
         inputs.values.extend(pulses.clone());
         let mut physics_values = inputs.values.clone();
         for (name,value) in &self.previous.globals {physics_values.insert(name.clone(),*value);}
@@ -1100,6 +1113,7 @@ impl Rig {
                 .compile_diagnostics
                 .iter()
                 .chain(self.diagnostics.iter())
+                .chain(signal_diagnostics.iter())
                 .cloned()
                 .collect(),
             vars: BTreeMap::new(),

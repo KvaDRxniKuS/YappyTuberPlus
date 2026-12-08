@@ -56,7 +56,7 @@ impl Physics {
             };
             let state=self.states.entry(c.name.clone()).or_insert_with(||{
                 let (mut x,mut y,mut angle)=(root.x,root.y,root.angle);
-                let nodes=c.nodes.iter().map(|n|{angle=if n.rest_space=="world" {n.rest}else{angle+n.rest};x+=angle.to_radians().sin()*n.length;y+=angle.to_radians().cos()*n.length;Particle{x,y,px:x,py:y}}).collect();
+                let nodes=c.nodes.iter().map(|n|{angle=if n.rest_space=="world" {n.rest}else{angle+n.rest};x-=angle.to_radians().sin()*n.length;y+=angle.to_radians().cos()*n.length;Particle{x,y,px:x,py:y}}).collect();
                 State{root,nodes,acc:0.}
             });
             // Bound pathological clock jumps, not ordinary frame deltas.
@@ -69,7 +69,7 @@ impl Physics {
                 for (n,p) in c.nodes.iter().zip(state.nodes.iter_mut()) {
                     let length=n.length.max(0.01);
                     let rest=if n.rest_space=="world" {n.rest}else{parent.angle+n.rest};
-                    let tx=parent.x+rest.to_radians().sin()*length;
+                    let tx=parent.x-rest.to_radians().sin()*length;
                     let ty=parent.y+rest.to_radians().cos()*length;
                     let damping=(-n.damping.max(0.)/120.).exp();
                     let stiffness=n.stiffness.clamp(0.,14400.);
@@ -78,8 +78,8 @@ impl Physics {
                     let origin=if n.limit_space=="world" {0.}else{parent.angle};
                     let lo=n.min.unwrap_or(-180.).clamp(-180.,180.);
                     let hi=n.max.unwrap_or(180.).clamp(lo,180.);
-                    let angle=origin+wrap((x-parent.x).atan2(y-parent.y).to_degrees()-origin).clamp(lo,hi);
-                    p.px=p.x;p.py=p.y;p.x=parent.x+angle.to_radians().sin()*length;p.y=parent.y+angle.to_radians().cos()*length;
+                    let angle=origin+wrap((parent.x-x).atan2(y-parent.y).to_degrees()-origin).clamp(lo,hi);
+                    p.px=p.x;p.py=p.y;p.x=parent.x-angle.to_radians().sin()*length;p.y=parent.y+angle.to_radians().cos()*length;
                     parent=Pose{x:p.x,y:p.y,angle,value:0.};
                 }
             }
@@ -87,7 +87,7 @@ impl Physics {
             let mut pose=vec![state.root];
             for (i,n) in c.nodes.iter().enumerate() {
                 let p=state.nodes[i];let parent=pose[i];
-                let absolute=(p.x-parent.x).atan2(p.y-parent.y).to_degrees();
+                let absolute=(parent.x-p.x).atan2(p.y-parent.y).to_degrees();
                 let angle=wrap(absolute-if n.output_space=="world" {0.}else{parent.angle});
                 let rest=if n.rest_space=="world" {n.rest}else{parent.angle+n.rest};
                 let origin=if n.limit_space=="world" {0.}else{parent.angle};
@@ -160,7 +160,7 @@ mod tests {
         let mut c=chain();let n=&mut c.nodes[0];n.rest=10.;n.min=Some(-20.);n.max=Some(40.);n.output="normalized".into();
         let mut solver=Physics::default();let mut values=BTreeMap::new();solver.step(&[c.clone()],&mut values,0.);
         // Place the shared particle at +25 degrees: halfway from rest 10 to max 40.
-        let state=solver.states.get_mut("physics.tail").unwrap();state.nodes[0].x=25_f64.to_radians().sin()*60.;state.nodes[0].y=25_f64.to_radians().cos()*60.;
+        let state=solver.states.get_mut("physics.tail").unwrap();state.nodes[0].x= -25_f64.to_radians().sin()*60.;state.nodes[0].y=25_f64.to_radians().cos()*60.;
         solver.step(&[c.clone()],&mut values,0.);assert!((values["physics.tail.tip"]-0.5).abs()<1e-9);
         c.nodes[0].rest_space="world".into();c.nodes[0].rest=30.;c.nodes[0].output_space="world".into();c.nodes[0].output="projection".into();
         solver.reset();solver.step(&[c],&mut values,0.);assert!((values["physics.tail.tip"]-30.).abs()<1e-9);
@@ -184,6 +184,14 @@ mod tests {
         values.insert("__physics_test.physics.tail.rotation".into(),-30.);
         let poses=solver.step(&[c],&mut values,0.);
         assert_eq!(poses["physics.tail"][0].x,0.);assert_eq!(poses["physics.tail"][0].angle,-30.);
+    }
+
+    #[test] fn positive_angle_matches_canvas_rotation_from_down_axis() {
+        let mut c=chain();c.nodes[0].rest=30.;c.nodes[0].output="angle".into();
+        let mut state=Physics::default();let mut values=BTreeMap::new();
+        let pose=state.step(&[c],&mut values,0.);
+        assert!((pose["physics.tail"][1].x+30.).abs()<1e-9);
+        assert!((values["physics.tail.tip"]-30.).abs()<1e-9);
     }
 
 }

@@ -655,6 +655,7 @@ function FieldControl(props: {
     );
   }
 
+  if(field.type==="parameter")return <input className="module-field-number" type="text" defaultValue={String(value??'')} key={`${module.name}:${field.key}:${String(value)}`} title="Число или имя переменной / module.input / object.variable" onBlur={e=>{const text=e.target.value.trim(),n=Number(text);if(text&&Number.isFinite(n))props.onValue(clampNumber(n,field),field.label);else if(/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*){0,2}$/.test(text))props.onValue(text,field.label);else e.target.value=String(value??'');}} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur();}}/>;
   const numeric = typeof value === "number" ? value : Number(value ?? field.default ?? 0);
   return (
     <NumberField

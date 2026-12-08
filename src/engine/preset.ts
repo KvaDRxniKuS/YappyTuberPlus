@@ -405,7 +405,8 @@ function normalizeConfig(fields: ModuleField[], raw: unknown): Record<string, nu
       config[field.key] = value === true;
       continue;
     }
-    if (field.type === "number") {
+    if(field.type==="parameter"&&typeof value==="string"&&value.trim()&&!Number.isFinite(Number(value))){config[field.key]=value.trim();continue;}
+    if (field.type === "number" || field.type === "parameter") {
       const parsed = typeof value === "number" ? value : Number(value);
       if (!Number.isFinite(parsed)) { config[field.key] = field.default; continue; }
       const min = field.min ?? -Infinity;

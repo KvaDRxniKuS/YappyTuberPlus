@@ -85,8 +85,8 @@ export const BASE_FUNCTIONS: readonly string[] = [
  * интерфейс), строки не получает — иначе таблица перестанет быть таблицей.
  */
 export const CORE_FEATURES: readonly CoreFeature[] = [
-  {id:"pulse-module",label:"модуль импульсов в общем цикле",since:33,moduleTypes:["oscillator"]},
-  {id:"physics-chain-inputs",label:"цепочки физики с независимыми тестами X/Y и поворота",since:33,moduleTypes:["physics"]},
+  {id:"pulse-module",label:"модуль импульсов в общем цикле",since:34,moduleTypes:["oscillator"]},
+  {id:"physics-chain-inputs",label:"цепочки физики с независимыми тестами X/Y и поворота",since:34,moduleTypes:["physics"]},
   {id:"average-function",label:"среднее арифметическое avg(a, b, …)",since:30,functions:["avg"]},
   {id:"directional-smooth",label:"smooth с разным временем вниз/вверх",since:29,directionalSmooth:true},
   {

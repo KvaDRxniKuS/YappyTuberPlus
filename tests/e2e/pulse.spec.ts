@@ -11,3 +11,19 @@ test('pulse config and ranges include noisy amplitude and offset',()=>{
 test('rotation source is not a default behaviour',()=>{
  expect(isDefault({...DEFAULT_BEHAVIOUR,rotationSource:'physics.tail.tip'})).toBe(false);
 });
+
+test('numeric signal settings can bind to variables without losing defaults',()=>{
+ const m={...module(),config:{frequency:'speed',amplitude:'mouse.x',curve:-2,invert:true}};
+ const config=pulseConfig([m])[0];expect(config.bindings).toEqual({frequency:'speed',amplitude:'mouse.x'});
+ expect(config).toMatchObject({frequency:1,amplitude:1,curve:-2,invert:true});
+});
+test('signal parameter fields preserve source names when normalizing saved modules',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const {normalizeDefinition,registerDefinitions}=await import('../../src/modules/registry');
+ const {normalizeModules}=await import('../../src/engine/preset');
+ const definition=normalizeDefinition(JSON.parse(readFileSync('public/modules/oscillator.json','utf8')))!;registerDefinitions([definition]);
+ expect(definition.fields.find(f=>f.key==='frequency')?.type).toBe('parameter');
+ const [restored]=normalizeModules([{...module(),config:{frequency:'speed',curve:-2,invert:true}}]);
+ expect(restored.config).toMatchObject({frequency:'speed',curve:-2,invert:true});
+ expect(pulseConfig([restored])[0].bindings.frequency).toBe('speed');
+});
