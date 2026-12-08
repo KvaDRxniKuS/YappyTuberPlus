@@ -661,7 +661,7 @@ export interface InputMeta {
  * настройки, а поведение выбирается по этому полю.
  */
 export type ModuleKind =
-  | "loudness" | "manual" | "autoblink" | "viseme" | "keyboard" | "key" | "mouse"
+  | "physics" | "loudness" | "manual" | "autoblink" | "viseme" | "keyboard" | "key" | "mouse"
   /** Значения из сети: WebSocket (и позже HTTP/OSC) по таблице отображения. */
   | "external"
   /** Пресеты одежды и эмоций: список, переменная и события из наград. */
@@ -843,6 +843,7 @@ export interface EnumState {
 }
 
 export interface ModuleConfig {
+  chains?: import("./modules/physics").PhysicsChain[];
   /** Идентификатор устройства из `navigator.mediaDevices`. */
   deviceId?: string;
   /** Множитель уровня до расчёта входов. */
@@ -883,7 +884,7 @@ export interface ModuleConfig {
   [key: string]:
     | number | string | boolean
     | string[]
-    | VisemeEntry[] | KeyboardKey[] | MouseButton[] | EnumState[] | BlinkOutputSpec[]
+    | import("./modules/physics").PhysicsChain[] | VisemeEntry[] | KeyboardKey[] | MouseButton[] | EnumState[] | BlinkOutputSpec[]
     | ExternalSourceConfig
     | { host?: string; port?: number }
     | undefined;

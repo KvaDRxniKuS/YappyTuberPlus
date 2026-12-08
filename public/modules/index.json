@@ -15,6 +15,7 @@
     "color",
     "ambient",
     "twitch",
-    "pulse"
+    "pulse",
+    "physics"
   ]
 }

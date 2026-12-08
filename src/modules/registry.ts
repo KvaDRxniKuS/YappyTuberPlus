@@ -98,7 +98,7 @@ const ORDER = [
   // Трекеры стоят рядом с «Внешним источником»: это тоже приём значений извне,
   // только с телефона и без таблицы путей вручную.
   "external", "ifacialmocap", "vtuberstudio", "facemotion3d",
-  "presets", "color", "ambient", "autoblink", "manual",
+  "physics", "presets", "color", "ambient", "autoblink", "manual",
 ];
 
 const library = new Map<string, ModuleDefinition>();
@@ -195,7 +195,7 @@ export function normalizeDefinition(raw: unknown): ModuleDefinition | null {
   const fields = Array.isArray(source.fields)
     ? source.fields.map(normalizeField).filter((field): field is ModuleField => field !== null)
     : [];
-  const known: ModuleKind[] = ["loudness", "manual", "autoblink", "viseme", "keyboard", "key", "mouse", "external", "presets", "color", "ambient"];
+  const known: ModuleKind[] = ["physics","loudness", "manual", "autoblink", "viseme", "keyboard", "key", "mouse", "external", "presets", "color", "ambient"];
   const unknownKind = !known.includes(source.kind as ModuleKind);
   const kind = unknownKind ? "manual" : source.kind as ModuleKind;
   return {

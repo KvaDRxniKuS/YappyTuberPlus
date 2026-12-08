@@ -1801,6 +1801,10 @@ impl Rig {
                 // чата, `twitch.reward.max` — верхняя граница входа.
                 if let Expr::Member { expr: root, name: input } = expr.as_ref() {
                     if let Expr::Name(module) = root.as_ref() {
+                        // Named physics chain/node outputs are flat numeric inputs on the wire.
+                        if let Some(value) = self.inputs.values.get(&format!("{}.{}.{}", module, input, name)) {
+                            return Value::Number(*value);
+                        }
                         if let Some(value) = self.input_field(module, input, name, None, context) {
                             return value;
                         }

@@ -1,3 +1,4 @@
+import {physicsInputs} from "./physics";
 import type { InputMeta, InputTextLine, InputValues, ModuleInstance, RigPreset } from "../types";
 import { DEFAULT_MODULES } from "../types";
 import {
@@ -30,6 +31,7 @@ export function inputKey(module: ModuleInstance, input: string): string {
  */
 export function instanceInputs(module: ModuleInstance): ModuleInputSpec[] {
   const definition = moduleDefinition(module.type);
+  if (definition.kind === "physics") return physicsInputs(module);
   if (definition.kind === "viseme") return visemeInputs(module);
   // Ручной модуль в режиме «Состояния» задаёт входы сам: номер + флаг на состояние.
   if (definition.kind === "manual" && manualMode(module) === "enum") return enumInputs(module);

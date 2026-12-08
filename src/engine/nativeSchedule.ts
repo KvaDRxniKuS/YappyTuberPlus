@@ -97,14 +97,10 @@ export async function startNativeSchedule(options: NativeScheduleOptions): Promi
     return null;
   }
 
-  const snapshot = () => ({
-    values: { ...options.inputsRef.current.values },
-    signals: { ...(options.inputsRef.current.signals ?? {}) },
-    // Текст и паспорта входов: без них в нативном режиме не работали бы
-    // `twitch.chat.message(-1)` и `twitch.reward.max`.
-    texts: options.inputsRef.current.texts,
-    meta: options.inputsRef.current.meta,
-  });
+  const snapshot = () => {
+    const inputs=options.inputsRef.current;
+    return {values:{...inputs.values},signals:{...(inputs.signals??{})},texts:inputs.texts,meta:inputs.meta};
+  };
 
   let disposed = false;
   let unlisten: (() => void) | null = null;

@@ -744,7 +744,7 @@ export function behaviourBlock(behaviour: Behaviour, object: RigObject): string 
   const drag = behaviour.dragAngle > 0 && speak !== null;
   const rotFilter = behaviour.rotationSmooth > 0 || behaviour.rotationSpring > 0;
   const heavy = heavyAngle(object.pivot);
-  const physical = behaviour.physRotation !== null && heavy !== null;
+
 
   // Угловое покачивание — такой же генератор, как у позиции, но со своим
   // переключателем случайности: хвосту нужен шум, а маятнику — синусоида.
@@ -803,60 +803,9 @@ export function behaviourBlock(behaviour: Behaviour, object: RigObject): string 
     return `(${rotateFilter(`(${dev}) + inherit`)} - inherit)`;
   };
 
-  if (physical || rotFilter || deviation.length) {
+  if (rotFilter || deviation.length) {
     let expression: string;
-    if (physical) {
-      // «Физика» — это мотор с почти нулевым затуханием: пружина тянет
-      // «тяжёлую» сторону к углу physRotation, но качается вокруг покоя сама.
-      // Речь не давит на угол постоянно, а толкает импульсом — тело получает
-      // удар и дальше болтается по инерции, пока его не остановит сглаживание
-      // поворота (или предел). Пивот задаёт плечо.
-      const aim = behaviour.physRotation! - heavy! - object.base.rotation;
-      // Мотор физики: «плавность» задаёт и частоту, и затухание. Высокая
-      // плавность — вязко (движение останавливается, едва речь кончилась),
-      // низкая — свободный звонкий маятник.
-      const { frequency, damping } = physSpringParams(behaviour.physForce, behaviour.physSmooth);
-      const parentSpace = behaviour.physSpace === "parent" && hasParent;
-      // Положение покоя. Родительская система: угол задан внутри тела, поэтому
-      // к нему прибавляется поворот родителя. Мировая: спрайт держит угол в
-      // мире и **противостоит** повороту тела — `− inherit` как раз и держит
-      // сумму «родитель + объект» постоянной.
-      const rest = !hasParent
-        ? num(aim)
-        : parentSpace
-          ? `inherit ${aim < 0 ? "-" : "+"} ${num(Math.abs(aim))}`
-          : `${num(aim)} - inherit`;
-      // Импульс: быстрый фронт минус медленный спад. Постоянного давления нет,
-      // поэтому мотор всё время возвращает объект к покою, а толчок задаёт
-      // качание — то, ради чего физика и включается.
-      const kick = `max(smooth(${speak}, 60) - smooth(${speak}, ${num(behaviour.dragImpulse)}), 0)`;
-      // Импульс не должен быть сильнее сустава: при почти нулевом затухании
-      // толчок больше допуска залипает на упоре и дребезжит между сторонами.
-      // Ноль с одной стороны — честный запрет: толкаем только в разрешённую.
-      const room = [limitLeft, limitRight].filter((value) => value > 0);
-      const reach = limits ? Math.min(behaviour.dragAngle, Math.min(...room)) : behaviour.dragAngle;
-      const impulse = drag ? `${kick} * ${num(reach)} * ${dragDirection()}` : null;
-      const push = [impulse, wiggleRot].filter(Boolean).join(" + ");
-      // Доворот за мышью входит в цель мотора: пружина тянется к нему и не
-      // спорит с ней, а предел ниже ограничивает уже полное отклонение.
-      const aimTarget = [push, followTurn].filter(Boolean).join(" + ");
-      const inner = `spring(${rest}${aimTarget ? ` + ${aimTarget}` : ""}, ${num(frequency)}, ${num(damping)})`;
-      // С физикой работает только сглаживание — как трение после мотора.
-      // «Пружина поворота» тут не участвует: второй пружинный контур подряд
-      // гасит первый. Предел — на отклонение от родителя.
-      // «Сглаживание поворота» с физикой работает как трение: мотор тянет,
-      // но движение выходит вязким. smooth не перелетает цель, поэтому предел,
-      // посчитанный выше, остаётся честным.
-      const damped = behaviour.rotationSmooth > 0
-        ? `smooth(${inner}, ${num(behaviour.rotationSmooth * 260)})`
-        : inner;
-      const absolute = limits
-        ? `${rest} + limit(${damped} - (${rest}), ${num(-limitLeft)}, ${num(limitRight)})`
-        : damped;
-      // Абсолютный угол превращается в добавку: авторская строка сама
-      // прибавит наследство.
-      expression = `${absolute} - (${rest})`;
-    } else if (deviation.length) {
+    if (deviation.length) {
       let dev = deviation.join(" + ");
       // Без поворотного фильтра у доворота своя пружина: он не должен
       // появляться мгновенно.

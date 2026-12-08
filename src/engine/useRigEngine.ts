@@ -1,3 +1,4 @@
+import {PhysicsRuntime} from "../modules/physics";
 import {observeFrameRetention} from "./frameRetention";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { InputMark, InputValues, RigFrame, RigPreset } from "../types";
@@ -47,6 +48,8 @@ export function useRigEngine(
   const frameRef = useRef<RigFrame | null>(null);
   const handleRef = useRef<number | null>(null);
   const presetRef = useRef(preset);
+  const physics=useRef(new PhysicsRuntime());
+  const physicsInputs=useRef<{current:InputValues}>({get current(){const raw=inputsRef.current;return {...raw,values:{...raw.values,...physics.current.step(presetRef.current.modules,raw.values,frameRef.current,performance.now(),pausedRef.current)}};}});
   const marksRef = useRef(marks);
   marksRef.current = marks;
   const pausedRef = useRef(paused);
@@ -168,7 +171,7 @@ export function useRigEngine(
       }
       const previous = handleRef.current;
       handleRef.current = response.handle;
-      resetClockRef.current = true;
+      resetClockRef.current = true;physics.current.reset();
       await backend.call({ op: "updateBase", handle: response.handle, bases: baseUpdates(presetRef.current) });
       if (previous !== null && previous !== response.handle) {
         void backend.call({ op: "dispose", handle: previous });
@@ -182,7 +185,7 @@ export function useRigEngine(
       if (backend.native && active) {
         const schedule = await startNativeSchedule({
           handle: response.handle,
-          inputsRef,
+          inputsRef:physicsInputs.current,
           fpsMode: () => presetRef.current.runtime.fpsMode,
           fpsLimit: () => presetRef.current.runtime.fpsLimit,
           paused: () => pausedRef.current,
@@ -351,7 +354,7 @@ export function useRigEngine(
         inFlight = true;
         const resetClock = resetClockRef.current;
         resetClockRef.current = false;
-        const inputs = inputsRef.current;
+        const inputs = physicsInputs.current.current;
         backend.call({
           op: "tick",
           handle,

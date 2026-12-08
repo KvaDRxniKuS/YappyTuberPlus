@@ -604,6 +604,7 @@ export function normalizeModules(value: unknown): ModuleInstance[] {
         ...(keys ? { keys } : {}),
         ...(buttons ? { buttons } : {}),
         ...(presetConfig ? presetConfig : {}),
+        ...(definition.kind === "physics" && Array.isArray(rawConfig.chains) ? {chains:rawConfig.chains} : {}),
         // Код клавиши — не поле шаблона, но он обязан пережить любую загрузку.
         // Пустая строка — это осознанный «бинда нет», её тоже сохраняем.
         ...(typeof rawConfig.code === "string" ? { code: rawConfig.code.trim() } : {}),

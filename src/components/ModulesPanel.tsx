@@ -1,3 +1,4 @@
+import {PhysicsEditor} from "./PhysicsEditor";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown, Copy, Keyboard, Mic, MonitorSmartphone, MousePointerClick, Palette, Plus, RefreshCw, Search,
@@ -393,6 +394,7 @@ export function ModulesPanel(props: ModulesPanelProps) {
                     />
                   )}
 
+                  {definition.kind === "physics" && <PhysicsEditor module={module} modules={props.modules} onConfig={(config,label)=>patch(module.name,{config},label)}/>}
                   {definition.kind === "autoblink" && (
                     <AutoBlinkEditor
                       module={module}

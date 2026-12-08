@@ -40,6 +40,7 @@ export interface CoreFeature {
    */
   localAssignment?: boolean;
   directionalSmooth?: boolean;
+  moduleTypes?: string[];
   /** Виды объектов, которым признак обязателен. */
   kinds?: ObjectKind[];
   /** Поля объекта: признак нужен, только если поле есть. */
@@ -84,6 +85,7 @@ export const BASE_FUNCTIONS: readonly string[] = [
  * интерфейс), строки не получает — иначе таблица перестанет быть таблицей.
  */
 export const CORE_FEATURES: readonly CoreFeature[] = [
+  {id:"physics-chain-inputs",label:"выходы цепочек физики module.chain.node",since:31,moduleTypes:["physics"]},
   {id:"average-function",label:"среднее арифметическое avg(a, b, …)",since:30,functions:["avg"]},
   {id:"directional-smooth",label:"smooth с разным временем вниз/вверх",since:29,directionalSmooth:true},
   {
@@ -384,7 +386,7 @@ export function needsReport(preset: RigPreset): NeedsReport {
     const byWord = feature.words?.some((name) => new RegExp(`\\b${name}\\b`).test(code));
     const bySyntax = feature.syntax?.some((pattern) => pattern.test(code)) || (feature.directionalSmooth && hasDirectionalSmooth(code));
     const byLocal = feature.localAssignment ? objectLocals : false;
-    return Boolean(byKind || byField || byFunction || byWord || bySyntax || byLocal);
+    return Boolean(byKind || byField || byFunction || byWord || bySyntax || byLocal || feature.moduleTypes?.some(type=>preset.modules.some(m=>m.type===type)));
   };
   for (const feature of CORE_FEATURES) {
     if (!hit(feature)) continue;
