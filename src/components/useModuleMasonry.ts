@@ -30,6 +30,12 @@ export function chooseModuleColumns(candidates:readonly {columns:number;height:n
  return best;
 }
 
+/** A wide open card is a local barrier, not a minimum for every other card. */
+export function moduleCardWidths(width:number,columns:number,minimums:readonly number[],fullWidths:readonly boolean[],gap=8){
+ const cardWidth=Math.max(0,(width-gap*(columns-1))/columns);
+ return minimums.map((minimum,i)=>({fullWidth:!!fullWidths[i]||minimum>cardWidth+.5,width:fullWidths[i]||minimum>cardWidth+.5?width:cardWidth}));
+}
+
 /** Measure alternatives offscreen, never by repeatedly resizing live widgets. */
 export function useModuleMasonry(key:string){
  const ref=useRef<HTMLDivElement>(null);
@@ -41,7 +47,10 @@ export function useModuleMasonry(key:string){
    queued=0;if(disposed)return;const elements=cards(),width=root.clientWidth;if(!width)return;
    if(!elements.length){delete root.dataset.masonry;root.style.height='';return;}
    const signature=geometry(elements);if(signature===lastGeometry)return;
-   const minimum=Math.max(260,...elements.filter(el=>el.dataset.fullWidth!=='true').map(el=>Number(el.dataset.minWidth)||260));
+   const minimums=elements.map(el=>Number(el.dataset.minWidth)||260);
+   const explicit=elements.map(el=>el.dataset.fullWidth==='true');
+   const automatic=minimums.filter((_,i)=>!explicit[i]);
+   const minimum=Math.max(260,automatic.length?Math.min(...automatic):260);
    const capacity=Math.min(Math.max(1,elements.filter(el=>el.dataset.fullWidth!=='true').length),moduleMasonry(width,minimum,[]).columns);
    const probe=root.cloneNode(false) as HTMLDivElement;
    probe.removeAttribute('id');probe.setAttribute('aria-hidden','true');probe.setAttribute('inert','');probe.dataset.masonry='true';
@@ -58,19 +67,24 @@ export function useModuleMasonry(key:string){
    try{
     const candidates=[];
     for(let columns=1;columns<=capacity;columns++){
-     const sizing=moduleMasonry(width,minimum,[],8,columns);
-     copies.forEach((el,i)=>{el.style.width=`${elements[i].dataset.fullWidth==='true'?width:sizing.cardWidth}px`;});
-     const items=copies.map((el,i)=>({height:el.getBoundingClientRect().height,fullWidth:elements[i].dataset.fullWidth==='true'}));
+     const sizing=moduleCardWidths(width,columns,minimums,explicit);
+     copies.forEach((el,i)=>{el.style.width=`${sizing[i].width}px`;});
+     const items=copies.map((el,i)=>({height:el.getBoundingClientRect().height,fullWidth:sizing[i].fullWidth}));
      const result=moduleMasonry(width,minimum,items,8,columns);
-     const fixed=items.filter(item=>item.fullWidth).reduce((sum,item)=>sum+item.height+8,0);
-     candidates.push({columns,height:Math.max(0,result.height-fixed)});
+     const fixed=items.filter((_,i)=>explicit[i]).reduce((sum,item)=>sum+item.height+8,0);
+     candidates.push({columns,height:Math.max(0,result.height-fixed),items});
     }
-    selected=chooseModuleColumns(candidates);
+    // Cards that must be full-width at the densest candidate are barriers
+    // for compact groups. Remove their height consistently from every score.
+    const barriers=moduleCardWidths(width,capacity,minimums,explicit).map(s=>s.fullWidth);
+    selected=chooseModuleColumns(candidates.map(c=>({columns:c.columns,height:Math.max(0,c.height-c.items.reduce((sum,item,i)=>sum+(barriers[i]&&!explicit[i]?item.height+8:0),0))})));
+    const compact=elements.filter((el,i)=>el.dataset.collapsed==='true'&&!explicit[i]).length;
+    if(compact>=2&&capacity>=2)selected=Math.max(2,selected);
    }finally{probe.remove();}
    root.dataset.masonry='true';root.dataset.columns=String(selected);
-   const sizing=moduleMasonry(width,minimum,[],8,selected);
-   elements.forEach(el=>{el.style.width=`${el.dataset.fullWidth==='true'?width:sizing.cardWidth}px`;});
-   const result=moduleMasonry(width,minimum,elements.map(el=>({height:el.getBoundingClientRect().height,fullWidth:el.dataset.fullWidth==='true'})),8,selected);
+   const sizing=moduleCardWidths(width,selected,minimums,explicit);
+   elements.forEach((el,i)=>{el.style.width=`${sizing[i].width}px`;});
+   const result=moduleMasonry(width,minimum,elements.map((el,i)=>({height:el.getBoundingClientRect().height,fullWidth:sizing[i].fullWidth})),8,selected);
    result.boxes.forEach((box,i)=>{elements[i].style.left=`${box.left}px`;elements[i].style.top=`${box.top}px`;});
    root.style.height=`${result.height}px`;lastGeometry=geometry(elements);
   };

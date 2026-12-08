@@ -247,7 +247,7 @@ export function ModulesPanel(props: ModulesPanelProps) {
           const fields = definition.fields.filter((field) => fieldVisible(field, module.config));
           return (
             <section
-              data-module-card data-full-width={!!module.layout?.fullWidth} data-min-width={open?(definition.editor?.cardMinWidth??480):260}
+              data-module-card data-collapsed={!open} data-full-width={!!module.layout?.fullWidth} data-min-width={open?(definition.editor?.cardMinWidth??480):260}
               style={{flexBasis:module.layout?.fullWidth?"100%":`${open?(definition.editor?.cardMinWidth??480):260}px`,minWidth:0}}
               className={`module-card ${module.layout?.fullWidth?"full-width":""} ${module.enabled ? "" : "disabled"} ${open ? "" : "collapsed"} ${highlight === module.name ? "focused" : ""}`}
               key={module.name}

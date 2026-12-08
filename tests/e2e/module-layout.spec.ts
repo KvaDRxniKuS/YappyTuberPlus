@@ -81,3 +81,14 @@ test('single-column view returns to manual order, not height priority',async()=>
  const result=moduleMasonry(350,400,[{height:70},{height:80},{height:900}]);
  expect(result.boxes.map(b=>b.top)).toEqual([0,78,166]);
 });
+
+test('one wide tracker does not force collapsed cards to inherit its minimum width',async()=>{
+ const {moduleCardWidths,moduleMasonry}=await import('../../src/components/useModuleMasonry');
+ const sizing=moduleCardWidths(808,3,[620,260,260,260],[false,false,false,false]);
+ expect(sizing[0]).toEqual({fullWidth:true,width:808});
+ expect(sizing.slice(1).map(s=>s.fullWidth)).toEqual([false,false,false]);
+ const result=moduleMasonry(808,260,sizing.map((s,i)=>({height:i===0?900:60,fullWidth:s.fullWidth})),8,3);
+ expect(result.boxes.slice(1).map(b=>b.top)).toEqual([908,908,908]);
+ expect(new Set(result.boxes.slice(1).map(b=>b.left)).size).toBe(3);
+ expect(moduleCardWidths(808,2,[260,260],[true,false])[0]).toEqual({fullWidth:true,width:808});
+});
