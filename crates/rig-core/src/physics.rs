@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all="camelCase", default)]
 pub struct Chain {
     pub name: String,
@@ -10,10 +10,10 @@ pub struct Chain {
     pub gain_x: f64, pub gain_y: f64, pub gain_rotation: f64,
     pub nodes: Vec<Node>,
 }
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Source { pub param:String, pub min:f64, pub max:f64, pub invert:bool, pub weight:f64, pub mode:String }
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all="camelCase", default)]
 pub struct Node {
     pub name:String, pub length:f64, pub rest:f64, pub rest_space:String,
@@ -111,6 +111,18 @@ impl Physics {
 mod tests {
     use super::*;
     fn chain()->Chain {serde_json::from_value(serde_json::json!({"name":"physics.tail","gainX":100,"gainY":100,"gainRotation":45,"nodes":[{"name":"tip","length":60,"rest":40,"restSpace":"parent","min":-90,"max":90,"limitSpace":"parent","stiffness":30,"damping":6,"output":"sin","outputSpace":"parent"}]})).unwrap()}
+    #[test] fn configuration_serializes_with_nested_sources_and_nullable_limits() {
+        let mut c=chain();
+        c.x.push(Source{param:"mouse.x".into(),min:-1.,max:1.,weight:1.,..Source::default()});
+        c.nodes[0].min=None;
+        let json=serde_json::to_value(&c).unwrap();
+        assert_eq!(json["gainX"],100.);
+        assert_eq!(json["x"][0]["param"],"mouse.x");
+        assert!(json["nodes"][0]["min"].is_null());
+        let decoded:Chain=serde_json::from_value(json).unwrap();
+        assert_eq!(decoded.name,c.name);
+        assert_eq!(decoded.nodes[0].min,None);
+    }
     #[test] fn weighted_mix() {
         let sources:Vec<Source>=serde_json::from_value(serde_json::json!([
             {"param":"a","min":0,"max":10,"weight":1,"mode":"average"},
