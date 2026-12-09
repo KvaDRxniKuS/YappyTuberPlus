@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { BehaviourPanel } from "../../src/components/BehaviourPanel";
 import {
-  DEFAULT_BEHAVIOUR, behaviourBlock, readBehaviour, writeBehaviour, type Behaviour,
+  DEFAULT_BEHAVIOUR, behaviourBlock, readBehaviour, writeBehaviour, writeBehaviourFor, type Behaviour,
 } from "../../src/engine/behaviour";
 import { DEFAULT_BASE, type ModuleInstance, type RigObject } from "../../src/types";
 
@@ -264,7 +264,7 @@ test('visibility adds a plain multiplier and edits its source through the shared
  expect(html).toMatch(/<button[^>]*aria-label="Добавить множитель видимости"/);
  expect(html).not.toMatch(/<select[^>]*aria-label="Добавить множитель видимости"/);
  expect(html).toContain('aria-label="Множитель видимости"');
- expect(html).toContain('aria-label="Поиск переменной"');
+ expect(html).toContain('role="combobox"');
  expect(html).not.toContain('title="Источник видимости"');
  expect(readBehaviour(script).visibility).toHaveLength(1);
 });
@@ -279,4 +279,32 @@ test('visibility parameter field infers source type and uses input range metadat
  expect(visibilitySourceForParameter(base,'physics.tail.tip')).toMatchObject({kind:'input',module:'physics',name:'tail.tip'});
  expect(visibilitySourceForParameter(base,'state.opacity')).toMatchObject({kind:'state',name:'opacity'});
  expect(sourceReady(visibilitySourceForParameter(base,''))).toBe(false);
+});
+
+test('all numeric behaviour data can reference live sources without JS arithmetic corruption',()=>{
+  for(const [key,value] of Object.entries(DEFAULT_BEHAVIOUR)){
+    if(typeof value!=='number')continue;
+    const behaviour={...DEFAULT_BEHAVIOUR,voiceModule:'mic',followMouseModule:'mouse',bindings:{[key]:'control.amount'}};
+    const script=writeBehaviour('',behaviour,object).script;
+    expect(script, key).not.toMatch(/NaN|undefined|\[object Object\]/);
+    expect(readBehaviour(script).bindings,key).toEqual({[key]:'control.amount'});
+  }
+});
+
+test('bound zero-default effects generate active expressions and roundtrip without a module',()=>{
+  for(const key of ['smooth','spring','wiggleXAmp','rotationSpring','flickerAmplitude','rotationalLimitLeft']){
+    const script=writeBehaviour('',{...DEFAULT_BEHAVIOUR,bindings:{[key]:'control.amount'},wiggleXFreq:2},object).script;
+    expect(readBehaviour(script).bindings).toEqual({[key]:'control.amount'});
+    expect(script.split('\n').filter(line=>!line.startsWith('#')).join('\n')).toContain('control.amount');
+  }
+});
+
+
+test('numeric edit clears one binding and source-only wobble starts with a useful frequency',()=>{
+ const initial=writeBehaviour('',{...DEFAULT_BEHAVIOUR,bindings:{smooth:'control.a',scaleX:'control.b'}},object).script;
+ const target={...object,script:initial};
+ const next=readBehaviour(writeBehaviourFor([target],target,{smooth:.5})[target.id]);
+ expect(next.smooth).toBe(.5);expect(next.bindings).toEqual({scaleX:'control.b'});
+ const wobble=readBehaviour(writeBehaviourFor([object],object,{bindings:{wiggleXAmp:'control.a'}})[object.id]);
+ expect(wobble.wiggleXFreq).toBe(1);expect(wobble.bindings).toEqual({wiggleXAmp:'control.a'});
 });

@@ -1,3 +1,4 @@
+import {ObjectDataField} from "./ObjectDataField";
 import { useEffect, useRef, useState } from "react";
 import { ImageUp } from "lucide-react";
 import type { MaskSpec, RigObject } from "../types";
@@ -245,7 +246,7 @@ export function MaskSection({ object, mask, objects, onChange }: {
             <input type="checkbox" checked={mask?.invert === true} onChange={(event) => update({ invert: event.target.checked })} />
             <span>Инвертировать: показать то, что снаружи</span>
           </label>
-          <MaskFeather mask={mask} onCommit={(feather) => update({ feather })} />
+          <ObjectDataField object={object} path="mask.feather" label="Мягкий край" suffix="px" onChange={onChange}/>
           <p className="behaviour-hint">
             Настройки пишутся в скрипт объекта блоком «маска», рядом стоит
             формула <code>mask = 1</code>: ноль показывает объект целиком, дробь
@@ -255,32 +256,5 @@ export function MaskSection({ object, mask, objects, onChange }: {
       )}
       {error && <p className="inline-error">{error}</p>}
     </div>
-  );
-}
-
-/** Мягкий край: отдельным компонентом, чтобы не тянуть в него лишний импорт. */
-function MaskFeather({ mask, onCommit }: { mask: MaskSpec | undefined; onCommit: (value: number) => void }) {
-  const [draft, setDraft] = useState(String(mask?.feather ?? 0));
-  useEffect(() => { setDraft(String(mask?.feather ?? 0)); }, [mask?.feather]);
-  const commit = () => {
-    const parsed = Number(draft.replace(",", "."));
-    onCommit(Number.isFinite(parsed) ? Math.max(0, parsed) : 0);
-  };
-  return (
-    <label className="number-field">
-      <span className="number-label">Мягкий край</span>
-      <div className="number-stepper">
-        <input
-          type="number"
-          min={0}
-          step={1}
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={commit}
-          onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
-        />
-        <em>px</em>
-      </div>
-    </label>
   );
 }

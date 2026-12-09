@@ -29,13 +29,14 @@ export function ParamPicker(props:ParamPickerProps){
  useEffect(()=>{popup.current?.querySelector(`[data-option="${active}"]`)?.scrollIntoView({block:'nearest'});},[active,query,tab]);
  return <div className={`pick ${props.className??''}`}><input ref={input} className="pick-input" role="combobox" aria-label={props.title??props.placeholder??'Значение или переменная'} aria-expanded={open} aria-controls={id} aria-autocomplete="list" aria-activedescendant={open&&choices[active]?`${id}-${active}`:undefined} value={draft} placeholder={props.placeholder??'Число или переменная'} title={props.title} spellCheck={false}
  onFocus={()=>{editing.current=true;show();}}
+ onClick={()=>{if(!open){editing.current=true;show();}}}
  onChange={e=>{editing.current=true;navigating.current=false;setDraft(e.target.value);setQuery(e.target.value);setActive(0);setOpen(true);}}
  onBlur={e=>{if(!popup.current?.contains(e.relatedTarget as Node))commit(draft.trim());}}
  onKeyDown={e=>{
   if(e.key==='Escape'){e.preventDefault();editing.current=false;setDraft(props.value);setOpen(false);}
   else if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if(!open)show();else {navigating.current=true;setActive(i=>Math.max(0,Math.min(choices.length-1,i+(e.key==='ArrowDown'?1:-1))));}}
   else if(e.key==='Enter'){e.preventDefault();commit(navigating.current&&choices[active]?choices[active].name:draft.trim());}
- }}/><button type="button" className="parameter-search-button" aria-label="Поиск переменной" title="Поиск переменной" onMouseDown={e=>e.preventDefault()} onClick={()=>{input.current?.focus();show();}}>⌕</button>
+ }}/>
  {open&&createPortal(<div ref={popup} className="source-picker-popup parameter-popup" style={{position:'fixed',...rect}} onMouseDown={e=>e.preventDefault()}>
  <div className="segmented parameter-tabs" role="tablist" aria-label="Категории переменных">{([['all','Все'],['modules','Модули'],['locals','Локальные'],['globals','Глобальные']] as const).map(([key,label])=><button type="button" role="tab" aria-selected={tab===key} className={tab===key?'active':''} key={key} onClick={()=>{setTab(key);setActive(0);}}>{label}</button>)}</div>
  <input aria-label="Поиск переменной по имени" placeholder="Поиск: например vteyle…" value={query} onMouseDown={e=>e.stopPropagation()} onChange={e=>{setQuery(e.target.value);setActive(0);}} onBlur={e=>{if(!popup.current?.contains(e.relatedTarget as Node)&&e.relatedTarget!==input.current)commit(draft.trim());}} onKeyDown={e=>{if(e.key==='Escape'){setOpen(false);}else if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();setActive(i=>Math.max(0,Math.min(choices.length-1,i+(e.key==='ArrowDown'?1:-1))));}else if(e.key==='Enter'&&choices[active]){e.preventDefault();commit(choices[active].name);}}}/>

@@ -1,5 +1,6 @@
+import {moduleConfigSnapshot,resolveModuleConfigs} from "../modules/configBindings";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { InputMark, InputValues, ModuleConfig, ModuleInstance } from "../types";
+import type { InputMark, InputValues, ModuleConfig, ModuleInstance, RigFrame } from "../types";
 import { AudioInputEngine, type AudioFrame, type CalibrationFrame, type DeviceOption } from "../modules/audio";
 import { moduleDefinition } from "../modules/registry";
 import { composeValues, inputEnabled, inputKey, inputMeta, inputTexts, isPointerKind } from "../modules/values";
@@ -79,10 +80,22 @@ const BLINK_TICK = 33;
  *   захват гасится до продолжения.
  */
 export function useModuleInputs(
-  modules: ModuleInstance[],
+  authoredModules: ModuleInstance[],
   libraryVersion = 0,
   capture = true,
+  sourceFrame?:{current:(()=>RigFrame|null)|null},
 ): ModuleInputsApi {
+  const previousInputs=useRef<Record<string,number>>({});
+  const [configSnapshot,setConfigSnapshot]=useState<Record<string,number>>({});
+  const modules=useMemo(()=>resolveModuleConfigs(authoredModules,configSnapshot),[authoredModules,configSnapshot,libraryVersion]);
+  useEffect(()=>{
+    if(!capture||!authoredModules.some(m=>m.enabled&&Object.keys(m.configBindings??{}).length)){setConfigSnapshot({});return;}
+    const tick=()=>{
+      const next=moduleConfigSnapshot(authoredModules,sourceFrame?.current?.()??null,previousInputs.current);
+      setConfigSnapshot(current=>sameRecord(current,next)?current:next);
+    };
+    tick();const timer=window.setInterval(tick,33);return()=>window.clearInterval(timer);
+  },[authoredModules,capture,libraryVersion,sourceFrame]);
   const engineRef = useRef<AudioInputEngine | null>(null);
   const [active, setActive] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -321,7 +334,7 @@ export function useModuleInputs(
   const pointerInputs = usePointerInputs(pointerActive);
   const pointer = pointerInputs.frame;
   // Внешние источники (WebSocket и будущие транспорты) живут рядом с указателем.
-  const externalInputs = useExternalSource(modules, libraryVersion);
+  const externalInputs = useExternalSource(authoredModules, libraryVersion);
 
   // Цвет живёт по времени: значение канала — функция часов, а не события. Без
   // своего тика значения замирали бы, пока в сцене ничего не происходит (нет
@@ -333,7 +346,7 @@ export function useModuleInputs(
   );
   // Свет из экрана: замеры снимает отдельный хук (своя сцена и OBS), а здесь
   // они попадают в те же значения, что и остальные входы.
-  const ambient = useAmbientSample(modules, libraryVersion);
+  const ambient = useAmbientSample(authoredModules, libraryVersion);
   const ambientActive = Object.keys(ambient.obs).length > 0
     || modules.some((module) => module.enabled && moduleDefinition(module.type).kind === "ambient");
 
@@ -364,6 +377,7 @@ export function useModuleInputs(
     meta: inputMeta(modules),
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [modules, audio, manual, auto, pointer, clock, ambient.samples, externalInputs.values, externalInputs.texts, libraryVersion]);
+  previousInputs.current=inputs.values;
 
   return {
     inputs, marks: externalInputs.marks,

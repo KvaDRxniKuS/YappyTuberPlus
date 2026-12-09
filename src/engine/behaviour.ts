@@ -1,3 +1,4 @@
+import {type ScalarExpr,exprText,exprMin,exprMax,exprMul,exprDiv,exprAdd,exprSub,exprPositive,exprNonPositive,exprNeg} from "./scalarExpr";
 import {scalarExpression} from "./scalarValue";
 import type { RigObject, Vec2 } from "../types";
 import { BEHAVIOUR_META, readVisibilitySources, type VisibilitySource } from "./visibility";
@@ -51,6 +52,7 @@ export type DragMode = "right" | "left" | "random" | "alternate";
 export type FollowShape = "ellipse" | "rect";
 
 export interface Behaviour {
+  bindings?:Record<string,string>;
   /** Сглаживание позиции: 0 — без фильтра, 1 — сильно отстаёт. */
   smooth: number;
   /** Упругость позиции: 0 — выключено, 1 — мягкая пружина. */
@@ -347,13 +349,6 @@ function clampNumber(value: number, min: number, max: number, fallback: number):
  * дольше). Гасит разгулявшуюся пружину сглаживание — оно стоит перед ней в
  * цепочке, поэтому «резко дёрнуть и мягко отпустить» — рабочая комбинация.
  */
-function springParams(strength: number): { frequency: number; damping: number } {
-  const force = Math.min(1, Math.max(0, strength));
-  return {
-    frequency: 1.8 + 6.2 * force,
-    damping: 0.8 - 0.55 * force,
-  };
-}
 
 /**
  * Параметры мотора физики: сила — резкость (частота), плавность — вязкость
@@ -383,7 +378,7 @@ export function heavyAngle(pivot: Vec2): number | null {
 
 /** Ничего не настроено — блок не нужен, скрипт остаётся как есть. */
 export function isDefault(behaviour: Behaviour): boolean {
-  return behaviour.rotationSource === "" && behaviour.smooth === 0 && behaviour.spring === 0
+  return !Object.keys(behaviour.bindings??{}).length && behaviour.rotationSource === "" && behaviour.smooth === 0 && behaviour.spring === 0
     && behaviour.rotationSmooth === 0 && behaviour.rotationSpring === 0
     && behaviour.scaleX === 1 && behaviour.scaleY === 1
     && behaviour.squash === 0 && behaviour.bounce === 0
@@ -519,6 +514,10 @@ export function readBehaviour(script: string): Behaviour {
       for (const key of Object.keys(known) as Array<keyof Behaviour>) {
         writable[key] = merged[key];
       }
+      const bindings=source.bindings;
+      if(bindings&&typeof bindings==='object'){
+        known.bindings=Object.fromEntries(Object.entries(bindings).filter(([key,value])=>typeof DEFAULT_BEHAVIOUR[key as keyof Behaviour]==='number'&&typeof value==='string'&&scalarExpression(value)!==null));
+      }
       return known;
     } catch {
       break;
@@ -529,6 +528,19 @@ export function readBehaviour(script: string): Behaviour {
 
 /** Текст блока для текущих настроек и геометрии объекта. */
 export function behaviourBlock(behaviour: Behaviour, object: RigObject): string {
+  const ranges:Record<string,[number,number]>={dragAngle:[0,180],scaleX:[0.05,5],scaleY:[0.05,5],bounceSpeed:[10,2000],bounceHold:[60,5000],wiggleRotFreq:[0,20],wiggleRotAmp:[0,180],dragImpulse:[40,2000],physForce:[0,1],physSmooth:[0,1],followMouseStrength:[0,1],followMouseDead:[0,0.9],followMouseSmooth:[0,2000],followMouseRotX:[-180,180],followMouseRotY:[-180,180],followMouseRotSmooth:[0,2000],flickerAmplitude:[0,1],flickerSpeed:[0.05,30]};
+  const b=(key:keyof Behaviour):ScalarExpr=>{
+    const fallback=behaviour[key] as number,source=behaviour.bindings?.[key];
+    if(!source)return fallback;
+    const range=ranges[key];return range?`limit(${source}, ${range[0]}, ${range[1]})`:source;
+  };
+  const num=exprText;
+  const springParams=(strength:ScalarExpr)=>{const force=exprMin(1,exprMax(0,strength));return {frequency:exprAdd(1.8,exprMul(6.2,force)),damping:exprSub(.8,exprMul(.55,force))};};
+  const spring=(input:string,strength:ScalarExpr)=>{
+    const {frequency,damping}=springParams(strength);
+    const result=`spring(${input}, ${num(frequency)}, ${num(damping)})`;
+    return typeof strength==='string'?`(${num(strength)} > 0 ? ${result} : (${input}))`:result;
+  };
   const hasParent = Boolean(object.parentId);
   const seed = seedOf(object.id);
   const scale = hasParent ? "inherit" : "1";
@@ -559,26 +571,27 @@ export function behaviourBlock(behaviour: Behaviour, object: RigObject): string 
    * случайность живёт в плавном дрейфе фазы и амплитуды — движение не
    * повторяется, ритм и размах соответствуют числам в панели.
    */
-  const wobble = (localSeed: number, amplitude: number, frequency: number, random: boolean): string | null => {
-    if (amplitude <= 0 || frequency <= 0) return null;
+  const wobble = (localSeed: number, amplitude: ScalarExpr, frequency: ScalarExpr, random: boolean): string | null => {
+    if (exprNonPositive(amplitude) || exprNonPositive(frequency)) return null;
     const phase = ((localSeed % 100) / 100) * 2 * Math.PI;
     const angle = random
       ? `time * 2 * pi * ${num(frequency)} + ${num(phase)} + noise(${localSeed + 11}, 0.35) * 2.6`
       : `time * 2 * pi * ${num(frequency)} + ${num(phase)}`;
     const gain = random ? ` * (0.72 + 0.28 * abs(noise(${localSeed + 23}, 0.45)))` : "";
-    return `sin(${angle}) * ${num(amplitude)}${gain}`;
+    const wave=`sin(${angle}) * ${num(amplitude)}${gain}`;
+    return typeof frequency==='string'||typeof amplitude==='string'?`(${num(frequency)} > 0 and ${num(amplitude)} > 0 ? ${wave} : 0)`:wave;
   };
 
-  const wiggle = (axis: "x" | "y", amplitude: number, frequency: number): string | null => {
+  const wiggle = (axis: "x" | "y", amplitude: ScalarExpr, frequency: ScalarExpr): string | null => {
     const localSeed = seed + (axis === "x" ? 0 : 1);
     const random = axis === "y" ? behaviour.wiggleYRandom : behaviour.wiggleRandom;
     return wobble(localSeed, amplitude, frequency, random);
   };
 
-  const position = behaviour.smooth > 0 || behaviour.spring > 0;
-  const bounce = behaviour.bounce > 0;
-  const wiggleX = wiggle("x", behaviour.wiggleXAmp, behaviour.wiggleXFreq);
-  const wiggleY = wiggle("y", behaviour.wiggleYAmp, behaviour.wiggleYFreq);
+  const position = exprPositive(b("smooth")) || exprPositive(b("spring"));
+  const bounce = exprPositive(b("bounce"));
+  const wiggleX = wiggle("x", b("wiggleXAmp"), b("wiggleXFreq"));
+  const wiggleY = wiggle("y", b("wiggleYAmp"), b("wiggleYFreq"));
 
   // Фильтр ставится ПОСЛЕ сборки цели: так drag/пружина гасят и наследство
   // родителя, и покачивание, и подпрыгивание — реакцию объекта в абсолюте.
@@ -597,10 +610,9 @@ export function behaviourBlock(behaviour: Behaviour, object: RigObject): string 
     if (!position) return delta;
     const apply = (input: string): string => {
       let result = input;
-      if (behaviour.smooth > 0) result = `smooth(${result}, ${num(behaviour.smooth * 260)})`;
-      if (behaviour.spring > 0) {
-        const { frequency, damping } = springParams(behaviour.spring);
-        result = `spring(${result}, ${num(frequency)}, ${num(damping)})`;
+      if (exprPositive(b("smooth"))) result = `smooth(${result}, ${num(exprMul(b("smooth"),260))})`;
+      if (exprPositive(b("spring"))) {
+        result = spring(result,b("spring"));
       }
       return result;
     };
@@ -629,33 +641,33 @@ export function behaviourBlock(behaviour: Behaviour, object: RigObject): string 
    * мыши дёргало бы спрайт постоянно.
    */
   // Пределы сустава: они ограничивают и покачивание, и доворот за мышью.
-  const limitLeft = Math.max(0, behaviour.rotationalLimitLeft);
-  const limitRight = Math.max(0, behaviour.rotationalLimitRight);
-  const limits = limitLeft > 0 || limitRight > 0;
+  const limitLeft = exprMax(0, b("rotationalLimitLeft"));
+  const limitRight = exprMax(0, b("rotationalLimitRight"));
+  const limits = exprPositive(limitLeft) || exprPositive(limitRight);
 
   const followModule = behaviour.followMouseModule.trim();
-  const followRotX = Math.min(180, Math.max(-180, behaviour.followMouseRotX));
-  const followRotY = Math.min(180, Math.max(-180, behaviour.followMouseRotY));
+  const followRotX = exprMin(180, exprMax(-180, b("followMouseRotX")));
+  const followRotY = exprMin(180, exprMax(-180, b("followMouseRotY")));
   const followRotate = followModule !== "" && (followRotX !== 0 || followRotY !== 0);
   const followOn = followModule !== ""
-    && ((behaviour.followMouseStrength > 0
+    && ((exprPositive(b("followMouseStrength"))
       && (behaviour.followMouseAxisX || behaviour.followMouseAxisY)) || followRotate);
   const follow = (() => {
     if (!followOn) return null;
-    const strength = Math.min(1, Math.max(0, behaviour.followMouseStrength));
-    const dead = Math.min(0.9, Math.max(0, behaviour.followMouseDead));
+    const strength = exprMin(1, exprMax(0, b("followMouseStrength")));
+    const dead = exprMin(0.9, exprMax(0, b("followMouseDead")));
     const ellipse = behaviour.followMouseLimit !== "rect";
     // Полуоси: ширина и высота — полный размер области.
-    const halfW = Math.max(1, behaviour.followMouseWidth / 2);
-    const halfH = Math.max(1, behaviour.followMouseHeight / 2);
+    const halfW = exprMax(1, exprDiv(b("followMouseWidth"),2));
+    const halfH = exprMax(1, exprDiv(b("followMouseHeight"),2));
     /** Ход одной оси: −1…1, с мёртвой зоной и инверсией. */
     const travel = (axis: "x" | "y"): string => {
       const raw = `${followModule}.${axis}`;
       const signed = behaviour.followMouseInvert ? `(-${raw})` : raw;
-      if (dead <= 0) return signed;
+      if (exprNonPositive(dead)) return signed;
       // После вырезания середины остаток растягивается на весь ход: иначе
       // край области так и не давал бы полного смещения.
-      return `sign(${signed}) * max(abs(${signed}) - ${num(dead)}, 0) / ${num(1 - dead)}`;
+      return `sign(${signed}) * max(abs(${signed}) - ${num(dead)}, 0) / ${num(exprSub(1,dead))}`;
     };
     let x = behaviour.followMouseAxisX ? `${travel("x")} * ${num(halfW)} * ${num(strength)}` : "0";
     let y = behaviour.followMouseAxisY ? `${travel("y")} * ${num(halfH)} * ${num(strength)}` : "0";
@@ -671,11 +683,11 @@ export function behaviourBlock(behaviour: Behaviour, object: RigObject): string 
       x = `(${x}) * ${scale}`;
       y = `(${y}) * ${scale}`;
     } else {
-      x = `limit(${x}, ${num(-halfW)}, ${num(halfW)})`;
-      y = `limit(${y}, ${num(-halfH)}, ${num(halfH)})`;
+      x = `limit(${x}, ${num(exprNeg(halfW))}, ${num(halfW)})`;
+      y = `limit(${y}, ${num(exprNeg(halfH))}, ${num(halfH)})`;
     }
-    const ms = Math.min(2000, Math.max(0, behaviour.followMouseSmooth));
-    const wrap = (expression: string) => (ms > 0 ? `smooth(${expression}, ${num(ms)})` : expression);
+    const ms = exprMin(2000, exprMax(0, b("followMouseSmooth")));
+    const wrap = (expression: string) => (exprPositive(ms) ? `smooth(${expression}, ${num(ms)})` : expression);
 
     /**
      * Доворот за мышью.
@@ -692,17 +704,17 @@ export function behaviourBlock(behaviour: Behaviour, object: RigObject): string 
         followRotX !== 0 ? `${travel("x")} * ${num(followRotX)}` : null,
         followRotY !== 0 ? `${travel("y")} * ${num(followRotY)}` : null,
       ].filter(Boolean) as string[];
-      const rotMs = Math.min(2000, Math.max(0, behaviour.followMouseRotSmooth));
+      const rotMs = exprMin(2000, exprMax(0, b("followMouseRotSmooth")));
       let expression = parts.join(" + ");
-      if (rotMs > 0) expression = `smooth(${expression}, ${num(rotMs)})`;
+      if (exprPositive(rotMs)) expression = `smooth(${expression}, ${num(rotMs)})`;
       // Свой `limit` тут не нужен: пределы сустава ставятся ниже на всё
       // отклонение от покоя, вместе с покачиванием и доворотом от речи.
       rotation = expression;
     }
 
     return {
-      x: behaviour.followMouseStrength > 0 && behaviour.followMouseAxisX ? wrap(x) : null,
-      y: behaviour.followMouseStrength > 0 && behaviour.followMouseAxisY ? wrap(y) : null,
+      x: exprPositive(b("followMouseStrength")) && behaviour.followMouseAxisX ? wrap(x) : null,
+      y: exprPositive(b("followMouseStrength")) && behaviour.followMouseAxisY ? wrap(y) : null,
       rotation,
     };
   })();
@@ -728,14 +740,14 @@ export function behaviourBlock(behaviour: Behaviour, object: RigObject): string 
     if (bounce && speak) {
       // Скорость подъёма задаётся отдельно от фильтра позиции, поэтому
       // «резкий прыжок при вязком следовании» — рабочая комбинация.
-      const rise = `smooth(${speak}, ${num(behaviour.bounceSpeed)})`;
+      const rise = `smooth(${speak}, ${num(b("bounceSpeed"))})`;
       // Один прыжок — это импульс: быстрый фронт минус медленный спад. Разница
       // гаснет, даже если речь не кончилась, а в тишине оба слагаемых уходят в
       // ноль, и следующий всплеск речи снова даёт прыжок.
       const shape = behaviour.bounceOnce
-        ? `max(${rise} - smooth(${speak}, ${num(Math.max(behaviour.bounceHold, behaviour.bounceSpeed))}), 0)`
+        ? `max(${rise} - smooth(${speak}, ${num(exprMax(b("bounceHold"), b("bounceSpeed")))}), 0)`
         : rise;
-      const hop = `${shape} * ${num(behaviour.bounce)}`;
+      const hop = `${shape} * ${num(b("bounce"))}`;
       // Если внешнего фильтра нет, подпрыгивание сглаживает собственная пружина:
       // иначе объект дёргался бы мгновенно.
       parts.push(`- ${position ? hop : `spring(${hop}, 2.2, 0.55)`}`);
@@ -745,14 +757,14 @@ export function behaviourBlock(behaviour: Behaviour, object: RigObject): string 
   }
 
   // Доворот от речи без микрофона не на что опереть: поля нет — формулы нет.
-  const drag = behaviour.dragAngle > 0 && speak !== null;
-  const rotFilter = behaviour.rotationSmooth > 0 || behaviour.rotationSpring > 0;
+  const drag = exprPositive(b("dragAngle")) && speak !== null;
+  const rotFilter = exprPositive(b("rotationSmooth")) || exprPositive(b("rotationSpring"));
   const heavy = heavyAngle(object.pivot);
 
 
   // Угловое покачивание — такой же генератор, как у позиции, но со своим
   // переключателем случайности: хвосту нужен шум, а маятнику — синусоида.
-  const wiggleRot = wobble(seed + 2, behaviour.wiggleRotAmp, behaviour.wiggleRotFreq, behaviour.wiggleRotRandom);
+  const wiggleRot = wobble(seed + 2, b("wiggleRotAmp"), b("wiggleRotFreq"), behaviour.wiggleRotRandom);
 
   // Доворот от речи: угол 0..180 и отдельное направление. «Случайно» — сторона
   // выбирается заново примерно раз в 0.7 с, «поочерёдно» — жёсткое
@@ -763,8 +775,12 @@ export function behaviourBlock(behaviour: Behaviour, object: RigObject): string 
   const dragDirection = (): string => {
     // Ноль с одной стороны — честный запрет: в эту сторону доворота нет вовсе,
     // поэтому «случайно» и «поочерёдно» не бьются о закрытый упор.
-    if (limitLeft === 0 && limitRight > 0) return "1";
-    if (limitRight === 0 && limitLeft > 0) return "-1";
+    if (limitLeft === 0 && typeof limitRight==='number' && limitRight > 0) return "1";
+    if (limitRight === 0 && typeof limitLeft==='number' && limitLeft > 0) return "-1";
+    if(typeof limitLeft==='string'||typeof limitRight==='string'){
+      const fallback=behaviour.dragMode==='left'?'-1':behaviour.dragMode==='random'?`sign(rnd(${phrase} + ${seed + 3}, -1, 1))`:behaviour.dragMode==='alternate'?`sign(cos(time * ${num(5.236)}))`:'1';
+      return `(${num(limitLeft)} == 0 and ${num(limitRight)} > 0 ? 1 : (${num(limitRight)} == 0 and ${num(limitLeft)} > 0 ? -1 : ${fallback}))`;
+    }
     if (behaviour.dragMode === "left") return "-1";
     if (behaviour.dragMode === "random") return `sign(rnd(${phrase} + ${seed + 3}, -1, 1))`;
     if (behaviour.dragMode === "alternate") return `sign(cos(time * ${num(5.236)}))`;
@@ -772,8 +788,8 @@ export function behaviourBlock(behaviour: Behaviour, object: RigObject): string 
   };
   const dragAmount = `${
     behaviour.dragInRange
-      ? `rnd(${phrase} + ${seed + 4}, 0, ${num(behaviour.dragAngle)})`
-      : num(behaviour.dragAngle)
+      ? `rnd(${phrase} + ${seed + 4}, 0, ${num(b("dragAngle"))})`
+      : num(b("dragAngle"))
   } * ${dragDirection()}`;
   const dragPush = `${speak} * ${dragAmount}`;
   const followTurn = follow?.rotation ?? null;
@@ -786,10 +802,9 @@ export function behaviourBlock(behaviour: Behaviour, object: RigObject): string 
   // родителя, а не сумму с его углом.
   const rotateFilter = (expression: string): string => {
     let result = expression;
-    if (behaviour.rotationSmooth > 0) result = `smooth(${result}, ${num(behaviour.rotationSmooth * 260)})`;
-    if (behaviour.rotationSpring > 0) {
-      const { frequency, damping } = springParams(behaviour.rotationSpring);
-      result = `spring(${result}, ${num(frequency)}, ${num(damping)})`;
+    if (exprPositive(b("rotationSmooth"))) result = `smooth(${result}, ${num(exprMul(b("rotationSmooth"),260))})`;
+    if (exprPositive(b("rotationSpring"))) {
+      result = spring(result,b("rotationSpring"));
     }
     return result;
   };
@@ -817,7 +832,8 @@ export function behaviourBlock(behaviour: Behaviour, object: RigObject): string 
       if (!rotFilter && drag) dev = `spring(${dev}, 2.4, 0.35)`;
       const delta = rotateDelta(dev);
       // Предел — на отклонение от родителя: сумма с его углом не ограничена.
-      expression = limits ? `limit(${delta}, ${num(-limitLeft)}, ${num(limitRight)})` : delta;
+      const limited=`limit(${delta}, ${num(exprNeg(limitLeft))}, ${num(limitRight)})`;
+      expression = typeof limitLeft==='string'||typeof limitRight==='string'?`(${num(limitLeft)} > 0 or ${num(limitRight)} > 0 ? ${limited} : (${delta}))`:limits?limited:delta;
     } else {
       // Отклонения нет — остаётся только «провис» наследства, и лишь если его
       // попросили галочкой: иначе добавка честно равна нулю.
@@ -833,36 +849,36 @@ export function behaviourBlock(behaviour: Behaviour, object: RigObject): string 
    * выглядит как `sizeX = inherit * sizeX_behaviour`. Поэтому «Масштаб» из
    * инспектора и сквош живут в одном канале и не спорят с ручной формулой.
    */
-  const factorX = num(behaviour.scaleX);
-  const factorY = num(behaviour.scaleY);
+  const factorX = num(b("scaleX"));
+  const factorY = num(b("scaleY"));
 
   // Абсолютная база нужна только для прошлого сквоша: `state.sizeY` — итоговый
   // размер (наследство родителя × множитель канала), а база — тот же размер без
   // сквоша. Разность в пикселях и была прошлым сквошем; менять на долю нельзя —
   // сравнение с `abs(значение) * база` потеряло бы размерность.
-  const absoluteBase = (value: number): string => {
+  const absoluteBase = (value: ScalarExpr): string => {
     if (!hasParent) return num(value);
     return value === 1 ? "inherit" : `inherit * ${num(value)}`;
   };
-  const baseY = absoluteBase(behaviour.scaleY);
+  const baseY = absoluteBase(b("scaleY"));
 
-  if (behaviour.squash !== 0 && speak) {
+  if (b("squash") !== 0 && speak) {
     // Сквош бывает отрицательным, и тогда «рост» цели означает уменьшение.
-    const value = `${speak} * ${num(behaviour.squash)}`;
+    const value = `${speak} * ${num(b("squash"))}`;
     const past = `abs(state.sizeY - (${baseY}))`;
-    const timing = `abs(${value}) * (${baseY}) > ${past} ? ${num(behaviour.squashIn)} : ${num(behaviour.squashOut)}`;
+    const timing = `abs(${value}) * (${baseY}) > ${past} ? ${num(b("squashIn"))} : ${num(b("squashOut"))}`;
     // Объём держим вокруг новой базы: растянулись по Y — сжались по X.
     // Множители: `2·scaleX − sizeY_behaviour·(scaleX/scaleY)`, что при равных
     // масштабах даёт ровно `2 − sizeY_behaviour`.
-    const ratio = behaviour.scaleX / behaviour.scaleY;
-    const ratioTerm = Math.abs(ratio - 1) < 1e-9 ? "" : ` * ${num(ratio)}`;
+    const ratio = exprDiv(b("scaleX"),b("scaleY"));
+    const ratioTerm = typeof ratio==='number'&&Math.abs(ratio - 1) < 1e-9 ? "" : ` * ${num(ratio)}`;
     body.push(
       `sizeY_behaviour = ${factorY} * (1 + smooth(${value}, ${timing}))`,
       `sizeX_behaviour = 2 * ${factorX} - sizeY_behaviour${ratioTerm}`,
     );
   } else {
-    if (behaviour.scaleX !== 1) body.push(`sizeX_behaviour = ${factorX}`);
-    if (behaviour.scaleY !== 1) body.push(`sizeY_behaviour = ${factorY}`);
+    if (b("scaleX") !== 1) body.push(`sizeX_behaviour = ${factorX}`);
+    if (b("scaleY") !== 1) body.push(`sizeY_behaviour = ${factorY}`);
   }
 
   const rules: string[] = [];
@@ -885,13 +901,13 @@ export function behaviourBlock(behaviour: Behaviour, object: RigObject): string 
 
   // Мерцание: волна 0…1, вычтенная из полной яркости. Синус — ровное «дыхание»
   // лампы, шум — неровное, как у свечи или костра.
-  const flicker = Math.min(1, Math.max(0, behaviour.flickerAmplitude));
-  if (flicker > 0) {
-    const speed = Math.min(30, Math.max(0.05, behaviour.flickerSpeed));
+  const flicker = exprMin(1, exprMax(0, b("flickerAmplitude")));
+  if (exprPositive(flicker)) {
+    const speed = exprMin(30, exprMax(0.05, b("flickerSpeed")));
     const wave = behaviour.flickerStyle === "noise"
       ? `noise(${num(seedOf(object.id))}, ${num(speed)})`
       // Период синуса — 1 / скорость: 2π превращает герцы в радианы.
-      : `sin(time * ${num(2 * Math.PI * speed)})`;
+      : `sin(time * ${num(exprMul(2 * Math.PI,speed))})`;
     // Прозрачность — множитель: полная яркость равна единице, и канал
     // можно умножить на любую авторскую формулу.
     body.push(`opacity_behaviour = 1 - ${num(flicker)} * (0.5 - 0.5 * ${wave})`);
@@ -899,7 +915,7 @@ export function behaviourBlock(behaviour: Behaviour, object: RigObject): string 
 
   // Источник можно выбрать до включения правила. Сохраняем метаданные, иначе
   // контролируемый селектор после перерисовки вернулся бы к первому модулю.
-  if (!body.length && !voice && !eye && !behaviour.visibility.length) return "";
+  if (!body.length && !voice && !eye && !behaviour.visibility.length && !Object.keys(behaviour.bindings??{}).length) return "";
   return [
     START,
     `${META}${JSON.stringify(behaviour)}`,
@@ -999,10 +1015,10 @@ export function coupleWiggle(behaviour: Behaviour, patch: Partial<Behaviour>): v
     frequencyKey: "wiggleXFreq" | "wiggleYFreq" | "wiggleRotFreq",
     defaultAmplitude: number,
   ) => {
-    if (patch[amplitudeKey] !== undefined && behaviour[amplitudeKey] > 0 && behaviour[frequencyKey] === 0) {
+    if ((patch[amplitudeKey] !== undefined || patch.bindings?.[amplitudeKey]) && (behaviour[amplitudeKey] > 0 || behaviour.bindings?.[amplitudeKey]) && behaviour[frequencyKey] === 0 && !behaviour.bindings?.[frequencyKey]) {
       behaviour[frequencyKey] = 1;
     }
-    if (patch[frequencyKey] !== undefined && behaviour[frequencyKey] > 0 && behaviour[amplitudeKey] === 0) {
+    if ((patch[frequencyKey] !== undefined || patch.bindings?.[frequencyKey]) && (behaviour[frequencyKey] > 0 || behaviour.bindings?.[frequencyKey]) && behaviour[amplitudeKey] === 0 && !behaviour.bindings?.[amplitudeKey]) {
       behaviour[amplitudeKey] = defaultAmplitude;
     }
   };
@@ -1025,7 +1041,9 @@ export function writeBehaviourFor(
   const scripts: Record<string, string> = {};
   for (const target of targets) {
     const current = target.id === primary.id ? shown : readBehaviour(target.script);
-    const merged: Behaviour = { ...current, ...patch };
+    const bindings={...current.bindings,...patch.bindings};
+    for(const [key,value] of Object.entries(patch))if(typeof value==='number')delete bindings[key];
+    const merged: Behaviour = { ...current, ...patch,bindings:Object.keys(bindings).length?bindings:undefined };
     coupleWiggle(merged, patch);
     scripts[target.id] = writeBehaviour(target.script, merged, target).script;
   }

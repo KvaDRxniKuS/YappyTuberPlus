@@ -42,5 +42,5 @@ export function synchronizePhysicsNames(preset:RigPreset,modules:ModuleInstance[
    try{return prefix+JSON.stringify(data(JSON.parse(json)));}catch{return line;}
   });
  };
- return {...preset,globals:script(preset.globals),objects:preset.objects.map(o=>({...o,script:script(o.script)})),modules:modules.map(m=>({...m,config:data(m.config) as ModuleInstance['config'],...(m.disabledInputs?{disabledInputs:m.disabledInputs.map(name=>replace(`${m.name}.${name}`).slice(m.name.length+1))}:{})}))};
+ return {...preset,globals:script(preset.globals),environment:data(preset.environment) as RigPreset['environment'],objects:preset.objects.map(o=>({...o,script:script(o.script),...(o.baseBindings?{baseBindings:data(o.baseBindings) as typeof o.baseBindings}:{}),...(o.dataBindings?{dataBindings:data(o.dataBindings) as Record<string,string>}:{})})),modules:modules.map(m=>({...m,...(m.configBindings?{configBindings:data(m.configBindings) as Record<string,string>}:{}),config:data(m.config) as ModuleInstance['config'],...(m.disabledInputs?{disabledInputs:m.disabledInputs.map(name=>replace(`${m.name}.${name}`).slice(m.name.length+1))}:{})}))};
 }

@@ -1,3 +1,5 @@
+import {NumberField} from "./NumberField";
+import {ScalarField} from "./ScalarField";
 import {ParamPicker,ParameterSources} from "./ParamPicker";
 import {SourcePicker} from "./SourcePicker";
 import { useContext, useMemo, useState, type ReactNode } from "react";
@@ -36,7 +38,7 @@ interface BehaviourPanelProps {
   parameters?: string[];
 }
 
-function Row({ label, hint, value, min, max, step, unit, onCommit }: {
+function Row({ label, hint, value, min, max, step, unit, onCommit, binding, onSource }: {
   label: string;
   hint?: string;
   value: number;
@@ -45,36 +47,16 @@ function Row({ label, hint, value, min, max, step, unit, onCommit }: {
   step: number;
   unit: string;
   onCommit: (value: number) => void;
+  binding?:string; onSource?:(source:string)=>void;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const clamp = (input: number) => Math.min(max, Math.max(min, input));
-
-  // Пока печатают — только черновик: иначе «0.5» превращалось бы в «5»,
-  // а промежуточное «1» в поле с максимумом 1 обрезало бы следующую цифру.
-  const type = (text: string) => setDraft(text);
-  const commit = () => {
-    const parsed = Number((draft ?? "").trim().replace(",", "."));
-    if ((draft ?? "").trim() !== "" && Number.isFinite(parsed)) onCommit(clamp(parsed));
-    setDraft(null);
-  };
-
+  const clamp=(v:number)=>Math.min(max,Math.max(min,v));
   return (
     <div className="behaviour-row">
       <div className="behaviour-row-head">
         <span>{label}{hint && <small>{hint}</small>}</span>
         <span className="behaviour-value-wrap">
-          <input
-            className="behaviour-value"
-            type="number"
-            min={min}
-            max={max}
-            step={step}
-            value={draft ?? value}
-            onChange={(event) => type(event.target.value)}
-            onBlur={commit}
-            onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
-            title="Можно вписать число руками"
-          />
+          {onSource ? <ScalarField value={value} binding={binding} title={label} min={min} max={max} onCommit={next=>{if(typeof next==='string')onSource(next);else if(next!==null)onCommit(next);}}/>
+          : <NumberField value={value} min={min} max={max} step={step} onCommit={onCommit}/>}
           <small>{unit.trim()}</small>
         </span>
       </div>
@@ -612,13 +594,13 @@ export function BehaviourPanel({parameters = [], object, selection, onChange, on
           охватывает и движение родителя. Предел сустава ограничивает только доворот, а не угол
           родителя.
         </p>
-        <Row label="Сглаживание" hint="drag: 0 — без фильтра" unit="" value={behaviour.smooth}
+        <Row label="Сглаживание" hint="drag: 0 — без фильтра" unit="" value={behaviour.smooth} binding={behaviour.bindings?.smooth} onSource={source=>patch({bindings:{smooth:source}})}
           min={0} max={1} step={0.01} onCommit={(smooth) => patch({ smooth })} />
-        <Row label="Пружина" hint="сила: резче тянет и сильнее качается" unit="" value={behaviour.spring}
+        <Row label="Пружина" hint="сила: резче тянет и сильнее качается" unit="" value={behaviour.spring} binding={behaviour.bindings?.spring} onSource={source=>patch({bindings:{spring:source}})}
           min={0} max={1} step={0.01} onCommit={(spring) => patch({ spring })} />
-        <Row label="Сглаживание поворота" unit="" value={behaviour.rotationSmooth}
+        <Row label="Сглаживание поворота" unit="" value={behaviour.rotationSmooth} binding={behaviour.bindings?.rotationSmooth} onSource={source=>patch({bindings:{rotationSmooth:source}})}
           min={0} max={1} step={0.01} onCommit={(rotationSmooth) => patch({ rotationSmooth })} />
-        <Row label="Пружина поворота" unit="" value={behaviour.rotationSpring}
+        <Row label="Пружина поворота" unit="" value={behaviour.rotationSpring} binding={behaviour.bindings?.rotationSpring} onSource={source=>patch({bindings:{rotationSpring:source}})}
           min={0} max={1} step={0.01} onCommit={(rotationSpring) => patch({ rotationSpring })} />
         <div className="behaviour-state">
           <span>Сглаживать и наследство<small>фильтр охватывает движение родителя</small></span>
@@ -637,21 +619,21 @@ export function BehaviourPanel({parameters = [], object, selection, onChange, on
           ширину можно править здесь, не заходя в инспектор. Они умножаются на «Масштаб X/Y» из
           инспектора и работают вместе со сквошем: растянулись по одной оси — сжались по другой.
         </p>
-        <Row label="Размер X" hint="скаляр к базовому размеру" unit="×" value={behaviour.scaleX}
+        <Row label="Размер X" hint="скаляр к базовому размеру" unit="×" value={behaviour.scaleX} binding={behaviour.bindings?.scaleX} onSource={source=>patch({bindings:{scaleX:source}})}
           min={0.05} max={5} step={0.01} onCommit={(scaleX) => patch({ scaleX })} />
-        <Row label="Размер Y" hint="скаляр к базовому размеру" unit="×" value={behaviour.scaleY}
+        <Row label="Размер Y" hint="скаляр к базовому размеру" unit="×" value={behaviour.scaleY} binding={behaviour.bindings?.scaleY} onSource={source=>patch({bindings:{scaleY:source}})}
           min={0.05} max={5} step={0.01} onCommit={(scaleY) => patch({ scaleY })} />
         {hasVoice ? (
           <>
-            <Row label="Сквош" hint="минус меняет оси местами" unit="" value={behaviour.squash}
+            <Row label="Сквош" hint="минус меняет оси местами" unit="" value={behaviour.squash} binding={behaviour.bindings?.squash} onSource={source=>patch({bindings:{squash:source}})}
               min={-1} max={1} step={0.01} onCommit={(squash) => patch({ squash })} />
-            <Row label="Скорость деформации" unit="мс" value={behaviour.squashIn}
+            <Row label="Скорость деформации" unit="мс" value={behaviour.squashIn} binding={behaviour.bindings?.squashIn} onSource={source=>patch({bindings:{squashIn:source}})}
               min={20} max={600} step={10} onCommit={(squashIn) => patch({ squashIn })} />
-            <Row label="Скорость возврата" unit="мс" value={behaviour.squashOut}
+            <Row label="Скорость возврата" unit="мс" value={behaviour.squashOut} binding={behaviour.bindings?.squashOut} onSource={source=>patch({bindings:{squashOut:source}})}
               min={20} max={600} step={10} onCommit={(squashOut) => patch({ squashOut })} />
-            <Row label="Подпрыгивание при речи" hint="вверх, пиксели" unit="px" value={behaviour.bounce}
+            <Row label="Подпрыгивание при речи" hint="вверх, пиксели" unit="px" value={behaviour.bounce} binding={behaviour.bindings?.bounce} onSource={source=>patch({bindings:{bounce:source}})}
               min={0} max={400} step={1} onCommit={(bounce) => patch({ bounce })} />
-            <Row label="Скорость подпрыгивания" hint="меньше — резче" unit="мс" value={behaviour.bounceSpeed}
+            <Row label="Скорость подпрыгивания" hint="меньше — резче" unit="мс" value={behaviour.bounceSpeed} binding={behaviour.bindings?.bounceSpeed} onSource={source=>patch({bindings:{bounceSpeed:source}})}
               min={20} max={600} step={10} onCommit={(bounceSpeed) => patch({ bounceSpeed })} />
             <div className="behaviour-state">
               <span>Прыгать один раз<small>иначе — держится всю речь</small></span>
@@ -662,7 +644,7 @@ export function BehaviourPanel({parameters = [], object, selection, onChange, on
               />
             </div>
             {behaviour.bounceOnce && (
-              <Row label="Длительность прыжка" hint="сколько держится вверху" unit="мс" value={behaviour.bounceHold}
+              <Row label="Длительность прыжка" hint="сколько держится вверху" unit="мс" value={behaviour.bounceHold} binding={behaviour.bindings?.bounceHold} onSource={source=>patch({bindings:{bounceHold:source}})}
                 min={100} max={3000} step={50} onCommit={(bounceHold) => patch({ bounceHold })} />
             )}
           </>
@@ -674,7 +656,7 @@ export function BehaviourPanel({parameters = [], object, selection, onChange, on
         <div className="behaviour-source-row"><span>Источник поворота<small>Значение в градусах</small></span><SourcePicker placeholder="Источник поворота" emptyLabel="Нет" value={behaviour.rotationSource} options={[behaviour.rotationSource,...parameters,...(modules??[]).flatMap(m=>instanceInputs(m).map(input=>`${m.name}.${input.name}`))].filter(Boolean).map(value=>({value}))} allowCustom onChange={rotationSource=>patch({rotationSource})}/></div>
         {hasVoice && (
           <>
-            <Row label="Поворот при речи" hint="максимум, 0 — выключено" unit="°" value={behaviour.dragAngle}
+            <Row label="Поворот при речи" hint="максимум, 0 — выключено" unit="°" value={behaviour.dragAngle} binding={behaviour.bindings?.dragAngle} onSource={source=>patch({bindings:{dragAngle:source}})}
               min={0} max={180} step={1} onCommit={(dragAngle) => patch({ dragAngle })} />
             <div className="behaviour-state">
               <span>Направление<small>куда доворачивать</small></span>
@@ -706,9 +688,9 @@ export function BehaviourPanel({parameters = [], object, selection, onChange, on
             </div>
           </>
         )}
-        <Row label="Предел влево" hint="0 — не поворачивать влево" unit="°" value={behaviour.rotationalLimitLeft}
+        <Row label="Предел влево" hint="0 — не поворачивать влево" unit="°" value={behaviour.rotationalLimitLeft} binding={behaviour.bindings?.rotationalLimitLeft} onSource={source=>patch({bindings:{rotationalLimitLeft:source}})}
           min={0} max={180} step={1} onCommit={(rotationalLimitLeft) => patch({ rotationalLimitLeft })} />
-        <Row label="Предел вправо" hint="0 — не поворачивать вправо" unit="°" value={behaviour.rotationalLimitRight}
+        <Row label="Предел вправо" hint="0 — не поворачивать вправо" unit="°" value={behaviour.rotationalLimitRight} binding={behaviour.bindings?.rotationalLimitRight} onSource={source=>patch({bindings:{rotationalLimitRight:source}})}
           min={0} max={180} step={1} onCommit={(rotationalLimitRight) => patch({ rotationalLimitRight })} />
         <p className="behaviour-hint">
           Пределы — это диапазон сустава <b>вокруг положения покоя</b>: объект не вылетает из него,
@@ -733,9 +715,9 @@ export function BehaviourPanel({parameters = [], object, selection, onChange, on
             title="Неповторяющееся покачивание по X: частота остаётся заданной, дрейфуют фаза и амплитуда"
           />
         </div>
-        <Row label="X · частота" unit="Гц" value={behaviour.wiggleXFreq}
+        <Row label="X · частота" unit="Гц" value={behaviour.wiggleXFreq} binding={behaviour.bindings?.wiggleXFreq} onSource={source=>patch({bindings:{wiggleXFreq:source}})}
           min={0} max={8} step={0.1} onCommit={(wiggleXFreq) => patch({ wiggleXFreq })} />
-        <Row label="X · амплитуда" unit="px" value={behaviour.wiggleXAmp}
+        <Row label="X · амплитуда" unit="px" value={behaviour.wiggleXAmp} binding={behaviour.bindings?.wiggleXAmp} onSource={source=>patch({bindings:{wiggleXAmp:source}})}
           min={0} max={60} step={0.5} onCommit={(wiggleXAmp) => patch({ wiggleXAmp })} />
         <div className="behaviour-state">
           <span>Y · случайно<small>иначе — плавная синусоида</small></span>
@@ -745,9 +727,9 @@ export function BehaviourPanel({parameters = [], object, selection, onChange, on
             title="Неповторяющееся покачивание по Y — независимо от X, частота та же"
           />
         </div>
-        <Row label="Y · частота" unit="Гц" value={behaviour.wiggleYFreq}
+        <Row label="Y · частота" unit="Гц" value={behaviour.wiggleYFreq} binding={behaviour.bindings?.wiggleYFreq} onSource={source=>patch({bindings:{wiggleYFreq:source}})}
           min={0} max={8} step={0.1} onCommit={(wiggleYFreq) => patch({ wiggleYFreq })} />
-        <Row label="Y · амплитуда" unit="px" value={behaviour.wiggleYAmp}
+        <Row label="Y · амплитуда" unit="px" value={behaviour.wiggleYAmp} binding={behaviour.bindings?.wiggleYAmp} onSource={source=>patch({bindings:{wiggleYAmp:source}})}
           min={0} max={60} step={0.5} onCommit={(wiggleYAmp) => patch({ wiggleYAmp })} />
         <div className="behaviour-state">
           <span>Случайно · поворот<small>иначе — плавная синусоида</small></span>
@@ -757,9 +739,9 @@ export function BehaviourPanel({parameters = [], object, selection, onChange, on
             title="Неповторяющееся угловое покачивание: ритм тот же, фаза и амплитуда гуляют"
           />
         </div>
-        <Row label="Поворот · частота" unit="Гц" value={behaviour.wiggleRotFreq}
+        <Row label="Поворот · частота" unit="Гц" value={behaviour.wiggleRotFreq} binding={behaviour.bindings?.wiggleRotFreq} onSource={source=>patch({bindings:{wiggleRotFreq:source}})}
           min={0} max={8} step={0.1} onCommit={(wiggleRotFreq) => patch({ wiggleRotFreq })} />
-        <Row label="Поворот · амплитуда" unit="°" value={behaviour.wiggleRotAmp}
+        <Row label="Поворот · амплитуда" unit="°" value={behaviour.wiggleRotAmp} binding={behaviour.bindings?.wiggleRotAmp} onSource={source=>patch({bindings:{wiggleRotAmp:source}})}
           min={0} max={90} step={0.5} onCommit={(wiggleRotAmp) => patch({ wiggleRotAmp })} />
       </section>
 
@@ -828,13 +810,13 @@ export function BehaviourPanel({parameters = [], object, selection, onChange, on
                 onClick={() => patch({ followMouseLimit: "rect" })}
               >прямоугольник</button>
             </div>
-            <Row label="Сила" hint="доля пути к курсору" unit="%" value={Math.round(behaviour.followMouseStrength * 100)}
-              min={0} max={100} step={1} onCommit={(value) => patch({ followMouseStrength: value / 100 })} />
+            <Row label="Сила" hint="доля пути к курсору" unit="×" value={behaviour.followMouseStrength} binding={behaviour.bindings?.followMouseStrength} onSource={source=>patch({bindings:{followMouseStrength:source}})}
+              min={0} max={1} step={0.01} onCommit={(value) => patch({ followMouseStrength: value })} />
             <Row
               label="Ширина"
               hint={`полный размер: ±${Math.round(behaviour.followMouseWidth / 2)} от покоя`}
               unit="px"
-              value={behaviour.followMouseWidth}
+              value={behaviour.followMouseWidth} binding={behaviour.bindings?.followMouseWidth} onSource={source=>patch({bindings:{followMouseWidth:source}})}
               min={2} max={4000} step={1}
               onCommit={(followMouseWidth) => patch({ followMouseWidth })}
             />
@@ -842,13 +824,13 @@ export function BehaviourPanel({parameters = [], object, selection, onChange, on
               label="Высота"
               hint={`полный размер: ±${Math.round(behaviour.followMouseHeight / 2)} от покоя`}
               unit="px"
-              value={behaviour.followMouseHeight}
+              value={behaviour.followMouseHeight} binding={behaviour.bindings?.followMouseHeight} onSource={source=>patch({bindings:{followMouseHeight:source}})}
               min={2} max={4000} step={1}
               onCommit={(followMouseHeight) => patch({ followMouseHeight })}
             />
-            <Row label="Мёртвая зона" hint="дрожание рядом с центром" unit="%" value={Math.round(behaviour.followMouseDead * 100)}
-              min={0} max={90} step={1} onCommit={(value) => patch({ followMouseDead: value / 100 })} />
-            <Row label="Сглаживание положения" hint="0 — мгновенно" unit="мс" value={behaviour.followMouseSmooth}
+            <Row label="Мёртвая зона" hint="дрожание рядом с центром" unit="×" value={behaviour.followMouseDead} binding={behaviour.bindings?.followMouseDead} onSource={source=>patch({bindings:{followMouseDead:source}})}
+              min={0} max={0.9} step={0.01} onCommit={(value) => patch({ followMouseDead: value })} />
+            <Row label="Сглаживание положения" hint="0 — мгновенно" unit="мс" value={behaviour.followMouseSmooth} binding={behaviour.bindings?.followMouseSmooth} onSource={source=>patch({bindings:{followMouseSmooth:source}})}
               min={0} max={1000} step={10} onCommit={(followMouseSmooth) => patch({ followMouseSmooth })} />
             <div className="behaviour-state">
               <span>Тянуться по X<small>выключите — движение останется только по Y</small></span>
@@ -868,11 +850,11 @@ export function BehaviourPanel({parameters = [], object, selection, onChange, on
               Мышь по X поворачивает объект, по Y — наклоняет. Ноль — не поворачивать этой осью.
               Доворот ограничен пределами из секции «Поворот» и сглаживается отдельно от позиции.
             </p>
-            <Row label="Поворот по X" hint="край области справа" unit="°" value={behaviour.followMouseRotX}
+            <Row label="Поворот по X" hint="край области справа" unit="°" value={behaviour.followMouseRotX} binding={behaviour.bindings?.followMouseRotX} onSource={source=>patch({bindings:{followMouseRotX:source}})}
               min={-180} max={180} step={1} onCommit={(followMouseRotX) => patch({ followMouseRotX })} />
-            <Row label="Наклон по Y" hint="край области снизу" unit="°" value={behaviour.followMouseRotY}
+            <Row label="Наклон по Y" hint="край области снизу" unit="°" value={behaviour.followMouseRotY} binding={behaviour.bindings?.followMouseRotY} onSource={source=>patch({bindings:{followMouseRotY:source}})}
               min={-180} max={180} step={1} onCommit={(followMouseRotY) => patch({ followMouseRotY })} />
-            <Row label="Сглаживание поворота" hint="0 — мгновенно" unit="мс" value={behaviour.followMouseRotSmooth}
+            <Row label="Сглаживание поворота" hint="0 — мгновенно" unit="мс" value={behaviour.followMouseRotSmooth} binding={behaviour.bindings?.followMouseRotSmooth} onSource={source=>patch({bindings:{followMouseRotSmooth:source}})}
               min={0} max={1000} step={10} onCommit={(followMouseRotSmooth) => patch({ followMouseRotSmooth })} />
             <p className="behaviour-hint">
               {behaviour.rotationalLimitLeft > 0 || behaviour.rotationalLimitRight > 0
@@ -895,9 +877,9 @@ export function BehaviourPanel({parameters = [], object, selection, onChange, on
             <button className={behaviour.flickerStyle === "sine" ? "active" : ""} onClick={() => patch({ flickerStyle: "sine" })}>синус</button>
             <button className={behaviour.flickerStyle === "noise" ? "active" : ""} onClick={() => patch({ flickerStyle: "noise" })}>шум</button>
           </div>
-          <Row label="Глубина" hint="0 — ровный свет" unit="%" value={Math.round(behaviour.flickerAmplitude * 100)}
-            min={0} max={100} step={1} onCommit={(value) => patch({ flickerAmplitude: value / 100 })} />
-          <Row label="Частота" hint="1 Гц — раз в секунду" unit="Гц" value={behaviour.flickerSpeed}
+          <Row label="Глубина" hint="0 — ровный свет" unit="×" value={behaviour.flickerAmplitude} binding={behaviour.bindings?.flickerAmplitude} onSource={source=>patch({bindings:{flickerAmplitude:source}})}
+            min={0} max={1} step={0.01} onCommit={(value) => patch({ flickerAmplitude: value })} />
+          <Row label="Частота" hint="1 Гц — раз в секунду" unit="Гц" value={behaviour.flickerSpeed} binding={behaviour.bindings?.flickerSpeed} onSource={source=>patch({bindings:{flickerSpeed:source}})}
             min={0} max={30} step={0.1} onCommit={(flickerSpeed) => patch({ flickerSpeed: Math.max(0.05, flickerSpeed) })} />
         </section>
       )}

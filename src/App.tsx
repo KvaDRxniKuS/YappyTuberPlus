@@ -1,3 +1,5 @@
+import {renameModuleConfigGlobal} from "./modules/configBindings";
+import {bakeBaseGesture,setBaseBinding,clearChangedBaseBindings,clearEditedBaseBindings,clearChangedBases,type BaseBindableField} from "./engine/baseBindings";
 import {synchronizePhysicsNames} from "./engine/physicsRename";
 import {BrowserPresetAssetsDialog} from "./components/BrowserPresetAssetsDialog";
 import {missingBrowserAssetIds} from "./engine/browserPresetAssets";
@@ -80,7 +82,7 @@ import { useModuleInputs } from "./hooks/useModuleInputs";
 import { useModuleLibrary } from "./hooks/useModuleLibrary";
 import {
   DEFAULT_LAYOUT, nextGuideMode, type BasePose, type EditorLayout, type EnvironmentSpec,
-  type ModuleInstance, type RigObject, type RigPreset, type Vec2,
+  type ModuleInstance, type RigObject, type RigFrame, type RigPreset, type Vec2,
 } from "./types";
 import { readStates, writeStates } from "./engine/states";
 import type { StatePreview } from "./engine/states";
@@ -369,7 +371,8 @@ export default function App() {
   const savedPresetRef = useRef<RigPreset | null>(null);
   const library = useModuleLibrary();
   // В «Стопе» расстановка: живые входы не нужны, и микрофон не держим.
-  const moduleInputs = useModuleInputs(preset.modules, library.version, !stopped);
+  const moduleSourceFrame=useRef<(()=>RigFrame|null)|null>(null);
+  const moduleInputs = useModuleInputs(preset.modules, library.version, !stopped,moduleSourceFrame);
   /** «Пресет новее сборки», «ядро», «модули» — постоянные подсказки в статусе. */
   const presetOutdated = useMemo(() => outdatedMessage(preset.built), [preset.built]);
   const modulesNote = useMemo(() => modulesMessage(library.definitions), [library.definitions]);
@@ -474,6 +477,7 @@ export default function App() {
   const engine = useRigEngine(
     preset, inputsRef, paused || stopped, overlay.sinkRef, textsRef, moduleInputs.marks,
   );
+  moduleSourceFrame.current=()=>engine.frameRef.current;
   // Требование сцены к ядру считается **по содержимому**: правка формулы, не
   // использующей новых возможностей, требования не поднимает. Число из файла
   // сюда не подмешивается: оно говорит о том, чем файл записан, а не о том,
@@ -928,7 +932,8 @@ export default function App() {
     })();
     commit((current) => {
       const previous = current.objects.find((object) => object.id === withMask.id);
-      const objects = current.objects.map((object) => object.id === withMask.id ? withMask : object);
+      const edited=previous?clearChangedBaseBindings(previous,withMask):withMask;
+      const objects = current.objects.map((object) => object.id === withMask.id ? edited : object);
       // Поворот, масштаб и сдвиг родителя тянут за собой потомков — иначе
       // группа «отклеивается» от своих детей.
       const propagated = previous
@@ -1047,12 +1052,23 @@ export default function App() {
    * объект на сцене, но шагом истории не становится, иначе перетаскивание
    * ползунка таймлайна забивало бы отмену.
    */
+  const baseGesture=useRef<{objects:RigObject[];frame:RigFrame|null}|null>(null);
   const updateSelectedBases = useCallback((patch: Partial<BasePose>, coalesce = "multi-base", record = true) => {
     const current = presetRef.current;
     // Потомки едут за базой выделенного: у группы иначе двигался бы один пивот.
-    const objects = withBases(current.objects, selectionRef.current, (base) => ({ ...base, ...patch }));
+    const objects = withBases(current.objects, selectionRef.current, (base) => ({ ...base, ...patch })).map(object=>selectionRef.current.includes(object.id)?clearEditedBaseBindings(object,patch):object);
     commit({ ...current, objects }, { label: "Правка выделения", coalesce, record });
   }, [commit]);
+
+  const updateSelectedBaseValue=useCallback((field:BaseBindableField,value:number|string)=>{
+    if(typeof value==='number'){
+      if(field==='layer'){
+        commit(current=>({...current,objects:current.objects.map(object=>selectionRef.current.includes(object.id)?{...setBaseBinding(object,field,value),script:setScriptValue(object.script,'layer',String(value))}:object)}),{label:"Слой выделения"});
+      }else updateSelectedBases({[field]:value});
+      return;
+    }
+    commit(current=>({...current,objects:current.objects.map(object=>selectionRef.current.includes(object.id)?setBaseBinding(object,field,value):object)}),{label:"Переменная базовой позы"});
+  },[commit,updateSelectedBases]);
 
   /**
    * Предпросмотр состояния — только отрисовка.
@@ -1087,7 +1103,7 @@ export default function App() {
     const current = presetRef.current;
     const shift = (base: BasePose): BasePose => ({ ...base, x: base.x + (delta.x || 0), y: base.y + (delta.y || 0) });
     // Сдвиг выделения тянет и потомков — как перетаскивание на сцене.
-    const objects = withBases(current.objects, selectionRef.current, shift);
+    const objects = clearChangedBases(current.objects,withBases(current.objects, selectionRef.current, shift),selectionRef.current);
     commit({ ...current, objects }, { label: "Смещение выделения", coalesce: "multi-offset" });
   }, [commit]);
 
@@ -1102,7 +1118,7 @@ export default function App() {
     commit({
       ...current,
       objects: current.objects.map((object) => (ids.has(object.id)
-        ? { ...object, base: { ...object.base, layer }, script: setScriptValue(object.script, "layer", String(layer)) }
+        ? { ...clearEditedBaseBindings(object,{layer}), base: { ...object.base, layer }, script: setScriptValue(object.script, "layer", String(layer)) }
         : object)),
     }, { label: "Слой выделения", coalesce: "multi-layer" });
   }, [commit]);
@@ -1659,19 +1675,30 @@ export default function App() {
             }}
             onSelectMany={selectMany}
             onTransform={(id,base,frame)=>{
-              setPreset(current=>({...current,objects:base?withBases(current.objects,[id],()=>base):current.objects.map(o=>o.id===id&&frame?{...o,transformFrame:frame}:o)}));
+              setPreset(current=>{
+                if(!base)return {...current,objects:current.objects.map(o=>o.id===id&&frame?{...o,transformFrame:frame}:o)};
+                const original=(baseGesture.current?.objects??current.objects).find(o=>o.id===id);
+                if(!original)return current;
+                const baked=bakeBaseGesture(original,base,baseGesture.current?.frame??engine.frameRef.current);
+                const objects=withBases(current.objects,[id],()=>baked.base).map(o=>o.id===id?{...o,baseBindings:baked.baseBindings}:o);
+                return {...current,objects};
+              });
             }}
-            onDragStart={() => { setDragging(true); pushUndo("Перемещение"); }}
-            onDragEnd={() => setDragging(false)}
+            onDragStart={() => { baseGesture.current={objects:presetRef.current.objects,frame:engine.frameRef.current};setDragging(true); pushUndo("Перемещение"); }}
+            onDragEnd={() => {baseGesture.current=null;setDragging(false);}}
             onDragObjects={(ids, initial: Record<string, BasePose>, delta) => {
-              const moving = new Set(subtreeIds(presetRef.current.objects, ids));
-              setPreset((current) => ({
-                ...current,
-                objects: current.objects.map((object) => (moving.has(object.id) && initial[object.id] ? {
-                  ...object,
-                  base: { ...object.base, x: initial[object.id].x + delta.x, y: initial[object.id].y + delta.y },
-                } : object)),
-              }));
+              const source=baseGesture.current?.objects??presetRef.current.objects;
+              let moved=source;
+              for(const id of ids){
+                const original=source.find(o=>o.id===id);if(!original||!initial[id])continue;
+                const raw={...initial[id],x:initial[id].x+delta.x,y:initial[id].y+delta.y};
+                const baked=bakeBaseGesture(original,raw,baseGesture.current?.frame??null);
+                moved=withBases(moved,[id],()=>baked.base).map(o=>o.id===id?{...o,baseBindings:baked.baseBindings}:o);
+              }
+              const moving=new Set(subtreeIds(source,ids)),byId=new Map(moved.map(o=>[o.id,o]));
+              setPreset(current=>({...current,objects:current.objects.map(o=>{
+                const next=byId.get(o.id);return moving.has(o.id)&&next?{...o,base:next.base,baseBindings:next.baseBindings}:o;
+              })}));
             }}
             onPivot={pivotObject}
             onArtMesh={artMeshObject}
@@ -1751,6 +1778,7 @@ export default function App() {
               onChange={updateObject}
               onSelect={selectOnly}
               onToggleSelect={toggleSelection}
+              onBaseValue={updateSelectedBaseValue}
               onBases={updateSelectedBases}
               onPivot={pivotObject}
               onOffset={offsetSelected}
@@ -1973,11 +2001,14 @@ export default function App() {
    */
   function renameGlobalVariable(from: string, to: string): { objects: number; skipped: string[] } {
     const report = renameGlobalInObjects(presetRef.current.objects, from, to).report;
-    if (report.objects === 0) return report;
+    const environmentRename=presetRef.current.environment?.levelSource===from;
+    const moduleRename=presetRef.current.modules.some(m=>Object.values(m.configBindings??{}).includes(from));
+    if (report.objects === 0&&!environmentRename&&!moduleRename) return report;
     // Функциональная форма — по той же причине: правка глобального скрипта
     // приходит своим коммитом и не должна затирать объекты (и наоборот).
     commit(
-      (current) => ({ ...current, objects: renameGlobalInObjects(current.objects, from, to).objects }),
+      (current) => ({ ...current, objects: renameGlobalInObjects(current.objects, from, to).objects,modules:renameModuleConfigGlobal(current.modules,from,to),
+        ...(current.environment?.levelSource===from?{environment:{...current.environment,levelSource:to}}:{}) }),
       { label: "Переименование переменной" },
     );
     return report;

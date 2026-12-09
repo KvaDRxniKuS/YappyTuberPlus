@@ -1,3 +1,6 @@
+import {normalizeConfigBindings,moduleConfigWatch} from "../modules/configBindings";
+import {baseBindingWatch,normalizeBindingBase,compileBaseBindings,normalizeBaseBindings} from "./baseBindings";
+import {environmentDataScript,normalizeDataBindings,objectDataEntries,objectDataName,objectDataScript} from "./objectData";
 import {pulseConfig} from "../modules/pulse";
 import {physicsConfig,physicsWatch} from "../modules/physics";
 import {presetObjectDataIssues} from "./presetDataCheck";
@@ -354,12 +357,14 @@ export function normalizePreset(value: unknown): RigPreset | null {
       delete supported.mesh;delete supported.warp;
       return {
         ...supported,
+        dataBindings:normalizeDataBindings(object.dataBindings),
+        baseBindings:normalizeBaseBindings(object.baseBindings),
         artMesh, artPose,
         transformFrame: object.transformFrame && [object.transformFrame.a,object.transformFrame.b,object.transformFrame.c,object.transformFrame.d,object.transformFrame.e,object.transformFrame.f].every(Number.isFinite) && Math.abs(object.transformFrame.a*object.transformFrame.d-object.transformFrame.b*object.transformFrame.c)>1e-8 ? {...object.transformFrame} : undefined,
         deformSources:Array.isArray(object.deformSources)?[...new Set(object.deformSources.filter(id=>typeof id==="string"&&id!==object.id))]:undefined,
         kind,
         enabled: object.enabled !== false,
-        base: { ...DEFAULT_BASE, ...object.base },
+        base: normalizeBindingBase({ ...DEFAULT_BASE, ...object.base },normalizeBaseBindings(object.baseBindings)),
         pivot: object.pivot || { x: 0.5, y: 0.5 },
         width: object.width || 1,
         height: object.height || 1,
@@ -591,6 +596,7 @@ export function normalizeModules(value: unknown): ModuleInstance[] {
       : null;
     const layout=item.layout&&typeof item.layout==="object"?item.layout as Record<string,unknown>:null;
     const normalized: ModuleInstance = {
+      configBindings:normalizeConfigBindings(item.configBindings),
       ...(layout?{layout:{collapsed:layout.collapsed===true,inputsCollapsed:layout.inputsCollapsed===true,fullWidth:layout.fullWidth===true}}:{}),
       name,
       type,
@@ -672,18 +678,30 @@ export function engineStructure(preset: RigPreset): string {
     pulses: pulseConfig(preset.modules),
     // Глобальный скрипт с управляемыми блоками пресетов: события «награда →
     // пресет» модуль пишет сам, пользователь их не набирает.
-    globals: presetGlobals(preset.modules, preset.globals),
+    globals: [presetGlobals(preset.modules, preset.globals),environmentDataScript(preset)].filter(Boolean).join("\n"),
     // Имена состояний enum и пресетов — часть «контракта» скрипта:
     // переименование пересоздаёт движок, иначе ядро держало бы старые константы.
     constants: moduleConstants(preset.modules),
-    objects: preset.objects.map(({ id, kind, parentId, script, width, height, media }) => ({
-      id, kind, parentId, script, width, height,
-      // Переменные, которые читает редактор, а не скрипт: их просит список
-      // `watch`, и ядро отдаёт значения в `vars` кадра.
-      watch: [...new Set([...watchNames(readStates(script)),...physicsWatch(preset.modules,id)])],
-      // Ядру нужны только стартовые значения: с чего начать и как громко.
-      media: media ? { autoplay: media.autoplay, speed: media.speed, volume: media.volume } : null,
-    })),
+    objects: preset.objects.map((object) => {
+      const {id,kind,parentId,script,width,height,media}=object;
+      return {
+        id, kind, parentId,
+        script: [compileBaseBindings(object,script),objectDataScript(object)].filter(Boolean).join("\n"),
+        width, height,
+        // UI-only render data is evaluated by the same core as authored locals.
+        watch: [...new Set([
+          ...watchNames(readStates(script)),...baseBindingWatch(object),
+          ...physicsWatch(preset.modules,id),...moduleConfigWatch(preset.modules,id),
+          ...objectDataEntries(object).map(([path])=>objectDataName(path)),
+        ])],
+        // The renderer supplies a bound base; the core multiplier starts neutral.
+        media: media ? {
+          autoplay: media.autoplay,
+          speed: object.dataBindings?.["media.speed"]?1:media.speed,
+          volume: object.dataBindings?.["media.volume"]?1:media.volume,
+        } : null,
+      };
+    }),
   });
 }
 

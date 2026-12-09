@@ -1,3 +1,4 @@
+import {resolveObjectData} from "../engine/objectData";
 import { meshRenderBackend } from "../render/mesh";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_OVERLAY, type RigPreset } from "../types";
@@ -249,17 +250,18 @@ export function OverlayApp() {
       ctx.save();
       ctx.translate(transform.offsetX, transform.offsetY);
       ctx.scale(transform.scaleX, transform.scaleY);
-      mediaAssets.current.sync(current, frame);
+      const resolved=resolveObjectData(current,frame);
+      mediaAssets.current.sync(resolved, frame);
       maskMedia.current.sync(current.objects.flatMap((object) => (
         object.mask?.kind === "file" && object.mask.file ? [object.mask.file] : []
       )));
       resetCollector(lighting);
       // Цвета из модулей приходят рядом с кадром: ядро их не считает. Нет
       // цветов — у объектов остаются свои, как и было.
-      const colored = colors ? applyColors(current, colors) : current;
+      const colored = colors ? applyColors(resolved, colors) : resolved;
       drawRig(ctx, colored, frame, assets.current, {
         media: mediaAssets.current, maskMedia: maskMedia.current, lighting,
-        environment: current.environment,
+        environment: colored.environment,
         preparedMeshes:client?.meshes,
         drawOrder:frame?.order,
       });

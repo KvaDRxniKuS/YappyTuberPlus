@@ -1,3 +1,5 @@
+import {ScalarField} from "./ScalarField";
+import {moduleConfigRange,setModuleConfigValue} from "../modules/configBindings";
 import {ParamPicker} from "./ParamPicker";
 import {useModuleMasonry} from "./useModuleMasonry";
 import {moveItem,MODULE_DRAG} from "./orderedLayout";
@@ -149,6 +151,9 @@ export function ModulesPanel(props: ModulesPanelProps) {
   };
 
   const patchConfig = (module: ModuleInstance, key: string, value: ModuleInstance["config"][string], label?: string) => {
+    if(typeof value==='number'&&moduleConfigRange(module,key)){
+      const next=setModuleConfigValue(module,key,value);patch(module.name,{config:next.config,configBindings:next.configBindings},label);return;
+    }
     patch(module.name, { config: { ...module.config, [key]: value } }, label);
   };
 
@@ -472,6 +477,7 @@ export function ModulesPanel(props: ModulesPanelProps) {
                               module={module}
                               devices={props.devices}
                               monitors={props.monitors ?? []}
+                              onConfigSource={source=>{const next=setModuleConfigValue(module,field.key,source);patch(module.name,{configBindings:next.configBindings},field.label);}}
                               onValue={(value, label) => {
                                 // Переключение Manual в «Состояния» сразу даёт
                                 // список: пустой enum в панели не с чем сравнивать.
@@ -589,6 +595,7 @@ function FieldControl(props: {
   devices: DeviceOption[];
   monitors: MonitorOption[];
   onValue: (value: number | string | boolean, label?: string) => void;
+  onConfigSource:(value:string)=>void;
 }) {
   const { field, module } = props;
   const value = module.config[field.key] ?? field.default;
@@ -658,6 +665,7 @@ function FieldControl(props: {
   }
 
   if(field.type==="parameter")return <ParamPicker value={String(value??'')} title={field.label+": число или переменная"} accept={text=>!!text&&(Number.isFinite(Number(text.replace(",",".")))||/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*){0,2}$/.test(text))} onChange={text=>{const n=Number(text.replace(',','.'));if(text&&Number.isFinite(n))props.onValue(clampNumber(n,field),field.label);else if(/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*){0,2}$/.test(text))props.onValue(text,field.label);}}/>;
+  if(field.type==='number'&&moduleConfigRange(module,field.key))return <ScalarField value={typeof value==='number'?value:Number(field.default??0)} binding={module.configBindings?.[field.key]} title={field.label} min={field.min} max={field.max} onCommit={next=>{if(typeof next==='string')props.onConfigSource(next);else if(next!==null)props.onValue(next,field.label);}}/>;
   const numeric = typeof value === "number" ? value : Number(value ?? field.default ?? 0);
   return (
     <NumberField

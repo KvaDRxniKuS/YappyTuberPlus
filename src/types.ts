@@ -292,6 +292,10 @@ export interface RigObject {
   script: string;
   width: number;
   height: number;
+  /** Live scalar sources for explicitly supported render/media properties. */
+  dataBindings?: Record<string,string>;
+  /** Live base controls are compiled as offsets/factors around authored channels. */
+  baseBindings?: Partial<Record<import("./engine/baseBindings").BaseBindableField,string>>;
   /** Настройки медиа-объекта: есть только у `kind: "media"`. */
   media?: MediaSpec;
   /** Настройки текста: есть только у `kind: "text"`. */
@@ -464,6 +468,8 @@ export const DEFAULT_MATERIAL: MaterialSpec = {
 
 /** Окружение сцены: без него металл чёрный — у него нет диффузной части. */
 export interface EnvironmentSpec {
+  /** Global/module source for live illumination level. */
+  levelSource?: string;
   color: string;
   /** Уровень 0…200 %: 0 — окружения нет, вид как до материала. */
   level: number;
@@ -906,6 +912,8 @@ export interface BlinkOutputSpec {
 
 /** Экземпляр модуля. Имя — префикс входов: `mic` → `mic.talking`. */
 export interface ModuleInstance {
+  /** Continuously adjustable config values; numeric fallbacks remain in config. */
+  configBindings?: Record<string,string>;
   layout?: {collapsed?:boolean;inputsCollapsed?:boolean;fullWidth?:boolean};
   /** Уникальное имя латиницей: буквы, цифры и `_`; точка в скрипте. */
   name: string;

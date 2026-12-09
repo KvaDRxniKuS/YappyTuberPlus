@@ -1,3 +1,4 @@
+import {ObjectDataField} from "./ObjectDataField";
 import { useState } from "react";
 import { PenTool, Trash2 } from "lucide-react";
 import type { RigFrame, RigObject, ShapeItem, ShapeItemKind, ShapeSpec, Vec2 } from "../types";
@@ -244,7 +245,7 @@ function ShapeEditor({ object, pen, onPen, onChange }: ShapePanelProps & { objec
             <input type="color" value={shape.stroke} onChange={(event) => update({ stroke: event.target.value })} />
           </label>
         </div>
-        <NumberField label="Толщина обводки" value={shape.strokeWidth} step={1} onCommit={(strokeWidth) => update({ strokeWidth: Math.max(0, strokeWidth) })} />
+        <ObjectDataField object={object} path="shape.strokeWidth" label="Толщина обводки" suffix="px" onChange={onChange}/>
         <p className="behaviour-hint">
           Фигура — обычный объект сцены: её можно двигать, масштабировать и анимировать
           скриптом. Маску берут контуры, поэтому саму фигуру можно спрятать глазом —

@@ -335,9 +335,18 @@ export function renameGlobalInObjects(
     }
     const renamed = renameInScript(script, from, to);
     const withBehaviour = renameBehaviour(renamed.text, from, to);
-    if (renamed.count === 0 && withBehaviour === renamed.text) return object;
+    let dataChanged=false;
+    const renameBindings=(bindings:Record<string,string>|undefined)=>bindings?Object.fromEntries(Object.entries(bindings).map(([path,source])=>{
+      const result=renameInScript(`binding = ${source}`,from,to);
+      const value=result.text.slice(result.text.indexOf('=')+1).trim();
+      if(value!==source)dataChanged=true;
+      return [path,value];
+    })):undefined;
+    const dataBindings=renameBindings(object.dataBindings);
+    const baseBindings=renameBindings(object.baseBindings as Record<string,string>|undefined);
+    if (renamed.count === 0 && withBehaviour === renamed.text && !dataChanged) return object;
     report.objects += 1;
-    return { ...object, script: withBehaviour };
+    return { ...object, script: withBehaviour,...(dataChanged?{dataBindings,baseBindings}:{}) };
   });
   return { objects: next, report };
 }

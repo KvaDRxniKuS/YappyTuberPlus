@@ -1,3 +1,6 @@
+import {moduleConfigWatch} from "../modules/configBindings";
+import {compileBaseBindings,baseBindingWatch} from "./baseBindings";
+import {environmentDataScript,objectDataScript,objectDataEntries,objectDataName} from "./objectData";
 import {pulseConfig} from "../modules/pulse";
 import {physicsConfig,physicsWatch,physicsTestInputs,readPhysicsFrame,physicsPreview} from "../modules/physics";
 import {observeFrameRetention} from "./frameRetention";
@@ -123,7 +126,7 @@ export function useRigEngine(
     const current = frameRef.current;
     if (!current) return;
     readPhysicsFrame(response.frame);
-    const stopped: RigFrame = { ...current, physics:response.frame.physics, pulses:response.frame.pulses, texts: response.frame.texts, seq: nextFrameSeq() };
+    const stopped: RigFrame = { ...current, physics:response.frame.physics, pulses:response.frame.pulses, vars:response.frame.vars, globals:response.frame.globals, texts: response.frame.texts, seq: nextFrameSeq() };
     frameRef.current = stopped;
     setSnapshot(stopped);
     frameSinkRef?.current?.(stopped);
@@ -148,16 +151,20 @@ export function useRigEngine(
       pulses: pulseConfig(current.modules),
       // Пресеты: к авторскому глобальному скрипту добавляются события модулей
       // («награда → пресет»). Пишет их модуль, в скрипте пользователя их нет.
-      globals: presetGlobals(current.modules, current.globals),
+      globals: [presetGlobals(current.modules, current.globals),environmentDataScript(current)].filter(Boolean).join("\n"),
       // Ядру не нужны ни картинка, ни файл медиа: оно считает числа. Ссылку на
       // файл в хранилище всё равно не разобрать в Rust, а base64 туда гонять
       // незачем — на больших видео это десятки мегабайт на каждую правку.
       objects: current.objects.map((object) => ({
         ...object,
         image: null,
-        media: object.media ? { ...object.media, src: null } : undefined,
+        script:[compileBaseBindings(object),objectDataScript(object)].filter(Boolean).join("\n"),
+        media: object.media ? { ...object.media, src: null,
+          speed:object.dataBindings?.['media.speed']?1:object.media.speed,
+          volume:object.dataBindings?.['media.volume']?1:object.media.volume,
+        } : undefined,
         // Переменные, нужные слоям состояний: ядро отдаёт их в `vars` кадра.
-        watch: [...new Set([...watchNames(readStates(object.script)),...physicsWatch(current.modules,object.id)])],
+        watch: [...new Set([...watchNames(readStates(object.script)),...baseBindingWatch(object),...physicsWatch(current.modules,object.id),...moduleConfigWatch(current.modules,object.id),...objectDataEntries(object).map(([path])=>objectDataName(path))])],
       })),
       // Состояния enum приходят в ядро числами: в скрипте `manual.value == walk`
       // читается по имени, а не по номеру.

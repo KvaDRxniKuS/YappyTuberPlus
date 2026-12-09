@@ -1,3 +1,4 @@
+import {ObjectDataField} from "./ObjectDataField";
 import { useRef, useState } from "react";
 import { ImageUp, Lightbulb, Sparkles, Trash2 } from "lucide-react";
 import type { LightShape, LightSpec, NormalMapSpec, RigObject } from "../types";
@@ -43,11 +44,9 @@ export function LightSection({ object, light, canvas, onChange }: {
       <div className="property-section compact-section">
         <div className="section-title"><span><Lightbulb size={13} /> Свет</span><small>{shapeLabel.toUpperCase()}</small></div>
         <div className="property-grid two-columns">
-          <NumberField label="Радиус" value={light.radius} step={1} suffix="px"
-            onCommit={(radius) => update({ radius: Math.max(1, radius) })} />
+          <ObjectDataField object={object} path="light.radius" label="Радиус" onChange={onChange}/>
           {light.shape === "sector" && (
-            <NumberField label="Угол" value={light.angle} step={1} suffix="°"
-              onCommit={(angle) => update({ angle: Math.min(360, Math.max(1, angle)) })} />
+            <ObjectDataField object={object} path="light.angle" label="Угол" onChange={onChange}/>
           )}
         </div>
 
@@ -61,20 +60,8 @@ export function LightSection({ object, light, canvas, onChange }: {
           {LIGHT_SHAPES.find((entry) => entry.id === light.shape)?.hint}
         </p>
 
-        <label className="range-property">
-          <span>Яркость <b>{Math.round(light.brightness)}%</b></span>
-          <input
-            type="range" min="0" max="200" step="1" value={light.brightness}
-            onChange={(event) => update({ brightness: Number(event.target.value) })}
-          />
-        </label>
-        <label className="range-property">
-          <span>Мягкость края <b>{Math.round(light.softness)}%</b></span>
-          <input
-            type="range" min="0" max="100" step="1" value={light.softness}
-            onChange={(event) => update({ softness: Number(event.target.value) })}
-          />
-        </label>
+        <ObjectDataField object={object} path="light.brightness" label="Яркость" suffix="%" onChange={onChange}/>
+        <ObjectDataField object={object} path="light.softness" label="Мягкость края" suffix="%" onChange={onChange}/>
 
         <div className="segmented small inline" title="Обычное наложение работает и светом, и тенью; аддитивное — только свечением">
           <button className={light.blend === "normal" ? "active" : ""} onClick={() => update({ blend: "normal" })}>обычное</button>
@@ -114,34 +101,14 @@ export function LightSection({ object, light, canvas, onChange }: {
           />
           <span>Половина радиуса</span>
         </label>
-        <label className="number-field">
-          <span>Высота</span>
-          <div>
-            <input
-              type="number" min={1} step={10}
-              value={Math.round(lightHeight(light))}
-              disabled={light.heightMode === "auto"}
-              onChange={(event) => {
-                const value = Number(event.target.value);
-                if (Number.isFinite(value) && value > 0) update({ height: value, heightMode: "manual" });
-              }}
-            />
-            <em>px</em>
-          </div>
-        </label>
+        {light.heightMode === "manual" && <ObjectDataField object={object} path="light.height" label="Высота" suffix="px" onChange={onChange}/>}
         <p className="behaviour-hint">
           Чем ниже лампа, тем шире и ближе к краю пятна блик; чем выше — тем он уже и ярче.
           Значение выше считается от плоскости холста.
         </p>
         {/* Сила блика отдельно от яркости: яркость — это само пятно (оно же
             тень), а блик — отражение. Тень с бликом не нужна никогда. */}
-        <label className="range-property">
-          <span>Сила блика <b>{Math.round(light.specular)}%</b></span>
-          <input
-            type="range" min="0" max="200" step="1" value={light.specular}
-            onChange={(event) => update({ specular: Number(event.target.value) })}
-          />
-        </label>
+        <ObjectDataField object={object} path="light.specular" label="Сила блика" suffix="%" onChange={onChange}/>
         <p className="behaviour-hint">
           0 % — свет только затеняет и подсвечивает, но не блистает: так делают тени. На само
           пятно сила блика не влияет.
@@ -244,13 +211,7 @@ export function NormalSection({ object, normal, onChange }: {
       />
       {normal?.src && (
         <>
-          <label className="range-property">
-            <span>Сила объёма <b>{Math.round(normal.strength)}%</b></span>
-            <input
-              type="range" min="0" max="200" step="1" value={normal.strength}
-              onChange={(event) => update({ strength: Number(event.target.value) })}
-            />
-          </label>
+          <ObjectDataField object={object} path="normal.strength" label="Сила объёма" suffix="%" onChange={onChange}/>
           <label className="check-line">
             <input type="checkbox" checked={normal.animate} onChange={(event) => update({ animate: event.target.checked })} />
             <span>Карта играет (видео и анимация)</span>

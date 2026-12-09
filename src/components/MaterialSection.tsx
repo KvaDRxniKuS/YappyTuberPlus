@@ -1,3 +1,6 @@
+import {ScalarField} from "./ScalarField";
+import {clearObjectDataBindings,setObjectData} from "../engine/objectData";
+import {ObjectDataField} from "./ObjectDataField";
 import { useRef, useState } from "react";
 import { ImageUp, Layers, RotateCcw, Sparkles, Trash2 } from "lucide-react";
 import type { ChannelSpec, EnvironmentSpec, MaterialSpec, PackedChannel, RigObject } from "../types";
@@ -85,7 +88,7 @@ export function MaterialSection({ object, material, environment, onChange, onEnv
               title="Заполняет числа материала; карты и источники каналов не трогает"
               onChange={(event) => {
                 const preset = MATERIAL_PRESETS.find((entry) => entry.id === event.target.value);
-                if (preset) update(applyPreset(current, preset));
+                if (preset) onChange({...clearObjectDataBindings(object,"material"),material:applyPreset(current,preset)});
               }}
             >
               <option value="">нет</option>
@@ -102,7 +105,7 @@ export function MaterialSection({ object, material, environment, onChange, onEnv
             <button
               className="button secondary"
               title="Вернуть все числа к умолчаниям и отвязать все карты: упакованную ORM, свои карты каналов и карту свечения"
-              onClick={() => onChange({ ...object, material: defaultMaterial() })}
+              onClick={() => onChange({ ...clearObjectDataBindings(object,"material"), material: defaultMaterial() })}
             >
               <RotateCcw size={13} /> Сбросить материал
             </button>
@@ -132,7 +135,7 @@ export function MaterialSection({ object, material, environment, onChange, onEnv
           <ChannelRow
             label="Шероховатость"
             hint="0 — зеркало, 1 — матовое"
-            channel={current.roughness}
+            channel={current.roughness} valueField={<ObjectDataField object={object} path="material.roughness.value" label="Значение" suffix="0…1" onChange={onChange}/>}
             packed={current.packed}
             onChange={(patch) => updateChannel("roughness", patch)}
             onPick={(file) => chooseFile(file, (src) => updateChannel("roughness", { from: "file", file: src }))}
@@ -141,7 +144,7 @@ export function MaterialSection({ object, material, environment, onChange, onEnv
           <ChannelRow
             label="Металл"
             hint="1 — металл: блик красится цветом объекта"
-            channel={current.metallic}
+            channel={current.metallic} valueField={<ObjectDataField object={object} path="material.metallic.value" label="Значение" suffix="0…1" onChange={onChange}/>}
             packed={current.packed}
             onChange={(patch) => updateChannel("metallic", patch)}
             onPick={(file) => chooseFile(file, (src) => updateChannel("metallic", { from: "file", file: src }))}
@@ -150,7 +153,7 @@ export function MaterialSection({ object, material, environment, onChange, onEnv
           <ChannelRow
             label="Окклюзия"
             hint="Гасит диффузную часть: складки, швы, тени в углах"
-            channel={current.ao}
+            channel={current.ao} valueField={<ObjectDataField object={object} path="material.ao.value" label="Значение" suffix="0…1" onChange={onChange}/>}
             packed={current.packed}
             onChange={(patch) => updateChannel("ao", patch)}
             onPick={(file) => chooseFile(file, (src) => updateChannel("ao", { from: "file", file: src }))}
@@ -162,17 +165,11 @@ export function MaterialSection({ object, material, environment, onChange, onEnv
             решает, откуда брать число: из ползунка, из упакованной карты или из своего файла.
           </p>
 
-          <ReflectanceRow ior={current.ior} onChange={(ior) => update({ ior })} />
+          <ReflectanceRow ior={current.ior} onChange={(ior) => onChange(setObjectData(object,"material.ior",ior))} valueField={<ObjectDataField object={object} path="material.ior" label="IOR" onChange={onChange}/>} />
 
           <EmissiveHint file={current.emissive.file} />
           <div className="emissive-row">
-            <label className="range-property">
-              <span>Свечение <b>{Math.round(current.emissive.strength)}%</b></span>
-              <input
-                type="range" min="0" max="200" step="1" value={current.emissive.strength}
-                onChange={(event) => update({ emissive: { ...current.emissive, strength: Number(event.target.value) } })}
-              />
-            </label>
+            <ObjectDataField object={object} path="material.emissive.strength" label="Свечение" suffix="%" onChange={onChange}/>
             <input
               className="color-input" type="color" value={current.emissive.color.slice(0, 7)}
               onChange={(event) => update({ emissive: { ...current.emissive, color: event.target.value } })}
@@ -188,13 +185,7 @@ export function MaterialSection({ object, material, environment, onChange, onEnv
             )}
           </div>
 
-          <label className="range-property">
-            <span>Сила блика <b>{Math.round(current.specular)}%</b></span>
-            <input
-              type="range" min="0" max="200" step="1" value={current.specular}
-              onChange={(event) => update({ specular: Number(event.target.value) })}
-            />
-          </label>
+          <ObjectDataField object={object} path="material.specular" label="Сила блика" suffix="%" onChange={onChange}/>
 
           <p className="behaviour-hint">
             Блики видны от светов сцены. Металлу нужен свет или окружение: у металла нет
@@ -203,13 +194,9 @@ export function MaterialSection({ object, material, environment, onChange, onEnv
 
           <div className="section-title"><span><Sparkles size={13} /> Окружение сцены</span><small>ОБЩЕЕ</small></div>
           <div className="emissive-row">
-            <label className="range-property">
-              <span>Уровень <b>{Math.round(env.level)}%</b></span>
-              <input
-                type="range" min="0" max="200" step="1" value={env.level}
-                onChange={(event) => onEnvironment(normalizeEnvironment({ ...env, level: Number(event.target.value) }))}
-              />
-            </label>
+            <label className="number-field"><span>Уровень (%)</span><ScalarField value={env.level} binding={env.levelSource} min={0} max={200} onCommit={value=>{
+              if(value!==null)onEnvironment(normalizeEnvironment({...env,...(typeof value==='string'?{levelSource:value}:{level:value,levelSource:undefined})}));
+            }}/></label>
             <input
               className="color-input" type="color" value={env.color.slice(0, 7)}
               onChange={(event) => onEnvironment(normalizeEnvironment({ ...env, color: event.target.value }))}
@@ -233,7 +220,7 @@ export function MaterialSection({ object, material, environment, onChange, onEnv
  * «IOR» — то же число по-научному (и так же, как в glTF), поэтому его можно
  * взять из 3D-редактора без пересчёта. Меняют друг друга, истина одна — `ior`.
  */
-function ReflectanceRow({ ior, onChange }: { ior: number; onChange: (ior: number) => void }) {
+function ReflectanceRow({ ior, onChange, valueField }: { ior: number; onChange: (ior: number) => void; valueField:import("react").ReactNode }) {
   const f0 = f0FromIor(ior);
   const reflectance = reflectanceFromF0(f0);
   return (
@@ -249,18 +236,14 @@ function ReflectanceRow({ ior, onChange }: { ior: number; onChange: (ior: number
           onChange={(event) => onChange(iorFromF0(0.16 * Number(event.target.value) ** 2))}
         />
       </label>
-      <LabeledNumberField
-        label="IOR"
-        value={Math.round(ior * 100) / 100}
-        step={0.01}
-        onCommit={(value) => onChange(Math.min(MAX_IOR, Math.max(MIN_IOR, value)))}
-      />
+      {valueField}
     </div>
   );
 }
 
 /** Строка канала: ползунок, источник и свой файл. */
-function ChannelRow({ label, hint, channel, packed, onChange, onPick, onClear }: {
+function ChannelRow({ label, hint, channel, packed, onChange, onPick, onClear, valueField }: {
+  valueField:import("react").ReactNode;
   label: string;
   hint: string;
   channel: ChannelSpec;
@@ -299,15 +282,7 @@ function ChannelRow({ label, hint, channel, packed, onChange, onPick, onClear }:
           >свой файл</button>
         </div>
       </div>
-      {channel.from === "value" && (
-        <label className="range-property">
-          <span>{Math.round(channel.value * 100)} %</span>
-          <input
-            type="range" min="0" max="1" step="0.01" value={channel.value}
-            onChange={(event) => onChange({ value: Number(event.target.value) })}
-          />
-        </label>
-      )}
+      {channel.from === "value" && valueField}
       {channel.from === "file" && (
         <div className="material-file">
           {preview && <img className="normal-thumb" src={preview} alt="" draggable={false} />}

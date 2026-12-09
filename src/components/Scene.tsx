@@ -1,3 +1,4 @@
+import {resolveObjectData} from "../engine/objectData";
 import {brushPressure,pressureTravel} from "../engine/brushPressure";
 import {worldZone,hitTransform,transformGesture,transformHandles,type TransformHandle} from "../engine/transformTool";
 import {SceneToolOptions} from "./SceneToolOptions";
@@ -387,13 +388,14 @@ export function Scene(props: SceneProps) {
 
     // Медиа живёт по кадру: команды, громкость, пауза. Синхронизация идёт до
     // отрисовки, чтобы видео показало именно текущий кадр.
-    mediaAssets.current.sync(preset, frame);
+    mediaAssets.current.sync(resolveObjectData(preset,frame), frame);
     maskMedia.current.sync(maskSources(preset));
     resetCollector(lighting.current);
     // Цвета из модулей подставляются в копию пресета: свет, фигуры, текст и
     // материал уже читают цвет из объекта, поэтому менять их код не нужно.
-    const shown = colors ? applyColors(previewed, colors) : previewed;
-    const preparedMeshes=prepareRigMeshes(previewed,frame,meshPoints);
+    const resolved=resolveObjectData(previewed,frame);
+    const shown = colors ? applyColors(resolved, colors) : resolved;
+    const preparedMeshes=prepareRigMeshes(shown,frame,meshPoints);
     const reference=shown.objects.find(o=>o.id===current.primaryId);
     if(current.tool==="deform"&&artToolRef.current.reference&&reference?.artMesh&&!disabledIds(shown.objects).has(reference.id)){
       // Editor tracing reference only; never sent to overlay or ambient sampler.
@@ -408,7 +410,7 @@ export function Scene(props: SceneProps) {
       placeholders: true, lineScale: zoom, ghosts: current.ghosts,
       media: mediaAssets.current, texts: current.texts, maskMedia: maskMedia.current,
       lighting: lighting.current,
-      environment: preset.environment,
+      environment: shown.environment,
       meshPoints,
     });
     // Объём от карт нормалей считается внутри drawRig: каждый объект получает
@@ -423,12 +425,12 @@ export function Scene(props: SceneProps) {
         preparedMeshes,
         placeholders: false, lineScale: 1,
         media: mediaAssets.current, texts: current.texts, maskMedia: maskMedia.current,
-        environment: preset.environment,
+        environment: shown.environment,
       });
       sceneSampler.commit();
     }
-    drawGuides(ctx, previewed, frame, zoom, current.bounds, current.pivots, current.selectedIds);
-    drawSelection(ctx, previewed, frame, zoom, current.selectedIds, current.primaryId, current.tool === "pivot");
+    drawGuides(ctx, shown, frame, zoom, current.bounds, current.pivots, current.selectedIds);
+    drawSelection(ctx, shown, frame, zoom, current.selectedIds, current.primaryId, current.tool === "pivot");
     // Одна топология: показ базы либо деформированных вершин.
     const showPose = current.tool === "warp"||current.tool==="brush";
     const showRest = current.tool === "deform";
@@ -670,7 +672,7 @@ export function Scene(props: SceneProps) {
    */
   const groupAt = (point: { x: number; y: number }): string | null => {
     const current = propsRef.current;
-    const shown = current.preset;
+    const shown = resolveObjectData(current.preset,current.frameRef.current);
     const order = orderedObjects(shown, previewFrame(current.frameRef.current, shown.objects, current.preview));
     const position = new Map(order.map((object, index) => [object.id, index]));
     // Верх группы — самый верхний её потомок: он и есть её «пиксель».
@@ -702,7 +704,7 @@ export function Scene(props: SceneProps) {
     if (hit) {
       // Спрайт — потомок группы: это её пиксель, он и отвечает.
       if (subtreeIds(current.preset.objects, [group]).includes(hit.id)) return null;
-      const shown = current.preset;
+      const shown = resolveObjectData(current.preset,current.frameRef.current);
       const order = orderedObjects(shown, previewFrame(current.frameRef.current, shown.objects, current.preview));
       const position = new Map(order.map((object, index) => [object.id, index]));
       const top = Math.max(-1, ...subtreeIds(shown.objects, [group]).map((child) => position.get(child) ?? -1));
@@ -715,7 +717,7 @@ export function Scene(props: SceneProps) {
   const hitTest = (point: { x: number; y: number }, accept?: (object: RigObject) => boolean): RigObject | null => {
     const current = propsRef.current;
     const frame = previewFrame(current.frameRef.current, current.preset.objects, current.preview);
-    const shown = current.preset;
+    const shown = resolveObjectData(current.preset,current.frameRef.current);
     const inheritedFor=createParentMeshTransforms(shown,frame,artFramePoints(shown,frame,undefined,current.preview));
     const disabled=disabledIds(shown.objects);
     const selected = shown.objects.find((item) => item.id === current.primaryId);

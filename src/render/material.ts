@@ -1,3 +1,4 @@
+import {scalarValue} from "../engine/scalarValue";
 import {
   DEFAULT_CHANNEL, DEFAULT_ENVIRONMENT, DEFAULT_MATERIAL, MAX_IOR, MIN_IOR, f0FromIor,
   type ChannelSpec, type EmissiveSpec, type EnvironmentSpec, type MaterialSpec,
@@ -169,6 +170,7 @@ export function normalizeEnvironment(raw: unknown): EnvironmentSpec {
       ? source.color
       : DEFAULT_ENVIRONMENT.color,
     level: clamp(Number(source.level ?? 0) || 0, 0, 200),
+    ...(typeof scalarValue(source.levelSource)==='string'?{levelSource:source.levelSource}:{}),
   };
 }
 

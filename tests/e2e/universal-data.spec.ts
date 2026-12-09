@@ -21,11 +21,13 @@ test('universal data accepts signed constants and source names, but not code',()
  expect(behaviourBlock({...DEFAULT_BEHAVIOUR,rotationSource:'-130'},object)).toContain('(-130)');
 });
 test('physics rename updates code and generated metadata in the same immutable transaction',()=>{
- const before={modules:[physics('chain')],globals:'turn = physics.chain.node_1\n// physics.chain.node_1\ntext = "physics.chain.node_1"',objects:[{...object,script:'x = physics.chain.node_1 + physics.chain_other.node_1\n// @states {"layers":[{"param":"physics.chain.node_1"}]}\n// @behaviour {"rotationSource":"physics.chain.node_1","visibility":[{"kind":"input","module":"physics","name":"chain.node_1"}]}'}]} as unknown as RigPreset;
+ const before={modules:[physics('chain')],globals:'turn = physics.chain.node_1\n// physics.chain.node_1\ntext = "physics.chain.node_1"',objects:[{...object,dataBindings:{'text.size':'physics.chain.node_1'},baseBindings:{rotation:'physics.chain.node_1'},script:'x = physics.chain.node_1 + physics.chain_other.node_1\n// @states {"layers":[{"param":"physics.chain.node_1"}]}\n// @behaviour {"rotationSource":"physics.chain.node_1","visibility":[{"kind":"input","module":"physics","name":"chain.node_1"}]}'}]} as unknown as RigPreset;
  const next=synchronizePhysicsNames(before,[physics('tail'),{name:'osc',type:'oscillator',enabled:true,config:{amplitude:'physics.chain.node_1'}} as ModuleInstance]);
  expect(next.globals).toContain('turn = physics.tail.node_1');
  expect(next.globals).toContain('// physics.chain.node_1');expect(next.globals).toContain('"physics.chain.node_1"');
  expect(next.objects[0].script).toContain('x = physics.tail.node_1 + physics.chain_other.node_1');
+ expect(next.objects[0].dataBindings?.['text.size']).toBe('physics.tail.node_1');
+ expect(next.objects[0].baseBindings?.rotation).toBe('physics.tail.node_1');
  expect(next.objects[0].script).toContain('"param":"physics.tail.node_1"');
  expect(next.objects[0].script).toContain('"name":"tail.node_1"');
  expect(next.modules[1].config.amplitude).toBe('physics.tail.node_1');
@@ -67,7 +69,7 @@ test('idle scope always displays a reference shape and numeric fields always exp
  const scope=renderToStaticMarkup(createElement(SignalPreview,{module}));
  expect(scope).toContain('stroke-dasharray="4 4"');expect(scope).toMatch(/points="0,/);
  const field=renderToStaticMarkup(createElement(ScalarField,{value:-130,onCommit:()=>{}}));
- expect(field).toContain('value="-130"');expect(field).toContain('aria-label="Поиск переменной"');
+ expect(field).toContain('value="-130"');expect(field).toContain('role="combobox"');
 });
 
 test('empty state source keeps timeline controls and exposes search for every pose field',async()=>{
@@ -75,7 +77,7 @@ test('empty state source keeps timeline controls and exposes search for every po
  const raw='// @states '+JSON.stringify({layers:[{name:'empty',param:null,smooth:0,normalize:'sum',poses:[{pose:{x:2}},{pose:{x:4}}]}]});
  const html=renderToStaticMarkup(createElement(StatesPanel,{object:{...object,script:raw},frame:null,inputs:{values:{}},modules:[],onChange:()=>{}}));
  expect(html).toContain('states-track');expect(html).not.toContain('states-weights');
- expect((html.match(/aria-label="Поиск переменной"/g)??[]).length).toBeGreaterThanOrEqual(10);
+ expect((html.match(/role="combobox"/g)??[]).length).toBeGreaterThanOrEqual(10);
  const parsed=readStates(raw);expect(parsed.layers[0].param).toBe('0');expect(parsed.layers[0].poses.map(k=>k.at)).toEqual([0,1]);
 });
 test('inserting and mirroring state keys retains variable-based data',async()=>{

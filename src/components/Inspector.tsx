@@ -1,3 +1,6 @@
+import {BaseValueField} from "./BaseValueField";
+import {setBaseBinding,clearEditedBaseBindings,type BaseBindableField} from "../engine/baseBindings";
+import {ObjectDataField} from "./ObjectDataField";
 import {DeformationSources} from "./DeformationSources";
 import { useRef, useState, type ReactNode } from "react";
 import { ChevronRight, Crosshair, Eye, EyeOff, ImageUp, Layers, Link2, Music, Lightbulb, RotateCcw, Shapes, Type } from "lucide-react";
@@ -74,6 +77,7 @@ interface InspectorProps {
   onChange: (object: RigObject) => void;
   onSelect: (id: string) => void;
   onToggleSelect: (id: string) => void;
+  onBaseValue:(field:BaseBindableField,value:number|string)=>void;
   onBases: (patch: Partial<BasePose>, coalesce?: string) => void;
   /** Пивот — это база объекта: она переезжает, картинка и дети остаются на месте. */
   onPivot: (id: string, base: { x: number; y: number }, pivot: { x: number; y: number }) => void;
@@ -131,7 +135,11 @@ export function Inspector(props: InspectorProps) {
   if (!object) {
     return <section className="inspector panel-surface empty-state"><Crosshair size={25} /><p>Выберите объект на сцене или в дереве</p></section>;
   }
-  const updateBase = (patch: Partial<BasePose>) => onChange({ ...object, base: { ...object.base, ...patch } });
+  const updateBase = (patch: Partial<BasePose>) => onChange({ ...clearEditedBaseBindings(object,patch), base: { ...object.base, ...patch } });
+  const baseValue=(field:BaseBindableField,value:number|string)=>{
+    const next=setBaseBinding(object,field,value);
+    onChange(field==='layer'&&typeof value==='number'?{...next,script:setScriptValue(next.script,'layer',String(value))}:next);
+  };
   const parent = objects.find((item) => item.id === object.parentId);
   const dynamic = frame?.objects[object.id];
 
@@ -262,28 +270,8 @@ export function Inspector(props: InspectorProps) {
       <div className="inspector-scroll">
         <Fold className="property-section" id="Базовая поза" title="Базовая поза" note="PIXELS">
           <div className="property-grid">
-            <NumberField label="Позиция X" value={object.base.x} step={1} onCommit={(x) => updateBase({ x })} />
-            <NumberField label="Позиция Y" value={object.base.y} step={1} onCommit={(y) => updateBase({ y })} />
-            <NumberField label="Поворот" value={object.base.rotation} step={1} suffix="°" onCommit={(rotation) => updateBase({ rotation })} />
-            {/* Порядок в сетке: позиция, поворот, масштаб — и «Слой» третьим в
-                своей строке. Сетка трёхколоночная, поэтому масштаб встаёт
-                ровно под позицией, а слой — под поворотом. */}
-            <NumberField label="Масштаб X" value={object.base.sizeX} step={0.05} onCommit={(sizeX) => updateBase({ sizeX })} />
-            <NumberField label="Масштаб Y" value={object.base.sizeY} step={0.05} onCommit={(sizeY) => updateBase({ sizeY })} />
-            <NumberField
-              className="field-layer"
-              label="Слой"
-              value={object.base.layer}
-              step={1}
-              onCommit={(layer) => {
-                onChange({ ...object, base: { ...object.base, layer }, script: setScriptValue(object.script, "layer", String(layer)) });
-              }}
-            />
+            {([['x','Позиция X'],['y','Позиция Y'],['rotation','Поворот'],['sizeX','Масштаб X'],['sizeY','Масштаб Y'],['layer','Слой'],['skewX','Наклон X'],['skewY','Наклон Y'],['opacity','Непрозрачность']] as [BaseBindableField,string][]).map(([field,label])=><BaseValueField key={field} object={object} field={field} label={label} onCommit={baseValue}/>)}
           </div>
-          <label className="range-property">
-            <span>Непрозрачность <b>{Math.round(object.base.opacity * 100)}%</b></span>
-            <input type="range" min="0" max="1" step="0.01" value={object.base.opacity} onChange={(event) => updateBase({ opacity: Number(event.target.value) })} />
-          </label>
         </Fold>
 
         {object.kind === "sprite" && (
@@ -458,15 +446,9 @@ function MediaSection({ object, media, onChange }: {
       </Fold>
 
       <Fold className="property-section compact-section" id="Воспроизведение" title="Воспроизведение" note="ОСНОВА">
-        <label className="range-property">
-          <span>Громкость <b>{Math.round(media.volume * 100)}%</b></span>
-          <input
-            type="range" min="0" max="1" step="0.01" value={media.volume}
-            onChange={(event) => update({ volume: Number(event.target.value) })}
-          />
-        </label>
+        <ObjectDataField object={object} path="media.volume" label="Громкость" suffix="0…1" onChange={onChange}/>
         <div className="property-grid two-columns">
-          <NumberField label="Скорость" value={media.speed} step={0.1} suffix="×" onCommit={(speed) => update({ speed: Math.min(4, Math.max(0.1, speed)) })} />
+          <ObjectDataField object={object} path="media.speed" label="Скорость" onChange={onChange}/>
         </div>
         <label className="select-property">
           <span>При повторной активации</span>
@@ -475,10 +457,10 @@ function MediaSection({ object, media, onChange }: {
           </select>
         </label>
         {media.repeat === "fade" && (
-          <NumberField label="Затухание" value={media.fade} step={0.05} suffix="с" onCommit={(fade) => update({ fade: Math.min(10, Math.max(0, fade)) })} />
+          <ObjectDataField object={object} path="media.fade" label="Затухание" onChange={onChange}/>
         )}
         {media.repeat === "overlay" && (
-          <NumberField label="Копий звука" value={media.voices} step={1} onCommit={(voices) => update({ voices: Math.min(8, Math.max(1, Math.round(voices))) })} />
+          <ObjectDataField object={object} path="media.voices" label="Копий звука" onChange={onChange}/>
         )}
         <p className="behaviour-hint">
           В скрипте: <b>play()</b> — с начала, <b>seek(сек)</b> — перемотка,
@@ -531,7 +513,7 @@ function TextSection({ object, text, onChange }: {
         />
       </label>
       <div className="property-grid two-columns">
-        <NumberField label="Размер" value={text.size} step={2} suffix="px" onCommit={(size) => update({ size: Math.min(400, Math.max(4, size)) })} />
+        <ObjectDataField object={object} path="text.size" label="Размер" onChange={onChange}/>
         <NumberField label="Ширина рамки" value={object.width} step={10} onCommit={(width) => onChange({ ...object, width: Math.max(1, width) })} />
       </div>
       <div className="property-grid two-columns">
@@ -561,7 +543,8 @@ function TextSection({ object, text, onChange }: {
         <span>Курсив</span>
       </label>
       <div className="property-grid two-columns">
-        <NumberField label="Обводка" value={text.strokeWidth} step={1} suffix="px" onCommit={(strokeWidth) => update({ strokeWidth: Math.min(24, Math.max(0, strokeWidth)) })} />
+        <ObjectDataField object={object} path="text.strokeWidth" label="Обводка" onChange={onChange}/>
+        <ObjectDataField object={object} path="text.lineHeight" label="Межстрочный интервал" onChange={onChange}/>
         <label className="number-field">
           <span>Цвет обводки</span>
           <div><input type="color" value={text.strokeColor} onChange={(event) => update({ strokeColor: event.target.value })} /></div>
@@ -625,18 +608,8 @@ function MultiInspector(props: InspectorProps) {
 
         <Fold className="property-section" id="Общие свойства" title="Общие свойства" note="ДЛЯ ВСЕХ">
           <div className="property-grid">
-            <NumberField label="Слой" value={primary.base.layer} step={1} onCommit={onLayer} />
-            <NumberField label="Масштаб X" value={primary.base.sizeX} step={0.05} onCommit={(sizeX) => onBases({ sizeX })} />
-            <NumberField label="Масштаб Y" value={primary.base.sizeY} step={0.05} onCommit={(sizeY) => onBases({ sizeY })} />
-            <NumberField label="Поворот" value={primary.base.rotation} step={1} suffix="°" onCommit={(rotation) => onBases({ rotation })} />
+            {([['x','Позиция X'],['y','Позиция Y'],['layer','Слой'],['sizeX','Масштаб X'],['sizeY','Масштаб Y'],['rotation','Поворот'],['skewX','Наклон X'],['skewY','Наклон Y'],['opacity','Непрозрачность']] as [BaseBindableField,string][]).map(([field,label])=><BaseValueField key={field} object={primary} field={field} label={label} onCommit={props.onBaseValue}/>)}
           </div>
-          <label className="range-property">
-            <span>Непрозрачность <b>{Math.round(primary.base.opacity * 100)}%</b></span>
-            <input
-              type="range" min="0" max="1" step="0.01" value={primary.base.opacity}
-              onChange={(event) => onBases({ opacity: Number(event.target.value) }, "multi-opacity")}
-            />
-          </label>
           <div className="multi-actions">
             <button onClick={() => onVisible(1)}><Eye size={14} /> Показать все</button>
             <button onClick={() => onVisible(0)}><EyeOff size={14} /> Скрыть все</button>

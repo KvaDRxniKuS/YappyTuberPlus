@@ -1,3 +1,4 @@
+import {TRANSPARENT_TEXTURE_BORDER_GLSL} from "./textureBorder";
 import {evaluateArtMesh, compiledArtMesh, addArtOffsets, type CompiledArtMesh} from "../engine/artMeshRuntime";
 import type {ArtOffsets} from "../engine/artDeformation";
 import {TextureCache} from "./textureCache";
@@ -202,14 +203,15 @@ void main() {
 }`;
 
 const FRAGMENT_SHADER = `#version 300 es
-precision mediump float;
+precision highp float;
 in vec2 v_uv;
 uniform sampler2D u_image;
 out vec4 outColor;
+${TRANSPARENT_TEXTURE_BORDER_GLSL}
 void main() {
   // Текстура загружена с предумноженной альфой: так композит на сцену
   // совпадает с обычным drawImage, включая мягкие края.
-  outColor = texture(u_image, v_uv);
+  outColor = sampleImage(u_image, v_uv);
 }`;
 
 interface GlState {

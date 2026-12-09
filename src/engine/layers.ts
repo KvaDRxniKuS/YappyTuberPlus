@@ -24,6 +24,10 @@ export function resolveLayer(
   object: RigObject,
   seen: Set<string> = new Set(),
 ): number {
+  if(object.baseBindings?.layer){
+    const value=frame?.objects[object.id]?.layer;
+    return typeof value==='number'&&Number.isFinite(value)?value:object.base.layer;
+  }
   const expression = scriptLayer(object.script);
   if (!expression) return object.base.layer;
   const literal = Number(expression);

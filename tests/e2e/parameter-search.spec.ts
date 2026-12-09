@@ -24,11 +24,23 @@ test('shared categories filter sources without duplicates or changing stored pat
  expect(searchParameters(groups,'','globals').map(i=>i.name)).toEqual(['speed','mouse.x']);
  expect(searchParameters(groups,'').map(i=>i.name)).toEqual(['vtuberstudio.eyeleft','mouse.x','eye','actor.eye','speed']);
 });
-test('literal fields and source-only facade share the visible search control',()=>{
+test('literal fields and source-only facade share focus-activated search without an icon',()=>{
  for(const element of [createElement(ParamPicker,{value:'2',groups,onChange:()=>{}}),createElement(SourcePicker,{value:'speed',options:[{value:'speed'}],onChange:()=>{}})]){
   const html=renderToStaticMarkup(element);
   expect(html).toContain('role="combobox"');
-  expect(html).toContain('aria-label="Поиск переменной"');
+  expect(html).toContain('role="combobox"');
+  expect(html).not.toContain('parameter-search-button');
   expect(html).not.toContain('<datalist');expect(html).not.toContain('<select');
  }
+});
+
+
+test('shared picker opens from the input and reserves no space for a search icon',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const picker=readFileSync('src/components/ParamPicker.tsx','utf8'),css=readFileSync('src/styles.css','utf8');
+ expect(picker).toContain('onFocus={()=>{editing.current=true;show();}}');
+ expect(picker).toContain('onClick={()=>{if(!open){editing.current=true;show();}}}');
+ expect(picker).not.toContain('parameter-search-button');
+ expect(css).not.toContain('.parameter-search-button');
+ expect(css).not.toMatch(/\.pick > \.pick-input\s*\{[^}]*padding-right:\s*25px/);
 });
