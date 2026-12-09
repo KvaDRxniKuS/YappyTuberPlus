@@ -2594,3 +2594,43 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 10px; heigh
 .artmesh-help[open] p { max-width:600px; line-height:1.5; }
 .scene-panel > .artmesh-panel .artmesh-hint { margin:0; font-size:10px; }
 .scene-tools .scene-tool-popover { left:0; right:auto; }
+
+/* Secondary mesh toolbar follows the scene toolbar's compact control rhythm. */
+.scene-panel > .artmesh-toolbar { flex-wrap:nowrap; align-items:flex-start; gap:8px; padding:6px 10px; max-height:150px; }
+.artmesh-toolbar-title { display:flex; align-items:center; gap:5px; color:#8999a5; min-width:0; max-width:120px; flex:0 1 120px; height:27px; font-size:11px; }
+.artmesh-toolbar-title svg { flex:none; }
+.artmesh-toolbar-title span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.scene-panel > .artmesh-toolbar .artmesh-panel-body { flex:1 1 0; gap:6px 10px; max-height:130px; overflow:auto; }
+.artmesh-action-group { display:flex; flex-wrap:wrap; align-items:center; gap:4px; min-width:0; }
+.artmesh-vertex-actions { border-left:1px solid var(--border-soft); padding-left:10px; }
+.scene-panel > .artmesh-toolbar .artmesh-panel-body button { height:27px; min-height:27px; padding:0 7px; gap:4px; border-radius:5px; border-color:transparent; background:transparent; color:#8b959f; font-size:11px; white-space:nowrap; }
+.scene-panel > .artmesh-toolbar .artmesh-panel-body button:hover { background:#ffffff08; color:var(--text); }
+.scene-panel > .artmesh-toolbar .artmesh-panel-body button[aria-label="Сгенерировать артмеш"] { color:var(--accent); background:#82d5c112; }
+.scene-panel > .artmesh-toolbar .artmesh-check { flex-direction:row; align-items:center; gap:5px; font-size:10px; }
+.artmesh-toolbar-close { flex:none; width:27px; height:27px; display:grid; place-items:center; color:#8b959f; border-radius:5px; }
+.artmesh-toolbar-close:hover { background:#ffffff08; color:var(--text); }
+/* Generator: compact settings column, clear preview and familiar toolbar styling. */
+.artmesh-generator.module-dialog { width:min(900px,calc(100vw - 32px)); background:#181d23; border-color:var(--border); }
+.artmesh-generator .dialog-head { padding:10px 14px; background:#1c2127; border-bottom:1px solid var(--border-soft); }
+.artmesh-generator-title { gap:8px; }
+.artmesh-generator-title h3 { font-size:15px; margin:2px 0 0; }
+.artmesh-generator .artmesh-generator-layout { grid-template-columns:minmax(250px,.8fr) minmax(0,1.2fr); overflow:auto; }
+.artmesh-generator-settings { padding:12px 14px; gap:10px; }
+.artmesh-generator-settings label { gap:5px; line-height:1.4; }
+.artmesh-generator-settings input:not([type=checkbox]),.artmesh-generator-settings select { min-height:28px; padding:4px 7px; border-radius:4px; background:#10161c; border-color:#36414d; font-size:11px; }
+.artmesh-generator-settings .property-grid { gap:10px 12px; }
+.artmesh-generator-settings > button { min-height:27px; padding:4px 8px; border-radius:5px; font-size:11px; }
+.artmesh-generator-preview { padding:12px; gap:10px; background:#14191f; }
+.artmesh-generator .artmesh-preview-canvas { padding:8px; min-height:240px; border-radius:5px; border-color:#36414d; }
+.artmesh-generator .artmesh-preview-counts { gap:18px; }
+.artmesh-generator .artmesh-preview-counts b { display:inline; font-size:13px; margin-right:4px; }
+.artmesh-generator-footer { padding:10px 14px; gap:12px; }
+.artmesh-generator-footer .button { min-height:28px; padding:5px 10px; font-size:11px; border-radius:5px; }
+@media(max-width:650px) {
+ .artmesh-generator .artmesh-generator-layout { grid-template-columns:minmax(0,1fr); }
+ .artmesh-generator-settings { border-right:0; border-bottom:1px solid var(--border-soft); overflow:visible; }
+ .artmesh-generator-preview { min-height:220px; }
+ .artmesh-generator .artmesh-preview-canvas svg { min-height:180px; max-height:240px; }
+ .artmesh-generator-footer { flex-wrap:wrap; }
+ .artmesh-generator-footer > div { margin-left:auto; }
+}

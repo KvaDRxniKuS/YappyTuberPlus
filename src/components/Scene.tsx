@@ -900,7 +900,7 @@ export function Scene(props: SceneProps) {
         </div>
       </div>
       {artPanelOpen&&(props.tool==="warp"||props.tool==="deform")&&meshTarget&&["sprite","media","shape","group"].includes(meshTarget.kind??"sprite")&&<ArtMeshToolsPanel name={meshTarget.name||meshTarget.id} onClose={()=>setArtPanelOpen(false)} tools={<><button onClick={()=>props.onTool(props.tool)}>Выйти из артмеша (Esc)</button>
-{!meshTarget.artMesh&&<span className="artmesh-hint">R: клик по сцене — первая точка. Генерация — во вкладке «Сетка».</span>}
+{!meshTarget.artMesh&&<span className="artmesh-hint">R: клик по сцене — первая точка. Генерация — кнопкой «Сетка…».</span>}
             {meshTarget.artMesh&&<>
               <button title="Выделить все вершины; Shift+клик — добавить/убрать вершину" onClick={()=>{artSelection.current={objectId:meshTarget.id,ids:new Set(meshTarget.artMesh!.vertices.map(v=>v.id))};markDirty();}}>Все вершины</button>
               {props.tool==="deform"&&<button title="Без выделения — восстановить автолинии всех точек. С выделением — соединить выбранные точки между собой и с окружением, восстанавливая затронутые вырезы. Ручные рёбра сохраняют приоритет." onClick={()=>{
@@ -921,14 +921,14 @@ export function Scene(props: SceneProps) {
               {artTopologyError&&<span role="status">{artTopologyError}</span>}
               <button title="Снять выделение вершин" onClick={()=>{artEdgeAnchor.current=null;artSelection.current={objectId:meshTarget.id,ids:new Set()};markDirty();}}>Снять</button>
             </>}
-{props.tool==="deform"&&meshTarget.artMesh&&<details className="artmesh-help"><summary>Как редактировать</summary><p className="artmesh-hint">ЛКМ по пустому месту — точка; по вершине и потянуть — перемещение без деформации текстуры. Сетка автоматически перестраивается по текущим точкам. Новая точка внутри выреза локально восстанавливает грани. «Создать автолинии» соединяет выбранные точки с окружением, без выделения — все точки. Alt + ЛКМ — удалить вершину либо вырезать ребро с прилегающими гранями. Ctrl + клик по вершинам — цепочка ручных рёбер; отпускание Ctrl завершает цепочку. Shift + клик — выделение; три вершины закрепляют ручную грань вопреки автоматической диагонали. Alt + клик по грани — вырезать её, без автозаполнения. V / M / L — курсор, рамка, лассо без выхода из артмеша.</p></details>}</>} mesh={<><p className="artmesh-hint">Генерация, замена и перенос топологии. Изменения отменяются одним шагом истории.</p>            <button title="Сгенерировать артмеш" aria-label="Сгенерировать артмеш" onClick={()=>setArtGenerator("single")}><Grid3X3 size={15}/>Сгенерировать артмеш</button>
-            <button title="Подготовить потомков к деформации…" onClick={()=>setArtGenerator("descendants")}>Подготовить потомков…</button>
-            <button disabled={!meshTarget.artMesh} title="Скопировать новый артмеш и авторскую деформацию" onClick={()=>{
+{props.tool==="deform"&&meshTarget.artMesh&&<details className="artmesh-help"><summary>Как редактировать</summary><p className="artmesh-hint">ЛКМ по пустому месту — точка; по вершине и потянуть — перемещение без деформации текстуры. Сетка автоматически перестраивается по текущим точкам. Новая точка внутри выреза локально восстанавливает грани. «Создать автолинии» соединяет выбранные точки с окружением, без выделения — все точки. Alt + ЛКМ — удалить вершину либо вырезать ребро с прилегающими гранями. Ctrl + клик по вершинам — цепочка ручных рёбер; отпускание Ctrl завершает цепочку. Shift + клик — выделение; три вершины закрепляют ручную грань вопреки автоматической диагонали. Alt + клик по грани — вырезать её, без автозаполнения. V / M / L — курсор, рамка, лассо без выхода из артмеша.</p></details>}</>} mesh={<><button title="Сгенерировать артмеш" aria-label="Сгенерировать артмеш" onClick={()=>setArtGenerator("single")}><Grid3X3 size={15}/>Сетка…</button>
+            <button aria-label="Подготовить потомков…" title="Подготовить потомков к деформации…" onClick={()=>setArtGenerator("descendants")}>Потомки…</button>
+            <button aria-label="Копировать артмеш" disabled={!meshTarget.artMesh} title="Скопировать новый артмеш и авторскую деформацию" onClick={()=>{
               try{holdArtMesh(meshTarget);setArtTopologyError("");}catch(error){setArtTopologyError(error instanceof Error?error.message:"Ошибка копирования.");}
-            }}>Копировать артмеш</button>
-            <button title="Вставить новый артмеш с подтверждением замены" onClick={()=>{
+            }}>Копировать</button>
+            <button aria-label="Вставить артмеш…" title="Вставить новый артмеш с подтверждением замены" onClick={()=>{
               const clip=heldArtMesh();if(clip)setArtPaste(clip);else setArtTopologyError("Буфер артмеша пуст.");
-            }}>Вставить артмеш…</button>
+            }}>Вставить…</button>
             {!meshTarget.artMesh&&artTopologyError&&<span role="status">{artTopologyError}</span>}
 </>}/>}
       {artPaste&&meshTarget&&<ArtMeshPasteDialog object={meshTarget} clip={artPaste} onClose={()=>setArtPaste(null)} onApply={(scale,pose)=>{

@@ -25,13 +25,11 @@ async function undo(page:Page){await page.locator(".scene-title").click();await 
 
 test("App generation Cancel is inert; Apply replaces once and Ctrl+Z restores the mesh",async({page})=>{
  const preset=project();await open(page,preset);
- await page.getByRole("tab",{name:"Сетка",exact:true}).click();
  await page.getByRole("button",{name:"Сгенерировать артмеш",exact:true}).click();
  let dialog=page.getByRole("dialog",{name:"Генерация артмеша"});
  await dialog.getByLabel("Столбцов").fill("3");
  await dialog.getByRole("button",{name:"Отмена",exact:true}).click();
  expect((await stored(page)).objects[0].artMesh).toEqual(preset.objects[0].artMesh);
- await page.getByRole("tab",{name:"Сетка",exact:true}).click();
  await page.getByRole("button",{name:"Сгенерировать артмеш",exact:true}).click();
  dialog=page.getByRole("dialog",{name:"Генерация артмеша"});
  await dialog.getByLabel("Столбцов").fill("3");await dialog.getByRole("button",{name:"Заменить сетку",exact:true}).click();
@@ -59,7 +57,6 @@ test("App pose and rest drags use distinct data and each gesture is one undo",as
 
 test("App copy/paste requires confirmation and replacement is undoable",async({page})=>{
  const preset=project();await open(page,preset);
- await page.getByRole("tab",{name:"Сетка",exact:true}).click();
  await page.getByRole("button",{name:"Копировать артмеш",exact:true}).click();
  await page.getByRole("button",{name:"Вставить артмеш…",exact:true}).click();
  const dialog=page.getByRole("dialog",{name:"Вставить артмеш",exact:true});
@@ -77,7 +74,6 @@ test("App descendant preparation applies explicit scope and inheritance in one u
   {...base,id:"child",name:"Прямой",parentId:"root",artMesh:undefined,deformParent:false},
   {...base,id:"grandchild",name:"Вложенный",parentId:"child",artMesh:undefined,deformParent:false}];
  await open(page,preset);
- await page.getByRole("tab",{name:"Сетка",exact:true}).click();
  await page.getByRole("button",{name:"Подготовить потомков…",exact:true}).click();
  const dialog=page.getByRole("dialog",{name:"Генерация артмеша"});
  await dialog.getByLabel("Область подготовки").selectOption("direct");
@@ -619,4 +615,19 @@ test('brush and symmetry buttons are compact and pressure knots respond to drag 
  await page.mouse.move(p.x+p.width/2,p.y+p.height/2);await page.mouse.down();await page.mouse.move(p.x+p.width/2,p.y+20);await page.mouse.up();
  expect(Number(await curve.getAttribute('aria-valuenow'))).toBeLessThan(48);
  await page.getByRole('button',{name:'Сбросить',exact:true}).click();await expect(curve).toHaveAttribute('aria-valuenow','50');
+});
+
+test('mesh toolbar exposes generation directly without tabs and generator fits compact widths',async({page})=>{
+ await open(page,project());
+ const toolbar=page.getByRole('complementary',{name:'Редактор артмеша'});
+ await expect(toolbar.getByRole('tab')).toHaveCount(0);
+ await expect(toolbar.getByRole('button',{name:'Сгенерировать артмеш',exact:true})).toBeVisible();
+ await toolbar.getByRole('button',{name:'Сгенерировать артмеш',exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:'Генерация артмеша'});
+ for(const width of [1000,600,390]){
+  await page.setViewportSize({width,height:820});
+  await expect.poll(()=>dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  const b=(await dialog.boundingBox())!;expect(b.x).toBeGreaterThanOrEqual(0);expect(b.x+b.width).toBeLessThanOrEqual(width+1);
+  await expect(dialog.getByRole('button',{name:'Заменить сетку',exact:true})).toBeVisible();
+ }
 });
