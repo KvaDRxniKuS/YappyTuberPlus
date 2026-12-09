@@ -20,17 +20,16 @@ let previous=null;
 try {
   const {normalizePreset}=await server.ssrLoadModule("/src/engine/preset.ts");
   const {PRESET_FORMAT}=await server.ssrLoadModule("/src/version.ts");
-  const {defaultMesh}=await server.ssrLoadModule("/src/engine/mesh.ts");
   const {neutralFrame,prepareFrame}=await server.ssrLoadModule("/src/engine/frame.ts");
   const {prepareRigMeshes}=await server.ssrLoadModule("/src/render/rigCanvas.ts");
   const {sameVisualFrame}=await server.ssrLoadModule("/src/render/frameChanges.ts");
   const base={x:0,y:0,rotation:0,sizeX:1,sizeY:1,skewX:0,skewY:0,opacity:1,visible:1,layer:0};
-  const mesh=defaultMesh();mesh.enabled=true;
+  const artMesh={schema:1,nextId:4,vertices:[[0,0],[200,0],[200,100],[0,100]].map(([x,y],i)=>({id:`v${i}`,rest:{x,y},uv:{x:x/200,y:y/100}})),triangles:[["v0","v1","v2"],["v0","v2","v3"]]};
   const raw=process.argv[2]?JSON.parse(readFileSync(process.argv[2],"utf8")):{
     version:PRESET_FORMAT,canvas:{width:1000,height:2000},objects:Array.from({length:36},(_,i)=>({
       id:`item_${i}`,name:"",kind:"sprite",image:null,base:{...base},width:200,height:100,
       pivot:{x:.5,y:.5},script:"x = sin(time)",parentId:i>0&&i<8?"item_0":null,
-      ...(i===0?{mesh}:{}),
+      ...(i<3?{artMesh}:{}),
     })),
   };
   const preset=normalizePreset(raw);

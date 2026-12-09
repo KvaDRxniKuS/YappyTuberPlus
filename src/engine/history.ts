@@ -1,3 +1,4 @@
+import {retainedDataBytes} from "./retainedSize";
 import type { RigPreset } from "../types";
 import { assetIdOf } from "./assets";
 
@@ -24,7 +25,7 @@ export class History {
   private past: Step[] = [];
   private future: Step[] = [];
 
-  constructor(private readonly limit = 100, private readonly coalesceMs = 700) {}
+  constructor(private readonly limit = 100, private readonly coalesceMs = 700, private readonly byteLimit = 64*1024*1024) {}
 
   get canUndo(): boolean { return this.past.length > 0; }
   get canRedo(): boolean { return this.future.length > 0; }
@@ -42,12 +43,14 @@ export class History {
     }
     this.past.push({ snapshot, label, key, at: now });
     if (this.past.length > this.limit) this.past.shift();
+    this.trim();
   }
 
   undo(current: HistorySnapshot, now = Date.now()): HistorySnapshot | null {
     const step = this.past.pop();
     if (!step) return null;
     this.future.push({ snapshot: current, label: step.label, at: now });
+    this.trim();
     return step.snapshot;
   }
 
@@ -55,7 +58,15 @@ export class History {
     const step = this.future.pop();
     if (!step) return null;
     this.past.push({ snapshot: current, label: step.label, at: now });
+    this.trim();
     return step.snapshot;
+  }
+
+  private trim(): void {
+    // Count shared subtrees once, including redo; never allocate JSON copies.
+    while(this.past.length+this.future.length>1&&retainedDataBytes([...this.past,...this.future].map(s=>s.snapshot),this.byteLimit)>this.byteLimit){
+      if(this.past.length)this.past.shift();else this.future.shift();
+    }
   }
 
   /**

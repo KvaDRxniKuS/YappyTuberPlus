@@ -14,9 +14,9 @@ function setup(){
  frame.vars={[object.id]:{states_art_w0_0:.75,states_art_w0_1:.25,states_art_w1_0:.5}};
  return {object,project,frame};
 }
-test("vertex-only bound and free poses emit watched weights",()=>{
+test("vertex-only timelines with a variable or constant emit watched weights",()=>{
  const {object}=setup();expect(object.script).toContain("states_art_w0_1 = t0_0");
- expect(object.script).toContain("states_art_w1_0 = w1_0");
+ expect(object.script).toContain("states_art_w1_0 = 1");
  expect(watchNames(readStates(object.script))).toEqual(expect.arrayContaining(["states_art_w0_0","states_art_w0_1","states_art_w1_0"]));
 });
 test("frame weights animate geometry without an open states panel",()=>{

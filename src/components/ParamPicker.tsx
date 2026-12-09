@@ -1,4 +1,4 @@
-import {createContext,useContext,useEffect,useId,useRef,useState} from 'react';
+import {createContext,useContext,useEffect,useId,useMemo,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import type {ParamGroup} from '../engine/paramNames';
 import {searchParameters,type ParameterCategory} from '../engine/parameterSearch';
@@ -16,7 +16,7 @@ export function ParamPicker(props:ParamPickerProps){
  const [rect,setRect]=useState({left:8,top:8,width:300});
  const input=useRef<HTMLInputElement>(null),popup=useRef<HTMLDivElement>(null),editing=useRef(false),id=useId();
  useEffect(()=>{if(!editing.current)setDraft(props.value);},[props.value]);
- const choices=searchParameters(groups,query,tab);
+ const choices=useMemo(()=>open?searchParameters(groups,query,tab):[],[groups,query,tab,open]);
  const commit=(value:string)=>{if(props.accept&&!props.accept(value)){editing.current=false;setDraft(props.value);setOpen(false);return;}editing.current=false;setDraft(value);setOpen(false);if(value!==props.value)props.onChange(value);};
  const show=()=>{
   const r=input.current?.getBoundingClientRect();if(!r)return;

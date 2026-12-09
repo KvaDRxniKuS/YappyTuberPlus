@@ -73,14 +73,15 @@ test("сглаживание входа ставит smooth вокруг пар�
   expect(statesBlock(states(bound({ smooth: 0 })), object(""))).toContain("limit((manual.eye_x - (-1)) / 2, 0, 1)");
 });
 
-test("свободный слой объявляет веса выражениями", () => {
+test("пустой параметр слоя означает постоянный ноль, а не режим весов", () => {
   const layer: StateLayer = {
     name: "грусть", param: null, smooth: 0, normalize: "sum",
     poses: [{ weight: "smooth(mood, 240)", pose: { y: 6 } }],
   };
   const block = statesBlock(states(layer), object(""));
-  expect(block).toContain("w0_0 = (smooth(mood, 240))");
-  expect(block).toContain("states_y = 6 * w0_0");
+  expect(block).not.toContain("w0_0 =");
+  expect(block).toContain('"param":"0"');
+  expect(block).toContain("states_y = 6 * 1");
 });
 
 test("average делит на сумму весов, sum — нет", () => {
@@ -90,8 +91,8 @@ test("average делит на сумму весов, sum — нет", () => {
   ];
   const sum = statesBlock(states({ ...bound(), param: null, normalize: "sum", poses }), object(""));
   const average = statesBlock(states({ ...bound(), param: null, normalize: "average", poses }), object(""));
-  expect(sum).toContain("states_y = 10 * w0_0 + 6 * w0_1");
-  expect(average).toContain("states_y = (10 * w0_0 + 6 * w0_1) / (w0_0 + w0_1)");
+  expect(sum).toContain("states_y = 10 * (1 - t0_0) + 6 * t0_0");
+  expect(average).toContain("states_y = (10 * (1 - t0_0) + 6 * t0_0) / ((1 - t0_0) + t0_0)");
 });
 
 test("размер — множитель, видимость только гасит", () => {
@@ -229,7 +230,7 @@ test("зеркала дописываются в блок старой верс�
 test("новый слой: привязка к первому входу или свободные веса", () => {
   expect(makeLayer(0, "manual.eye_x")).toMatchObject({ param: "manual.eye_x", normalize: "sum" });
   expect(makeLayer(1, "manual.eye_x").poses[0].at).toBe(0);
-  expect(makeLayer(0, null).poses[0].weight).toBe("1");
+  expect(makeLayer(0, null)).toMatchObject({param:"0",poses:[{at:0,pose:{}}]});
 });
 
 test("клик по таймлайну: ключ добавляется, повторный клик не плодит двойника", () => {
@@ -250,7 +251,7 @@ test("ключ переезжает и сортируется, одинаков�
 test("удаление ключа и слоя не трогает остальные", () => {
   const two = addLayer(states(bound()), makeLayer(1, null));
   expect(removeLayer(two, 0).layers).toHaveLength(1);
-  expect(removeLayer(two, 0).layers[0].param).toBeNull();
+  expect(removeLayer(two, 0).layers[0].param).toBe("0");
   expect(removeKey(bound(), 0).poses).toHaveLength(1);
 });
 
@@ -605,7 +606,7 @@ test("ключи складывают точки по тем же весам, ч
   expect(posePoints(bound(), 0)).toEqual({});
 });
 
-test("свободный слой берёт точки выбранного ключа без весов", () => {
+test("пустой параметр не отключает интерполяцию точек по таймлайну", () => {
   const layer: StateLayer = {
     name: "свободный", param: null, smooth: 0, normalize: "sum",
     poses: [
@@ -613,8 +614,8 @@ test("свободный слой берёт точки выбранного к�
       { weight: "1", pose: {}, points: { "1": [0, 0.3] } },
     ],
   };
-  // Весов у свободного слоя нет: вкладка берёт точки выбранного ключа как есть.
-  expect(posePoints(layer, 0)).toEqual({});
+  // Пустой параметр — тот же таймлайн; позиции отсутствующих ключей задаются порядком.
+  expect(posePoints(layer, 0)).toEqual({"0":{x:.2,y:0}});
   expect(fromPosePoints(layer.poses[0].points)).toEqual({ "0": { x: 0.2, y: 0 } });
   expect(fromPosePoints(layer.poses[1].points)).toEqual({ "1": { x: 0, y: 0.3 } });
 });

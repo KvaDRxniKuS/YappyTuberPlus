@@ -1,3 +1,5 @@
+import {ScalarField} from "./ScalarField";
+import {scalarValue} from "../engine/scalarValue";
 import {mirrorStateKey,pasteStateKey,copyStateKey,heldStateKey} from "../engine/stateKeyActions";
 import {addInterpolatedKey,artPosePoints} from "../engine/artMeshBlend";
 import type {ArtOffsets,ArtDeformation} from "../engine/artDeformation";
@@ -11,7 +13,7 @@ import { ParamPicker } from "./ParamPicker";
 import { paramGroups as collectParams } from "../engine/paramNames";
 import { useModuleLibrary } from "../hooks/useModuleLibrary";
 import {
-  addKey, addLayer, addPoints, cloneLayers, fromPosePoints, insertLayers, invertByInput, keyAt, keyUnderPoint,
+  resolveStateLayer,setStateField,addKey, addLayer, addPoints, cloneLayers, fromPosePoints, insertLayers, invertByInput, keyAt, keyUnderPoint,
   layerRange, makeLayer, mirrorLayer, moveKey, noPoints, patchLayer, poseAt, poseFromBase,
   readStates, removeKey, removeLayer, replacePose,
   removeLayers, resetStatesFor, reversePoses, sameBase, samePoints, scaleKeys, setPose, shiftPose, toPosePoints,
@@ -178,7 +180,8 @@ export function StatesPanel(props: StatesPanelProps) {
    */
   useEffect(() => {
     if (!object) return;
-    const next = withLiveMirrors(object.script);
+    const raw=readStates(object.script);
+    const next = withLiveMirrors(writeStates(object.script,raw,object).script);
     if (next === object.script) return;
     props.onNormalize?.({ [object.id]: next });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -302,6 +305,7 @@ export function StatesPanel(props: StatesPanelProps) {
     const source = states.layers[index];
     if (!source) return;
     const [from, to] = layerRange(source, metaRange(props, source.param));
+    param=param?.trim()||"0";
     const next: StateLayer = { ...source, param };
     next.poses = param
       ? source.poses.map((pose, position) => (
@@ -319,13 +323,17 @@ export function StatesPanel(props: StatesPanelProps) {
    */
   const previewPose = (): Partial<Record<StateField, number>> => {
     if (!layer) return {};
-    if (layer.param) return poseAt(layer, at ?? range[0]);
+    if (layer.param) {
+      const values={...props.inputs.values,...props.frame?.globals,...(object?props.frame?.vars?.[object.id]:{})};
+      return poseAt(resolveStateLayer(layer,values,layerIndex), at ?? range[0]);
+    }
     const chosen = layer.poses[keyIndex];
     return chosen ? { ...chosen.pose } : {};
   };
 
   /** Что параметр слоя даёт сейчас: вход модуля, глобальная или локальная. */
   const liveValue = (param: string): number | undefined => {
+    const literal=scalarValue(param);if(typeof literal==='number')return literal;
     const fromInputs = props.inputs.values[param];
     if (Number.isFinite(fromInputs)) return fromInputs;
     const fromGlobals = props.frame?.globals?.[param];
@@ -742,7 +750,7 @@ export function StatesPanel(props: StatesPanelProps) {
         <button
           className="states-add"
           onClick={() => {
-            const created = makeLayer(states.layers.length, names[0] ?? null);
+            const created = makeLayer(states.layers.length, "0");
             apply(addLayer(states, created), states.layers.length, 0);
           }}
           title="Новый слой состояний"
@@ -767,7 +775,7 @@ export function StatesPanel(props: StatesPanelProps) {
       {!states.layers.length ? (
         <p className="states-hint">
           Состояний пока нет. Слой — это позы с весами: либо точки на шкале параметра,
-          либо свободные веса выражениями.
+          или постоянное число; пустое поле означает 0 и не меняет вид редактора.
         </p>
       ) : (
         <div className="states-layers">
@@ -831,10 +839,11 @@ export function StatesPanel(props: StatesPanelProps) {
               )}
               <ParamPicker
                 className="states-param"
-                value={item.param ?? ""}
+                value={item.param === "0" ? "" : item.param ?? ""}
                 groups={groups}
-                placeholder="вес выражением"
-                title="Параметр: вход модуля, глобальная или локальная переменная"
+                placeholder="Число или переменная (пусто = 0)"
+                title="Параметр: число, вход модуля, глобальная или локальная переменная"
+                accept={text=>!text||scalarValue(text)!==null}
                 onChange={(value) => rebind(index, value.trim() ? value.trim() : null)}
               />
               <select
@@ -875,11 +884,9 @@ export function StatesPanel(props: StatesPanelProps) {
             </label>
             {layer.smooth > 0 && (
               <>
-                <NumberField
-                  value={layer.smooth}
-                  step={10}
-                  onCommit={(value) => applyLayer({ ...layer, smooth: Math.min(SMOOTH_LIMIT, Math.max(1, Math.round(value))) })}
-                />
+                <ScalarField title="Сглаживание ввода, мс" value={layer.smooth} binding={layer.smoothSource} min={1} max={SMOOTH_LIMIT}
+                  onCommit={value=>applyLayer({...layer,...(typeof value==='string'?{smoothSource:value}:{smooth:Math.round(value??0),smoothSource:undefined})})}/>
+
                 <span className="states-unit">мс</span>
               </>
             )}
@@ -1029,37 +1036,6 @@ export function StatesPanel(props: StatesPanelProps) {
         </>
       )}
 
-      {layer && !bound && (
-        <div className="states-weights">
-          {layer.poses.map((item, index) => (
-            <div key={index} onContextMenu={event=>{event.preventDefault();event.stopPropagation();setKeyMenu({x:event.clientX,y:event.clientY,index,at:0});}} className={`states-weight ${index === keyIndex ? "active" : ""}`} onClick={() => setPickedKey(index)}>
-              <span>вес</span>
-              <ParamPicker
-                value={item.weight ?? ""} groups={groups}
-                placeholder="например smooth(mood, 240)"
-                onChange={value => apply(patchLayer(states, layerIndex, {
-                  poses: layer.poses.map((pose, position) => (
-                    position === index ? { ...pose, weight: value } : pose
-                  )),
-                }), layerIndex, index)}
-              />
-              <button
-                onClick={(event) => { event.stopPropagation(); apply(patchLayer(states, layerIndex, removeKey(layer, index)), layerIndex, index); }}
-                title="Удалить позу"
-              >
-                ×
-              </button>
-            </div>
-          ))}
-          <button className="states-key-add" onClick={() => {
-            const next = { ...layer, poses: [...layer.poses, { weight: "1", pose: {} }] };
-            apply(patchLayer(states, layerIndex, next), layerIndex, next.poses.length - 1);
-          }} title="Добавить позу">
-            <Plus size={12} />
-          </button>
-        </div>
-      )}
-
       {layer && (
         <>
           {bound && pose && (
@@ -1082,28 +1058,18 @@ export function StatesPanel(props: StatesPanelProps) {
             {STATE_FIELDS.map((field) => (
               <div key={field} className="states-field">
                 <span>{FIELD_LABEL[field]}</span>
-                <NumberField
-                  value={pose?.pose[field] ?? FIELD_NEUTRAL[field] ?? 0}
-                  step={field === "sizeX" || field === "sizeY" || field === "opacity" || field === "visible" ? 0.01 : 0.5}
-                  onCommit={(value) => {
-                    const neutral = FIELD_NEUTRAL[field] ?? 0;
-                    const next = { ...(pose?.pose ?? {}) };
-                    // Нейтральное значение убирает поле из позы, а не пишет его
-                    // числом: иначе «вернул 0» осталось бы в ключе навсегда.
-                    if (Math.abs(value - neutral) < 1e-6) delete next[field];
-                    else next[field] = value;
-                    // Ключа под точкой нет — он появляется: правка позы и есть
-                    // повод его завести. Раньше значение молча пропадало.
-                    const point = round3(at ?? range[0]);
-                    if (bound && keyAt(layer, point) < 0) {
-                      const created = addKey(layer, point, next);
-                      const index = created.poses.findIndex((item) => item.at === point);
-                      apply(patchLayer(states, layerIndex, created), layerIndex, index);
-                      setAt(point);
-                      return;
-                    }
-                    if (!pose) return;
-                    applyLayer(replacePose(layer, keyIndex, next));
+                <ParamPicker
+                  value={String(pose?.bindings?.[field]??pose?.pose[field]??FIELD_NEUTRAL[field]??0)}
+                  groups={groups} title={FIELD_LABEL[field]+": число или переменная"}
+                  accept={text=>scalarValue(text)!==null}
+                  onChange={text=>{
+                    const value=scalarValue(text);if(value===null)return;
+                    const point=round3(at??range[0]);
+                    let next=layer,index=keyIndex;
+                    if(bound&&keyAt(layer,point)<0){next=addInterpolatedKey(layer,point);index=keyAt(next,point);}
+                    if(index<0||!next.poses[index])return;
+                    next=setStateField(next,index,field,value);
+                    apply(patchLayer(states,layerIndex,next),layerIndex,index);
                   }}
                 />
               </div>

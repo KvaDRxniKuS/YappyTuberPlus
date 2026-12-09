@@ -1,3 +1,4 @@
+import {scalarExpression} from "./scalarValue";
 import type { RigObject, Vec2 } from "../types";
 import { BEHAVIOUR_META, readVisibilitySources, type VisibilitySource } from "./visibility";
 
@@ -776,7 +777,7 @@ export function behaviourBlock(behaviour: Behaviour, object: RigObject): string 
   } * ${dragDirection()}`;
   const dragPush = `${speak} * ${dragAmount}`;
   const followTurn = follow?.rotation ?? null;
-  const rotationSource = /^(?:[A-Za-z_]\w*)(?:\.[A-Za-z_]\w*){0,2}$/.test(behaviour.rotationSource) ? behaviour.rotationSource : null;
+  const rotationSource = scalarExpression(behaviour.rotationSource);
   const deviation = [rotationSource, drag ? dragPush : null, wiggleRot, followTurn].filter(Boolean) as string[];
 
   // Фильтр поворота — отдельная функция: он ставится и на наследуемый угол,

@@ -1,3 +1,4 @@
+import {scalarExpression,scalarValue} from "./scalarValue";
 import type { RigObject, Vec2 } from "../types";
 
 /**
@@ -12,11 +13,9 @@ import type { RigObject, Vec2 } from "../types";
  * а поле складывает канал с авторским кодом (`x = inherit + x_behaviour +
  * x_states`). Поэтому позы не стирают формулы, а формулы не спорят с позами.
  *
- * Механизм один — позы с весами. Привязка к параметру необязательна:
- *
- * - **есть `param`** — позы стоят на значениях параметра (`at`), веса считаются
- *   базисными функциями по участкам между соседними ключами, сумма весов 1;
- * - **нет `param`** — у каждой позы своё выражение веса (`weight`).
+ * Механизм один — позы на таймлайне. Параметр — число либо имя источника.
+ * Пустой параметр означает постоянный 0 и не переключает редактор в другой
+ * режим. Веса вычисляются базисными функциями между ключами `at`.
  *
  * Значения полей — **дельты** к авторской позе, а не абсолютные координаты:
  * иначе состояния спорили бы с инспектором и «Поведением».
@@ -70,9 +69,6 @@ const MULTIPLICATIVE: ReadonlySet<StateField> = new Set<StateField>([
   "sizeX", "sizeY", "opacity", "visible",
 ]);
 
-/** Имя параметра: `manual.value`, `mood`, `tracker.head_rx`. */
-const PARAM = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/;
-
 /** Имя переменной без точки: такие ядро отдаёт в `vars` по списку `watch`. */
 const LOCAL = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -80,6 +76,8 @@ const LOCAL = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export type PosePoint = [number, number];
 
 export interface Pose {
+  /** Runtime expressions for data fields; numeric authoring geometry stays numeric. */
+  bindings?: Partial<Record<StateField,string>>;
   /** Значение параметра у привязанного слоя. */
   at?: number;
   /** Выражение веса у свободного слоя. */
@@ -93,7 +91,7 @@ export interface Pose {
 export interface StateLayer {
   /** Имя слоя в списке «Состояния». */
   name: string;
-  /** Параметр привязки; `null` — свободные веса. */
+  /** Число или имя источника; пустое значение нормализуется в "0". */
   param: string | null;
   /**
    * Сглаживание входа, мс: значение параметра проходит через `smooth(...)`
@@ -104,6 +102,7 @@ export interface StateLayer {
    * знал только `true`/`false` — `true` читается как `SMOOTH_DEFAULT`.
    */
   smooth: number;
+  smoothSource?:string;
   /** `sum` — наложение, `average` — нормированная смесь. */
   normalize: "sum" | "average";
   poses: Pose[];
@@ -181,6 +180,11 @@ function readPose(raw: unknown): Pose | null {
     if (value !== null) pose[field] = value;
   }
   const result: Pose = { pose };
+  if(source.bindings&&typeof source.bindings==='object'){
+    const bindings:Partial<Record<StateField,string>>={};
+    for(const field of STATE_FIELDS){const value=expression((source.bindings as Record<string,unknown>)[field]);if(value&&!/[=;]/.test(value))bindings[field]=value;}
+    if(Object.keys(bindings).length)result.bindings=bindings;
+  }
   const at = finite(source.at);
   if (at !== null) result.at = at;
   const weight = expression(source.weight);
@@ -195,7 +199,7 @@ function readLayer(raw: unknown): StateLayer | null {
   const source = raw as Record<string, unknown>;
   const name = text(source.name).slice(0, 60) || "слой";
   const paramRaw = text(source.param);
-  const param = paramRaw && PARAM.test(paramRaw) ? paramRaw : null;
+  const param = scalarExpression(paramRaw)!==null ? String(scalarValue(paramRaw)) : "0";
   // `range` из старых файлов не читается: отрезок теперь неявный — его
   // задают крайние ключи, поэтому отдельного поля в формате нет.
   const poses: Pose[] = [];
@@ -208,7 +212,7 @@ function readLayer(raw: unknown): StateLayer | null {
   // Привязанный слой: ключи по возрастанию, одинаковые значения схлопываются
   // (иначе при генерации получилось бы деление на ноль).
   if (param) {
-    const bound = poses.filter((pose) => pose.at !== undefined);
+    const bound = poses.map((pose,index) => ({...pose,at:pose.at??index}));
     bound.sort((a, b) => (a.at as number) - (b.at as number));
     const unique: Pose[] = [];
     for (const pose of bound) {
@@ -223,6 +227,7 @@ function readLayer(raw: unknown): StateLayer | null {
     name,
     param,
     smooth: readSmooth(source.smooth),
+    ...(typeof scalarValue(source.smoothSource)==='string'?{smoothSource:String(source.smoothSource)}:{}),
     normalize: source.normalize === "average" ? "average" : "sum",
     poses,
   };
@@ -274,8 +279,10 @@ export function watchNames(states: States): string[] {
   for (const layer of states.layers) {
     const param = layer.param ?? "";
     if (param && LOCAL.test(param)) names.add(param);
+    if(layer.smoothSource&&LOCAL.test(layer.smoothSource))names.add(layer.smoothSource);
     for (const pose of layer.poses) {
-      for (const field of Object.keys(pose.pose) as StateField[]) fields.add(field);
+      for (const field of [...Object.keys(pose.pose),...Object.keys(pose.bindings??{})] as StateField[]) fields.add(field);
+      for(const binding of Object.values(pose.bindings??{}))if(LOCAL.test(binding))names.add(binding);
     }
   }
   // Живой вклад слоя в том кадре, который рисует сцена: блок зеркалит каналы
@@ -283,6 +290,7 @@ export function watchNames(states: States): string[] {
   // Без этого редактор считал бы вклад заново по входам — а кадр на тик старше.
   for (const field of fields) names.add(liveName(field));
   states.layers.filter(layer=>layer.poses.length>0).forEach((layer,i)=>{
+    layer.poses.forEach((key,j)=>{for(const field of Object.keys(key.bindings??{}) as StateField[])names.add(stateBindingName(i,j,field));});
     if(layer.poses.some(p=>p.points&&Object.keys(p.points).some(id=>/^v[0-9]+$/.test(id))))
       layer.poses.forEach((_,j)=>names.add(artWeightName(i,j)));
   });
@@ -302,18 +310,7 @@ function weightLines(layer: StateLayer, index: number): {
   defs: string[];
   weights: string[];
 } {
-  if (!layer.param) {
-    // Свободный слой: вес — выражение автора, поэтому это переменная блока.
-    const defs = layer.poses.map((pose, poseIndex) => (
-      `w${index}_${poseIndex} = ${pose.weight ? `(${pose.weight})` : "0"}`
-    ));
-    return {
-      temps: [],
-      defs,
-      weights: layer.poses.map((_, poseIndex) => `w${index}_${poseIndex}`),
-    };
-  }
-  const keys = layer.poses.map((pose) => pose.at as number);
+  const keys = layer.poses.map((pose,index) => pose.at ?? index);
   if (keys.length === 0) return { temps: [], defs: [], weights: [] };
   if (keys.length === 1) return { temps: [], defs: [], weights: ["1"] };
   const temps: string[] = [];
@@ -322,7 +319,8 @@ function weightLines(layer: StateLayer, index: number): {
     const span = keys[segment + 1] - from;
     // Сглаживание входа — вокруг параметра, поэтому `smooth` стоит до деления:
     // иначе дрожание трекера попадало бы в участок уже после ограничения.
-    const source = layer.smooth > 0 ? `smooth(${layer.param}, ${num(layer.smooth)})` : layer.param;
+    const input=scalarExpression(layer.param)??"0";
+    const source = layer.smooth > 0 ? `smooth(${input}, ${scalarExpression(layer.smoothSource)??num(layer.smooth)})` : input;
     const raw = `limit((${source} - ${signed(from)}) / ${num(span)}, 0, 1)`;
     temps.push(`t${index}_${segment} = ${raw}`);
   }
@@ -350,9 +348,9 @@ function channelExpression(
     const factors: string[] = [];
     for (const { layer, weights } of parts) {
       layer.poses.forEach((pose, poseIndex) => {
-        const value = pose.pose.visible;
-        if (value === undefined || value === 1) return;
-        factors.push(`(1 - ${weights[poseIndex]} * ${signed(1 - value)})`);
+        const value = pose.pose.visible, binding=pose.bindings?.visible?stateBindingName(parts.findIndex(p=>p.layer===layer),poseIndex,"visible"):undefined;
+        if (!binding&&(value === undefined || value === 1)) return;
+        factors.push(`(1 - ${weights[poseIndex]} * ${binding?`(1 - (${binding}))`:signed(1 - value!)})`);
       });
     }
     return factors.length ? factors.join(" * ") : null;
@@ -364,10 +362,12 @@ function channelExpression(
     const used: string[] = [];
     layer.poses.forEach((pose, poseIndex) => {
       const raw = pose.pose[field];
-      if (raw === undefined) return;
-      const value = multiplicative ? raw - 1 : raw;
-      if (value === 0) return;
-      adds.push(`${signed(value)} * ${weights[poseIndex]}`);
+      const binding=pose.bindings?.[field]?stateBindingName(parts.findIndex(p=>p.layer===layer),poseIndex,field):undefined;
+      if (raw === undefined&&!binding) return;
+      const value = multiplicative ? (raw??1) - 1 : (raw??0);
+      if (value === 0&&!binding) return;
+      const term=binding?(multiplicative?`((${binding}) - 1)`:`(${binding})`):signed(value);
+      adds.push(`${term} * ${weights[poseIndex]}`);
       used.push(weights[poseIndex]);
     });
     if (!adds.length) continue;
@@ -389,11 +389,12 @@ function channelExpression(
  * объект без состояний не должен тащить за собой блок.
  */
 export function statesBlock(states: States, object: RigObject): string {
-  const layers = states.layers.filter((layer) => layer.poses.length > 0);
+  const layers = states.layers.filter((layer) => layer.poses.length > 0).map(asTimelineLayer);
   if (!layers.length) return "";
   const body: string[] = [];
   const parts: Array<{ layer: StateLayer; weights: string[] }> = [];
   layers.forEach((layer, index) => {
+    layer.poses.forEach((key,j)=>{for(const [field,value] of Object.entries(key.bindings??{}))body.push(`${stateBindingName(index,j,field as StateField)} = (${value})`);});
     const { temps, defs, weights } = weightLines(layer, index);
     body.push(...temps);
     // Свободный слой сам объявляет свои веса: у привязанного они выражения.
@@ -616,8 +617,15 @@ export function resetStatesFor(targets: RigObject[]): Record<string, string> {
  * (слои, ключи, дельты), живёт здесь, поэтому проверяется без браузера.
  */
 
-/** Новый слой: привязанный к параметру, если он задан. */
+export function asTimelineLayer(layer:StateLayer):StateLayer {
+ return {...layer,param:layer.param?.trim()||"0",poses:layer.poses.map((key,index)=>{
+  const {weight,...rest}=key;return {...rest,at:key.at??index};
+ })};
+}
+
+/** Новый слой всегда имеет таймлайн; без переменной источник равен 0. */
 export function makeLayer(index: number, param: string | null = null): StateLayer {
+  param=param?.trim()||"0";
   return {
     name: param ? `слой ${index + 1}` : `веса ${index + 1}`,
     param,
@@ -702,7 +710,7 @@ export function replacePose(layer: StateLayer, index: number, pose: Partial<Reco
   return {
     ...layer,
     poses: layer.poses.map((item, position) => (
-      position === index ? { ...item, pose: { ...pose } } : item
+      position === index ? { ...item, pose: { ...pose }, bindings:undefined } : item
     )),
   };
 }
@@ -711,7 +719,7 @@ export function setPose(layer: StateLayer, index: number, pose: Partial<Record<S
   return {
     ...layer,
     poses: layer.poses.map((item, position) => (
-      position === index ? { ...item, pose: { ...item.pose, ...pose } } : item
+      position === index ? { ...item, pose: { ...item.pose, ...pose },bindings:Object.fromEntries(Object.entries(item.bindings??{}).filter(([field])=>!(field in pose))) } : item
     )),
   };
 }
@@ -885,7 +893,8 @@ export function mirrorLayer(
           return [key, [round(dx / width), round(dy / height)]];
         })) as Record<string, PosePoint>
         : undefined;
-      return { ...pose, pose: next, points };
+      const [xx,yx]=reflect(1,0),[xy,yy]=reflect(0,1),[rx,ry]=reflect(origin.x-axis.x,origin.y-axis.y);
+      return { ...pose, pose: next, points,bindings:mirrorStateBindings(pose,xx,xy,yx,yy,rx+axis.x-origin.x,ry+axis.y-origin.y,flip) };
     }),
   };
 }
@@ -998,8 +1007,7 @@ export function scaleKeys(layer: StateLayer, from: [number, number], to: [number
  * у обоих один и тот же набор ключей и одно правило участков.
  */
 export function weightsAt(layer: StateLayer, value: number): number[] {
-  if (!layer.param) return [];
-  const keys = layer.poses.map((pose) => pose.at ?? 0);
+  const keys = layer.poses.map((pose,index) => pose.at ?? index);
   if (keys.length === 0) return [];
   if (keys.length === 1) return [1];
   const temps: number[] = [];
@@ -1187,3 +1195,49 @@ export function samePoints(a?: Record<string, Vec2> | null, b?: Record<string, V
 
 /** Reserved local variable names evaluated by runtime watch in the same frame. */
 export function artWeightName(layer:number,pose:number):string{return `states_art_w${layer}_${pose}`;}
+
+/** Resolve only already-produced source snapshots for editor pose previews. */
+export const stateBindingName=(layer:number,key:number,field:StateField)=>`states_bound_${layer}_${key}_${field}`;
+export function resolveStateLayer(layer:StateLayer,values:Record<string,number>,layerIndex=0):StateLayer {
+ return {...layer,poses:layer.poses.map((key,index)=>({...key,pose:{...key.pose,...Object.fromEntries(Object.entries(key.bindings??{}).flatMap(([field,name])=>{
+  const literal=scalarValue(name),value=values[stateBindingName(layerIndex,index,field as StateField)]??(typeof literal==='number'?literal:values[name]);
+  return typeof value==='number'&&Number.isFinite(value)?[[field,value]]:[];
+ }))}}))};
+}
+/** Editing one field leaves all other authored bindings intact. */
+export function setStateField(layer:StateLayer,index:number,field:StateField,value:number|string):StateLayer {
+ return {...layer,poses:layer.poses.map((key,i)=>{
+  if(i!==index)return key;
+  const pose={...key.pose},bindings={...key.bindings};
+  if(typeof value==='string'){bindings[field]=value;delete pose[field];}
+  else {delete bindings[field];pose[field]=value;}
+  return {...key,pose,...(Object.keys(bindings).length?{bindings}:{bindings:undefined})};
+ })};
+}
+
+export function interpolatedStateBindings(layer:StateLayer,at:number):Pose['bindings'] {
+ const weights=weightsAt(layer,at),bindings:NonNullable<Pose['bindings']>={};
+ for(const field of STATE_FIELDS){
+  if(!layer.poses.some((key,i)=>key.bindings?.[field]&&Math.abs(weights[i]??0)>1e-12))continue;
+  const neutral=MULTIPLICATIVE.has(field)?1:0;
+  const terms=layer.poses.flatMap((key,i)=>{
+   const w=weights[i];if(!Number.isFinite(w)||Math.abs(w)<1e-12)return [];
+   const value=key.bindings?.[field]??String(key.pose[field]??neutral);
+   return [field==='visible'?`(1 - (${w}) * (1 - (${value})))`:`((${value}) * (${w}))`];
+  });
+  bindings[field]=terms.join(field==='visible'?' * ':' + ')||String(neutral);
+ }
+ return Object.keys(bindings).length?bindings:undefined;
+}
+/** Mirror bound data as expressions too, not just numeric fallback geometry. */
+export function mirrorStateBindings(key:Pose,xx:number,xy:number,yx:number,yy:number,dx=0,dy=0,skew=true):Pose['bindings'] {
+ if(!key.bindings)return undefined;
+ const bindings={...key.bindings};
+ if(bindings.x||bindings.y){
+  const x=bindings.x??String(key.pose.x??0),y=bindings.y??String(key.pose.y??0);
+  bindings.x=`(${xx}) * (${x}) + (${xy}) * (${y}) + (${dx})`;
+  bindings.y=`(${yx}) * (${x}) + (${yy}) * (${y}) + (${dy})`;
+ }
+ for(const field of ['rotation',...(skew?['skewX','skewY']:[])] as StateField[])if(bindings[field])bindings[field]=`-(${bindings[field]})`;
+ return bindings;
+}

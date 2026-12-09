@@ -1,3 +1,4 @@
+import {synchronizePhysicsNames} from "./engine/physicsRename";
 import {BrowserPresetAssetsDialog} from "./components/BrowserPresetAssetsDialog";
 import {missingBrowserAssetIds} from "./engine/browserPresetAssets";
 import {pasteArtMesh,type ArtMeshClip,type ArtMeshPasteScale} from "./engine/artMeshClipboard";
@@ -1121,7 +1122,7 @@ export default function App() {
   /** Модули живут в пресете, поэтому их правки попадают в историю. */
   const updateModules = useCallback((modules: ModuleInstance[], label?: string) => {
     const current = presetRef.current;
-    commit({ ...current, modules }, { label: label || "Модули" });
+    commit(synchronizePhysicsNames(current,modules), { label: label || "Модули" });
   }, [commit]);
 
   /**

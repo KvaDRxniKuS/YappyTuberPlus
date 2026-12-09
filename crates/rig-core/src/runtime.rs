@@ -1028,6 +1028,14 @@ impl Rig {
             let key=format!("{}.{}",chain.name,node.name);
             physics_values.insert(key.clone(),self.inputs.values.get(&key).copied().unwrap_or(0.));
         }}
+        physics_values.insert("time".into(),self.time+self.dt);
+        for chain in &self.preset.physics {
+            for name in chain.bindings.values()
+                .chain(chain.nodes.iter().flat_map(|n|n.bindings.values()))
+                .chain(chain.x.iter().chain(chain.y.iter()).chain(chain.rotation.iter()).flat_map(|s|s.bindings.values())) {
+                if !physics_values.contains_key(name){signal_diagnostics.push(format!("Физика {}: источник {} не найден, используется числовое значение по умолчанию",chain.name,name));}
+            }
+        }
         self.physics_pose = self.physics.step(&self.preset.physics, &mut physics_values, self.dt);
         for chain in &self.preset.physics {for node in &chain.nodes {
             let key=format!("{}.{}",chain.name,node.name);

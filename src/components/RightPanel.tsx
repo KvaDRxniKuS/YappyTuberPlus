@@ -2,7 +2,7 @@ import {ParameterSources} from "./ParamPicker";
 import {paramGroups} from "../engine/paramNames";
 import {localNames} from "../engine/rename";
 import type {ArtOffsets} from "../engine/artDeformation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Blocks, Braces, ChevronRight, CircleAlert, Crosshair, Gauge, Globe2, Layers, Shapes, SlidersHorizontal, Spline } from "lucide-react";
 import type { InputValues, ModuleInstance, RigFrame, RigObject } from "../types";
 import type { StatePreview } from "../engine/states";
@@ -227,11 +227,20 @@ export function RightPanel(props: RightPanelProps) {
     setWarningsOpen(true);
   }, [warningKey]);
 
+  // Catalogs depend on authored data, not the 120 ms runtime snapshot.
+  const catalogs=useMemo(()=>{
+    const globals=localNames(props.globalScript);
+    const locals=props.objects.map(o=>({id:o.id,names:localNames(o.script)}));
+    const shared=paramGroups({modules:props.modules,globals});
+    return {
+      modules:[...shared,{title:"Локальные",category:"locals" as const,items:locals.flatMap(o=>o.names.map(name=>({name:`${o.id}.${name}`})))}],
+      behaviour:[...shared,{title:"Локальные",category:"locals" as const,items:locals.flatMap(o=>o.names.map(name=>({name:o.id===props.selected?.id?name:`${o.id}.${name}`})))}],
+      variables:[...globals,...locals.flatMap(o=>o.names.map(name=>`${o.id}.${name}`))],
+      parameters:[...globals,...locals.flatMap(o=>o.names.map(name=>o.id===props.selected?.id?name:`${o.id}.${name}`))],
+    };
+  },[props.modules,props.globalScript,props.objects,props.selected?.id]);
   return (
-    <ParameterSources.Provider value={[
-      ...paramGroups({modules:props.modules,globals:localNames(props.globalScript),frameGlobals:props.frame?.globals}),
-      {title:"Локальные",category:"locals",items:props.objects.flatMap(o=>localNames(o.script).map(name=>({name:`${o.id}.${name}`})))},
-    ]}><aside className="right-panel panel-surface">
+    <ParameterSources.Provider value={catalogs.modules}><aside className="right-panel panel-surface">
       <div className="right-tabs">
         <button className={tab === "behaviour" ? "active" : ""} onClick={() => setTab("behaviour")}><Spline size={14} /> Поведение</button>
         {/* «Состояния» — сразу за поведением: это тоже сборка рига из формул,
@@ -254,10 +263,7 @@ export function RightPanel(props: RightPanelProps) {
       {tab === "parameters" ? (
         <div className="inspector-slot">{props.inspector}</div>
       ) : tab === "behaviour" ? (
-        <ParameterSources.Provider value={[
-          ...paramGroups({modules:props.modules,globals:localNames(props.globalScript),frameGlobals:props.frame?.globals,script:props.selected?.script}),
-          {title:"Локальные других объектов",category:"locals",items:props.objects.filter(o=>o.id!==props.selected?.id).flatMap(o=>localNames(o.script).map(name=>({name:`${o.id}.${name}`})))},
-        ]}><BehaviourPanel parameters={[...localNames(props.globalScript),...props.objects.flatMap(o=>localNames(o.script).map(name=>o.id===props.selected?.id?name:`${o.id}.${name}`))]}
+        <ParameterSources.Provider value={catalogs.behaviour}><BehaviourPanel parameters={catalogs.parameters}
           object={props.selected}
           selection={props.selectedObjects}
           onChange={props.onBehaviour}
@@ -290,7 +296,7 @@ export function RightPanel(props: RightPanelProps) {
       ) : tab === "modules" ? (
         <ModulesPanel frame={props.frame} frameRef={props.frameRef}
           modules={props.modules}
-          physicsVariables={[...localNames(props.globalScript),...props.objects.flatMap(o=>localNames(o.script).map(name=>`${o.id}.${name}`))]}
+          physicsVariables={catalogs.variables}
           devices={props.devices}
           monitors={props.monitors}
           error={props.audioError}

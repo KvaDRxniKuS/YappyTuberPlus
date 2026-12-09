@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all="camelCase", default)]
 pub struct Chain {
+    pub bindings:BTreeMap<String,String>,
     pub name: String,
     pub x: Vec<Source>, pub y: Vec<Source>, pub rotation: Vec<Source>,
     pub gain_x: f64, pub gain_y: f64, pub gain_rotation: f64,
@@ -12,10 +13,11 @@ pub struct Chain {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
-pub struct Source { pub param:String, pub min:f64, pub max:f64, pub invert:bool, pub weight:f64, pub mode:String }
+pub struct Source { pub bindings:BTreeMap<String,String>, pub param:String, pub min:f64, pub max:f64, pub invert:bool, pub weight:f64, pub mode:String }
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all="camelCase", default)]
 pub struct Node {
+    pub bindings:BTreeMap<String,String>,
     pub name:String, pub length:f64, pub rest:f64, pub rest_space:String,
     pub min:Option<f64>, pub max:Option<f64>, pub limit_space:String,
     pub stiffness:f64, pub damping:f64, pub output:String, pub output_space:String,
@@ -29,15 +31,41 @@ struct State { root:Pose, nodes:Vec<Particle>, acc:f64 }
 #[derive(Debug, Clone, Default)]
 pub struct Physics { states:BTreeMap<String,State> }
 fn wrap(v:f64)->f64 { (v+180.).rem_euclid(360.)-180. }
-fn mix(sources:&[Source],values:&BTreeMap<String,f64>)->f64 {
+fn mix(sources:&[Source],values:&BTreeMap<String,f64>,gain:f64)->f64 {
     let (mut sum,mut avg,mut weights)=(0.,0.,0.);
     for s in sources {
-        let raw=match values.get(&s.param) {Some(v) if v.is_finite()=>*v,_=>continue};
-        let mut v=if s.max>s.min {(2.*(raw-s.min)/(s.max-s.min)-1.).clamp(-1.,1.)}else{0.};
+        let raw=match s.param.trim().replace(',',".").parse::<f64>() {
+            Ok(v) if v.is_finite()=>v,
+            _=>match values.get(&s.param) {Some(v) if v.is_finite()=>*v,_=>continue}
+        };
+        let mut v=if s.mode=="average" {if s.max>s.min {(2.*(raw-s.min)/(s.max-s.min)-1.).clamp(-1.,1.)}else{0.}}else{raw};
         if s.invert {v= -v;}
         if s.mode=="average" {avg+=v*s.weight;weights+=s.weight.abs();}else{sum+=v*s.weight;}
     }
-    sum+if weights>0. {avg/weights}else{0.}
+    sum+if weights>0. {avg/weights*gain}else{0.}
+}
+fn binding(bindings:&BTreeMap<String,String>,key:&str,values:&BTreeMap<String,f64>)->Option<f64> {
+    bindings.get(key).and_then(|source|values.get(source)).copied().filter(|v|v.is_finite())
+}
+fn resolved_chain(config:&Chain,values:&BTreeMap<String,f64>)->Chain {
+    let mut c=config.clone();
+    if let Some(v)=binding(&c.bindings,"gainX",values){c.gain_x=v;}
+    if let Some(v)=binding(&c.bindings,"gainY",values){c.gain_y=v;}
+    if let Some(v)=binding(&c.bindings,"gainRotation",values){c.gain_rotation=v;}
+    for source in c.x.iter_mut().chain(c.y.iter_mut()).chain(c.rotation.iter_mut()) {
+        if let Some(v)=binding(&source.bindings,"min",values){source.min=v;}
+        if let Some(v)=binding(&source.bindings,"max",values){source.max=v;}
+        if let Some(v)=binding(&source.bindings,"weight",values){source.weight=v;}
+    }
+    for n in &mut c.nodes {
+        if let Some(v)=binding(&n.bindings,"length",values){n.length=v.clamp(0.01,10000.);}
+        if let Some(v)=binding(&n.bindings,"rest",values){n.rest=v.clamp(-180.,180.);}
+        if let Some(v)=binding(&n.bindings,"min",values){n.min=Some(v.clamp(-180.,180.));}
+        if let Some(v)=binding(&n.bindings,"max",values){n.max=Some(v.clamp(-180.,180.));}
+        if let Some(v)=binding(&n.bindings,"stiffness",values){n.stiffness=v.clamp(0.,14400.);}
+        if let Some(v)=binding(&n.bindings,"damping",values){n.damping=v.max(0.);}
+    }
+    c
 }
 impl Physics {
     pub fn reset(&mut self) {self.states.clear();}
@@ -45,14 +73,15 @@ impl Physics {
         let mut poses=BTreeMap::new();
         // Inputs are sampled together before outputs, so ordering chains cannot add feedback.
         let inputs=values.clone();
-        for c in chains {
+        for config in chains {
+            let resolved=resolved_chain(config,&inputs);let c=&resolved;
             let prefix=format!("__physics_test.{}",c.name);
             let xy=inputs.get(&format!("{}.xyEnabled",prefix)).copied().unwrap_or(0.)>0.;
             let turn=inputs.get(&format!("{}.rotationEnabled",prefix)).copied().unwrap_or(0.)>0.;
             let root=Pose{
-                x:if xy {*inputs.get(&format!("{}.x",prefix)).unwrap_or(&0.)}else{mix(&c.x,&inputs)*c.gain_x},
-                y:if xy {*inputs.get(&format!("{}.y",prefix)).unwrap_or(&0.)}else{mix(&c.y,&inputs)*c.gain_y},
-                angle:if turn {*inputs.get(&format!("{}.rotation",prefix)).unwrap_or(&0.)}else{mix(&c.rotation,&inputs)*c.gain_rotation},value:0.
+                x:if xy {*inputs.get(&format!("{}.x",prefix)).unwrap_or(&0.)}else{mix(&c.x,&inputs,c.gain_x)},
+                y:if xy {*inputs.get(&format!("{}.y",prefix)).unwrap_or(&0.)}else{mix(&c.y,&inputs,c.gain_y)},
+                angle:if turn {*inputs.get(&format!("{}.rotation",prefix)).unwrap_or(&0.)}else{mix(&c.rotation,&inputs,c.gain_rotation)},value:0.
             };
             let state=self.states.entry(c.name.clone()).or_insert_with(||{
                 let (mut x,mut y,mut angle)=(root.x,root.y,root.angle);
@@ -133,7 +162,14 @@ mod tests {
             {"param":"b","min":0,"max":10,"weight":3,"mode":"average"},
             {"param":"a","min":0,"max":10,"weight":1,"mode":"sum"}
         ])).unwrap();
-        assert_eq!(mix(&sources,&BTreeMap::from([("a".into(),10.),("b".into(),0.)])),0.5);
+        assert_eq!(mix(&sources,&BTreeMap::from([("a".into(),10.),("b".into(),0.)]),2.),9.);
+    }
+    #[test] fn literal_rotation_is_degrees_not_normalized_gain() {
+        let source=Source{param:"-130".into(),weight:1.,mode:"sum".into(),..Source::default()};
+        assert_eq!(mix(&[source],&BTreeMap::new(),45.),-130.);
+        let mut c=chain();c.rotation=vec![Source{param:"-130".into(),weight:1.,mode:"sum".into(),..Source::default()}];
+        let poses=Physics::default().step(&[c],&mut BTreeMap::new(),0.);
+        assert_eq!(poses["physics.tail"][0].angle,-130.);
     }
     #[test] fn fixed_steps_and_output() {
         let run=|fps:usize|{let mut solver=Physics::default();let mut values=BTreeMap::new();for i in 0..=fps {solver.step(&[chain()],&mut values,if i==0 {0.}else{1./fps as f64});}values["physics.tail.tip"]};
@@ -166,14 +202,14 @@ mod tests {
         solver.reset();solver.step(&[c],&mut values,0.);assert!((values["physics.tail.tip"]-30.).abs()<1e-9);
     }
     #[test] fn independent_world_limits_and_parent_output() {
-        let mut c=chain();c.rotation=vec![Source{param:"turn".into(),min:-1.,max:1.,weight:1.,mode:"sum".into(),..Source::default()}];
+        let mut c=chain();c.rotation=vec![Source{param:"turn".into(),min:-1.,max:1.,weight:1.,mode:"average".into(),..Source::default()}];
         let n=&mut c.nodes[0];n.rest=0.;n.limit_space="world".into();n.min=Some(-20.);n.max=Some(20.);n.output="angle".into();
         let mut solver=Physics::default();let mut values=BTreeMap::from([("turn".into(),1.)]);solver.step(&[c.clone()],&mut values,0.);solver.step(&[c],&mut values,1./120.);
         assert!((values["physics.tail.tip"]+25.).abs()<1e-9);
     }
 
     #[test] fn test_axes_are_independent() {
-        let mut c=chain();c.rotation=vec![Source{param:"turn".into(),min:-1.,max:1.,weight:1.,mode:"sum".into(),..Source::default()}];
+        let mut c=chain();c.rotation=vec![Source{param:"turn".into(),min:-1.,max:1.,weight:1.,mode:"average".into(),..Source::default()}];
         let mut solver=Physics::default();let mut values=BTreeMap::from([
             ("turn".into(),1.),("__physics_test.physics.tail.xyEnabled".into(),1.),
             ("__physics_test.physics.tail.x".into(),12.)]);
@@ -194,4 +230,17 @@ mod tests {
         assert!((values["physics.tail.tip"]-30.).abs()<1e-9);
     }
 
+}
+
+#[cfg(test)] mod binding_tests {
+ use super::*;
+ #[test] fn numeric_configuration_bindings_resolve_without_recreating_state() {
+  let mut chain:Chain=serde_json::from_value(serde_json::json!({"name":"physics.tail","gainX":100,"nodes":[{"name":"tip","length":60,"rest":0,"bindings":{"length":"head.length","rest":"angle"}}],"bindings":{"gainX":"gain"}})).unwrap();
+  chain.x.push(Source{param:"12".into(),weight:1.,mode:"sum".into(),..Source::default()});
+  let values=BTreeMap::from([("head.length".into(),90.),("angle".into(),-130.),("gain".into(),200.)]);
+  let resolved=resolved_chain(&chain,&values);
+  assert_eq!(resolved.nodes[0].length,90.);assert_eq!(resolved.nodes[0].rest,-130.);assert_eq!(resolved.gain_x,200.);
+  assert_eq!(mix(&resolved.x,&values,resolved.gain_x),12.);
+  assert_eq!(chain.nodes[0].length,60.);
+ }
 }
