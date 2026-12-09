@@ -93,7 +93,7 @@ test('one wide tracker does not force collapsed cards to inherit its minimum wid
  expect(moduleCardWidths(808,2,[260,260],[true,false])[0]).toEqual({fullWidth:true,width:808});
 });
 
-test('physics starts with canvas and a persistent base inspector, not a wall of node cards',async()=>{
+test('physics starts with canvas and a persistent adjacent inspector, not a wall of node cards',async()=>{
  const {PhysicsEditor}=await import('../../src/components/PhysicsEditor');
  const module={name:'physics',type:'physics',enabled:true,config:{chains:[newPhysicsChain('chain')]}} as ModuleInstance;
  const html=renderToStaticMarkup(createElement(PhysicsEditor,{module,modules:[],onConfig:()=>{}}));
@@ -103,6 +103,9 @@ test('physics starts with canvas and a persistent base inspector, not a wall of 
  expect(html).toContain('Дочернее звено');
  expect(html.indexOf('class="physics-inspector"')).toBeGreaterThan(html.indexOf('<svg'));
  expect(html).not.toContain('physics-nodes');
+ expect(html).toContain('class="physics-workspace"');
+ expect(html).toContain('Высота канвы физики');
+ expect(html).toContain('Ширина параметров физики');
  const source=readFileSync('src/components/PhysicsEditor.tsx','utf8');
  expect(source).toContain('Выход: {module.name}.{chain.name}.');
  expect(source).toContain('aria-label="Имя выхода звена"');

@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {physicsPreview,physicsTest,physicsRestPose,type PhysicsChain} from "../modules/physics";
 
 export function PhysicsPreview({chain,chainKey,testing,onTestingChange,selectedNode,onSelect}:{chain:PhysicsChain;chainKey:string;testing:boolean;onTestingChange:(enabled:boolean)=>void;selectedNode?:string|null;onSelect?:(name:string|null|undefined)=>void}) {
+ const [size,setSize]=useState({width:500,height:360});
  const [camera,setCamera]=useState({x:0,y:150,scale:1});
  const [localSelected,setLocalSelected]=useState<number[]>([]);
  const selected=onSelect?(selectedNode===undefined?[]:[selectedNode===null?0:chain.nodes.findIndex(n=>n.name===selectedNode)+1]):localSelected;
@@ -16,6 +17,7 @@ export function PhysicsPreview({chain,chainKey,testing,onTestingChange,selectedN
  const point=(svg:SVGSVGElement,x:number,y:number)=>{
   const matrix=svg.getScreenCTM();return matrix?new DOMPoint(x,y).matrixTransform(matrix.inverse()):new DOMPoint();
  };
+ useEffect(()=>{const svg=svgRef.current;if(!svg)return;const observer=new ResizeObserver(([entry])=>{const {width,height}=entry.contentRect;if(width>0&&height>0)setSize({width,height});});observer.observe(svg);return()=>observer.disconnect();},[]);
  // React wheel handlers are passive in some browser roots. A native non-passive
  // listener is necessary to prevent the surrounding module list from scrolling.
  useEffect(()=>{
@@ -29,7 +31,7 @@ export function PhysicsPreview({chain,chainKey,testing,onTestingChange,selectedN
  return <div className="physics-graph">
   <div className="physics-actions"><button onClick={()=>setCamera({x:0,y:150,scale:1})}>Сбросить вид</button><small>Клик — выбрать звено · Колесо — масштаб · СКМ — панорама</small></div>
   <div className="physics-viewport"><label className="physics-xy-toggle"><input type="checkbox" checked={testing} onChange={e=>onTestingChange(e.target.checked)}/>Тест X/Y — тянуть основание</label>
-  <svg ref={svgRef} viewBox={`${camera.x-250/camera.scale} ${camera.y-180/camera.scale} ${500/camera.scale} ${360/camera.scale}`} className="physics-preview" aria-label="Предпросмотр общей симуляции" onContextMenu={e=>e.preventDefault()}
+  <svg ref={svgRef} viewBox={`${camera.x-size.width/2/camera.scale} ${camera.y-size.height/2/camera.scale} ${size.width/camera.scale} ${size.height/camera.scale}`} className="physics-preview" aria-label="Предпросмотр общей симуляции" onContextMenu={e=>e.preventDefault()}
    onPointerDown={e=>{
     if(e.button!==0&&e.button!==1)return;e.preventDefault();e.currentTarget.setPointerCapture(e.pointerId);
     const p=point(e.currentTarget,e.clientX,e.clientY);

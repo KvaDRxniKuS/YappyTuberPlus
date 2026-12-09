@@ -2527,7 +2527,7 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 10px; heigh
   .module-card .tracker-calibration-actions { display:flex; flex-wrap:wrap; gap:6px; }
 }
 
-/* Canvas-first physics: inspector is always below the graph, never overlays it. */
+/* Canvas-first physics: persistent inspector, never overlays the graph. */
 .physics-inspector { display:flex; flex-direction:column; gap:12px; min-height:360px; padding:12px; border:1px solid var(--border); border-radius:6px; background:#11161b; }
 .physics-inspector > .physics-actions { justify-content:space-between; }
 .physics-inspector .physics-field { display:grid; grid-template-columns:minmax(0,1fr); gap:5px; min-width:0; }
@@ -2537,3 +2537,29 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 10px; heigh
 .physics-delete { align-self:flex-start; color:#e7aaa3!important; }
 .physics-preview [role=button] { cursor:pointer; outline:none; }
 .physics-preview [role=button]:focus circle { stroke:#b4a0ff; stroke-width:3px; }
+
+/* Physics split workspace: graph and compact inspector share a resizable area. */
+.physics-workspace-shell { min-width:0; }
+.physics-workspace { display:grid; min-width:0; overflow:hidden; }
+.physics-canvas-pane { min-width:0; min-height:0; }
+.physics-canvas-pane .physics-graph { display:flex; flex-direction:column; gap:6px; height:100%; min-height:0; }
+.physics-canvas-pane .physics-viewport { flex:1; min-height:0; }
+.physics-canvas-pane .physics-preview { height:100%; width:100%; box-sizing:border-box; margin:0; }
+.physics-canvas-pane .physics-actions { align-items:flex-start; }
+.physics-canvas-pane .physics-xy-toggle { max-width:calc(100% - 16px); box-sizing:border-box; }
+.physics-workspace .physics-inspector { min-height:0; min-width:0; overflow:auto; padding:8px; gap:10px; }
+.physics-inspector .physics-actions strong { min-width:0; overflow-wrap:anywhere; }
+.physics-inspector button { white-space:normal; overflow-wrap:anywhere; max-width:100%; }
+.physics-inspector select { max-width:100%; }
+.physics-inspector .physics-row,.physics-inspector .physics-bounds { grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr)); }
+.physics-inspector fieldset { padding:6px; }
+.physics-inspector .physics-actions { gap:6px; }
+.physics-inspector .physics-parent { display:flex; flex-direction:column; gap:6px; padding-top:10px; border-top:1px solid var(--border-soft); }
+.physics-inspector .physics-parent .physics-row { grid-template-columns:minmax(0,1fr); }
+.physics-width-handle,.physics-height-handle { touch-action:none; user-select:none; position:relative; border-radius:4px; }
+.physics-width-handle { cursor:col-resize; }
+.physics-height-handle { cursor:row-resize; height:14px; }
+.physics-width-handle::after,.physics-height-handle::after { content:''; position:absolute; border-radius:3px; background:#425461; }
+.physics-width-handle::after { width:3px; height:36px; top:calc(50% - 18px); left:3px; }
+.physics-height-handle::after { height:3px; width:48px; left:calc(50% - 24px); top:5px; }
+.physics-width-handle:hover,.physics-height-handle:hover,.physics-width-handle:focus-visible,.physics-height-handle:focus-visible { background:#82d5c133; outline:none; }

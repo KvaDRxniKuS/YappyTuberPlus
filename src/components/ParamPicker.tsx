@@ -18,14 +18,14 @@ export function ParamPicker(props:ParamPickerProps){
  useEffect(()=>{if(!editing.current)setDraft(props.value);},[props.value]);
  const choices=useMemo(()=>open?searchParameters(groups,query,tab):[],[groups,query,tab,open]);
  const commit=(value:string)=>{if(props.accept&&!props.accept(value)){editing.current=false;setDraft(props.value);setOpen(false);return;}editing.current=false;setDraft(value);setOpen(false);if(value!==props.value)props.onChange(value);};
- const show=()=>{
+ const place=()=>{
   const r=input.current?.getBoundingClientRect();if(!r)return;
   const width=Math.min(innerWidth-16,Math.max(320,r.width));
   setRect({left:Math.max(8,Math.min(r.left,innerWidth-width-8)),top:r.bottom+330>innerHeight?Math.max(8,r.top-330):r.bottom+4,width});
-  setOpen(true);setQuery('');setActive(0);navigating.current=false;
  };
+ const show=()=>{place();setOpen(true);setQuery('');setActive(0);navigating.current=false;};
  useEffect(()=>{if(!props.autoFocus)return;input.current?.focus();},[props.autoFocus]);
- useEffect(()=>{if(!open)return;const close=(e:Event)=>{if(!popup.current?.contains(e.target as Node))setOpen(false);};window.addEventListener('resize',close);document.addEventListener('scroll',close,true);return()=>{window.removeEventListener('resize',close);document.removeEventListener('scroll',close,true);};},[open]);
+ useEffect(()=>{if(!open)return;const close=(e:Event)=>{if(!popup.current?.contains(e.target as Node))setOpen(false);};window.addEventListener('resize',close);const scroll=(e:Event)=>{if(popup.current?.contains(e.target as Node))return;const field=input.current;if(!field)return;const r=field.getBoundingClientRect();let parent=field.parentElement;while(parent){const style=getComputedStyle(parent);if(/auto|scroll|hidden/.test(style.overflowY)){const clip=parent.getBoundingClientRect();if(r.bottom<=clip.top||r.top>=clip.bottom){setOpen(false);return;}}parent=parent.parentElement;}place();};document.addEventListener('scroll',scroll,true);return()=>{window.removeEventListener('resize',close);document.removeEventListener('scroll',scroll,true);};},[open]);
  useEffect(()=>{popup.current?.querySelector(`[data-option="${active}"]`)?.scrollIntoView({block:'nearest'});},[active,query,tab]);
  return <div className={`pick ${props.className??''}`}><input ref={input} className="pick-input" role="combobox" aria-label={props.title??props.placeholder??'Значение или переменная'} aria-expanded={open} aria-controls={id} aria-autocomplete="list" aria-activedescendant={open&&choices[active]?`${id}-${active}`:undefined} value={draft} placeholder={props.placeholder??'Число или переменная'} title={props.title} spellCheck={false}
  onFocus={()=>{editing.current=true;show();}}

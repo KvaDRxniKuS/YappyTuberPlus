@@ -56,3 +56,28 @@ test('renaming a parent keeps child edges and parent picker excludes the whole s
  await page.getByRole('button',{name:'К основанию',exact:true}).click();
  await expect(page.getByRole('button',{name:'Удалить звено — дети перейдут к родителю',exact:true})).toHaveCount(0);
 });
+
+test('splitter and canvas height handles resize without modifying physics data',async({page})=>{
+ await page.goto('/tests/fixtures/physics-tree.html');
+ await page.getByRole('button',{name:'Выбрать звено left',exact:true}).press('Enter');
+ const authored=await page.getByTestId('config').textContent();
+ const canvas=page.locator('svg.physics-preview'),inspector=page.locator('.physics-inspector');
+ const a=(await canvas.boundingBox())!,p=(await inspector.boundingBox())!;
+ expect(p.x).toBeGreaterThan(a.x+a.width);
+ const divider=page.getByRole('separator',{name:'Ширина параметров физики'});
+ const d=(await divider.boundingBox())!;
+ await page.mouse.move(d.x+d.width/2,d.y+d.height/2);await page.mouse.down();await page.mouse.move(d.x-60,d.y+d.height/2);await page.mouse.up();
+ expect((await inspector.boundingBox())!.width).toBeGreaterThan(p.width+30);
+ const height=page.getByRole('separator',{name:'Высота канвы физики'}),h=(await height.boundingBox())!;
+ const previous=(await canvas.boundingBox())!.height;
+ await page.mouse.move(h.x+h.width/2,h.y+h.height/2);await page.mouse.down();await page.mouse.move(h.x+h.width/2,h.y+156);await page.mouse.up();
+ expect((await canvas.boundingBox())!.height).toBeGreaterThan(previous+100);
+ const draggedHeight=Number(await height.getAttribute('aria-valuenow'));
+ await height.press('ArrowDown');
+ await expect(height).toHaveAttribute('aria-valuenow',String(draggedHeight+20));
+ expect(await page.getByTestId('config').textContent()).toBe(authored);
+ const parent=page.locator('.physics-parent'),children=page.locator('.physics-children');
+ expect(await parent.evaluate(el=>!!(el.compareDocumentPosition(document.querySelector('.physics-children')!)&Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+ await expect(children).toContainText('tip');
+ for(const width of [420,360]){await page.setViewportSize({width,height:1000});await expect.poll(()=>inspector.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);}
+});

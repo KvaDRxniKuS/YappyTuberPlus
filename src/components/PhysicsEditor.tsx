@@ -1,6 +1,7 @@
 import {scalarValue} from "../engine/scalarValue";
 import {ScalarField,scalarPatch} from "./ScalarField";
 import {SourcePicker} from "./SourcePicker";
+import {PhysicsWorkspace} from "./PhysicsWorkspace";
 import {PhysicsPreview} from "./PhysicsPreview";
 import {instanceInputs} from "../modules/values";
 import {inputRange} from "../modules/registry";
@@ -34,7 +35,7 @@ export function PhysicsEditor({module,modules,variables=[],onConfig}:{module:Mod
   <div className="physics-actions"><select aria-label="Цепочка физики" value={selected} onChange={e=>setSelected(Number(e.target.value))}>{chains.map((c,i)=><option key={i} value={i}>{c.name}</option>)}</select><button onClick={()=>{let name="chain";let i=1;while(chains.some(c=>c.name===name))name=`chain_${i++}`;save([...chains,newPhysicsChain(name)]);setSelected(chains.length);}}>+ Цепочка</button>{chain&&<button onClick={()=>{save(chains.filter((_,i)=>i!==selected));setSelected(Math.max(0,selected-1));}}>Удалить цепочку</button>}</div>
   {chain&&<>
    <label>Имя цепочки<input key={key} defaultValue={chain.name} onBlur={e=>{const name=nameOf(e.target.value);if(name&&name!==chain.name&&!chains.some((c,i)=>i!==selected&&c.name===name))patch({name});else e.target.value=chain.name;}} onKeyDown={e=>{if(e.key==="Enter")e.currentTarget.blur();if(e.key==="Escape"){e.currentTarget.value=chain.name;e.currentTarget.blur();}}}/></label>
-   <PhysicsPreview key={key} chain={chain} chainKey={key} selectedNode={selectedNode} onSelect={setSelectedNode} testing={testing} onTestingChange={enabled=>{setTesting(enabled);const root=physicsPreview.get(key)?.[0];physicsTest.set(key,{...test,...(enabled&&root?{x:root.x,y:root.y}:{}),xyEnabled:enabled});}}/>
+   <PhysicsWorkspace canvas={<PhysicsPreview key={key} chain={chain} chainKey={key} selectedNode={selectedNode} onSelect={setSelectedNode} testing={testing} onTestingChange={enabled=>{setTesting(enabled);const root=physicsPreview.get(key)?.[0];physicsTest.set(key,{...test,...(enabled&&root?{x:root.x,y:root.y}:{}),xyEnabled:enabled});}}/>}>
    <section className="physics-inspector" aria-label="Настройки выбранного звена">
     <div className="physics-actions"><strong>{active?`Звено: ${active.name}`:selectedNode===null?'Основание':'Выберите звено или основание'}</strong><button onClick={()=>setSelectedNode(null)}>К основанию</button></div>
     {selectedNode===null&&<>
@@ -52,23 +53,26 @@ export function PhysicsEditor({module,modules,variables=[],onConfig}:{module:Mod
     <button onClick={()=>patch({[axis]:[...chain[axis],{param:"",min:-1,max:1,invert:false,weight:1,mode:"sum"}]})}>+ Источник</button>
    </fieldset>)}</div>
     </>}
-   {active&&(()=>{const n=active,i=chain.nodes.indexOf(n),excluded=physicsDescendants(chain.nodes,n.name);return <fieldset key={n.name}>
+   {active&&(()=>{const n=active,i=chain.nodes.indexOf(n);return <fieldset key={n.name}>
     <legend>Параметры звена</legend>
     <label className="physics-field"><span>Выход: {module.name}.{chain.name}.</span><input aria-label="Имя выхода звена" defaultValue={n.name} onBlur={e=>{const name=nameOf(e.target.value);if(name!==n.name)rename(n.name,name);e.target.value=name&&(!chain.nodes.some(v=>v.name===name)||name===n.name)?name:n.name;}} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur();}}/></label>
-    <div className="physics-row"><div className="physics-field"><span>Родитель</span><SourcePicker emptyLabel="Основание" placeholder="Родитель звена" value={n.parent??''} options={[{value:'',label:'Основание'},...chain.nodes.filter(v=>!excluded.has(v.name)).map(v=>({value:v.name,label:v.name}))]} onChange={value=>patch({nodes:reparentPhysicsNode(chain,n.name,value||null)})}/></div><button onClick={()=>setSelectedNode(n.parent??null)}>Перейти к родителю</button></div>
-    <small>Смена родителя переносит всю ветку. Угол покоя сохраняется; привязка относительного угла при переносе заменяется числом.</small>
     {data("Длина",n,"length",p=>node(i,p),1,10000)}
     <div className="physics-row">{space("Покой",n.restSpace,restSpace=>node(i,{restSpace}))}{data("Угол, °",n,"rest",p=>node(i,p),-180,180)}</div>
     <div className="physics-limit">{space("Ограничение угла",n.limitSpace,limitSpace=>node(i,{limitSpace}))}<div className="physics-bounds">{data("Минимальный угол",n,"min",p=>node(i,p),-180,180,true)}{data("Максимальный угол",n,"max",p=>node(i,p),-180,180,true)}</div></div>
     <div className="physics-row">{data("Жёсткость",n,"stiffness",p=>node(i,p),0,1000)}{data("Демпфирование",n,"damping",p=>node(i,p),0,100)}</div>
     <div className="physics-row">{space("Выход",n.outputSpace,outputSpace=>node(i,{outputSpace}))}<label className="physics-field"><span>Формат выхода</span><select aria-label="Режим выхода" value={n.output} onChange={e=>node(i,{output:e.target.value as PhysicsNode["output"]})}><option value="angle">Угол, °</option><option value="sin">sin(угла), −1…1</option><option value="projection">Длина × sin(угла)</option><option value="normalized">По ограничениям, −1…1</option></select></label></div>
-    <button className="physics-delete" onClick={()=>remove(n.name)}>Удалить звено — дети перейдут к родителю</button>
+    <button className="physics-delete" aria-label="Удалить звено — дети перейдут к родителю" title="Дети перейдут к родителю" onClick={()=>remove(n.name)}>Удалить звено</button>
    </fieldset>;})()}
+   {active&&<div className="physics-parent" aria-label="Родитель выбранного звена">
+    <div className="physics-row"><div className="physics-field"><span>Родитель</span><SourcePicker emptyLabel="Основание" placeholder="Родитель звена" value={active.parent??''} options={[{value:'',label:'Основание'},...chain.nodes.filter(v=>!physicsDescendants(chain.nodes,active.name).has(v.name)).map(v=>({value:v.name,label:v.name}))]} onChange={value=>patch({nodes:reparentPhysicsNode(chain,active.name,value||null)})}/></div><button onClick={()=>setSelectedNode(active.parent??null)}>Перейти к родителю</button></div>
+    <small>Смена родителя переносит всю ветку. Угол покоя сохраняется; привязка относительного угла при переносе заменяется числом.</small>
+   </div>}
    {selectedNode!==undefined&&<div className="physics-children"><div className="physics-actions"><strong>Непосредственные потомки</strong><button onClick={()=>addChild(active?.name??null)}>+ Дочернее звено</button></div>
     {chain.nodes.filter(n=>(n.parent??null)===(active?.name??null)).map(n=><div className="physics-child" key={n.name}><button onClick={()=>setSelectedNode(n.name)}>{n.name}</button><button aria-label={`Удалить звено ${n.name}`} onClick={()=>remove(n.name)}>Удалить</button></div>)}
     {!chain.nodes.some(n=>(n.parent??null)===(active?.name??null))&&<small>Нет дочерних звеньев</small>}
    </div>}
    </section>
+   </PhysicsWorkspace>
   </>}
  </div>;
 }
