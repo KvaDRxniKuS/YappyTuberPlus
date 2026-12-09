@@ -256,3 +256,27 @@ test('rotation source supports physics, ordinary inputs and variables with smoot
  expect(block({rotationSource:'turn'})).toContain('rotation_behaviour = turn');
  expect(block({rotationSource:'x); text("oops")'})).not.toContain('rotation_behaviour =');
 });
+
+test('visibility adds a plain multiplier and edits its source through the shared field',()=>{
+ const source={kind:'state' as const,module:'',name:'',gate:false,range:false,min:0,max:1,invert:false};
+ const script=writeBehaviour('',{...DEFAULT_BEHAVIOUR,visibility:[source]},object).script;
+ const html=renderToStaticMarkup(createElement(BehaviourPanel,{object:{...object,script},onChange:()=>{},modules:[]}));
+ expect(html).toMatch(/<button[^>]*aria-label="Добавить множитель видимости"/);
+ expect(html).not.toMatch(/<select[^>]*aria-label="Добавить множитель видимости"/);
+ expect(html).toContain('aria-label="Множитель видимости"');
+ expect(html).toContain('aria-label="Поиск переменной"');
+ expect(html).not.toContain('title="Источник видимости"');
+ expect(readBehaviour(script).visibility).toHaveLength(1);
+});
+
+test('visibility parameter field infers source type and uses input range metadata',async()=>{
+ const {visibilitySourceForParameter,sourceReady}=await import('../../src/engine/visibility');
+ const base={kind:'state' as const,module:'',name:'',gate:false,range:false,min:0,max:1,invert:true};
+ expect(sourceReady(base)).toBe(false);
+ expect(visibilitySourceForParameter(base,'mood')).toMatchObject({kind:'state',module:'',name:'mood',invert:true});
+ expect(visibilitySourceForParameter(base,'signal.reward')).toMatchObject({kind:'signal',name:'reward',gate:true});
+ expect(visibilitySourceForParameter(base,'mouse.x',{gate:false,min:-1,max:1})).toMatchObject({kind:'input',module:'mouse',name:'x',min:-1,max:1});
+ expect(visibilitySourceForParameter(base,'physics.tail.tip')).toMatchObject({kind:'input',module:'physics',name:'tail.tip'});
+ expect(visibilitySourceForParameter(base,'state.opacity')).toMatchObject({kind:'state',name:'opacity'});
+ expect(sourceReady(visibilitySourceForParameter(base,''))).toBe(false);
+});

@@ -19,7 +19,7 @@ import { COLOR_FIELD_LABEL, colorFieldsOf, ownColorOf, type ColorField } from ".
 import { Switch } from "./Switch";
 import { autoBlinkEyeInput, autoBlinkOutputs } from "../modules/autoblink";
 import { instanceInputs } from "../modules/values";
-import { sourceKey, sourceReady, type VisibilitySource } from "../engine/visibility";
+import { sourceKey, sourceReady, visibilitySourceForParameter } from "../engine/visibility";
 
 interface BehaviourPanelProps {
   /** Основной объект: по нему показаны значения. */
@@ -908,7 +908,7 @@ export function BehaviourPanel({parameters = [], object, selection, onChange, on
         </div>
         <p className="behaviour-hint visibility-intro">Добавьте условия показа объекта. Множители перемножаются: 0 скрывает объект, 1 оставляет его видимым.</p>
         {behaviour.mouth === "none" && behaviour.eye === "none" && !behaviour.visibility.length && (
-          <div className="visibility-empty"><b>Множителей нет</b><span>Видимость не ограничена условиями. Добавьте рот, глаз или свой источник.</span></div>
+          <div className="visibility-empty"><b>Множителей нет</b><span>Видимость не ограничена условиями. Добавьте множитель и выберите переменную или вход.</span></div>
         )}
         {behaviour.mouth !== "none" && <div className="visibility-source visibility-factor" aria-label="Множитель рта">
           <div className="visibility-factor-head"><b>Рот</b><button className="icon-button danger" title="Удалить множитель рта" onClick={()=>patch({mouth:"none"})}><Trash2 size={14}/></button></div>
@@ -925,74 +925,27 @@ export function BehaviourPanel({parameters = [], object, selection, onChange, on
         </div>}
 
         {behaviour.visibility.map((source, index) => (
-          <div className="visibility-source" key={`${sourceKey(source)}-${index}`}>
+          <div className="visibility-source" key={index}>
             <div className="preset-rule-head">
-              <select
-                value={sourceKey(source)}
-                title="Источник видимости"
-                onChange={(event) => {
-                  const value = event.target.value;
-                  const next = [...behaviour.visibility];
-                  if (value.startsWith("signal:") || value.startsWith("state:")) {
-                    const kind = value.startsWith("signal:") ? "signal" : "state";
-                    next[index] = {
-                      ...source, kind, module: "", name: value.slice(value.indexOf(":") + 1),
-                      // Сигнал — обычно «событие»: по умолчанию это ворота.
-                      gate: kind === "signal" ? true : source.gate,
-                    };
-                  } else {
-                    const input = visibilityInputs.find((item) => item.key === value);
-                    if (!input) return;
-                    const dot = value.indexOf(".");
-                    next[index] = {
-                      ...source,
-                      kind: "input",
-                      module: value.slice(0, dot),
-                      name: value.slice(dot + 1),
-                      gate: input.gate,
-                      min: input.min,
-                      max: input.max,
-                      range: false,
-                    };
-                  }
-                  patch({ visibility: next });
+              <ParamPicker
+                title="Множитель видимости"
+                placeholder="Выберите переменную или вход"
+                value={sourceReady(source) ? (source.kind === "state" ? source.name : sourceKey(source)) : ""}
+                groups={parameterGroups}
+                accept={value=>!value||/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*){0,2}$/.test(value)}
+                onChange={value=>{
+                  const input=visibilityInputs.find(item=>item.key===value);
+                  const next=[...behaviour.visibility];
+                  next[index]=visibilitySourceForParameter(source,value,input);
+                  patch({visibility:next});
                 }}
-              >
-                <optgroup label="Входы модулей">
-                  {visibilityInputs.map((input) => (
-                    <option key={input.key} value={input.key}>{input.label}</option>
-                  ))}
-                </optgroup>
-                <optgroup label="Сигнал и переменная">
-                  <option value="signal:">signal.… — своё имя</option>
-                  <option value="state:">state.… — прошлый кадр</option>
-                </optgroup>
-              </select>
+              />
               <button
                 className="icon-button danger"
                 title="Убрать источник"
                 onClick={() => patch({ visibility: behaviour.visibility.filter((_, position) => position !== index) })}
               ><Trash2 size={13} /></button>
             </div>
-
-            {source.kind !== "input" && (
-              <label className="module-field">
-                <span className="module-field-label">
-                  {source.kind === "signal" ? "Имя сигнала" : "Имя переменной"}
-                </span>
-                <ParamPicker
-                  value={source.name}
-                  groups={source.kind==="signal"?[]:parameterGroups.filter(g=>g.category==="locals").map(g=>({...g,items:g.items.filter(i=>/^[A-Za-z_]\w*$/.test(i.name))}))}
-                  placeholder={source.kind === "signal" ? "reward" : "mood"}
-                  accept={value=>!value||/^[A-Za-z_]\w*$/.test(value)}
-                  onChange={name => {
-                    const next = [...behaviour.visibility];
-                    next[index] = { ...source, name };
-                    patch({ visibility: next });
-                  }}
-                />
-              </label>
-            )}
 
             {!sourceReady(source) && (
               <p className="behaviour-hint behaviour-warning">
@@ -1055,33 +1008,9 @@ export function BehaviourPanel({parameters = [], object, selection, onChange, on
           </div>
         ))}
 
-        <label className="visibility-add">
-          <Plus size={15}/><select aria-label="Добавить множитель видимости" value="" onChange={event=>{
-            const kind=event.target.value;
-            if(kind==="mouth"){patch({mouth:"open",voiceModule:behaviour.voiceModule||voiceModules[0]?.name||""});return;}
-            if(kind==="eye"){patch({eye:"open",eyeModule:behaviour.eyeModule||eyeModules[0]?.name||"",eyeInput});return;}
-            if(kind!=="source")return;
-            const first = visibilityInputs[0];
-            const source: VisibilitySource = first
-              ? {
-                kind: "input",
-                module: first.key.slice(0, first.key.indexOf(".")),
-                name: first.key.slice(first.key.indexOf(".") + 1),
-                gate: first.gate,
-                range: false,
-                min: first.min,
-                max: first.max,
-                invert: false,
-              }
-              : { kind: "signal", module: "", name: "", gate: true, range: false, min: 0, max: 1, invert: false };
-            patch({ visibility: [...behaviour.visibility, source] });
-          }}>
-            <option value="" disabled>Добавить множитель…</option>
-            <option value="mouth" disabled={behaviour.mouth!=="none"}>Рот — речь / молчание</option>
-            <option value="eye" disabled={behaviour.eye!=="none"}>Глаз — открыт / моргание</option>
-            <option value="source">Свой источник — вход, сигнал, переменная</option>
-          </select>
-        </label>
+        <button type="button" className="visibility-add" aria-label="Добавить множитель видимости" onClick={()=>patch({
+          visibility:[...behaviour.visibility,{kind:"state",module:"",name:"",gate:false,range:false,min:0,max:1,invert:false}],
+        })}><Plus size={15}/>Добавить множитель</button>
         {visibilityInputs.length === 0 && (
           <p className="behaviour-hint">
             В пресете нет включённых модулей с входами: остаются <code>signal.*</code> и

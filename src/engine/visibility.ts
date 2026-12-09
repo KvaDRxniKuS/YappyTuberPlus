@@ -259,3 +259,18 @@ export function applyVisibility(
 export function hasVisibility(sources: readonly VisibilitySource[]): boolean {
   return sources.length > 0;
 }
+
+/** The shared parameter field chooses source kind, without a separate type menu. */
+export function visibilitySourceForParameter(
+ source:VisibilitySource,
+ value:string,
+ input?:{gate:boolean;min:number;max:number},
+):VisibilitySource {
+ const name=value.trim();
+ if(!name)return {...source,kind:'state',module:'',name:''};
+ if(name.startsWith('signal.'))return {...source,kind:'signal',module:'',name:name.slice(7),gate:true,range:false};
+ if(name.startsWith('state.'))return {...source,kind:'state',module:'',name:name.slice(6),gate:false,range:false};
+ const dot=name.indexOf('.');
+ if(dot>=0)return {...source,kind:'input',module:name.slice(0,dot),name:name.slice(dot+1),gate:input?.gate??false,range:false,min:input?.min??0,max:input?.max??1};
+ return {...source,kind:'state',module:'',name,gate:false,range:false};
+}
