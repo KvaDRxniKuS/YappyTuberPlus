@@ -350,7 +350,7 @@ test("имя в списке встречается один раз и с под
 
 test("переменные кадра, которых нет у модулей, попадают отдельной группой", () => {
   const groups = paramGroups({ modules: [], values: { "signal.pulse": 0 } });
-  expect(groups).toEqual([{ title: "значения кадра", items: [{ name: "signal.pulse", note: undefined }] }]);
+  expect(groups).toEqual([{ title: "значения кадра", category: "modules", items: [{ name: "signal.pulse", note: undefined }] }]);
 });
 
 /* ── инверсия, разворот, зеркало ─────────────────────────────────────── */

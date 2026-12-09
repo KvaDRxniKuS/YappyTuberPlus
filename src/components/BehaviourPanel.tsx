@@ -1,5 +1,6 @@
+import {ParamPicker,ParameterSources} from "./ParamPicker";
 import {SourcePicker} from "./SourcePicker";
-import { useMemo, useState, type ReactNode } from "react";
+import { useContext, useMemo, useState, type ReactNode } from "react";
 import {
   ChevronDown, Lightbulb, MousePointer2, Palette, Plus, RotateCcw, RotateCw, Shirt, Spline, Trash2, Waves, Wind, X,
 } from "lucide-react";
@@ -306,6 +307,7 @@ function TextSettings({ spec, onPatch, open, onToggle }: {
  * показывает, что именно считается.
  */
 export function BehaviourPanel({parameters = [], object, selection, onChange, onText, onColors, modules }: BehaviourPanelProps) {
+  const parameterGroups=useContext(ParameterSources);
   const behaviour = useMemo(
     () => (object ? readBehaviour(object.script) : { ...DEFAULT_BEHAVIOUR }),
     [object?.script],
@@ -978,14 +980,12 @@ export function BehaviourPanel({parameters = [], object, selection, onChange, on
                 <span className="module-field-label">
                   {source.kind === "signal" ? "Имя сигнала" : "Имя переменной"}
                 </span>
-                <input
+                <ParamPicker
                   value={source.name}
-                  spellCheck={false}
+                  groups={source.kind==="signal"?[]:parameterGroups.filter(g=>g.category==="locals").map(g=>({...g,items:g.items.filter(i=>/^[A-Za-z_]\w*$/.test(i.name))}))}
                   placeholder={source.kind === "signal" ? "reward" : "mood"}
-                  onChange={(event) => {
-                    // Имя — это текст скрипта: оставляем только латиницу, цифры
-                    // и подчёркивание, иначе ядро не поймёт ссылку.
-                    const name = event.target.value.replace(/[^A-Za-z0-9_]/g, "");
+                  accept={value=>!value||/^[A-Za-z_]\w*$/.test(value)}
+                  onChange={name => {
                     const next = [...behaviour.visibility];
                     next[index] = { ...source, name };
                     patch({ visibility: next });

@@ -21,6 +21,7 @@ export interface ParamItem {
 }
 
 export interface ParamGroup {
+  category?: "modules"|"locals"|"globals";
   title: string;
   items: ParamItem[];
 }
@@ -63,10 +64,11 @@ export function paramGroups(sources: ParamSources): ParamGroup[] {
   // Всё, что ядро уже знает, но модули не объявили: `signal.*`, каналы часов.
   const rest = items(Object.keys(sources.values ?? {}).map((name) => take(name)));
 
-  return [
-    { title: "входы", items: inputs },
-    { title: "глобальные", items: globals },
-    { title: "свои переменные", items: local },
-    { title: "значения кадра", items: rest },
-  ].filter((group) => group.items.length > 0);
+  const groups: ParamGroup[] = [
+    { title: "входы", category: "modules", items: inputs },
+    { title: "глобальные", category: "globals", items: globals },
+    { title: "свои переменные", category: "locals", items: local },
+    { title: "значения кадра", category: "modules", items: rest },
+  ];
+  return groups.filter((group) => group.items.length > 0);
 }

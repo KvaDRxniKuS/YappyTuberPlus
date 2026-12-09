@@ -1034,12 +1034,12 @@ export function StatesPanel(props: StatesPanelProps) {
           {layer.poses.map((item, index) => (
             <div key={index} onContextMenu={event=>{event.preventDefault();event.stopPropagation();setKeyMenu({x:event.clientX,y:event.clientY,index,at:0});}} className={`states-weight ${index === keyIndex ? "active" : ""}`} onClick={() => setPickedKey(index)}>
               <span>вес</span>
-              <input
-                value={item.weight ?? ""}
+              <ParamPicker
+                value={item.weight ?? ""} groups={groups}
                 placeholder="например smooth(mood, 240)"
-                onChange={(event) => apply(patchLayer(states, layerIndex, {
+                onChange={value => apply(patchLayer(states, layerIndex, {
                   poses: layer.poses.map((pose, position) => (
-                    position === index ? { ...pose, weight: event.target.value } : pose
+                    position === index ? { ...pose, weight: value } : pose
                   )),
                 }), layerIndex, index)}
               />

@@ -1,3 +1,5 @@
+import {ParameterSources} from "./ParamPicker";
+import {paramGroups} from "../engine/paramNames";
 import {localNames} from "../engine/rename";
 import type {ArtOffsets} from "../engine/artDeformation";
 import { useEffect, useState, type ReactNode } from "react";
@@ -226,7 +228,10 @@ export function RightPanel(props: RightPanelProps) {
   }, [warningKey]);
 
   return (
-    <aside className="right-panel panel-surface">
+    <ParameterSources.Provider value={[
+      ...paramGroups({modules:props.modules,globals:localNames(props.globalScript),frameGlobals:props.frame?.globals}),
+      {title:"Локальные",category:"locals",items:props.objects.flatMap(o=>localNames(o.script).map(name=>({name:`${o.id}.${name}`})))},
+    ]}><aside className="right-panel panel-surface">
       <div className="right-tabs">
         <button className={tab === "behaviour" ? "active" : ""} onClick={() => setTab("behaviour")}><Spline size={14} /> Поведение</button>
         {/* «Состояния» — сразу за поведением: это тоже сборка рига из формул,
@@ -249,14 +254,17 @@ export function RightPanel(props: RightPanelProps) {
       {tab === "parameters" ? (
         <div className="inspector-slot">{props.inspector}</div>
       ) : tab === "behaviour" ? (
-        <BehaviourPanel parameters={[...localNames(props.globalScript),...props.objects.flatMap(o=>localNames(o.script).map(name=>o.id===props.selected?.id?name:`${o.id}.${name}`))]}
+        <ParameterSources.Provider value={[
+          ...paramGroups({modules:props.modules,globals:localNames(props.globalScript),frameGlobals:props.frame?.globals,script:props.selected?.script}),
+          {title:"Локальные других объектов",category:"locals",items:props.objects.filter(o=>o.id!==props.selected?.id).flatMap(o=>localNames(o.script).map(name=>({name:`${o.id}.${name}`})))},
+        ]}><BehaviourPanel parameters={[...localNames(props.globalScript),...props.objects.flatMap(o=>localNames(o.script).map(name=>o.id===props.selected?.id?name:`${o.id}.${name}`))]}
           object={props.selected}
           selection={props.selectedObjects}
           onChange={props.onBehaviour}
           onText={props.onText}
           onColors={props.onColors}
           modules={props.modules}
-        />
+        /></ParameterSources.Provider>
       ) : tab === "states" ? (
         <StatesPanel
           object={props.selected}
@@ -414,7 +422,7 @@ export function RightPanel(props: RightPanelProps) {
           )}
         </div>
       </>}
-    </aside>
+    </aside></ParameterSources.Provider>
   );
 }
 
