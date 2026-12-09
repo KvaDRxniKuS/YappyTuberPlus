@@ -34,14 +34,14 @@ test("паспорт: шесть чисел и подписи слотов", () 
   // переименование переменной во всех местах (оболочка 20),
   // профиль приложения для адреса телефона, портов и эталона трекера (оболочка 21),
   // состояния объекта с блоком `# states` и `vars` в кадре (ядро 26).
-  expect(versionString()).toBe("1.1.36.8.2.5.27");
+  expect(versionString()).toBe("1.1.36.8.2.5.28");
   // Мост в паспорте и протокол оверлея — одно число, иначе они разъедутся.
   expect(VERSION.bridge).toBe(OVERLAY_PROTOCOL);
   expect(VERSION.format).toBe(PRESET_FORMAT);
   expect(VERSION.modules).toBe(MODULE_FORMAT);
 
   // Для человека — подписями, в том же порядке.
-  expect(versionLabel()).toBe("1.1 · ядро 36 · файл 8 · мост 2 · модули 5 · оболочка 27");
+  expect(versionLabel()).toBe("1.1 · ядро 36 · файл 8 · мост 2 · модули 5 · оболочка 28");
   expect(versionShort()).toBe("1.1");
   // В установщик уходят только три числа: поколения туда не помещаются.
   expect(packagingVersion()).toBe("1.1.0");

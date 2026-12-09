@@ -2563,3 +2563,34 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 10px; heigh
 .physics-width-handle::after { width:3px; height:36px; top:calc(50% - 18px); left:3px; }
 .physics-height-handle::after { height:3px; width:48px; left:calc(50% - 24px); top:5px; }
 .physics-width-handle:hover,.physics-height-handle:hover,.physics-width-handle:focus-visible,.physics-height-handle:focus-visible { background:#82d5c133; outline:none; }
+
+/* Compact tool buttons; popover dimensions must not reserve toolbar space. */
+.scene-tools > .scene-tool-options { flex:0 0 auto; min-height:0; padding:0; gap:0; border:0; flex-wrap:nowrap; }
+.scene-tools > .scene-tool-options > button { height:27px; min-width:32px; padding:0 4px; }
+.scene-tool-popover { width:250px; box-sizing:border-box; }
+.scene-tool-popover label:has(>input[type=checkbox]) { flex-direction:row; align-items:center; }
+.scene-tool-popover input[type=checkbox] { width:14px; min-height:14px; margin:0; flex:none; }
+.scene-tool-popover input[type=range] { padding:0; accent-color:var(--accent); }
+.pressure-curve { margin:0; padding:8px; min-width:0; border:1px solid #3d5264; border-radius:5px; }
+.pressure-curve legend { color:#afc6d5; font-size:11px; }
+.pressure-curve svg { display:block; width:100%; height:110px; overflow:visible; touch-action:none; background:#10161e; }
+.pressure-grid { stroke:#344451; stroke-width:1; fill:none; }
+.pressure-curve circle { fill:#d7fff5; stroke:#407c70; stroke-width:2; cursor:grab; }
+.pressure-curve circle:focus { outline:none; stroke:#fff; stroke-width:3; }
+.pressure-curve:disabled { opacity:.4; }
+.pressure-curve-caption { display:flex; justify-content:space-between; align-items:center; gap:8px; padding-top:8px; font-size:10px; }
+.scene-tool-popover .pressure-curve-caption button { min-width:0; width:auto; height:24px; padding:2px 6px; font-size:10px; }
+/* Art-mesh actions occupy a horizontal secondary toolbar, not a scene sidebar. */
+.scene-panel > .artmesh-panel { width:auto; flex:0 0 auto; max-height:180px; flex-direction:row; flex-wrap:wrap; align-items:center; gap:6px 12px; padding:6px 10px; border-left:0; border-bottom:1px solid var(--border); }
+.scene-panel > .artmesh-panel > header { padding:0; gap:8px; }
+.scene-panel > .artmesh-panel > header > div { display:none; }
+.scene-panel > .artmesh-panel .artmesh-object { margin:0; max-width:140px; }
+.scene-panel > .artmesh-panel .artmesh-tabs { padding:0; }
+.scene-panel > .artmesh-panel .artmesh-panel-body { flex:1 1 400px; flex-direction:row; flex-wrap:wrap; align-items:center; gap:6px; padding:0; min-width:0; }
+.scene-panel > .artmesh-panel .artmesh-panel-body button { min-height:27px; padding:4px 8px; }
+.scene-panel > .artmesh-panel footer { display:none; }
+.artmesh-help { position:relative; font-size:11px; color:#a4b3c1; }
+.artmesh-help summary { cursor:pointer; }
+.artmesh-help[open] p { max-width:600px; line-height:1.5; }
+.scene-panel > .artmesh-panel .artmesh-hint { margin:0; font-size:10px; }
+.scene-tools .scene-tool-popover { left:0; right:auto; }

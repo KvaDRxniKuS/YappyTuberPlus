@@ -30,10 +30,22 @@ test("parent bindings are reusable across poses and preserve holes/exterior",()=
  const hole=compileArtMesh({...generateRegularArt(2,2,100,100),triangles:[]});
  expect(bindArtVertices(hole,points)).toEqual([null,null]);
 });
-test("unified renderer draws explicit faces and empty meshes do not draw the image",()=>{
+test("unified renderer draws the full image without faces and clips explicit faces",()=>{
  let draws=0;const ctx={save(){},restore(){},beginPath(){},moveTo(){},lineTo(){},closePath(){},clip(){},transform(){},drawImage(){draws++;}} as unknown as CanvasRenderingContext2D;
  const image={width:100,height:100} as CanvasImageSource;
  const mesh=generateRegularArt(2,2,100,100);
- drawArtMesh(ctx,image,compileArtMesh({...mesh,triangles:[]}));expect(draws).toBe(0);
- drawArtMesh(ctx,image,compileArtMesh(mesh),{v0:{x:10,y:5}});expect(draws).toBe(2);
+ drawArtMesh(ctx,image,compileArtMesh({...mesh,triangles:[]}));expect(draws).toBe(1);
+ drawArtMesh(ctx,image,compileArtMesh(mesh),{v0:{x:10,y:5}});expect(draws).toBe(3);
+});
+
+test('loose or empty authored points render a full rectangle without inventing control vertices',async()=>{
+ const {meshGeometry}=await import('../../src/render/mesh');
+ const {createDemoPreset}=await import('../../src/data/demoPreset');
+ const object=createDemoPreset().objects[0],mesh=generateRegularArt(2,2,100,100);
+ for(const vertices of [[],mesh.vertices.slice(0,1),mesh.vertices]){
+  const loose={...object,width:100,height:100,artMesh:{...mesh,vertices,triangles:[]}};
+  const g=meshGeometry(loose)!;expect(g.triangles).toEqual([0,1,2,0,2,3]);
+  expect(g.targets).toEqual([{x:0,y:0},{x:100,y:0},{x:100,y:100},{x:0,y:100}]);
+  expect(loose.artMesh.vertices).toHaveLength(vertices.length);expect(loose.artMesh.triangles).toEqual([]);
+ }
 });

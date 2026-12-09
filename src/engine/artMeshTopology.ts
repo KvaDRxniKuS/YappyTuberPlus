@@ -23,7 +23,7 @@ export function editArtTopology(object:RigObject,command:ArtTopologyCommand):Rig
   if(object.artMesh)return object;
   return {...object,artMesh:emptyArtDeformation(),artPose:{}};
  }
- if(!object.artMesh)throw new Error("Object has no art mesh");
+ if(!object.artMesh){if(command.type==="create")return editArtTopology({...object,artMesh:emptyArtDeformation(),artPose:{}},command);throw new Error("Object has no art mesh");}
  let mesh=object.artMesh,states=readStates(object.script),pose=object.artPose??{};
  const restById=new Map(mesh.vertices.map(v=>[v.id,v.rest]));
  if(command.type==="autoEdges"){
@@ -98,6 +98,6 @@ export function editArtTopology(object:RigObject,command:ArtTopologyCommand):Rig
   pose=Object.fromEntries(Object.entries(pose).filter(([id])=>!ids.has(id)));
  }
  if(command.type==="remove"&&command.rebuild)mesh=rebuildArtTriangles(mesh);
- const next={...object,artMesh:mesh,artPose:pose};
+ const next={...object,artMesh:mesh.vertices.length?mesh:undefined,artPose:mesh.vertices.length?pose:undefined};
  return {...next,script:writeStates(object.script,states,next).script};
 }

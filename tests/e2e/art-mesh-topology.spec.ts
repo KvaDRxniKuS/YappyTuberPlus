@@ -51,3 +51,12 @@ test("click creation connects new boundary points and edge erasure is atomic",()
  expect(erased.artMesh!.vertices).toEqual(before.vertices);
  expect(before.triangles).toHaveLength(3);
 });
+
+test('first point creates mesh atomically and removing the last points removes the mesh',()=>{
+ const base={...createDemoPreset().objects[0],width:100,height:100,artMesh:undefined,artPose:undefined};
+ const first=editArtTopology(base,{type:'create',point:{x:20,y:30},connect:true});
+ expect(first.artMesh?.vertices).toHaveLength(1);expect(first.artMesh?.triangles).toEqual([]);
+ const empty=editArtTopology(first,{type:'remove',ids:first.artMesh!.vertices.map(v=>v.id),rebuild:true});
+ expect(empty.artMesh).toBeUndefined();expect(empty.artPose).toBeUndefined();
+ expect(editArtTopology(empty,{type:'create',point:{x:40,y:50},connect:true}).artMesh?.vertices).toHaveLength(1);
+});

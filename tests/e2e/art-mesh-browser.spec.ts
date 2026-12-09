@@ -153,7 +153,8 @@ test("hidden group children stay fully hidden rather than becoming stop ghosts",
 });
 test("manual tracing starts empty, creates points and connects without losing vertices",async({page})=>{
  await open(page,project(false));
- await page.getByRole("button",{name:"Создать вручную",exact:true}).click();
+ await page.keyboard.press("KeyR");
+ await expect(page.getByRole("button",{name:"Создать вручную",exact:true})).toHaveCount(0);
  await expect(page.getByLabel("Выделение вершин артмеша")).toHaveCount(0);
  const canvas=page.locator(".scene-viewport canvas").first(),box=(await canvas.boundingBox())!;
  for(const [x,y] of [[.4,.4],[.6,.4],[.6,.6],[.4,.6],[.5,.5]])await page.mouse.click(box.x+box.width*x,box.y+box.height*y);
@@ -595,4 +596,27 @@ test("tool settings are mutually exclusive even while the other tool retains foc
  await brush.hover();await expect(brushOptions).toBeVisible();await expect(mirrorOptions).toBeHidden();
  await brush.click();await mirror.hover();await expect(mirrorOptions).toBeVisible();await expect(brushOptions).toBeHidden();
  await page.locator(".scene-title").hover();await expect(mirrorOptions).toBeHidden();
+});
+
+test('deleting all vertices restores the full image, and mesh toolbar sits above the canvas',async({page})=>{
+ await open(page,project());await page.keyboard.press('KeyR');
+ const bar=page.getByRole('complementary',{name:'Редактор артмеша'}),canvas=page.locator('.scene-viewport canvas').first();
+ const b=(await bar.boundingBox())!,c=(await canvas.boundingBox())!;expect(b.y+b.height).toBeLessThanOrEqual(c.y+1);
+ await page.getByRole('button',{name:'Все вершины',exact:true}).click();
+ await page.getByRole('button',{name:'Удалить вершины',exact:true}).click();
+ await expect.poll(async()=>(await stored(page)).objects[0].artMesh??null).toBeNull();
+ await expect.poll(()=>surfacePixel(page)).toEqual([255,255,255]);
+});
+
+test('brush and symmetry buttons are compact and pressure knots respond to drag and keyboard',async({page})=>{
+ await open(page,project());
+ const brush=page.getByRole('button',{name:'Кисть артмеша',exact:true}),symmetry=page.getByRole('button',{name:'Симметрия артмеша',exact:true});
+ expect((await brush.boundingBox())!.width).toBeLessThanOrEqual(40);expect((await symmetry.boundingBox())!.width).toBeLessThanOrEqual(40);
+ await brush.hover();const curve=page.getByRole('slider',{name:'Усилие: точка 2'});
+ await expect(curve).toBeVisible();await curve.press('ArrowDown');await expect(curve).toHaveAttribute('aria-valuenow','48');
+ const p=(await curve.boundingBox())!;
+
+ await page.mouse.move(p.x+p.width/2,p.y+p.height/2);await page.mouse.down();await page.mouse.move(p.x+p.width/2,p.y+20);await page.mouse.up();
+ expect(Number(await curve.getAttribute('aria-valuenow'))).toBeLessThan(48);
+ await page.getByRole('button',{name:'Сбросить',exact:true}).click();await expect(curve).toHaveAttribute('aria-valuenow','50');
 });

@@ -350,7 +350,8 @@ export function normalizePreset(value: unknown): RigPreset | null {
         ? object.kind
         : "sprite";
       const supportsArt=kind==="sprite"||kind==="media"||kind==="shape"||kind==="group";
-      const artMesh=supportsArt&&object.artMesh ? readArtMesh(object.artMesh) : undefined;
+      const parsedArtMesh=supportsArt&&object.artMesh ? readArtMesh(object.artMesh) : undefined;
+      const artMesh=parsedArtMesh?.vertices.length?parsedArtMesh:undefined;
       const artPose=artMesh&&object.artPose ? readArtOffsets(object.artPose,artMesh) : undefined;
       // Discard retired cage payloads, without converting them or inventing geometry.
       const supported={...object} as RigObject & Record<string,unknown>;

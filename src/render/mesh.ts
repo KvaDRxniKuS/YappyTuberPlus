@@ -30,9 +30,13 @@ export interface MeshGeometry {
   triangles: number[];
 }
 
-/** Only explicit authored triangle topology can produce a surface. */
+/** Explicit faces clip the surface; no faces means the full image. */
 export function meshGeometry(object:RigObject,_width=object.width,_height=object.height,_values?:ObjectFrame|null,keyOffsets?:Record<string,Vec2>|null):MeshGeometry|null {
-  return object.artMesh ? evaluateArtMesh(compiledArtMesh(object.artMesh),addArtOffsets(object.artPose,keyOffsets)) : null;
+  if(!object.artMesh)return null;
+  // Loose points author topology, not a clipped surface. Until faces exist,
+  // render and hit-test the complete image (never invent editor vertices).
+  if(!object.artMesh.triangles.length)return {targets:[{x:0,y:0},{x:_width,y:0},{x:_width,y:_height},{x:0,y:_height}],uv:[{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}],triangles:[0,1,2,0,2,3]};
+  return evaluateArtMesh(compiledArtMesh(object.artMesh),addArtOffsets(object.artPose,keyOffsets));
 }
 
 /** Четырёхугольник вокруг всей нарисованной картинки: для рамок, кликов и тени. */
@@ -58,12 +62,12 @@ export function meshQuad(object: RigObject, values?: ObjectFrame | null): Vec2[]
 
 /** Unified art mesh rendering: no GridSpec, zone cage or implicit geometry.
  * Caller supplies the object's transform and local-coordinate compiled mesh.
- * Empty topology intentionally draws nothing, not an undeformed fallback. */
+ * No faces means the full source image, while authored points remain untouched. */
 export function drawArtMesh(
   ctx:CanvasRenderingContext2D,image:CanvasImageSource,
   mesh:CompiledArtMesh,offsets:ArtOffsets={},
 ):void {
-  if(!mesh.triangles.length)return;
+  if(!mesh.triangles.length){const source=imageSize(image);if(source.width>0&&source.height>0)ctx.drawImage(image,0,0,source.width,source.height);return;}
   const geometry=evaluateArtMesh(mesh,offsets);
   const source=imageSize(image);
   if(source.width<=0||source.height<=0)return;

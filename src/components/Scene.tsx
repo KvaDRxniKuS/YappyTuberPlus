@@ -1,5 +1,6 @@
 import {resolveObjectData} from "../engine/objectData";
-import {brushPressure,pressureTravel} from "../engine/brushPressure";
+import {PressureCurveEditor} from "./PressureCurveEditor";
+import {defaultPressureCurve,pressureResponse,type PressureCurve,brushPressure,pressureTravel} from "../engine/brushPressure";
 import {worldZone,hitTransform,transformGesture,transformHandles,type TransformHandle} from "../engine/transformTool";
 import {SceneToolOptions} from "./SceneToolOptions";
 import {rebuildArtTriangles} from "../engine/artMeshQuality";
@@ -207,6 +208,7 @@ export function Scene(props: SceneProps) {
   const artPickMode=artBrush||props.artSelectionTool==="brush"?"move":props.artSelectionTool==="marquee"?"rect":props.artSelectionTool??"move";
   const artArea=useRef<{objectId:string;shape:"rect"|"lasso";path:Vec2[];points:ArtSelectionPoint[];previous:Set<string>;mode:"replace"|"add"|"subtract"}|null>(null);
   const [artPressure,setArtPressure]=useState(true);
+  const [artPressureCurve,setArtPressureCurve]=useState<PressureCurve>(defaultPressureCurve);
   const [artHardness,setArtHardness]=useState(.5);
   const [artDynamic,setArtDynamic]=useState(false);
   const [artRadius,setArtRadius]=useState(80);
@@ -217,7 +219,7 @@ export function Scene(props: SceneProps) {
   const artEdgeAnchor=useRef<{objectId:string;id:string}|null>(null);
   const artSelection=useRef<{objectId:string;ids:Set<string>}>({objectId:"",ids:new Set()});
   const transformDrag=useRef<{object:RigObject;values:ReturnType<typeof staticValues>;zone:Affine;handle:TransformHandle;start:Vec2;ctrl:boolean}|null>(null);
-  const artDrag=useRef<{object:RigObject;matrix:Affine;mode:"rest"|"pose";deform?:((point:Vec2)=>Vec2);vertices:Array<{id:string;start:Vec2;seed:Vec2;weight:number;mirrored?:boolean}>;cursor:Vec2;shape?:{itemId:string;smoothing:number[]};brush?:{pressure:boolean;travel:Vec2;dynamic:boolean;radius:number;hardness:number;angle?:number;last:Vec2;deltas:ArtOffsets};symmetry?:{axis:number;pairs:Map<string,string>}}|null>(null);
+  const artDrag=useRef<{object:RigObject;matrix:Affine;mode:"rest"|"pose";deform?:((point:Vec2)=>Vec2);vertices:Array<{id:string;start:Vec2;seed:Vec2;weight:number;mirrored?:boolean}>;cursor:Vec2;shape?:{itemId:string;smoothing:number[]};brush?:{pressure:boolean;curve:PressureCurve;travel:Vec2;dynamic:boolean;radius:number;hardness:number;angle?:number;last:Vec2;deltas:ArtOffsets};symmetry?:{axis:number;pairs:Map<string,string>}}|null>(null);
   /** Курсор в мировых координатах: по нему кисть показывает свой радиус. */
   const hover = useRef<Point | null>(null);
   const spaceDown = useRef(false);
@@ -835,6 +837,7 @@ export function Scene(props: SceneProps) {
             <label>Радиус<input aria-label="Радиус кисти артмеша" type="number" min={1} max={1000} value={artRadius} onChange={e=>setArtRadius(Math.max(1,Math.min(1000,Number(e.target.value)||1)))}/></label>
             <label>Жёсткость<input aria-label="Жёсткость кисти артмеша" type="range" min={0} max={1} step={.01} value={artHardness} onChange={e=>setArtHardness(Number(e.target.value))}/></label>
             <label title="Нажим стилуса управляет силой сдвига; мышь всегда использует полную силу"><input type="checkbox" aria-label="Нажим пера — сила кисти" checked={artPressure} onChange={e=>setArtPressure(e.target.checked)}/>Нажим пера → сила</label>
+            <PressureCurveEditor value={artPressureCurve} onChange={setArtPressureCurve} disabled={!artPressure}/>
             <label>Режим<select aria-label="Режим кисти артмеша" value={artDynamic?"dynamic":"static"} onChange={e=>setArtDynamic(e.target.value==="dynamic")}><option value="static">Статичная</option><option value="dynamic">Динамичная</option></select></label>
            </SceneToolOptions>
            <SceneToolOptions label="Симметрия артмеша" active={artSymmetry} icon={<FlipHorizontal2 size={15}/>} onClick={()=>setArtSymmetry(v=>!v)}>
@@ -896,6 +899,38 @@ export function Scene(props: SceneProps) {
           <button title="Вписать сцену" onClick={fit}><Focus size={15} /></button>
         </div>
       </div>
+      {artPanelOpen&&(props.tool==="warp"||props.tool==="deform")&&meshTarget&&["sprite","media","shape","group"].includes(meshTarget.kind??"sprite")&&<ArtMeshToolsPanel name={meshTarget.name||meshTarget.id} onClose={()=>setArtPanelOpen(false)} tools={<><button onClick={()=>props.onTool(props.tool)}>Выйти из артмеша (Esc)</button>
+{!meshTarget.artMesh&&<span className="artmesh-hint">R: клик по сцене — первая точка. Генерация — во вкладке «Сетка».</span>}
+            {meshTarget.artMesh&&<>
+              <button title="Выделить все вершины; Shift+клик — добавить/убрать вершину" onClick={()=>{artSelection.current={objectId:meshTarget.id,ids:new Set(meshTarget.artMesh!.vertices.map(v=>v.id))};markDirty();}}>Все вершины</button>
+              {props.tool==="deform"&&<button title="Без выделения — восстановить автолинии всех точек. С выделением — соединить выбранные точки между собой и с окружением, восстанавливая затронутые вырезы. Ручные рёбра сохраняют приоритет." onClick={()=>{
+                const selection=artSelection.current;
+                const ids=selection.objectId===meshTarget.id?meshTarget.artMesh!.vertices.filter(v=>selection.ids.has(v.id)).map(v=>v.id):[];
+                const command:ArtTopologyCommand={type:"autoEdges",ids};
+                try{editArtTopology(meshTarget,command);props.onArtTopology(meshTarget.id,command);setArtTopologyError("");artEdgeAnchor.current=null;markDirty();}
+                catch(error){setArtTopologyError(error instanceof Error?error.message:"Не удалось создать автолинии.");}
+              }}>Создать автолинии</button>}
+              {props.tool==="deform"&&<button title="Удалить выбранные вершины и прилегающие грани; образуются отверстия" onClick={()=>{
+                const selection=artSelection.current;
+                if(selection.objectId!==meshTarget.id||!selection.ids.size)return;
+                props.onArtTopology(meshTarget.id,{type:"remove",rebuild:true,ids:[...selection.ids]});selection.ids.clear();markDirty();
+              }}>Удалить вершины</button>}
+              {props.tool==="deform"&&<>
+                <label className="artmesh-check"><input type="checkbox" checked={artReference} onChange={e=>setArtReference(e.target.checked)}/>Показывать исходник для обводки</label>
+              </>}
+              {artTopologyError&&<span role="status">{artTopologyError}</span>}
+              <button title="Снять выделение вершин" onClick={()=>{artEdgeAnchor.current=null;artSelection.current={objectId:meshTarget.id,ids:new Set()};markDirty();}}>Снять</button>
+            </>}
+{props.tool==="deform"&&meshTarget.artMesh&&<details className="artmesh-help"><summary>Как редактировать</summary><p className="artmesh-hint">ЛКМ по пустому месту — точка; по вершине и потянуть — перемещение без деформации текстуры. Сетка автоматически перестраивается по текущим точкам. Новая точка внутри выреза локально восстанавливает грани. «Создать автолинии» соединяет выбранные точки с окружением, без выделения — все точки. Alt + ЛКМ — удалить вершину либо вырезать ребро с прилегающими гранями. Ctrl + клик по вершинам — цепочка ручных рёбер; отпускание Ctrl завершает цепочку. Shift + клик — выделение; три вершины закрепляют ручную грань вопреки автоматической диагонали. Alt + клик по грани — вырезать её, без автозаполнения. V / M / L — курсор, рамка, лассо без выхода из артмеша.</p></details>}</>} mesh={<><p className="artmesh-hint">Генерация, замена и перенос топологии. Изменения отменяются одним шагом истории.</p>            <button title="Сгенерировать артмеш" aria-label="Сгенерировать артмеш" onClick={()=>setArtGenerator("single")}><Grid3X3 size={15}/>Сгенерировать артмеш</button>
+            <button title="Подготовить потомков к деформации…" onClick={()=>setArtGenerator("descendants")}>Подготовить потомков…</button>
+            <button disabled={!meshTarget.artMesh} title="Скопировать новый артмеш и авторскую деформацию" onClick={()=>{
+              try{holdArtMesh(meshTarget);setArtTopologyError("");}catch(error){setArtTopologyError(error instanceof Error?error.message:"Ошибка копирования.");}
+            }}>Копировать артмеш</button>
+            <button title="Вставить новый артмеш с подтверждением замены" onClick={()=>{
+              const clip=heldArtMesh();if(clip)setArtPaste(clip);else setArtTopologyError("Буфер артмеша пуст.");
+            }}>Вставить артмеш…</button>
+            {!meshTarget.artMesh&&artTopologyError&&<span role="status">{artTopologyError}</span>}
+</>}/>}
       {artPaste&&meshTarget&&<ArtMeshPasteDialog object={meshTarget} clip={artPaste} onClose={()=>setArtPaste(null)} onApply={(scale,pose)=>{
         props.onArtPaste(meshTarget.id,artPaste,scale,pose);setArtPaste(null);artSelection.current={objectId:meshTarget.id,ids:new Set()};
       }}/>}
@@ -947,6 +982,10 @@ export function Scene(props: SceneProps) {
             const shapeItem=artBrush&&pointObject?.shape&&(current.tool==="pen"||!pointObject.artMesh)?pointObject.shape.items.find(item=>item.points.length>0&&(!current.pen||current.pen.objectId!==pointObject.id||item.id===current.pen.itemId)):undefined;
             const shapeBrush=shapeItem?{itemId:shapeItem.id,smoothing:shapeItem.points.map((_,i)=>smoothingOf(shapeItem,i))}:undefined;
             const artObject=pointObject&&shapeItem?{...pointObject,artPose:{},artMesh:{schema:1 as const,nextId:shapeItem.points.length,vertices:shapeItem.points.map((rest,i)=>({id:`v${i}`,rest,uv:{x:rest.x/pointObject.width,y:rest.y/pointObject.height}})),triangles:[] as [string,string,string][]}}:pointObject;
+            if(artObject&&!artObject.artMesh&&current.tool==="deform"&&!artBrush&&!event.altKey&&!event.ctrlKey&&!event.metaKey){
+              const frame=liveFrame(current.preset),matrix=objectMatrix(artObject,frame?.objects[artObject.id]??staticValues(artObject));
+              try{current.onArtTopology(artObject.id,{type:"create",point:artEditorPoint(artObject,point,matrix),connect:true});setArtTopologyError("");}catch(error){setArtTopologyError(error instanceof Error?error.message:"Не удалось создать точку.");}markDirty();return;
+            }
             if(artObject?.artMesh&&(current.tool==="warp"||current.tool==="deform"||artBrush)){
               hover.current=point;
               const frame=liveFrame(current.preset);
@@ -1030,7 +1069,7 @@ export function Scene(props: SceneProps) {
               const vertices=candidates.filter(v=>artBrush?(artDynamic||v.weight>0):selected.has(v.id)).map(v=>({...v,weight:artBrush?v.weight:1}));
               if(vertices.length){
                 const symmetry=!artSymmetry?undefined:{axis:artSymmetryAngle,pairs:artSymmetryPairs(artObject.artMesh,{angle:artSymmetryAngle,center:{x:artObject.width/2,y:artObject.height/2}})};
-                if(!shapeBrush)current.onDragStart();artDrag.current={shape:shapeBrush,object:artObject,matrix,mode:rest?"rest":"pose",deform,vertices,cursor:artEditorPoint(artObject,point,matrix),symmetry:artBrush?undefined:symmetry,brush:artBrush?{pressure:artPressure,travel:{x:0,y:0},dynamic:artDynamic,radius:artRadius,hardness:artHardness,angle:artSymmetry?artSymmetryAngle:undefined,last:point,deltas:{}}:undefined};markDirty();}
+                if(!shapeBrush)current.onDragStart();artDrag.current={shape:shapeBrush,object:artObject,matrix,mode:rest?"rest":"pose",deform,vertices,cursor:artEditorPoint(artObject,point,matrix),symmetry:artBrush?undefined:symmetry,brush:artBrush?{pressure:artPressure,curve:artPressureCurve,travel:{x:0,y:0},dynamic:artDynamic,radius:artRadius,hardness:artHardness,angle:artSymmetry?artSymmetryAngle:undefined,last:point,deltas:{}}:undefined};markDirty();}
               return;
             }
             if(current.tool==="warp"||current.tool==="deform"||artBrush)return;
@@ -1180,7 +1219,8 @@ export function Scene(props: SceneProps) {
               const cursor=artEditorPoint(drag.object,scenePoint(event),drag.matrix);
               const deltas:ArtOffsets={};
               const brush=drag.brush;
-              const pressure=brush?brushPressure(event,brush.pressure):1;
+              const rawPressure=brush?brushPressure(event,brush.pressure):1;
+              const pressure=brush&&brush.pressure&&event.pointerType==="pen"?pressureResponse(rawPressure,brush.curve):rawPressure;
               if(brush?.dynamic){
                 const world=scenePoint(event),last=artEditorPoint(drag.object,brush.last,drag.matrix);
                 // Drag returns before the idle hover handler. Keep the displayed
@@ -1383,38 +1423,7 @@ export function Scene(props: SceneProps) {
           )}
         </div>
       </div>
-      {artPanelOpen&&(props.tool==="warp"||props.tool==="deform")&&meshTarget&&["sprite","media","shape","group"].includes(meshTarget.kind??"sprite")&&<ArtMeshToolsPanel name={meshTarget.name||meshTarget.id} onClose={()=>setArtPanelOpen(false)} tools={<><button onClick={()=>props.onTool(props.tool)}>Выйти из артмеша (Esc)</button>
-{!meshTarget.artMesh&&<div className="artmesh-empty"><p>У объекта пока нет артмеша. Начните с точек вручную или сгенерируйте сетку во вкладке «Сетка».</p><button className="primary" onClick={()=>{props.onArtTopology(meshTarget.id,{type:"start"});if(props.tool!=="deform")props.onTool("deform");}}>Создать вручную</button></div>}
-            {meshTarget.artMesh&&<>
-              <button title="Выделить все вершины; Shift+клик — добавить/убрать вершину" onClick={()=>{artSelection.current={objectId:meshTarget.id,ids:new Set(meshTarget.artMesh!.vertices.map(v=>v.id))};markDirty();}}>Все вершины</button>
-              {props.tool==="deform"&&<button title="Без выделения — восстановить автолинии всех точек. С выделением — соединить выбранные точки между собой и с окружением, восстанавливая затронутые вырезы. Ручные рёбра сохраняют приоритет." onClick={()=>{
-                const selection=artSelection.current;
-                const ids=selection.objectId===meshTarget.id?meshTarget.artMesh!.vertices.filter(v=>selection.ids.has(v.id)).map(v=>v.id):[];
-                const command:ArtTopologyCommand={type:"autoEdges",ids};
-                try{editArtTopology(meshTarget,command);props.onArtTopology(meshTarget.id,command);setArtTopologyError("");artEdgeAnchor.current=null;markDirty();}
-                catch(error){setArtTopologyError(error instanceof Error?error.message:"Не удалось создать автолинии.");}
-              }}>Создать автолинии</button>}
-              {props.tool==="deform"&&<button title="Удалить выбранные вершины и прилегающие грани; образуются отверстия" onClick={()=>{
-                const selection=artSelection.current;
-                if(selection.objectId!==meshTarget.id||!selection.ids.size)return;
-                props.onArtTopology(meshTarget.id,{type:"remove",rebuild:true,ids:[...selection.ids]});selection.ids.clear();markDirty();
-              }}>Удалить вершины</button>}
-              {props.tool==="deform"&&<>
-                <label className="artmesh-check"><input type="checkbox" checked={artReference} onChange={e=>setArtReference(e.target.checked)}/>Показывать исходник для обводки</label>
-              </>}
-              {artTopologyError&&<span role="status">{artTopologyError}</span>}
-              <button title="Снять выделение вершин" onClick={()=>{artEdgeAnchor.current=null;artSelection.current={objectId:meshTarget.id,ids:new Set()};markDirty();}}>Снять</button>
-            </>}
-{props.tool==="deform"&&meshTarget.artMesh&&<p className="artmesh-hint">ЛКМ по пустому месту — точка; по вершине и потянуть — перемещение без деформации текстуры. Сетка автоматически перестраивается по текущим точкам. Новая точка внутри выреза локально восстанавливает грани. «Создать автолинии» соединяет выбранные точки с окружением, без выделения — все точки. Alt + ЛКМ — удалить вершину либо вырезать ребро с прилегающими гранями. Ctrl + клик по вершинам — цепочка ручных рёбер; отпускание Ctrl завершает цепочку. Shift + клик — выделение; три вершины закрепляют ручную грань вопреки автоматической диагонали. Alt + клик по грани — вырезать её, без автозаполнения. V / M / L — курсор, рамка, лассо без выхода из артмеша.</p>}</>} mesh={<><p className="artmesh-hint">Генерация, замена и перенос топологии. Изменения отменяются одним шагом истории.</p>            <button title="Сгенерировать артмеш" aria-label="Сгенерировать артмеш" onClick={()=>setArtGenerator("single")}><Grid3X3 size={15}/>Сгенерировать артмеш</button>
-            <button title="Подготовить потомков к деформации…" onClick={()=>setArtGenerator("descendants")}>Подготовить потомков…</button>
-            <button disabled={!meshTarget.artMesh} title="Скопировать новый артмеш и авторскую деформацию" onClick={()=>{
-              try{holdArtMesh(meshTarget);setArtTopologyError("");}catch(error){setArtTopologyError(error instanceof Error?error.message:"Ошибка копирования.");}
-            }}>Копировать артмеш</button>
-            <button title="Вставить новый артмеш с подтверждением замены" onClick={()=>{
-              const clip=heldArtMesh();if(clip)setArtPaste(clip);else setArtTopologyError("Буфер артмеша пуст.");
-            }}>Вставить артмеш…</button>
-            {!meshTarget.artMesh&&artTopologyError&&<span role="status">{artTopologyError}</span>}
-</>}/>}
+
       </div>
       <div className="scene-statusbar">
         <span>
