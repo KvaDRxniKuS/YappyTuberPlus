@@ -1,4 +1,4 @@
-//! Fixed-step chain solver, owned and advanced exclusively by Rig::tick.
+//! Fixed-step tree solver, owned and advanced exclusively by Rig::tick.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -18,6 +18,7 @@ pub struct Source { pub bindings:BTreeMap<String,String>, pub param:String, pub 
 #[serde(rename_all="camelCase", default)]
 pub struct Node {
     pub bindings:BTreeMap<String,String>,
+    pub parent:Option<String>,
     pub name:String, pub length:f64, pub rest:f64, pub rest_space:String,
     pub min:Option<f64>, pub max:Option<f64>, pub limit_space:String,
     pub stiffness:f64, pub damping:f64, pub output:String, pub output_space:String,
@@ -27,7 +28,7 @@ pub struct Pose { pub x:f64, pub y:f64, pub angle:f64, pub value:f64 }
 #[derive(Debug, Clone, Copy, Default)]
 struct Particle { x:f64,y:f64,px:f64,py:f64 }
 #[derive(Debug, Clone, Default)]
-struct State { root:Pose, nodes:Vec<Particle>, acc:f64 }
+struct State { root:Pose, nodes:Vec<Particle>, acc:f64, topology:Vec<(String,Option<String>)>, initialized:bool }
 #[derive(Debug, Clone, Default)]
 pub struct Physics { states:BTreeMap<String,State> }
 fn wrap(v:f64)->f64 { (v+180.).rem_euclid(360.)-180. }
@@ -67,6 +68,16 @@ fn resolved_chain(config:&Chain,values:&BTreeMap<String,f64>)->Chain {
     }
     c
 }
+fn tree_order(c:&Chain)->(Vec<usize>,Vec<Option<usize>>) {
+    let mut parents:Vec<Option<usize>>=c.nodes.iter().enumerate().map(|(i,n)|n.parent.as_ref().and_then(|name|c.nodes.iter().position(|v|&v.name==name)).filter(|p|*p!=i)).collect();
+    let mut order=Vec::new();let mut done=vec![false;c.nodes.len()];
+    while order.len()<c.nodes.len() {
+        let before=order.len();
+        for i in 0..c.nodes.len(){if !done[i]&&parents[i].map_or(true,|p|done[p]){done[i]=true;order.push(i);}}
+        if order.len()==before {let i=done.iter().position(|v|!*v).unwrap();parents[i]=None;}
+    }
+    (order,parents)
+}
 impl Physics {
     pub fn reset(&mut self) {self.states.clear();}
     pub fn step(&mut self,chains:&[Chain],values:&mut BTreeMap<String,f64>,dt:f64)->BTreeMap<String,Vec<Pose>> {
@@ -83,19 +94,30 @@ impl Physics {
                 y:if xy {*inputs.get(&format!("{}.y",prefix)).unwrap_or(&0.)}else{mix(&c.y,&inputs,c.gain_y)},
                 angle:if turn {*inputs.get(&format!("{}.rotation",prefix)).unwrap_or(&0.)}else{mix(&c.rotation,&inputs,c.gain_rotation)},value:0.
             };
-            let state=self.states.entry(c.name.clone()).or_insert_with(||{
-                let (mut x,mut y,mut angle)=(root.x,root.y,root.angle);
-                let nodes=c.nodes.iter().map(|n|{angle=if n.rest_space=="world" {n.rest}else{angle+n.rest};x-=angle.to_radians().sin()*n.length;y+=angle.to_radians().cos()*n.length;Particle{x,y,px:x,py:y}}).collect();
-                State{root,nodes,acc:0.}
-            });
+            let (order,parents)=tree_order(c);
+            let topology:Vec<_>=c.nodes.iter().map(|n|(n.name.clone(),n.parent.clone())).collect();
+            let state=self.states.entry(c.name.clone()).or_default();
+            if !state.initialized || state.topology!=topology || state.nodes.len()!=c.nodes.len() {
+                let mut rest=vec![root;c.nodes.len()];
+                let mut nodes=vec![Particle::default();c.nodes.len()];
+                for &i in &order {let n=&c.nodes[i];let p=parents[i].map_or(root,|j|rest[j]);
+                    let angle=if n.rest_space=="world" {n.rest}else{p.angle+n.rest};
+                    let x=p.x-angle.to_radians().sin()*n.length;let y=p.y+angle.to_radians().cos()*n.length;
+                    rest[i]=Pose{x,y,angle,value:0.};nodes[i]=Particle{x,y,px:x,py:y};
+                }
+                *state=State{root,nodes,acc:0.,topology,initialized:true};
+            }
             // Bound pathological clock jumps, not ordinary frame deltas.
             state.acc+=if dt.is_finite() {dt.clamp(0.,1.)}else{0.};
             let steps=((state.acc+1e-10)*120.).floor() as usize;
             state.acc-=steps as f64/120.;
             for k in 0..steps {
                 let t=(k+1) as f64/steps as f64;
-                let mut parent=Pose{x:state.root.x+(root.x-state.root.x)*t,y:state.root.y+(root.y-state.root.y)*t,angle:state.root.angle+wrap(root.angle-state.root.angle)*t,value:0.};
-                for (n,p) in c.nodes.iter().zip(state.nodes.iter_mut()) {
+                let step_root=Pose{x:state.root.x+(root.x-state.root.x)*t,y:state.root.y+(root.y-state.root.y)*t,angle:state.root.angle+wrap(root.angle-state.root.angle)*t,value:0.};
+                let mut step_pose=vec![step_root;c.nodes.len()];
+                for &i in &order {
+                    let parent=parents[i].map_or(step_root,|j|step_pose[j]);
+                    let n=&c.nodes[i];let p=&mut state.nodes[i];
                     let length=n.length.max(0.01);
                     let rest=if n.rest_space=="world" {n.rest}else{parent.angle+n.rest};
                     let tx=parent.x-rest.to_radians().sin()*length;
@@ -109,13 +131,13 @@ impl Physics {
                     let hi=n.max.unwrap_or(180.).clamp(lo,180.);
                     let angle=origin+wrap((parent.x-x).atan2(y-parent.y).to_degrees()-origin).clamp(lo,hi);
                     p.px=p.x;p.py=p.y;p.x=parent.x-angle.to_radians().sin()*length;p.y=parent.y+angle.to_radians().cos()*length;
-                    parent=Pose{x:p.x,y:p.y,angle,value:0.};
+                    step_pose[i]=Pose{x:p.x,y:p.y,angle,value:0.};
                 }
             }
             if steps>0 {state.root=root;}
-            let mut pose=vec![state.root];
-            for (i,n) in c.nodes.iter().enumerate() {
-                let p=state.nodes[i];let parent=pose[i];
+            let mut pose=vec![state.root;c.nodes.len()+1];
+            for &i in &order {
+                let n=&c.nodes[i];let p=state.nodes[i];let parent=pose[parents[i].map_or(0,|j|j+1)];
                 let absolute=(parent.x-p.x).atan2(p.y-parent.y).to_degrees();
                 let angle=wrap(absolute-if n.output_space=="world" {0.}else{parent.angle});
                 let rest=if n.rest_space=="world" {n.rest}else{parent.angle+n.rest};
@@ -132,7 +154,7 @@ impl Physics {
                     "normalized"=>(if offset<0. {offset/(-low).max(0.001)}else{offset/high.max(0.001)}).clamp(-1.,1.),_=>angle,
                 };
                 values.insert(format!("{}.{}",c.name,n.name),value);
-                pose.push(Pose{x:p.x,y:p.y,angle:absolute,value});
+                pose[i+1]=Pose{x:p.x,y:p.y,angle:absolute,value};
             }
             poses.insert(c.name.clone(),pose);
         }
@@ -184,7 +206,7 @@ mod tests {
     }
     #[test] fn moving_root_has_same_fixed_step_trajectory() {
         let mut c=chain();c.x=vec![Source{param:"input".into(),min:-1.,max:1.,weight:1.,mode:"sum".into(),..Source::default()}];
-        c.nodes.push(c.nodes[0].clone());c.nodes[1].name="second".into();
+        c.nodes.push(c.nodes[0].clone());c.nodes[1].name="second".into();c.nodes[1].parent=Some("tip".into());
         let run=|fps:usize| {let mut solver=Physics::default();let mut poses=BTreeMap::new();for i in 0..=fps {
             let mut values=BTreeMap::from([("input".into(),i as f64/fps as f64)]);
             poses=solver.step(&[c.clone()],&mut values,if i==0 {0.}else{1./fps as f64});
@@ -242,5 +264,46 @@ mod tests {
   assert_eq!(resolved.nodes[0].length,90.);assert_eq!(resolved.nodes[0].rest,-130.);assert_eq!(resolved.gain_x,200.);
   assert_eq!(mix(&resolved.x,&values,resolved.gain_x),12.);
   assert_eq!(chain.nodes[0].length,60.);
+ }
+}
+
+#[cfg(test)] mod tree_tests {
+ use super::*;
+ fn tree()->Chain {
+  serde_json::from_value(serde_json::json!({"name":"tree","nodes":[
+   {"name":"tip","parent":"left","length":20,"rest":10,"restSpace":"parent"},
+   {"name":"stem","parent":null,"length":60,"rest":30,"restSpace":"parent"},
+   {"name":"right","parent":"stem","length":40,"rest":-20,"restSpace":"parent"},
+   {"name":"left","parent":"stem","length":40,"rest":20,"restSpace":"parent"}
+  ]})).unwrap()
+ }
+ #[test] fn forward_references_and_siblings_use_their_actual_parent() {
+  let mut solver=Physics::default();let mut values=BTreeMap::new();
+  let poses=solver.step(&[tree()],&mut values,0.);let p=&poses["tree"];
+  assert!((p[1].angle-60.).abs()<1e-9);assert!((p[3].angle-10.).abs()<1e-9);assert!((p[4].angle-50.).abs()<1e-9);
+  for i in [3,4] {assert!(((p[i].x-p[2].x).hypot(p[i].y-p[2].y)-40.).abs()<1e-9);}
+  assert!((values["tree.tip"]-10.).abs()<1e-9);
+ }
+ #[test] fn adding_removing_and_reparenting_nodes_rebuilds_valid_particles() {
+  let mut solver=Physics::default();let mut values=BTreeMap::new();let mut c=tree();
+  solver.step(&[c.clone()],&mut values,1./60.);
+  c.nodes[3].parent=Some("right".into());
+  let p=solver.step(&[c.clone()],&mut values,0.);
+  assert!((p["tree"][4].angle-30.).abs()<1e-9);
+  c.nodes.remove(0);
+  assert_eq!(solver.step(&[c.clone()],&mut values,1./60.)["tree"].len(),4);
+  c.nodes.clear();assert_eq!(solver.step(&[c],&mut values,0.)["tree"].len(),1);
+ }
+ #[test] fn invalid_cycles_cannot_hang_the_solver() {
+  let mut c=tree();c.nodes[1].parent=Some("tip".into());
+  let (order,_)=tree_order(&c);assert_eq!(order.len(),4);
+  let mut solver=Physics::default();let mut values=BTreeMap::new();
+  assert!(solver.step(&[c],&mut values,1./60.)["tree"].iter().all(|p|p.x.is_finite()&&p.y.is_finite()));
+ }
+ #[test] fn a_sibling_does_not_change_an_existing_branch() {
+  let c=tree();let mut short=c.clone();short.nodes.remove(2);
+  let run=|config:Chain|{let mut solver=Physics::default();let mut values=BTreeMap::new();
+   let mut poses=BTreeMap::new();for _ in 0..60 {poses=solver.step(&[config.clone()],&mut values,1./60.);}poses["tree"][1]};
+  let a=run(c);let b=run(short);assert!((a.x-b.x).abs()<1e-9);assert!((a.y-b.y).abs()<1e-9);
  }
 }

@@ -2526,3 +2526,14 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 10px; heigh
   .module-card .signal-preview figcaption { flex-wrap:wrap; }
   .module-card .tracker-calibration-actions { display:flex; flex-wrap:wrap; gap:6px; }
 }
+
+/* Canvas-first physics: inspector is always below the graph, never overlays it. */
+.physics-inspector { display:flex; flex-direction:column; gap:12px; min-height:360px; padding:12px; border:1px solid var(--border); border-radius:6px; background:#11161b; }
+.physics-inspector > .physics-actions { justify-content:space-between; }
+.physics-inspector .physics-field { display:grid; grid-template-columns:minmax(0,1fr); gap:5px; min-width:0; }
+.physics-children { display:flex; flex-direction:column; gap:6px; padding-top:10px; border-top:1px solid var(--border-soft); }
+.physics-child { display:flex; gap:8px; min-width:0; }
+.physics-child > button:first-child { flex:1; min-width:0; text-align:left; overflow-wrap:anywhere; }
+.physics-delete { align-self:flex-start; color:#e7aaa3!important; }
+.physics-preview [role=button] { cursor:pointer; outline:none; }
+.physics-preview [role=button]:focus circle { stroke:#b4a0ff; stroke-width:3px; }

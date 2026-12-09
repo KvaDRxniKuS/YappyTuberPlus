@@ -93,29 +93,24 @@ test('one wide tracker does not force collapsed cards to inherit its minimum wid
  expect(moduleCardWidths(808,2,[260,260],[true,false])[0]).toEqual({fullWidth:true,width:808});
 });
 
-test('physics node heading displays the complete source path beside its editable suffix',async()=>{
+test('physics starts with canvas and a persistent base inspector, not a wall of node cards',async()=>{
  const {PhysicsEditor}=await import('../../src/components/PhysicsEditor');
  const module={name:'physics',type:'physics',enabled:true,config:{chains:[newPhysicsChain('chain')]}} as ModuleInstance;
  const html=renderToStaticMarkup(createElement(PhysicsEditor,{module,modules:[],onConfig:()=>{}}));
- const legend=html.match(/<legend class="physics-node-title">([\s\S]*?)<\/legend>/)?.[1]??'';
- expect(legend).toContain('class="physics-node-prefix">physics.chain.');
- expect(legend).toContain('aria-label="Имя выхода узла 1"');expect(legend).toContain('value="node_1"');
- expect(html).not.toContain('<code>physics.chain.node_1</code>');
-});
-
-test('angle bounds have their own two-field group, independent of reference space', async()=>{
- const {PhysicsEditor}=await import('../../src/components/PhysicsEditor');
- const module={name:'physics',type:'physics',enabled:true,config:{chains:[newPhysicsChain()]}} as unknown as ModuleInstance;
- const html=renderToStaticMarkup(createElement(PhysicsEditor,{module,modules:[module],onConfig:()=>{}}));
- expect(html).toContain('class="physics-bounds"');
- expect(html).toContain('Минимальный угол');
- expect(html).toContain('Максимальный угол');
- expect(html.slice(html.indexOf('class="physics-limit"'))).not.toContain('class="physics-range"');
- expect(html).toContain('Формат выхода');
+ expect(html).toContain('aria-label="Настройки выбранного звена"');
+ expect(html).toContain('Выбрать звено node_1');
+ expect(html).toContain('Непосредственные потомки');
+ expect(html).toContain('Дочернее звено');
+ expect(html.indexOf('class="physics-inspector"')).toBeGreaterThan(html.indexOf('<svg'));
+ expect(html).not.toContain('physics-nodes');
+ const source=readFileSync('src/components/PhysicsEditor.tsx','utf8');
+ expect(source).toContain('Выход: {module.name}.{chain.name}.');
+ expect(source).toContain('aria-label="Имя выхода звена"');
+ expect(source).toContain('className="physics-bounds"');
+ expect(source).toContain('Минимальный угол');expect(source).toContain('Максимальный угол');
  const css=readFileSync('src/styles.css','utf8');
  expect(css).toContain('.physics-bounds { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr))');
  expect(css).toContain('container-name:module-card');
- expect(css).toContain('@container module-card (max-width: 380px)');
 });
 
 test('dense channel and timing editors use common responsive control groups',()=>{
