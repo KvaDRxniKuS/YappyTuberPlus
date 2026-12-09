@@ -102,3 +102,27 @@ test('physics node heading displays the complete source path beside its editable
  expect(legend).toContain('aria-label="Имя выхода узла 1"');expect(legend).toContain('value="node_1"');
  expect(html).not.toContain('<code>physics.chain.node_1</code>');
 });
+
+test('angle bounds have their own two-field group, independent of reference space', async()=>{
+ const {PhysicsEditor}=await import('../../src/components/PhysicsEditor');
+ const module={name:'physics',type:'physics',enabled:true,config:{chains:[newPhysicsChain()]}} as unknown as ModuleInstance;
+ const html=renderToStaticMarkup(createElement(PhysicsEditor,{module,modules:[module],onConfig:()=>{}}));
+ expect(html).toContain('class="physics-bounds"');
+ expect(html).toContain('Минимальный угол');
+ expect(html).toContain('Максимальный угол');
+ expect(html.slice(html.indexOf('class="physics-limit"'))).not.toContain('class="physics-range"');
+ expect(html).toContain('Формат выхода');
+ const css=readFileSync('src/styles.css','utf8');
+ expect(css).toContain('.physics-bounds { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr))');
+ expect(css).toContain('container-name:module-card');
+ expect(css).toContain('@container module-card (max-width: 380px)');
+});
+
+test('dense channel and timing editors use common responsive control groups',()=>{
+ for(const name of ['AutoBlink','Color','Ambient']){
+  expect(readFileSync(`src/components/${name}Editor.tsx`,'utf8')).toContain('className="module-control-grid"');
+ }
+ const css=readFileSync('src/styles.css','utf8');
+ expect(css).toContain('.module-card .module-field { grid-template-columns:minmax(0,1fr)');
+ expect(css).toContain('.module-card .module-field-label { white-space:normal');
+});

@@ -169,37 +169,39 @@ export function ColorEditor(props: {
                   </button>
                 </div>
 
-                <label className="range-property">
-                  <span>Скорость <b>{Math.round(channel.speed)}%</b></span>
-                  <input
-                    type="range" min={0} max={200} step={1} value={channel.speed}
-                    title="100 % — две секунды на шаг палитры"
-                    onChange={(event) => patch(channel, { speed: Number(event.target.value) }, "Скорость цвета")}
-                  />
-                </label>
-                <label className="range-property">
-                  <span>Яркость <b>{Math.round(channel.brightness)}%</b></span>
-                  <input
-                    type="range" min={0} max={200} step={1} value={channel.brightness}
-                    onChange={(event) => patch(channel, { brightness: Number(event.target.value) }, "Яркость цвета")}
-                  />
-                </label>
-                <label className="range-property">
-                  <span>Сглаживание <b>{Math.round(channel.smooth)}%</b></span>
-                  <input
-                    type="range" min={0} max={100} step={1} value={channel.smooth}
-                    title="0 % — цвет меняется мгновенно, 100 % — тянется около полутора секунд"
-                    onChange={(event) => patch(channel, { smooth: Number(event.target.value) }, "Сглаживание цвета")}
-                  />
-                </label>
-                <label className="range-property">
-                  <span>Сдвиг <b>{Math.round(channel.phase)}%</b></span>
-                  <input
-                    type="range" min={0} max={100} step={1} value={channel.phase}
-                    title="Сдвиг по времени: два канала не мигают в такт"
-                    onChange={(event) => patch(channel, { phase: Number(event.target.value) }, "Сдвиг цвета")}
-                  />
-                </label>
+                <div className="module-control-grid">
+                  <label className="range-property">
+                    <span>Скорость <b>{Math.round(channel.speed)}%</b></span>
+                    <input
+                      type="range" min={0} max={200} step={1} value={channel.speed}
+                      title="100 % — две секунды на шаг палитры"
+                      onChange={(event) => patch(channel, { speed: Number(event.target.value) }, "Скорость цвета")}
+                    />
+                  </label>
+                  <label className="range-property">
+                    <span>Яркость <b>{Math.round(channel.brightness)}%</b></span>
+                    <input
+                      type="range" min={0} max={200} step={1} value={channel.brightness}
+                      onChange={(event) => patch(channel, { brightness: Number(event.target.value) }, "Яркость цвета")}
+                    />
+                  </label>
+                  <label className="range-property">
+                    <span>Сглаживание <b>{Math.round(channel.smooth)}%</b></span>
+                    <input
+                      type="range" min={0} max={100} step={1} value={channel.smooth}
+                      title="0 % — цвет меняется мгновенно, 100 % — тянется около полутора секунд"
+                      onChange={(event) => patch(channel, { smooth: Number(event.target.value) }, "Сглаживание цвета")}
+                    />
+                  </label>
+                  <label className="range-property">
+                    <span>Сдвиг <b>{Math.round(channel.phase)}%</b></span>
+                    <input
+                      type="range" min={0} max={100} step={1} value={channel.phase}
+                      title="Сдвиг по времени: два канала не мигают в такт"
+                      onChange={(event) => patch(channel, { phase: Number(event.target.value) }, "Сдвиг цвета")}
+                    />
+                  </label>
+                </div>
 
                 {channel.mode === "react" && (
                   <label className="module-field">

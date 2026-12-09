@@ -1203,8 +1203,8 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 10px; heigh
 /* ---------- Сетка настроек модуля ---------- */
 .module-fields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(196px, 1fr));
-  gap: 6px 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 12px 14px;
 }
 
 .module-field {
@@ -2401,11 +2401,11 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 10px; heigh
 .script-rename-note[aria-label="Область переименования"] button:hover { background:#304b5d; }
 .physics-editor { display:flex; flex-direction:column; gap:8px; padding:0; min-width:0; font-size:11px; }
 .physics-editor p,.physics-editor small { margin:0; font-size:10px; color:var(--muted); line-height:1.45; }
-.physics-editor label { display:grid; grid-template-columns:112px minmax(0,1fr); align-items:center; gap:6px; font-size:11px; margin:0; }
+.physics-editor label { display:grid; grid-template-columns:minmax(0,1fr); align-content:start; gap:5px; min-width:0; font-size:11px; margin:0; }
 .physics-editor input:not([type=checkbox]),.physics-editor select { box-sizing:border-box; min-width:0; width:100%; max-width:none; height:26px; padding:2px 6px; background:#181b20; border:1px solid #313740; border-radius:4px; color:var(--text); font-size:11px; }
 .physics-editor input[type=checkbox] { margin:0; }
 .physics-editor label:has(>input[type=checkbox]) { display:flex; justify-content:flex-start; }
-.physics-editor fieldset { display:flex; flex-direction:column; gap:6px; border:1px solid var(--border); border-radius:5px; padding:8px; min-width:0; margin:0; }
+.physics-editor fieldset { display:flex; flex-direction:column; gap:12px; border:1px solid var(--border); border-radius:5px; padding:8px; min-width:0; margin:0; }
 .physics-editor legend { color:var(--muted); font-size:11px; padding:0 4px; }
 .physics-editor button { min-height:26px; padding:3px 7px; background:#23272d; color:var(--text); border:1px solid var(--border); border-radius:4px; font-size:11px; }
 .physics-editor button:hover { background:#303640; }
@@ -2415,9 +2415,10 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 10px; heigh
 .physics-preview { display:block; width:100%; height:280px; margin:6px 0; background:#15191f; border:1px solid var(--border); border-radius:5px; touch-action:none; overscroll-behavior:contain; user-select:none; }
 .physics-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr)); gap:8px; align-items:start; }
 .physics-nodes { grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr)); }
-.physics-row { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr)); align-items:center; gap:6px; }
-.physics-row label { grid-template-columns: minmax(75px,112px) minmax(0,1fr); }
-.physics-limit { grid-template-columns:minmax(0,1.4fr) minmax(110px,1fr); }
+.physics-row { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr)); align-items:start; gap:10px 12px; }
+.physics-row label { grid-template-columns:minmax(0,1fr); }
+.physics-limit { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; padding-block:10px; border-block:1px solid var(--border-soft); }
+.physics-bounds { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr)); gap:10px 12px; }
 .physics-range { display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:center; gap:5px; }
 .physics-range span { color:var(--muted); text-align:center; }
 .physics-editor input[type=number] { appearance:textfield; -moz-appearance:textfield; }
@@ -2450,7 +2451,7 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 10px; heigh
 .source-picker-popup [aria-selected=true] { color:#9ad7c3; }
 .source-picker-popup small { color:var(--muted); }
 .source-picker-popup .source-picker-custom { padding:6px; border-top:1px solid var(--border-soft); text-align:left; }
-.physics-source-choice { display:grid; grid-template-columns:112px minmax(0,1fr); align-items:center; gap:6px; }
+.physics-source-choice { display:grid; grid-template-columns:minmax(0,1fr); gap:5px; }
 .behaviour-source-row { display:grid; grid-template-columns:minmax(100px,.8fr) minmax(0,1.2fr); gap:8px; align-items:center; padding:6px 0; font-size:12px; }
 .behaviour-source-row small { display:block; margin-top:3px; color:var(--muted); font-size:10px; }
 .signal-preview { margin:0; padding:7px; border:1px solid var(--border-soft); border-radius:5px; background:#10151a; min-width:0; }
@@ -2498,3 +2499,30 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 10px; heigh
 .parameter-popup { max-height:min(320px,calc(100vh - 16px)); }
 .parameter-tabs { flex-shrink:0; display:flex; }
 .parameter-tabs button { flex:1; padding:4px; font-size:11px; }
+
+/* Module controls: readable field groups at the actual card width, not viewport width. */
+.module-card { container-type:inline-size; container-name:module-card; }
+.module-card > :not(header) { min-width:0; }
+.module-card .module-field { grid-template-columns:minmax(0,1fr); align-content:start; gap:5px; }
+.module-card .module-field-label { white-space:normal; overflow:visible; overflow-wrap:anywhere; line-height:1.4; font-size:11px; font-weight:500; }
+.module-card .module-field-value > .pick { flex:1 1 0; width:100%; }
+.module-card :is(.pick,.text-input,.module-field-text,.module-field-value select) { max-width:100%; min-width:0; box-sizing:border-box; }
+.module-card :is(.pick-input,.module-field-number,.module-field-text,.module-field-value select) { min-height:28px; }
+.module-card :is(.color-channel-body,.blink-output-body) { gap:12px; padding:10px; }
+.module-card :is(.color-channel-head,.blink-output-head) { padding:6px; }
+.module-card .module-hint { line-height:1.5; overflow-wrap:anywhere; }
+.module-control-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr)); gap:12px 14px; align-items:start; min-width:0; }
+.module-control-grid > * { min-width:0; }
+.module-control-grid > .range-property { margin-top:0; }
+.module-card .ambient-obs-row { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr)); gap:12px; }
+.module-card .physics-field > span,.physics-source-choice > span { line-height:1.4; color:var(--muted); overflow-wrap:anywhere; }
+.module-card .physics-source-settings { grid-template-columns:repeat(auto-fit,minmax(min(100%,100px),1fr)); }
+.module-card .physics-source { padding:10px; gap:10px; }
+.module-card .physics-editor .pick { width:100%; min-width:0; }
+@container module-card (max-width: 380px) {
+  .module-card .module-fields { grid-template-columns:minmax(0,1fr); }
+  .module-card :is(.color-channel-toggle,.blink-output-toggle) { flex-wrap:wrap; row-gap:4px; }
+  .module-card .blink-output-timing { flex-basis:100%; margin-left:0; white-space:normal; }
+  .module-card .signal-preview figcaption { flex-wrap:wrap; }
+  .module-card .tracker-calibration-actions { display:flex; flex-wrap:wrap; gap:6px; }
+}

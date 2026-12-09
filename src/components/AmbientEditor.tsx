@@ -220,50 +220,52 @@ export function AmbientEditor(props: {
                   </>
                 )}
 
-                <label className="range-property">
-                  <span>Слева <b>{Math.round(point.area.x * 100)}%</b></span>
-                  <input
-                    type="range" min={0} max={100} step={1} value={Math.round(point.area.x * 100)}
-                    onChange={(event) => patchPoint(point, {
-                      area: { ...point.area, x: Number(event.target.value) / 100 },
-                    }, "Положение точки")}
-                  />
-                </label>
-                <label className="range-property">
-                  <span>Сверху <b>{Math.round(point.area.y * 100)}%</b></span>
-                  <input
-                    type="range" min={0} max={100} step={1} value={Math.round(point.area.y * 100)}
-                    onChange={(event) => patchPoint(point, {
-                      area: { ...point.area, y: Number(event.target.value) / 100 },
-                    }, "Положение точки")}
-                  />
-                </label>
-                <label className="range-property">
-                  <span>Размер участка <b>{Math.round(point.area.size * 100)}%</b></span>
-                  <input
-                    type="range" min={1} max={100} step={1} value={Math.round(point.area.size * 100)}
-                    title="Сторона квадрата в долях меньшей стороны кадра"
-                    onChange={(event) => patchPoint(point, {
-                      area: { ...point.area, size: Number(event.target.value) / 100 },
-                    }, "Размер участка")}
-                  />
-                </label>
-                <label className="range-property">
-                  <span>Размытие <b>{Math.round(point.blur)} px</b></span>
-                  <input
-                    type="range" min={0} max={64} step={1} value={Math.round(point.blur)}
-                    title="Сколько пикселей уменьшенной копии (128 по длинной стороне) добавить по краям: мягче границы — ровнее цвет"
-                    onChange={(event) => patchPoint(point, { blur: Number(event.target.value) }, "Размытие участка")}
-                  />
-                </label>
-                <label className="range-property">
-                  <span>Сглаживание <b>{Math.round(point.smooth)}%</b></span>
-                  <input
-                    type="range" min={0} max={100} step={1} value={Math.round(point.smooth)}
-                    title="0 % — цвет меняется мгновенно, 100 % — тянется около полутора секунд"
-                    onChange={(event) => patchPoint(point, { smooth: Number(event.target.value) }, "Сглаживание точки")}
-                  />
-                </label>
+                <div className="module-control-grid">
+                  <label className="range-property">
+                    <span>Слева <b>{Math.round(point.area.x * 100)}%</b></span>
+                    <input
+                      type="range" min={0} max={100} step={1} value={Math.round(point.area.x * 100)}
+                      onChange={(event) => patchPoint(point, {
+                        area: { ...point.area, x: Number(event.target.value) / 100 },
+                      }, "Положение точки")}
+                    />
+                  </label>
+                  <label className="range-property">
+                    <span>Сверху <b>{Math.round(point.area.y * 100)}%</b></span>
+                    <input
+                      type="range" min={0} max={100} step={1} value={Math.round(point.area.y * 100)}
+                      onChange={(event) => patchPoint(point, {
+                        area: { ...point.area, y: Number(event.target.value) / 100 },
+                      }, "Положение точки")}
+                    />
+                  </label>
+                  <label className="range-property">
+                    <span>Размер участка <b>{Math.round(point.area.size * 100)}%</b></span>
+                    <input
+                      type="range" min={1} max={100} step={1} value={Math.round(point.area.size * 100)}
+                      title="Сторона квадрата в долях меньшей стороны кадра"
+                      onChange={(event) => patchPoint(point, {
+                        area: { ...point.area, size: Number(event.target.value) / 100 },
+                      }, "Размер участка")}
+                    />
+                  </label>
+                  <label className="range-property">
+                    <span>Размытие <b>{Math.round(point.blur)} px</b></span>
+                    <input
+                      type="range" min={0} max={64} step={1} value={Math.round(point.blur)}
+                      title="Сколько пикселей уменьшенной копии (128 по длинной стороне) добавить по краям: мягче границы — ровнее цвет"
+                      onChange={(event) => patchPoint(point, { blur: Number(event.target.value) }, "Размытие участка")}
+                    />
+                  </label>
+                  <label className="range-property">
+                    <span>Сглаживание <b>{Math.round(point.smooth)}%</b></span>
+                    <input
+                      type="range" min={0} max={100} step={1} value={Math.round(point.smooth)}
+                      title="0 % — цвет меняется мгновенно, 100 % — тянется около полутора секунд"
+                      onChange={(event) => patchPoint(point, { smooth: Number(event.target.value) }, "Сглаживание точки")}
+                    />
+                  </label>
+                </div>
               </div>
             )}
           </div>
