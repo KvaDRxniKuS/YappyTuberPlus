@@ -1,3 +1,4 @@
+import {artPointBounds,pointHandles,hitPointFrame,transformArtPoint,type PointBounds,type PointHandle} from "../engine/artPointTransform";
 import {resolveObjectData} from "../engine/objectData";
 import {PressureCurveEditor} from "./PressureCurveEditor";
 import {defaultPressureCurve,pressureResponse,type PressureCurve,brushPressure,pressureTravel} from "../engine/brushPressure";
@@ -7,7 +8,7 @@ import {rebuildArtTriangles} from "../engine/artMeshQuality";
 import {ArtMeshToolsPanel} from "./ArtMeshToolsPanel";
 import {disabledIds} from "../engine/frame";
 import {ArtMeshPasteDialog} from "./ArtMeshPasteDialog";
-import {holdArtMesh,heldArtMesh,type ArtMeshClip,type ArtMeshPasteScale} from "../engine/artMeshClipboard";
+import {holdArtSelection,artClipCenter,holdArtMesh,heldArtMesh,type ArtMeshClip,type ArtMeshPasteScale} from "../engine/artMeshClipboard";
 import {captureArtAlpha} from "../render/artMeshAlphaSource";
 import type {ArtMeshReplacement} from "../engine/artMeshBatch";
 import {addArtFace} from "../engine/artMeshFaces";
@@ -204,8 +205,12 @@ export function Scene(props: SceneProps) {
   const [artPaste,setArtPaste]=useState<ArtMeshClip|null>(null);
   useEffect(()=>setArtPaste(null),[props.primaryId]);
   const [artReference,setArtReference]=useState(true);
-  const artBrush=props.tool==="brush"||((props.tool==="warp"||props.tool==="deform"||props.tool==="pen")&&props.artSelectionTool==="brush");
-  const artPickMode=artBrush||props.artSelectionTool==="brush"?"move":props.artSelectionTool==="marquee"?"rect":props.artSelectionTool??"move";
+  const [artPointTarget,setArtPointTarget]=useState(false);
+  const [transformPick,setTransformPick]=useState<'move'|'marquee'|'lasso'|'brush'>('move');
+  const chosenPointTool=props.tool==='transform'&&artPointTarget?transformPick:props.artSelectionTool;
+  const chooseSceneTool=(next:Parameters<typeof props.onTool>[0])=>{if(props.tool==='transform'&&artPointTarget&&(next==='move'||next==='marquee'||next==='lasso'||next==='brush'))setTransformPick(next);else props.onTool(next);};
+  const artBrush=props.tool==="brush"||((props.tool==="warp"||props.tool==="deform"||props.tool==="pen"||(props.tool==='transform'&&artPointTarget))&&chosenPointTool==="brush");
+  const artPickMode=artBrush||chosenPointTool==="brush"?"move":chosenPointTool==="marquee"?"rect":chosenPointTool??"move";
   const artArea=useRef<{objectId:string;shape:"rect"|"lasso";path:Vec2[];points:ArtSelectionPoint[];previous:Set<string>;mode:"replace"|"add"|"subtract"}|null>(null);
   const [artPressure,setArtPressure]=useState(true);
   const [artPressureCurve,setArtPressureCurve]=useState<PressureCurve>(defaultPressureCurve);
@@ -214,12 +219,19 @@ export function Scene(props: SceneProps) {
   const [artRadius,setArtRadius]=useState(80);
   const [artSymmetry,setArtSymmetry]=useState(false);
   const [artSymmetryAngle,setArtSymmetryAngle]=useState(0);
-  const artToolRef=useRef({brush:artBrush,radius:artRadius,symmetry:artSymmetry,angle:artSymmetryAngle,reference:artReference});
-  artToolRef.current={brush:artBrush,radius:artRadius,symmetry:artSymmetry,angle:artSymmetryAngle,reference:artReference};
+  const [artAxes,setArtAxes]=useState<Record<string,{mode:'center'|'pivot'|'manual';point:Vec2}>>({});
+  const [artContext,setArtContext]=useState<{x:number;y:number}|null>(null);
+  const floatingPaste=useRef<{clip:ArtMeshClip;objectId:string;at:Vec2}|null>(null);
+  const axisDrag=useRef<{object:RigObject;matrix:Affine;rotate:boolean;center:Vec2}|null>(null);
+  const artToolRef=useRef({brush:artBrush,radius:artRadius,symmetry:artSymmetry,angle:artSymmetryAngle,reference:artReference,axes:artAxes,pointTarget:artPointTarget});
+  artToolRef.current={brush:artBrush,radius:artRadius,symmetry:artSymmetry,angle:artSymmetryAngle,reference:artReference,axes:artAxes,pointTarget:artPointTarget};
   const artEdgeAnchor=useRef<{objectId:string;id:string}|null>(null);
   const artSelection=useRef<{objectId:string;ids:Set<string>}>({objectId:"",ids:new Set()});
   const transformDrag=useRef<{object:RigObject;values:ReturnType<typeof staticValues>;zone:Affine;handle:TransformHandle;start:Vec2;ctrl:boolean}|null>(null);
-  const artDrag=useRef<{object:RigObject;matrix:Affine;mode:"rest"|"pose";deform?:((point:Vec2)=>Vec2);vertices:Array<{id:string;start:Vec2;seed:Vec2;weight:number;mirrored?:boolean}>;cursor:Vec2;shape?:{itemId:string;smoothing:number[]};brush?:{pressure:boolean;curve:PressureCurve;travel:Vec2;dynamic:boolean;radius:number;hardness:number;angle?:number;last:Vec2;deltas:ArtOffsets};symmetry?:{axis:number;pairs:Map<string,string>}}|null>(null);
+  const pointPivot=useRef<{signature:string;point:Vec2}|null>(null);
+  const pointFrame=useRef<{bounds:PointBounds;pivot:Vec2;signature:string}|null>(null);
+  const groupDrag=useRef<{object:RigObject;matrix:Affine;mode:'rest'|'pose';handle:PointHandle;start:Vec2;bounds:PointBounds;pivot:Vec2;vertices:{id:string;local:Vec2;world:Vec2}[];deform?:((p:Vec2)=>Vec2);symmetry?:{axis:number;pairs:Map<string,string>}}|null>(null);
+  const artDrag=useRef<{object:RigObject;matrix:Affine;mode:"rest"|"pose";deform?:((point:Vec2)=>Vec2);vertices:Array<{id:string;start:Vec2;seed:Vec2;weight:number;mirrored?:boolean}>;cursor:Vec2;shape?:{itemId:string;smoothing:number[]};brush?:{pressure:boolean;curve:PressureCurve;travel:Vec2;dynamic:boolean;radius:number;hardness:number;center:Vec2;angle?:number;last:Vec2;deltas:ArtOffsets};symmetry?:{axis:number;pairs:Map<string,string>}}|null>(null);
   /** Курсор в мировых координатах: по нему кисть показывает свой радиус. */
   const hover = useRef<Point | null>(null);
   const spaceDown = useRef(false);
@@ -239,6 +251,9 @@ export function Scene(props: SceneProps) {
   // раньше не переключалась сетка и залипало выделение).
   const propsRef = useRef(props);
   propsRef.current = props;
+  const axisCenter=(object:RigObject):Vec2=>{const spec=artToolRef.current.axes[object.id];return spec?.mode==='manual'?spec.point:spec?.mode==='pivot'?{x:object.pivot.x*object.width,y:object.pivot.y*object.height}:{x:object.width/2,y:object.height/2};};
+  const commitArtTopology=(id:string,command:ArtTopologyCommand)=>{const object=propsRef.current.preset.objects.find(o=>o.id===id);propsRef.current.onArtTopology(id,{...command,...(object&&artToolRef.current.symmetry?{symmetry:{angle:artToolRef.current.angle,center:axisCenter(object)}}:{})});};
+  const startFloatingPaste=()=>{const clip=heldArtMesh(),id=propsRef.current.primaryId;if(!clip||!id)return;floatingPaste.current={clip,objectId:id,at:artClipCenter(clip)};setArtContext(null);markDirty();};
   const finishArtDrag=()=>{
     const drag=artDrag.current;if(!drag)return;artDrag.current=null;
     if(drag.shape)propsRef.current.onPenDragEnd?.();else propsRef.current.onDragEnd?.();
@@ -251,30 +266,42 @@ export function Scene(props: SceneProps) {
     }catch(error){setArtTopologyError(error instanceof Error?error.message:"Невозможно перестроить сетку.");}
   };
   useEffect(()=>{
-    const finish=()=>{if(transformDrag.current){transformDrag.current=null;propsRef.current.onDragEnd?.();}artEdgeAnchor.current=null;artArea.current=null;markDirty();if(artDrag.current)finishArtDrag();};
+    const finish=()=>{axisDrag.current=null;if(groupDrag.current){const d=groupDrag.current;groupDrag.current=null;if(d.handle!=='pivot')propsRef.current.onDragEnd?.();}if(transformDrag.current){transformDrag.current=null;propsRef.current.onDragEnd?.();}artEdgeAnchor.current=null;artArea.current=null;markDirty();if(artDrag.current)finishArtDrag();};
     window.addEventListener("blur",finish);
     return ()=>{window.removeEventListener("blur",finish);finish();};
   },[]);
 
   useEffect(()=>{
-    const cancel=(event:KeyboardEvent)=>{if(event.key==="Escape"&&artArea.current){artArea.current=null;markDirty();event.preventDefault();event.stopImmediatePropagation();}};
+    const cancel=(event:KeyboardEvent)=>{if(event.key==='Escape'&&floatingPaste.current){floatingPaste.current=null;markDirty();event.preventDefault();event.stopImmediatePropagation();return;}if(event.key==="Escape"&&artArea.current){artArea.current=null;markDirty();event.preventDefault();event.stopImmediatePropagation();}};
     window.addEventListener("keydown",cancel,true);return ()=>window.removeEventListener("keydown",cancel,true);
   },[]);
 
   useEffect(()=>{
     const key=(event:KeyboardEvent)=>{
       const current=propsRef.current;
-      if(current.tool!=="deform"&&current.tool!=="warp"&&current.tool!=="brush")return;
+      if(event.key==='Escape'&&floatingPaste.current){floatingPaste.current=null;setArtContext(null);markDirty();event.preventDefault();event.stopImmediatePropagation();return;}
+      if(current.tool!=="deform"&&current.tool!=="warp"&&current.tool!=="brush"&&!(current.tool==="transform"&&artToolRef.current.pointTarget))return;
       if((event.target as HTMLElement)?.closest("input,textarea,select,[contenteditable=true]"))return;
       if((event.ctrlKey||event.metaKey)&&["KeyZ","KeyY"].includes(event.code))artEdgeAnchor.current=null;
       if(!(event.target as HTMLElement)?.closest(".scene-viewport"))return;
+      if((event.ctrlKey||event.metaKey)&&event.code==='KeyA'){const object=current.preset.objects.find(o=>o.id===current.primaryId);if(object?.artMesh){artSelection.current={objectId:object.id,ids:new Set(object.artMesh.vertices.map(v=>v.id))};event.preventDefault();event.stopImmediatePropagation();markDirty();}return;}
+      if((event.ctrlKey||event.metaKey)&&['KeyC','KeyX','KeyV'].includes(event.code)){
+        const object=current.preset.objects.find(o=>o.id===current.primaryId);if(!object)return;
+        event.preventDefault();event.stopImmediatePropagation();
+        if(event.code==='KeyV'){if(current.tool==='deform')startFloatingPaste();return;}
+        if(object.artMesh&&artSelection.current.objectId===object.id&&artSelection.current.ids.size){const copied=new Set(artSelection.current.ids);if(event.code==='KeyX'&&artToolRef.current.symmetry){const pairs=artSymmetryPairs(object.artMesh,{angle:artToolRef.current.angle,center:axisCenter(object)});for(const id of copied){const other=pairs.get(id);if(other)copied.add(other);}}holdArtSelection(object,copied);if(event.code==='KeyX'&&current.tool==='deform'){commitArtTopology(object.id,{type:'remove',ids:[...artSelection.current.ids],rebuild:true});artSelection.current.ids.clear();startFloatingPaste();}markDirty();}return;
+      }
+      if(current.tool==='transform'&&artToolRef.current.pointTarget&&!event.ctrlKey&&!event.metaKey&&!event.altKey){const pick=({KeyV:'move',KeyM:'marquee',KeyL:'lasso',KeyB:'brush'} as const)[event.code as 'KeyV'|'KeyM'|'KeyL'|'KeyB'];if(pick){setTransformPick(pick);event.preventDefault();event.stopImmediatePropagation();return;}}
       if(event.code!=="Delete"&&event.code!=="Backspace")return;
       event.preventDefault();event.stopImmediatePropagation();
       const selection=artSelection.current;
-      if(current.tool==="deform"&&selection.objectId===current.primaryId&&selection.ids.size){current.onArtTopology(selection.objectId,{type:"remove",rebuild:true,ids:[...selection.ids]});selection.ids.clear();markDirty();}
+      if(current.tool==="deform"&&selection.objectId===current.primaryId&&selection.ids.size){commitArtTopology(selection.objectId,{type:"remove",rebuild:true,ids:[...selection.ids]});selection.ids.clear();markDirty();}
     };
     window.addEventListener("keydown",key,true);return()=>window.removeEventListener("keydown",key,true);
   },[]);
+  useEffect(()=>{if(!artContext)return;const close=(e:KeyboardEvent)=>{if(e.key==='Escape'){setArtContext(null);e.preventDefault();e.stopImmediatePropagation();}};const outside=(e:PointerEvent)=>{if(!(e.target as Element)?.closest('.artmesh-context'))setArtContext(null);};window.addEventListener('keydown',close,true);window.addEventListener('pointerdown',outside,true);return()=>{window.removeEventListener('keydown',close,true);window.removeEventListener('pointerdown',outside,true);};},[artContext]);
+  useEffect(()=>{floatingPaste.current=null;axisDrag.current=null;setArtContext(null);},[props.primaryId]);
+  useEffect(()=>{pointPivot.current=null;markDirty();},[props.primaryId,props.tool,artPointTarget]);
   useEffect(()=>{artEdgeAnchor.current=null;artArea.current=null;markDirty();},[props.primaryId,props.tool,artPickMode]);
   useEffect(()=>{
     const release=(event:KeyboardEvent)=>{if(event.key==="Control"||event.key==="Meta")artEdgeAnchor.current=null;};
@@ -399,7 +426,7 @@ export function Scene(props: SceneProps) {
     const shown = colors ? applyColors(resolved, colors) : resolved;
     const preparedMeshes=prepareRigMeshes(shown,frame,meshPoints);
     const reference=shown.objects.find(o=>o.id===current.primaryId);
-    if(current.tool==="deform"&&artToolRef.current.reference&&reference?.artMesh&&!disabledIds(shown.objects).has(reference.id)){
+    if(current.tool==="deform"&&artToolRef.current.reference&&reference&&!disabledIds(shown.objects).has(reference.id)){
       // Editor tracing reference only; never sent to overlay or ambient sampler.
       ctx.save();ctx.globalAlpha=.25;
       const source={...reference,parentId:null,mask:undefined,artMesh:undefined,artPose:undefined,base:{...reference.base,opacity:1,visible:1}};
@@ -434,10 +461,23 @@ export function Scene(props: SceneProps) {
     drawGuides(ctx, shown, frame, zoom, current.bounds, current.pivots, current.selectedIds);
     drawSelection(ctx, shown, frame, zoom, current.selectedIds, current.primaryId, current.tool === "pivot");
     // Одна топология: показ базы либо деформированных вершин.
-    const showPose = current.tool === "warp"||current.tool==="brush";
+    const showPose = current.tool === "warp"||current.tool==="brush"||(current.tool==="transform"&&artToolRef.current.pointTarget);
     const showRest = current.tool === "deform";
     const artTarget=previewed.objects.find(o=>o.id===current.primaryId);
     if(artTarget?.artMesh&&(showPose||showRest))drawArtEditor(ctx,{...artTarget,artPose:addArtOffsets(artTarget.artPose,meshPoints.get(artTarget.id))},frame?.objects[artTarget.id]??staticValues(artTarget),zoom,showRest,createParentMeshTransforms(previewed,frame,meshPoints)?.(artTarget),artSelection.current.objectId===artTarget.id?artSelection.current.ids:undefined);
+    pointFrame.current=null;
+    if(artTarget?.artMesh&&(showPose||showRest)&&!artToolRef.current.brush&&artSelection.current.objectId===artTarget.id&&artSelection.current.ids.size>=2){
+      const matrix=objectMatrix(artTarget,frame?.objects[artTarget.id]??staticValues(artTarget)),deform=createParentMeshTransforms(previewed,frame,meshPoints)?.(artTarget),pose=addArtOffsets(artTarget.artPose,meshPoints.get(artTarget.id));
+      const selected=artTarget.artMesh.vertices.filter(v=>artSelection.current.ids.has(v.id));
+      const world=selected.map(v=>{const p=showRest?v.rest:artPosition(v,pose),q=deform?deform(p):p;return transformPoint(matrix,q.x-artTarget.pivot.x*artTarget.width,q.y-artTarget.pivot.y*artTarget.height);});
+      const bounds=artPointBounds(world)!,signature=artTarget.id+selected.map(v=>v.id).sort().join('|');
+      const pivot=pointPivot.current?.signature===signature?pointPivot.current.point:{x:(bounds.left+bounds.right)/2,y:(bounds.top+bounds.bottom)/2};
+      pointFrame.current={bounds,pivot,signature};
+      ctx.save();ctx.strokeStyle="#a8caff";ctx.fillStyle="#1c2838";ctx.lineWidth=1/zoom;ctx.setLineDash([4/zoom,3/zoom]);ctx.strokeRect(bounds.left,bounds.top,bounds.right-bounds.left,bounds.bottom-bounds.top);ctx.setLineDash([]);
+      for(const h of pointHandles(bounds,zoom,pivot)){ctx.beginPath();if(h.kind==='rotate'||h.kind==='pivot')ctx.arc(h.point.x,h.point.y,4/zoom,0,Math.PI*2);else ctx.rect(h.point.x-3/zoom,h.point.y-3/zoom,6/zoom,6/zoom);ctx.fill();ctx.stroke();}ctx.restore();
+    }
+    const paste=floatingPaste.current;
+    if(paste&&artTarget?.id===paste.objectId){const ghost=editArtTopology({...artTarget,artMesh:undefined,artPose:undefined},{type:'paste',clip:paste.clip,at:paste.at,...(artToolRef.current.symmetry?{symmetry:{angle:artToolRef.current.angle,center:axisCenter(artTarget)}}:{})});ctx.save();ctx.globalAlpha=.65;drawArtEditor(ctx,ghost,frame?.objects[artTarget.id]??staticValues(artTarget),zoom,true);ctx.restore();}
     const area=artArea.current;
     if(area&&area.path.length>1){
       ctx.save();ctx.strokeStyle="#f0d77a";ctx.fillStyle="#f0d77a18";ctx.lineWidth=1/zoom;ctx.setLineDash([5/zoom,3/zoom]);ctx.beginPath();
@@ -446,30 +486,32 @@ export function Scene(props: SceneProps) {
       }else{area.path.forEach((p,i)=>{if(i)ctx.lineTo(p.x,p.y);else ctx.moveTo(p.x,p.y);});ctx.closePath();}
       ctx.fill();ctx.stroke();ctx.restore();
     }
-    if(artTarget?.artMesh&&(showPose||showRest)&&artToolRef.current.symmetry){
+    if(artTarget&&artToolRef.current.symmetry){
       const radians=artToolRef.current.angle*Math.PI/180;
       const matrix=objectMatrix(artTarget,frame?.objects[artTarget.id]??staticValues(artTarget));
-      const deform=createParentMeshTransforms(previewed,frame,meshPoints)?.(artTarget);
       ctx.save();ctx.strokeStyle="#d6a2ed";ctx.lineWidth=1/zoom;ctx.setLineDash([5/zoom,4/zoom]);ctx.beginPath();
       for(let i=0;i<=32;i++){
-        const length=Math.hypot(artTarget.width,artTarget.height)*(i/32-.5);
-        const source={x:artTarget.width/2-Math.sin(radians)*length,y:artTarget.height/2+Math.cos(radians)*length};
-        const p=deform?deform(source):source;
-        const world=transformPoint(matrix,p.x-artTarget.pivot.x*artTarget.width,p.y-artTarget.pivot.y*artTarget.height);
+        const length=Math.max(Math.hypot(artTarget.width,artTarget.height)*2,2000)*(i/32-.5);
+        const center=axisCenter(artTarget);
+        const source={x:center.x-Math.sin(radians)*length,y:center.y+Math.cos(radians)*length};
+        const world=transformPoint(matrix,source.x-artTarget.pivot.x*artTarget.width,source.y-artTarget.pivot.y*artTarget.height);
         if(i)ctx.lineTo(world.x,world.y);else ctx.moveTo(world.x,world.y);
-      }ctx.stroke();ctx.restore();
+      }ctx.stroke();ctx.setLineDash([]);
+      const center=axisCenter(artTarget),world=transformPoint(matrix,center.x-artTarget.pivot.x*artTarget.width,center.y-artTarget.pivot.y*artTarget.height);
+      const tip=transformPoint(matrix,center.x-Math.sin(radians)*60-artTarget.pivot.x*artTarget.width,center.y+Math.cos(radians)*60-artTarget.pivot.y*artTarget.height);
+      for(const p of [world,tip]){ctx.beginPath();ctx.arc(p.x,p.y,5/zoom,0,Math.PI*2);ctx.fillStyle="#d6a2ed";ctx.fill();}ctx.restore();
     }
     if(artToolRef.current.brush&&hover.current){
       ctx.save();ctx.strokeStyle="#b3e5db";ctx.lineWidth=1/zoom;ctx.beginPath();ctx.arc(hover.current.x,hover.current.y,artToolRef.current.radius,0,Math.PI*2);ctx.stroke();
       if(artTarget&&artToolRef.current.symmetry){
         const matrix=objectMatrix(artTarget,frame?.objects[artTarget.id]??staticValues(artTarget)),p=artEditorPoint(artTarget,hover.current,matrix);
-        const reflected=reflectArtVector({x:p.x-artTarget.width/2,y:p.y-artTarget.height/2},artToolRef.current.angle);
-        const world=transformPoint(matrix,reflected.x+artTarget.width/2-artTarget.pivot.x*artTarget.width,reflected.y+artTarget.height/2-artTarget.pivot.y*artTarget.height);
+        const center=axisCenter(artTarget),reflected=reflectArtVector({x:p.x-center.x,y:p.y-center.y},artToolRef.current.angle);
+        const world=transformPoint(matrix,reflected.x+center.x-artTarget.pivot.x*artTarget.width,reflected.y+center.y-artTarget.pivot.y*artTarget.height);
         ctx.setLineDash([4/zoom,3/zoom]);ctx.beginPath();ctx.arc(world.x,world.y,artToolRef.current.radius,0,Math.PI*2);ctx.stroke();
       }
       ctx.restore();
     }
-    if(current.tool==="transform"&&artTarget){
+    if(current.tool==="transform"&&!artToolRef.current.pointTarget&&artTarget){
       const zone=worldZone(artTarget,frame?.objects[artTarget.id]??staticValues(artTarget));
       ctx.save();ctx.strokeStyle="#62d6ed";ctx.fillStyle="#17252c";ctx.lineWidth=1.5/zoom;
       ctx.beginPath();for(const [i,p] of [[0,0],[1,0],[1,1],[0,1]].entries()){const q=transformPoint(zone,p[0],p[1]);if(i)ctx.lineTo(q.x,q.y);else ctx.moveTo(q.x,q.y);}ctx.closePath();ctx.stroke();
@@ -600,7 +642,7 @@ export function Scene(props: SceneProps) {
 
   useEffect(() => {
     markDirty("scene-props");
-  }, [props.preset, props.selectedIds, props.primaryId, props.showGrid, props.tool, props.bounds, props.pivots, props.ghosts, props.pen, props.preview, artBrush, artRadius, artSymmetry, artSymmetryAngle, artReference]);
+  }, [props.preset, props.selectedIds, props.primaryId, props.showGrid, props.tool, props.bounds, props.pivots, props.ghosts, props.pen, props.preview, artBrush, artRadius, artSymmetry, artSymmetryAngle, artReference, artAxes, artPointTarget]);
 
   useEffect(() => {
     const keyDown = (event: KeyboardEvent) => {
@@ -832,8 +874,8 @@ export function Scene(props: SceneProps) {
       <div className="scene-toolbar">
         <div className="scene-title"><div><span className="eyebrow">ПРЕВЬЮ</span><h2>Сцена</h2></div><ShortcutGuide /></div>
         <div className="scene-tools">
-          <button className={(props.tool === "move" || ((props.tool==="deform"||props.tool==="warp") && !artBrush && (props.artSelectionTool??"move")==="move")) ? "active" : ""} title="Выделение и перемещение (V) · Ctrl+клик — добавить, Shift+клик — тоже добавить" onClick={() => {props.onTool("move");}}><MousePointer2 size={15} /></button>
-           <SceneToolOptions label="Кисть артмеша" active={artBrush} icon={<Brush size={15}/>} onClick={()=>props.onTool("brush")}>
+          <button className={(props.tool === "move" || ((props.tool==="deform"||props.tool==="warp"||(props.tool==='transform'&&artPointTarget)) && !artBrush && (chosenPointTool??"move")==="move")) ? "active" : ""} title="Выделение и перемещение (V) · Ctrl+клик — добавить, Shift+клик — тоже добавить" onClick={() => {chooseSceneTool("move");}}><MousePointer2 size={15} /></button>
+           <SceneToolOptions label="Кисть артмеша" active={artBrush} icon={<Brush size={15}/>} onClick={()=>chooseSceneTool("brush")}>
             <label>Радиус<input aria-label="Радиус кисти артмеша" type="number" min={1} max={1000} value={artRadius} onChange={e=>setArtRadius(Math.max(1,Math.min(1000,Number(e.target.value)||1)))}/></label>
             <label>Жёсткость<input aria-label="Жёсткость кисти артмеша" type="range" min={0} max={1} step={.01} value={artHardness} onChange={e=>setArtHardness(Number(e.target.value))}/></label>
             <label title="Нажим стилуса управляет силой сдвига; мышь всегда использует полную силу"><input type="checkbox" aria-label="Нажим пера — сила кисти" checked={artPressure} onChange={e=>setArtPressure(e.target.checked)}/>Нажим пера → сила</label>
@@ -841,32 +883,35 @@ export function Scene(props: SceneProps) {
             <label>Режим<select aria-label="Режим кисти артмеша" value={artDynamic?"dynamic":"static"} onChange={e=>setArtDynamic(e.target.value==="dynamic")}><option value="static">Статичная</option><option value="dynamic">Динамичная</option></select></label>
            </SceneToolOptions>
            <SceneToolOptions label="Симметрия артмеша" active={artSymmetry} icon={<FlipHorizontal2 size={15}/>} onClick={()=>setArtSymmetry(v=>!v)}>
+            <label>Привязка оси<select aria-label="Привязка оси симметрии" value={artAxes[props.primaryId??'']?.mode??'center'} onChange={e=>{const id=props.primaryId;if(id)setArtAxes(old=>({...old,[id]:{mode:e.target.value as 'center'|'pivot'|'manual',point:meshTarget?axisCenter(meshTarget):{x:0,y:0}}}));}}><option value="center">Центр спрайта</option><option value="pivot">Пивот</option><option value="manual">Вручную</option></select></label>
+            <small>Центральная ручка — положение, крайняя — поворот. ПКМ по оси — зеркальная копия выделения.</small>
             <label>Угол оси, °<input aria-label="Угол симметрии артмеша" type="number" value={artSymmetryAngle} onChange={e=>setArtSymmetryAngle(Number(e.target.value)||0)}/></label>
            </SceneToolOptions>
-          <button className={(props.tool === "marquee" || ((props.tool==="deform"||props.tool==="warp") && !artBrush && (props.artSelectionTool??"move")==="marquee")) ? "active" : ""} title="Выделение рамкой (M) · Shift — добавить к выборке" onClick={() => {props.onTool("marquee");}}><BoxSelect size={15} /></button>
-          <button className={(props.tool === "lasso" || ((props.tool==="deform"||props.tool==="warp") && !artBrush && (props.artSelectionTool??"move")==="lasso")) ? "active" : ""} title="Выделение лассо (L) · Shift — добавить к выборке" onClick={() => {props.onTool("lasso");}}><LassoSelect size={15} /></button>
-          <button className={props.tool === "pivot" ? "active" : ""} title="Пивот (P)" onClick={() => props.onTool("pivot")}><Crosshair size={15} /></button>
+          <button className={(props.tool === "marquee" || ((props.tool==="deform"||props.tool==="warp"||(props.tool==='transform'&&artPointTarget)) && !artBrush && (chosenPointTool??"move")==="marquee")) ? "active" : ""} title="Выделение рамкой (M) · Shift — добавить к выборке" onClick={() => {chooseSceneTool("marquee");}}><BoxSelect size={15} /></button>
+          <button className={(props.tool === "lasso" || ((props.tool==="deform"||props.tool==="warp"||(props.tool==='transform'&&artPointTarget)) && !artBrush && (chosenPointTool??"move")==="lasso")) ? "active" : ""} title="Выделение лассо (L) · Shift — добавить к выборке" onClick={() => {chooseSceneTool("lasso");}}><LassoSelect size={15} /></button>
+          <button className={props.tool === "pivot" ? "active" : ""} title="Пивот (P)" onClick={() => chooseSceneTool("pivot")}><Crosshair size={15} /></button>
           {props.preset.objects.find((item) => item.id === props.primaryId)?.kind === "shape" && <button
             className={props.tool === "pen" ? "active" : ""}
             title="Перо (N) · клик ставит точку между ближайшими, Alt+клик меняет сглаживание точки"
-            onClick={() => props.onTool("pen")}
+            onClick={() => chooseSceneTool("pen")}
           ><PenTool size={15} /></button>}
-          <button className={props.tool === "pan" ? "active" : ""} title="Панорамирование (Space)" onClick={() => props.onTool("pan")}><Hand size={15} /></button>
+          <button className={props.tool === "pan" ? "active" : ""} title="Панорамирование (Space)" onClick={() => chooseSceneTool("pan")}><Hand size={15} /></button>
           {/* Деформация — отдельной группой: зона и углы это разные правки,
               и в работе они не должны пересекаться. */}
           <span className="tool-separator" />
-          <button className={props.tool==="transform"?"active":""} title="Базовый трансформ (G) · Ctrl — рамка · Alt — пивот · Shift — пропорции / центр" onClick={()=>props.onTool("transform")}><Scan size={15}/></button>
+          {props.tool==='transform'&&<button aria-label="Цель трансформации" title="Переключить объект / точки артмеша" onClick={()=>setArtPointTarget(v=>!v)}>{artPointTarget?'Точки':'Объект'}</button>}
+          <button className={props.tool==="transform"?"active":""} title="Базовый трансформ (G) · Ctrl — рамка · Alt — пивот · Shift — пропорции / центр" onClick={()=>chooseSceneTool("transform")}><Scan size={15}/></button>
           <button
             className={props.tool === "warp" ? "active" : ""}
             title="Деформация артмеша (T)"
             disabled={!props.primaryId}
-            onClick={() => props.onTool("warp")}
+            onClick={() => chooseSceneTool("warp")}
           ><Frame size={15} /></button>
           <button
             className={props.tool === "deform" ? "active" : ""}
             title="Правка базы и топологии артмеша (R)"
             disabled={!props.primaryId}
-            onClick={() => props.onTool("deform")}
+            onClick={() => chooseSceneTool("deform")}
           ><Move3D size={15} /></button>
           {(props.tool==="warp"||props.tool==="deform")&&meshTarget&&<button className={artPanelOpen?"active":""} aria-label="Панель артмеша" title="Панель артмеша" aria-expanded={artPanelOpen} onClick={()=>setArtPanelOpen(v=>!v)}><SlidersHorizontal size={16}/></button>}
           <span className="tool-separator" />
@@ -899,7 +944,8 @@ export function Scene(props: SceneProps) {
           <button title="Вписать сцену" onClick={fit}><Focus size={15} /></button>
         </div>
       </div>
-      {artPanelOpen&&(props.tool==="warp"||props.tool==="deform")&&meshTarget&&["sprite","media","shape","group"].includes(meshTarget.kind??"sprite")&&<ArtMeshToolsPanel name={meshTarget.name||meshTarget.id} onClose={()=>setArtPanelOpen(false)} tools={<><button onClick={()=>props.onTool(props.tool)}>Выйти из артмеша (Esc)</button>
+      {artPanelOpen&&(props.tool==="warp"||props.tool==="deform")&&meshTarget&&["sprite","media","shape","group"].includes(meshTarget.kind??"sprite")&&<ArtMeshToolsPanel name={meshTarget.name||meshTarget.id} onClose={()=>setArtPanelOpen(false)} tools={<><button onClick={()=>chooseSceneTool(props.tool)}>Выйти из артмеша (Esc)</button>
+{props.tool==="deform"&&<label className="artmesh-check"><input type="checkbox" checked={artReference} onChange={e=>setArtReference(e.target.checked)}/>Показывать исходник для обводки</label>}
 {!meshTarget.artMesh&&<span className="artmesh-hint">R: клик по сцене — первая точка. Генерация — кнопкой «Сетка…».</span>}
             {meshTarget.artMesh&&<>
               <button title="Выделить все вершины; Shift+клик — добавить/убрать вершину" onClick={()=>{artSelection.current={objectId:meshTarget.id,ids:new Set(meshTarget.artMesh!.vertices.map(v=>v.id))};markDirty();}}>Все вершины</button>
@@ -907,17 +953,14 @@ export function Scene(props: SceneProps) {
                 const selection=artSelection.current;
                 const ids=selection.objectId===meshTarget.id?meshTarget.artMesh!.vertices.filter(v=>selection.ids.has(v.id)).map(v=>v.id):[];
                 const command:ArtTopologyCommand={type:"autoEdges",ids};
-                try{editArtTopology(meshTarget,command);props.onArtTopology(meshTarget.id,command);setArtTopologyError("");artEdgeAnchor.current=null;markDirty();}
+                try{editArtTopology(meshTarget,command);commitArtTopology(meshTarget.id,command);setArtTopologyError("");artEdgeAnchor.current=null;markDirty();}
                 catch(error){setArtTopologyError(error instanceof Error?error.message:"Не удалось создать автолинии.");}
               }}>Создать автолинии</button>}
               {props.tool==="deform"&&<button title="Удалить выбранные вершины и прилегающие грани; образуются отверстия" onClick={()=>{
                 const selection=artSelection.current;
                 if(selection.objectId!==meshTarget.id||!selection.ids.size)return;
-                props.onArtTopology(meshTarget.id,{type:"remove",rebuild:true,ids:[...selection.ids]});selection.ids.clear();markDirty();
+                commitArtTopology(meshTarget.id,{type:"remove",rebuild:true,ids:[...selection.ids]});selection.ids.clear();markDirty();
               }}>Удалить вершины</button>}
-              {props.tool==="deform"&&<>
-                <label className="artmesh-check"><input type="checkbox" checked={artReference} onChange={e=>setArtReference(e.target.checked)}/>Показывать исходник для обводки</label>
-              </>}
               {artTopologyError&&<span role="status">{artTopologyError}</span>}
               <button title="Снять выделение вершин" onClick={()=>{artEdgeAnchor.current=null;artSelection.current={objectId:meshTarget.id,ids:new Set()};markDirty();}}>Снять</button>
             </>}
@@ -926,18 +969,21 @@ export function Scene(props: SceneProps) {
             <button aria-label="Копировать артмеш" disabled={!meshTarget.artMesh} title="Скопировать новый артмеш и авторскую деформацию" onClick={()=>{
               try{holdArtMesh(meshTarget);setArtTopologyError("");}catch(error){setArtTopologyError(error instanceof Error?error.message:"Ошибка копирования.");}
             }}>Копировать</button>
+            <button title="Вставлять точки из общего буфера: ЛКМ — копия, ПКМ/Esc — завершить" aria-label="Вставить точки" onClick={()=>{if(props.tool!=='deform')chooseSceneTool('deform');startFloatingPaste();}}>Вставить точки</button>
+            <button title="Копировать выделенные точки и внутренние связи в общий буфер" onClick={()=>{if(artSelection.current.objectId===meshTarget.id&&artSelection.current.ids.size)holdArtSelection(meshTarget,artSelection.current.ids);}}>Копировать точки</button>
             <button aria-label="Вставить артмеш…" title="Вставить новый артмеш с подтверждением замены" onClick={()=>{
               const clip=heldArtMesh();if(clip)setArtPaste(clip);else setArtTopologyError("Буфер артмеша пуст.");
-            }}>Вставить…</button>
+            }}>Заменить сетку…</button>
             {!meshTarget.artMesh&&artTopologyError&&<span role="status">{artTopologyError}</span>}
 </>}/>}
+      {artContext&&<div className="artmesh-context" role="menu" style={{position:'fixed',left:artContext.x,top:artContext.y}}><button role="menuitem" onClick={()=>{const object=propsRef.current.preset.objects.find(o=>o.id===propsRef.current.primaryId);if(object?.artMesh&&artSelection.current.ids.size){holdArtSelection(object,artSelection.current.ids);const clip=heldArtMesh()!;commitArtTopology(object.id,{type:'paste',clip,at:artClipCenter(clip),mirror:{angle:artToolRef.current.angle,center:axisCenter(object)}});}setArtContext(null);}}>Зеркально скопировать выделенное</button><button role="menuitem" onClick={()=>setArtContext(null)}>Закрыть</button></div>}
       {artPaste&&meshTarget&&<ArtMeshPasteDialog object={meshTarget} clip={artPaste} onClose={()=>setArtPaste(null)} onApply={(scale,pose)=>{
         props.onArtPaste(meshTarget.id,artPaste,scale,pose);setArtPaste(null);artSelection.current={objectId:meshTarget.id,ids:new Set()};
       }}/>}
       {artGenerator&&meshTarget&&<ArtMeshGenerator key={`${meshTarget.id}-${artGenerator}`}
         object={meshTarget} captureAlpha={object=>captureArtAlpha(object,object.kind==="media"?(mediaAssets.current.video(object.id)??mediaAssets.current.image(object.id)):assets.current.get(object.image))}
         batch={artGenerator==="descendants"?{root:meshTarget.id,objects:props.preset.objects,onApply:(meshes,inherit)=>{props.onArtBatch(meshes,inherit);setArtGenerator(false);}}:undefined} width={meshTarget.width} height={meshTarget.height} nextId={meshTarget.artMesh?.nextId??0}
-        onClose={()=>setArtGenerator(false)} onApply={(mesh,dimensions)=>{props.onArtMesh(meshTarget.id,mesh,{},true,dimensions);setArtGenerator(false);if(props.tool!=="deform")props.onTool("deform");}}/>}
+        onClose={()=>setArtGenerator(false)} onApply={(mesh,dimensions)=>{props.onArtMesh(meshTarget.id,mesh,{},true,dimensions);setArtGenerator(false);if(props.tool!=="deform")chooseSceneTool("deform");}}/>}
       <div className="scene-workarea">
       <div
         className={`scene-viewport tool-${props.tool}`}
@@ -973,7 +1019,23 @@ export function Scene(props: SceneProps) {
             // чужие объекты, иначе перо «переключает фокус» вместо рисования.
             if (current.tool === "pen" && !current.pen && !artBrush) return;
             const point = scenePoint(event);
-            if(current.tool==="transform"){
+            const selectedObject=current.preset.objects.find(o=>o.id===current.primaryId);
+            if(floatingPaste.current&&selectedObject){const paste=floatingPaste.current;if(paste.objectId===selectedObject.id){const matrix=objectMatrix(selectedObject,liveFrame(current.preset)?.objects[selectedObject.id]??staticValues(selectedObject));paste.at=artEditorPoint(selectedObject,point,matrix);const before=new Set(selectedObject.artMesh?.vertices.map(v=>v.id)??[]),command:ArtTopologyCommand={type:'paste',clip:paste.clip,at:paste.at,...(artSymmetry?{symmetry:{angle:artSymmetryAngle,center:axisCenter(selectedObject)}}:{})};commitArtTopology(selectedObject.id,command);const next=editArtTopology(selectedObject,command);artSelection.current={objectId:selectedObject.id,ids:new Set(next.artMesh!.vertices.filter(v=>!before.has(v.id)).map(v=>v.id))};markDirty();return;}}
+            if(selectedObject&&artToolRef.current.symmetry){const matrix=objectMatrix(selectedObject,liveFrame(current.preset)?.objects[selectedObject.id]??staticValues(selectedObject)),local=artEditorPoint(selectedObject,point,matrix),center=axisCenter(selectedObject),a=artToolRef.current.angle*Math.PI/180;
+              const world=(p:Vec2)=>transformPoint(matrix,p.x-selectedObject.pivot.x*selectedObject.width,p.y-selectedObject.pivot.y*selectedObject.height);
+              const c=world(center),t=world({x:center.x-Math.sin(a)*60,y:center.y+Math.cos(a)*60});
+              const rotate=Math.hypot(t.x-point.x,t.y-point.y)<8/camera.current.zoom;
+              if(rotate||Math.hypot(c.x-point.x,c.y-point.y)<8/camera.current.zoom){axisDrag.current={object:selectedObject,matrix,center,rotate};setArtContext(null);return;}
+            }
+            if(selectedObject?.artMesh&&pointFrame.current&&(current.tool==='deform'||current.tool==='warp'||(current.tool==='transform'&&artPointTarget))&&!artBrush&&artPickMode==='move'&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){
+              const f=pointFrame.current,handle=hitPointFrame(f.bounds,point,camera.current.zoom,f.pivot);
+              if(handle){const frame=liveFrame(current.preset),matrix=objectMatrix(selectedObject,frame?.objects[selectedObject.id]??staticValues(selectedObject)),points=artFramePoints(current.preset,frame,undefined,current.preview),deform=createParentMeshTransforms(current.preset,frame,points)?.(selectedObject),rest=current.tool==='deform',pose=addArtOffsets(selectedObject.artPose,points.get(selectedObject.id));
+                const vertices=selectedObject.artMesh.vertices.filter(v=>artSelection.current.ids.has(v.id)).map(v=>{const local=rest?v.rest:artPosition(v,pose),q=deform?deform(local):local;return {id:v.id,local,world:transformPoint(matrix,q.x-selectedObject.pivot.x*selectedObject.width,q.y-selectedObject.pivot.y*selectedObject.height)};});
+                groupDrag.current={object:selectedObject,matrix,mode:rest?'rest':'pose',handle,start:point,bounds:f.bounds,pivot:f.pivot,vertices,deform,symmetry:artSymmetry?{axis:artSymmetryAngle,pairs:artSymmetryPairs(selectedObject.artMesh,{angle:artSymmetryAngle,center:axisCenter(selectedObject)})}:undefined};
+                if(handle!=='pivot')current.onDragStart();return;
+              }
+            }
+            if(current.tool==="transform"&&!artPointTarget){
               const object=current.preset.objects.find(o=>o.id===current.primaryId);
               if(object){const frame=liveFrame(current.preset),values=frame?.objects[object.id]??staticValues(object),zone=worldZone(object,values),handle=hitTransform(zone,point,camera.current.zoom);
                 if(handle){current.onDragStart();transformDrag.current={object,values,zone,handle,start:point,ctrl:event.ctrlKey||event.metaKey};return;}}
@@ -984,9 +1046,9 @@ export function Scene(props: SceneProps) {
             const artObject=pointObject&&shapeItem?{...pointObject,artPose:{},artMesh:{schema:1 as const,nextId:shapeItem.points.length,vertices:shapeItem.points.map((rest,i)=>({id:`v${i}`,rest,uv:{x:rest.x/pointObject.width,y:rest.y/pointObject.height}})),triangles:[] as [string,string,string][]}}:pointObject;
             if(artObject&&!artObject.artMesh&&current.tool==="deform"&&!artBrush&&!event.altKey&&!event.ctrlKey&&!event.metaKey){
               const frame=liveFrame(current.preset),matrix=objectMatrix(artObject,frame?.objects[artObject.id]??staticValues(artObject));
-              try{current.onArtTopology(artObject.id,{type:"create",point:artEditorPoint(artObject,point,matrix),connect:true});setArtTopologyError("");}catch(error){setArtTopologyError(error instanceof Error?error.message:"Не удалось создать точку.");}markDirty();return;
+              try{commitArtTopology(artObject.id,{type:"create",point:artEditorPoint(artObject,point,matrix),connect:true});setArtTopologyError("");}catch(error){setArtTopologyError(error instanceof Error?error.message:"Не удалось создать точку.");}markDirty();return;
             }
-            if(artObject?.artMesh&&(current.tool==="warp"||current.tool==="deform"||artBrush)){
+            if(artObject?.artMesh&&(current.tool==="warp"||current.tool==="deform"||(current.tool==="transform"&&artPointTarget)||artBrush)){
               hover.current=point;
               const frame=liveFrame(current.preset);
               const values=frame?.objects[artObject.id]??staticValues(artObject);
@@ -996,7 +1058,7 @@ export function Scene(props: SceneProps) {
               const matrix=objectMatrix(artObject,values),rest=current.tool==="deform"||!!shapeBrush;
               let nearest:string|null=null,distance=10/camera.current.zoom;
               const pointerLocal=artEditorPoint(artObject,point,matrix);
-              const center={x:artObject.width/2,y:artObject.height/2};
+              const center=axisCenter(artObject);
               const reflected=reflectArtVector({x:pointerLocal.x-center.x,y:pointerLocal.y-center.y},artSymmetryAngle);
               const reflectedLocal={x:reflected.x+center.x,y:reflected.y+center.y};
               const reflectedWorld=transformPoint(matrix,reflectedLocal.x-artObject.pivot.x*artObject.width,reflectedLocal.y-artObject.pivot.y*artObject.height);
@@ -1018,7 +1080,7 @@ export function Scene(props: SceneProps) {
                   if(anchor?.objectId===artObject.id&&anchor.id!==nearest&&artObject.artMesh.vertices.some(v=>v.id===anchor.id)){
                     const command:ArtTopologyCommand={type:"addEdges",ids:[anchor.id,nearest]};
                     editArtTopology(artObject,command); // Validate before committing/history.
-                    current.onArtTopology(artObject.id,command);
+                    commitArtTopology(artObject.id,command);
                   }
                   selected.add(nearest);artEdgeAnchor.current={objectId:artObject.id,id:nearest};setArtTopologyError("");
                 }catch(error){setArtTopologyError(error instanceof Error?error.message:"Не удалось создать ручное ребро.");}
@@ -1028,7 +1090,7 @@ export function Scene(props: SceneProps) {
                 const cursor=artEditorPoint(artObject,point,matrix);
                 const local=inverseArtEditorPoint(cursor,candidates.find(v=>v.id===nearest)?.start??cursor,deform);
                 try{
-                  if(nearest){current.onArtTopology(artObject.id,{type:"remove",rebuild:true,ids:[nearest]});selected.delete(nearest);}
+                  if(nearest){commitArtTopology(artObject.id,{type:"remove",rebuild:true,ids:[nearest]});selected.delete(nearest);}
                   else if(local){
                     const byId=new Map(candidates.map(v=>[v.id,v.world]));
                     let edge:string[]|undefined,edgeDistance=6/camera.current.zoom;
@@ -1040,8 +1102,8 @@ export function Scene(props: SceneProps) {
                       const d=Math.hypot(point.x-a.x-t*dx,point.y-a.y-t*dy);
                       if(d<edgeDistance){edgeDistance=d;edge=[pair[0],pair[1]];}
                     }
-                    if(edge)current.onArtTopology(artObject.id,{type:"removeEdge",rebuild:true,ids:edge});
-                    else{const face=bindArtPoint(artObject.artMesh,local);if(face)current.onArtTopology(artObject.id,{type:"removeFace",rebuild:true,ids:face.ids});}
+                    if(edge)commitArtTopology(artObject.id,{type:"removeEdge",rebuild:true,ids:edge});
+                    else{const face=bindArtPoint(artObject.artMesh,local);if(face)commitArtTopology(artObject.id,{type:"removeFace",rebuild:true,ids:face.ids});}
                   }
                   setArtTopologyError("");
                 }catch(error){setArtTopologyError(error instanceof Error?error.message:"Не удалось удалить элемент.");}
@@ -1053,7 +1115,7 @@ export function Scene(props: SceneProps) {
               }
               if(!artBrush&&event.shiftKey){
                 if(nearest){if(selected.has(nearest))selected.delete(nearest);else selected.add(nearest);}
-                if(rest&&selected.size===3){try{addArtFace({...artObject.artMesh,triangles:artObject.artMesh.manualFaces??[]},[...selected]);current.onArtTopology(artObject.id,{type:"addFace",ids:[...selected]});setArtTopologyError("");}catch(error){setArtTopologyError(error instanceof Error?error.message:"Не удалось закрепить грань.");}}
+                if(rest&&selected.size===3){try{addArtFace({...artObject.artMesh,triangles:artObject.artMesh.manualFaces??[]},[...selected]);commitArtTopology(artObject.id,{type:"addFace",ids:[...selected]});setArtTopologyError("");}catch(error){setArtTopologyError(error instanceof Error?error.message:"Не удалось закрепить грань.");}}
                 markDirty();return;
               }
               if(!artBrush&&nearest&&!selected.has(nearest)){selected.clear();selected.add(nearest);}
@@ -1062,17 +1124,17 @@ export function Scene(props: SceneProps) {
                 if(rest){
                   const cursor=artEditorPoint(artObject,point,matrix),seed=candidates.reduce<typeof candidates[number]|undefined>((best,v)=>!best||Math.hypot(v.world.x-point.x,v.world.y-point.y)<Math.hypot(best.world.x-point.x,best.world.y-point.y)?v:best,undefined);
                   const local=inverseArtEditorPoint(cursor,seed?.start??cursor,deform);
-                  if(local)try{current.onArtTopology(artObject.id,{type:"create",point:local,connect:true});setArtTopologyError("");}catch(error){setArtTopologyError(error instanceof Error?error.message:"Не удалось создать точку.");}
+                  if(local)try{commitArtTopology(artObject.id,{type:"create",point:local,connect:true});setArtTopologyError("");}catch(error){setArtTopologyError(error instanceof Error?error.message:"Не удалось создать точку.");}
                 }
                 markDirty();return;
               }
               const vertices=candidates.filter(v=>artBrush?(artDynamic||v.weight>0):selected.has(v.id)).map(v=>({...v,weight:artBrush?v.weight:1}));
               if(vertices.length){
-                const symmetry=!artSymmetry?undefined:{axis:artSymmetryAngle,pairs:artSymmetryPairs(artObject.artMesh,{angle:artSymmetryAngle,center:{x:artObject.width/2,y:artObject.height/2}})};
-                if(!shapeBrush)current.onDragStart();artDrag.current={shape:shapeBrush,object:artObject,matrix,mode:rest?"rest":"pose",deform,vertices,cursor:artEditorPoint(artObject,point,matrix),symmetry:artBrush?undefined:symmetry,brush:artBrush?{pressure:artPressure,curve:artPressureCurve,travel:{x:0,y:0},dynamic:artDynamic,radius:artRadius,hardness:artHardness,angle:artSymmetry?artSymmetryAngle:undefined,last:point,deltas:{}}:undefined};markDirty();}
+                const symmetry=!artSymmetry?undefined:{axis:artSymmetryAngle,pairs:artSymmetryPairs(artObject.artMesh,{angle:artSymmetryAngle,center:axisCenter(artObject)})};
+                if(!shapeBrush)current.onDragStart();artDrag.current={shape:shapeBrush,object:artObject,matrix,mode:rest?"rest":"pose",deform,vertices,cursor:artEditorPoint(artObject,point,matrix),symmetry:symmetry,brush:artBrush?{pressure:artPressure,curve:artPressureCurve,travel:{x:0,y:0},dynamic:artDynamic,radius:artRadius,hardness:artHardness,center:axisCenter(artObject),angle:artSymmetry?artSymmetryAngle:undefined,last:point,deltas:{}}:undefined};markDirty();}
               return;
             }
-            if(current.tool==="warp"||current.tool==="deform"||artBrush)return;
+            if(current.tool==="warp"||current.tool==="deform"||(current.tool==="transform"&&artPointTarget)||artBrush)return;
             if (current.pen) {
               const object = current.preset.objects.find((item) => item.id === current.pen!.objectId);
               const item = object?.shape?.items.find((entry) => entry.id === current.pen!.itemId);
@@ -1206,6 +1268,15 @@ export function Scene(props: SceneProps) {
             interaction.current = { type: "drag", ids: [targetObject.id], start: point, initial, pending: null, moved: false };
           }}
           onPointerMove={(event) => {
+            if(groupDrag.current){const d=groupDrag.current,end=scenePoint(event);
+              if(d.handle==='pivot'){if(pointFrame.current)pointPivot.current={signature:pointFrame.current.signature,point:end};markDirty();return;}
+              const deltas:ArtOffsets={};for(const v of d.vertices){const target=transformArtPoint(v.world,d.start,end,d.bounds,d.handle,d.pivot,event.shiftKey),shown=artEditorPoint(d.object,target,d.matrix),local=inverseArtEditorPoint(shown,v.local,d.deform);if(local)deltas[v.id]={x:local.x-v.local.x,y:local.y-v.local.y};}
+              if(d.handle==='move'&&pointPivot.current)pointPivot.current={...pointPivot.current,point:{x:d.pivot.x+end.x-d.start.x,y:d.pivot.y+end.y-d.start.y}};
+              const final=d.symmetry?mirrorArtDeltas(deltas,d.symmetry.pairs,d.symmetry.axis):deltas,next=editArtVertices(d.object.artMesh!,d.object.artPose??{},final,d.mode,{width:d.object.width,height:d.object.height});
+              try{propsRef.current.onArtMesh(d.object.id,d.mode==='rest'?rebuildArtTriangles(next.mesh):next.mesh,next.pose);}catch(error){setArtTopologyError(error instanceof Error?error.message:'Не удалось преобразовать точки.');}markDirty();return;
+            }
+            if(axisDrag.current){const drag=axisDrag.current,p=artEditorPoint(drag.object,scenePoint(event),drag.matrix);if(drag.rotate)setArtSymmetryAngle(Math.atan2(-(p.x-drag.center.x),p.y-drag.center.y)*180/Math.PI);else setArtAxes(old=>({...old,[drag.object.id]:{mode:'manual',point:p}}));markDirty();return;}
+            if(floatingPaste.current&&interaction.current?.type!=='pan'){const paste=floatingPaste.current,object=propsRef.current.preset.objects.find(o=>o.id===paste.objectId);if(object){const matrix=objectMatrix(object,liveFrame(propsRef.current.preset)?.objects[object.id]??staticValues(object));paste.at=artEditorPoint(object,scenePoint(event),matrix);markDirty();return;}}
             if(transformDrag.current){const drag=transformDrag.current,result=transformGesture(drag.object,drag.values,drag.zone,drag.handle,drag.start,scenePoint(event),{ctrl:drag.ctrl,alt:event.altKey,shift:event.shiftKey});propsRef.current.onTransform(drag.object.id,result.base,result.frame);markDirty();return;}
             const area=artArea.current;
             if(area){
@@ -1228,7 +1299,7 @@ export function Scene(props: SceneProps) {
                 // even if no vertices move (zero pressure / empty region).
                 hover.current=world;markDirty();
                 const step={x:cursor.x-last.x,y:cursor.y-last.y};
-                const center={x:drag.object.width/2,y:drag.object.height/2};
+                const center=brush.center;
                 const reflect=reflectArtVector({x:cursor.x-center.x,y:cursor.y-center.y},brush.angle??0);
                 const mirror=transformPoint(drag.matrix,reflect.x+center.x-drag.object.pivot.x*drag.object.width,reflect.y+center.y-drag.object.pivot.y*drag.object.height);
                 for(const vertex of drag.vertices){
@@ -1240,7 +1311,7 @@ export function Scene(props: SceneProps) {
                   if(local)brush.deltas[vertex.id]={x:local.x-vertex.start.x,y:local.y-vertex.start.y};
                 }
                 brush.last=world;
-                const next=editArtVertices(drag.object.artMesh!,drag.object.artPose??{},brush.deltas,drag.mode,{width:drag.object.width,height:drag.object.height});
+                const next=editArtVertices(drag.object.artMesh!,drag.object.artPose??{},drag.symmetry?mirrorArtDeltas(brush.deltas,drag.symmetry.pairs,drag.symmetry.axis):brush.deltas,drag.mode,{width:drag.object.width,height:drag.object.height});
                 applyArtDrag(drag,next.mesh,next.pose);return;
               }
               if(brush){
@@ -1266,7 +1337,7 @@ export function Scene(props: SceneProps) {
             // курсор действительно сдвинулся, иначе мышь с высоким поллингом
             // гоняла бы кадры впустую.
             const tool = propsRef.current.tool;
-            if (tool === "warp" || tool === "deform" || artToolRef.current.brush) {
+            if (tool === "warp" || tool === "deform" || (tool === "transform"&&artToolRef.current.pointTarget) || artToolRef.current.brush) {
               const world = scenePoint(event);
               const previous = hover.current;
               if (!previous || Math.hypot(world.x - previous.x, world.y - previous.y) > 1) {
@@ -1343,6 +1414,8 @@ export function Scene(props: SceneProps) {
             queueLive(() => propsRef.current.onDragObjects(ids, initial, delta));
           }}
           onPointerUp={(event) => {
+            if(groupDrag.current){const d=groupDrag.current;groupDrag.current=null;if(d.handle!=='pivot')propsRef.current.onDragEnd?.();markDirty();return;}
+            if(axisDrag.current){axisDrag.current=null;markDirty();return;}
             if(transformDrag.current){transformDrag.current=null;propsRef.current.onDragEnd?.();markDirty();return;}
             const area=artArea.current;
             if(area){
@@ -1374,6 +1447,8 @@ export function Scene(props: SceneProps) {
             if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
           }}
           onPointerCancel={() => {
+            axisDrag.current=null;
+            if(groupDrag.current){const d=groupDrag.current;groupDrag.current=null;if(d.handle!=='pivot')propsRef.current.onDragEnd?.();}
             if(transformDrag.current){transformDrag.current=null;propsRef.current.onDragEnd?.();}
             artArea.current=null;
             if(artDrag.current)finishArtDrag();
@@ -1385,6 +1460,7 @@ export function Scene(props: SceneProps) {
             if (current?.type === "pen") propsRef.current.onPenDragEnd?.();
             markDirty();
           }}
+          onContextMenu={event=>{event.preventDefault();if(floatingPaste.current){floatingPaste.current=null;markDirty();return;}const object=propsRef.current.preset.objects.find(o=>o.id===propsRef.current.primaryId);if(!object||!artToolRef.current.symmetry||artSelection.current.objectId!==object.id||!artSelection.current.ids.size)return;const matrix=objectMatrix(object,liveFrame(propsRef.current.preset)?.objects[object.id]??staticValues(object)),p=artEditorPoint(object,scenePoint(event),matrix),c=axisCenter(object),a=artToolRef.current.angle*Math.PI/180;if(Math.abs((p.x-c.x)*Math.cos(a)+(p.y-c.y)*Math.sin(a))<10/camera.current.zoom)setArtContext({x:event.clientX,y:event.clientY});}}
           onWheel={(event) => {
             event.preventDefault();
             const point = screenPoint(event);
@@ -1431,7 +1507,7 @@ export function Scene(props: SceneProps) {
           {/* Перо без контура — это не поломка, а подсказка: где его взять. */}
           {props.tool === "pen" && !props.pen
             ? "Перо: выберите объект-фигуру с контуром «Перо» во вкладке «Фигура»"
-            : TOOL_HINT[props.tool]}
+            : props.tool==="transform"&&artPointTarget?"Точки: Shift+клик — выбор · V/M/L/B — инструмент · рамка — масштаб/поворот · Shift при тяге — пропорции/шаг угла":TOOL_HINT[props.tool]}
           {" · "}выделено: {props.selectedIds.length} · границы: {GUIDE_LABEL[props.bounds]} · пивоты: {GUIDE_LABEL[props.pivots]}
         </span>
         <div className="zoom-control">

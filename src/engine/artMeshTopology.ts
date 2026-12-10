@@ -1,3 +1,5 @@
+import {appendArtFragment,type ArtMeshClip} from "./artMeshClipboard";
+import {artSymmetryPairs,reflectArtVector} from "./artMeshSymmetry";
 import {normalizeArtEdges,artEdgeKey} from "./artMeshEdges";
 import {artPointHull,improveArtTriangles,rebuildArtTriangles} from "./artMeshQuality";
 import {addArtFace} from "./artMeshFaces";
@@ -5,7 +7,7 @@ import type {RigObject,Vec2} from "../types";
 import {emptyArtDeformation,bindArtPoint,insertArtVertex} from "./artDeformation";
 import {insertArtStateVertex,removeArtStateVertex} from "./artMeshStates";
 import {readStates,writeStates} from "./states";
-export type ArtTopologyCommand={type:"autoEdges";ids?:string[]}|{type:"start"}|{type:"triangulate"}|{type:"create";point:Vec2;connect?:boolean}|{type:"insert";point:Vec2}|{type:"remove";ids:string[];rebuild?:boolean}|{type:"addEdges"|"addFace"|"removeFace"|"removeEdge";ids:string[];rebuild?:boolean};
+export type ArtTopologyCommand=({type:"autoEdges";ids?:string[]}|{type:"paste";clip:ArtMeshClip;at:Vec2;mirror?:{angle:number;center:Vec2}}|{type:"start"}|{type:"triangulate"}|{type:"create";point:Vec2;connect?:boolean}|{type:"insert";point:Vec2}|{type:"remove";ids:string[];rebuild?:boolean}|{type:"addEdges"|"addFace"|"removeFace"|"removeEdge";ids:string[];rebuild?:boolean})&{symmetry?:{angle:number;center:Vec2}};
 /** A cut is tied to its original rest-space triangle. Explicit point authoring
  * inside it or an auto-connect action reopens only the touched cut region. */
 function cutContains(rest:ReadonlyMap<string,Vec2>,face:string[],point:Vec2):boolean{
@@ -19,6 +21,26 @@ function cutContains(rest:ReadonlyMap<string,Vec2>,face:string[],point:Vec2):boo
 /** Full object transaction: geometry, authored pose and every state key are
  * committed by the caller together. Failure leaves the source untouched. */
 export function editArtTopology(object:RigObject,command:ArtTopologyCommand):RigObject {
+ if(command.type==='paste'){
+  const axis=command.mirror,reflect=(p:Vec2)=>{const d=reflectArtVector({x:p.x-axis!.center.x,y:p.y-axis!.center.y},axis!.angle);return {x:d.x+axis!.center.x,y:d.y+axis!.center.y};};
+  const first=appendArtFragment(object,command.clip,command.at,axis?reflect:undefined,axis?p=>Math.hypot(p.x-reflect(p).x,p.y-reflect(p).y)<1e-6:undefined).object;
+  return !axis&&command.symmetry?editArtTopology(first,{...command,symmetry:undefined,mirror:command.symmetry}):first;
+ }
+ const axis=command.symmetry;if(!axis)return editArtTopologySingle(object,command);
+ const plain={...command,symmetry:undefined};
+ if(command.type==='create'){
+  const first=editArtTopologySingle(object,plain),d=reflectArtVector({x:command.point.x-axis.center.x,y:command.point.y-axis.center.y},axis.angle),point={x:d.x+axis.center.x,y:d.y+axis.center.y};
+  return first.artMesh?.vertices.some(v=>Math.hypot(v.rest.x-point.x,v.rest.y-point.y)<1e-6)?first:editArtTopologySingle(first,{...plain,type:'create',point,connect:command.connect});
+ }
+ if('ids' in command&&command.ids&&object.artMesh){const pairs=artSymmetryPairs(object.artMesh,axis),mirrored=command.ids.map(id=>pairs.get(id));
+  if(command.type==='remove')return editArtTopologySingle(object,{...plain,type:'remove',ids:[...new Set([...command.ids,...mirrored.filter((id):id is string=>!!id)])]});
+  const first=editArtTopologySingle(object,plain);
+  if(['addEdges','addFace','removeFace','removeEdge'].includes(command.type)&&mirrored.every(Boolean)&&[...mirrored].sort().join(':')!==[...command.ids].sort().join(':'))return editArtTopologySingle(first,{...plain,ids:mirrored as string[]} as Exclude<ArtTopologyCommand,{type:"paste"}>);
+  return first;
+ }
+ return editArtTopologySingle(object,plain);
+}
+function editArtTopologySingle(object:RigObject,command:Exclude<ArtTopologyCommand,{type:'paste'}>):RigObject {
  if(command.type==="start"){
   if(object.artMesh)return object;
   return {...object,artMesh:emptyArtDeformation(),artPose:{}};

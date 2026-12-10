@@ -37,3 +37,15 @@ test("invalid clipboard cannot partially mutate target",()=>{
  expect(()=>pasteArtMesh(target,{...clip,pose:{missing:{x:2,y:3}}},"fit",true)).toThrow();
  expect(JSON.stringify(target)).toBe(before);
 });
+
+test('selected subgraph and full mesh share one buffer; appending retains existing data and remaps IDs',async()=>{
+ const {holdArtSelection,appendArtFragment,artClipCenter}=await import('../../src/engine/artMeshClipboard');
+ const source=object();source.artMesh.manualEdges=[['v0','v1'],['v1','v3']];
+ holdArtSelection(source,new Set(['v0','v1']));const clip=heldArtMesh()!;
+ expect(clip.mesh.vertices).toHaveLength(2);expect(clip.mesh.triangles).toEqual([]);expect(clip.mesh.manualEdges).toEqual([['v0','v1']]);
+ const next=appendArtFragment(source,clip,{x:150,y:100});
+ expect(next.ids).toEqual(['v4','v5']);expect(next.object.artMesh!.vertices.slice(0,4)).toEqual(source.artMesh.vertices);
+ expect(next.object.artMesh!.manualEdges).toContainEqual(['v4','v5']);expect(next.object.artPose!.v4).toEqual({x:3,y:4});
+ expect(next.object.artMesh!.vertices[4].rest).toEqual({x:100,y:100});expect(source.artMesh.vertices).toHaveLength(4);
+ holdArtMesh(source);expect(heldArtMesh()!.mesh.vertices).toHaveLength(4);expect(artClipCenter(heldArtMesh()!)).toEqual({x:50,y:25});
+});

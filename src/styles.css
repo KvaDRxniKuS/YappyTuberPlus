@@ -2634,3 +2634,6 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 10px; heigh
  .artmesh-generator-footer { flex-wrap:wrap; }
  .artmesh-generator-footer > div { margin-left:auto; }
 }
+.artmesh-context { z-index:1000; display:flex; flex-direction:column; padding:5px; gap:4px; border:1px solid #415365; border-radius:5px; background:#1b242d; box-shadow:0 8px 28px #0009; }
+.artmesh-context button { text-align:left; padding:7px 10px; font-size:11px; color:#cddfe8; border-radius:4px; }
+.artmesh-context button:hover { background:#82d5c122; }

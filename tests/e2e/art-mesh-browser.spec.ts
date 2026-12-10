@@ -49,7 +49,8 @@ test("App pose and rest drags use distinct data and each gesture is one undo",as
  expect((await stored(page)).objects[0].artMesh).toEqual(preset.objects[0].artMesh);
  await undo(page);await expect.poll(async()=>(await stored(page)).objects[0].artPose).toEqual({});
  await page.getByTitle("Правка базы и топологии артмеша (R)",{exact:true}).click();
- await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+20,y+10,{steps:4});await page.mouse.up();
+ const screen=await artToolScreen(page),start=screen.point(0,0);
+ await page.mouse.move(start.x,start.y);await page.mouse.down();await page.mouse.move(start.x+20,start.y+10,{steps:4});await page.mouse.up();
  await expect.poll(async()=>(await stored(page)).objects[0].artMesh.vertices[0].rest.x).toBeGreaterThan(0);
  const changed=(await stored(page)).objects[0];expect(changed.artPose).toEqual({});expect(changed.artMesh.vertices[0].uv).toEqual({x:changed.artMesh.vertices[0].rest.x/160,y:changed.artMesh.vertices[0].rest.y/120});
  await undo(page);await expect.poll(async()=>(await stored(page)).objects[0].artMesh).toEqual(preset.objects[0].artMesh);
@@ -149,7 +150,7 @@ test("hidden group children stay fully hidden rather than becoming stop ghosts",
 });
 test("manual tracing starts empty, creates points and connects without losing vertices",async({page})=>{
  await open(page,project(false));
- await page.keyboard.press("KeyR");
+ await page.keyboard.press("KeyR");await page.getByTitle("Вписать сцену",{exact:true}).click();
  await expect(page.getByRole("button",{name:"Создать вручную",exact:true})).toHaveCount(0);
  await expect(page.getByLabel("Выделение вершин артмеша")).toHaveCount(0);
  const canvas=page.locator(".scene-viewport canvas").first(),box=(await canvas.boundingBox())!;
@@ -163,7 +164,7 @@ test("manual tracing starts empty, creates points and connects without losing ve
  await page.getByRole("button",{name:"Панель артмеша",exact:true}).click();await expect(page.getByRole("complementary",{name:"Редактор артмеша"})).toBeVisible();
 });
 test("mesh editing keeps V M L inside editor, moves a new point with UV and erases via Alt",async({page})=>{
- await open(page,project());await page.keyboard.press("KeyR");
+ await open(page,project());await page.keyboard.press("KeyR");await page.getByTitle("Вписать сцену",{exact:true}).click();
  const canvas=page.locator(".scene-viewport canvas").first(),box=(await canvas.boundingBox())!;
  const w=box.width,h=box.height,z=Math.max(.05,Math.min((w-70)/400,(h-70)/300,2));
  const point=(x:number,y:number)=>({x:box.x+(w-400*z)/2+x*z,y:box.y+(h-300*z)/2+y*z});
@@ -185,10 +186,11 @@ test("mesh editing keeps V M L inside editor, moves a new point with UV and eras
 });
 test("rest edits rebuild edges and angled symmetry reflects movement with one undo",async({page})=>{
  const preset=project();preset.objects[0].height=160;preset.objects[0].artMesh=generateRegularArt(2,2,160,160);
- await open(page,preset);await page.keyboard.press("KeyR");
+ await open(page,preset);await page.keyboard.press("KeyR");await page.getByTitle("Вписать сцену",{exact:true}).click();
  await page.getByRole("button",{name:"Симметрия артмеша",exact:true}).click();
  await page.getByRole("button",{name:"Симметрия артмеша",exact:true}).hover();
  await page.getByLabel("Угол симметрии артмеша").fill("45");await page.getByLabel("Угол симметрии артмеша").blur();
+ await page.getByTitle("Вписать сцену",{exact:true}).click();
  const canvas=page.locator(".scene-viewport canvas").first(),box=(await canvas.boundingBox())!;
  const z=Math.max(.05,Math.min((box.width-70)/400,(box.height-70)/300,2));
  const x=box.x+(box.width-400*z)/2+100*z,y=box.y+(box.height-300*z)/2+80*z;
@@ -200,7 +202,7 @@ test("rest edits rebuild edges and angled symmetry reflects movement with one un
  await undo(page);await expect.poll(async()=>(await stored(page)).objects[0].artMesh).toEqual(preset.objects[0].artMesh);
 });
 test("Alt edge deletion creates a persistent excluded surface",async({page})=>{
- const preset=project();await open(page,preset);await page.keyboard.press("KeyR");
+ const preset=project();await open(page,preset);await page.keyboard.press("KeyR");await page.getByTitle("Вписать сцену",{exact:true}).click();
  const canvas=page.locator(".scene-viewport canvas").first(),box=(await canvas.boundingBox())!;
  const z=Math.max(.05,Math.min((box.width-70)/400,(box.height-70)/300,2));
  const x=box.x+(box.width-400*z)/2+180*z,y=box.y+(box.height-300*z)/2+140*z;
@@ -229,8 +231,8 @@ test("mesh panel preserves panned zoomed camera and mesh modes can be exited",as
  await expect(page.getByRole("complementary",{name:"Редактор артмеша"})).toBeVisible();
  await expect.poll(whiteOrigin).toEqual(before);await expect(page.locator(".zoom-control b")).toHaveText(zoom);
  await page.keyboard.press("Escape");await expect(page.getByRole("complementary",{name:"Редактор артмеша"})).toHaveCount(0);
- await page.keyboard.press("KeyR");await expect(page.getByRole("complementary",{name:"Редактор артмеша"})).toBeVisible();
- await page.keyboard.press("KeyR");await expect(page.getByRole("complementary",{name:"Редактор артмеша"})).toHaveCount(0);
+ await page.keyboard.press("KeyR");await page.getByTitle("Вписать сцену",{exact:true}).click();await expect(page.getByRole("complementary",{name:"Редактор артмеша"})).toBeVisible();
+ await page.keyboard.press("KeyR");await page.getByTitle("Вписать сцену",{exact:true}).click();await expect(page.getByRole("complementary",{name:"Редактор артмеша"})).toHaveCount(0);
  await page.keyboard.press("KeyT");await page.getByRole("button",{name:"Выйти из артмеша (Esc)",exact:true}).click();
  await expect(page.getByRole("complementary",{name:"Редактор артмеша"})).toHaveCount(0);
 });
@@ -250,6 +252,7 @@ test("brush has mirrored static strokes, dynamic pickup and one-step undo",async
  expect(first.v2).toBeUndefined();await undo(page);await expect.poll(async()=>(await stored(page)).objects[0].artPose).toEqual({});
  await page.getByRole("button",{name:"Симметрия артмеша",exact:true}).click();
  await brush.hover();await page.getByLabel("Режим кисти артмеша").selectOption("dynamic");
+ await page.mouse.move(box.x+box.width-15,box.y+30);
  await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+85*z,y,{steps:20});await page.mouse.up();
  await expect.poll(async()=>(await stored(page)).objects[0].artPose.v2?.x??0).toBeGreaterThan(0);
  await undo(page);await expect.poll(async()=>(await stored(page)).objects[0].artPose).toEqual({});
@@ -263,6 +266,7 @@ test("brush recording in layer key is undone in one step and key context menu co
  const brush=page.getByRole("button",{name:"Кисть артмеша",exact:true});await brush.click();await brush.hover();await page.getByLabel("Радиус кисти артмеша").fill("25");
  const canvas=page.locator(".scene-viewport canvas").first(),box=(await canvas.boundingBox())!;
  const z=Math.max(.05,Math.min((box.width-70)/400,(box.height-70)/300,2)),x=box.x+(box.width-400*z)/2+100*z,y=box.y+(box.height-300*z)/2+80*z;
+ await page.mouse.move(box.x+box.width-15,box.y+30);
  await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+15*z,y+10*z,{steps:5});await page.mouse.up();
  const points=async()=>readStates((await stored(page)).objects[0].script).layers[0].poses[0].points;
  await expect.poll(async()=>(await points())?.v0?.[0]??0).toBeGreaterThan(0);
@@ -294,7 +298,7 @@ test("source picker selects individual ancestors or unrelated surfaces",async({p
  await undo(page);await expect.poll(async()=>(await stored(page)).objects.find((o:any)=>o.id==="eye").deformSources).toEqual(["face"]);
 });
 test("manual face choice and deletion persist through a rest drag and undo",async({page})=>{
- await open(page,project());await page.keyboard.press("KeyR");
+ await open(page,project());await page.keyboard.press("KeyR");await page.getByTitle("Вписать сцену",{exact:true}).click();
  const canvas=page.locator(".scene-viewport canvas").first(),box=(await canvas.boundingBox())!;
  const z=Math.max(.05,Math.min((box.width-70)/400,(box.height-70)/300,2));
  const p=(x:number,y:number)=>({x:box.x+(box.width-400*z)/2+x*z,y:box.y+(box.height-300*z)/2+y*z});
@@ -311,7 +315,7 @@ test("manual face choice and deletion persist through a rest drag and undo",asyn
 });
 test("rest surface matches base vertices and tracing shows a root with an empty mesh and zero opacity",async({page})=>{
  const preset=project();preset.objects[0].artPose={v0:{x:60,y:50}};
- await open(page,preset);await page.keyboard.press("KeyR");
+ await open(page,preset);await page.keyboard.press("KeyR");await page.getByTitle("Вписать сцену",{exact:true}).click();
  const pixel=()=>page.locator(".scene-viewport canvas").first().evaluate(el=>{
   const c=el as HTMLCanvasElement,w=c.clientWidth,h=c.clientHeight,z=Math.max(.05,Math.min((w-70)/400,(h-70)/300,2));
   const x=(w-400*z)/2+110*z,y=(h-300*z)/2+85*z;
@@ -322,12 +326,12 @@ test("rest surface matches base vertices and tracing shows a root with an empty 
  await page.evaluate(value=>localStorage.setItem("yappytuberplus.preset.v2",JSON.stringify(value)),hidden);
  // open() init script restores its input on reload, so install the new source explicitly.
  await page.addInitScript(value=>localStorage.setItem("yappytuberplus.preset.v2",JSON.stringify(value)),hidden);
- await page.reload();await page.locator(".tree-row").first().click();await page.keyboard.press("KeyR");await page.getByTitle("Вписать сцену",{exact:true}).click();
+ await page.reload();await page.locator(".tree-row").first().click();await page.keyboard.press("KeyR");await page.getByTitle("Вписать сцену",{exact:true}).click();await page.getByTitle("Вписать сцену",{exact:true}).click();
  const check=page.getByLabel("Показывать исходник для обводки",{exact:true});await expect(check).toBeChecked();
  const shown=(await pixel())[0];await check.uncheck();await expect.poll(async()=>(await pixel())[0]).toBeLessThan(shown-20);
 });
 test("Ctrl vertex series builds ordered priority edges, survives drag and supports erase undo",async({page})=>{
- await open(page,project());await page.keyboard.press("KeyR");
+ await open(page,project());await page.keyboard.press("KeyR");await page.getByTitle("Вписать сцену",{exact:true}).click();
  const canvas=page.locator(".scene-viewport canvas").first(),box=(await canvas.boundingBox())!;
  const z=Math.max(.05,Math.min((box.width-70)/400,(box.height-70)/300,2));
  const p=(x:number,y:number)=>({x:box.x+(box.width-400*z)/2+(100+x)*z,y:box.y+(box.height-300*z)/2+(80+y)*z});
@@ -352,7 +356,7 @@ test("Ctrl vertex series builds ordered priority edges, survives drag and suppor
 });
 test("new point inside a deleted triangle reconnects immediately and one undo restores the cut",async({page})=>{
  const preset=project();preset.objects[0]=editArtTopology(preset.objects[0],{type:"removeFace",ids:["v0","v1","v3"]});
- await open(page,preset);await page.keyboard.press("KeyR");
+ await open(page,preset);await page.keyboard.press("KeyR");await page.getByTitle("Вписать сцену",{exact:true}).click();
  const canvas=page.locator(".scene-viewport canvas").first(),box=(await canvas.boundingBox())!;
  const z=Math.max(.05,Math.min((box.width-70)/400,(box.height-70)/300,2));
  await page.mouse.click(box.x+(box.width-400*z)/2+200*z,box.y+(box.height-300*z)/2+100*z);
@@ -364,7 +368,7 @@ test("new point inside a deleted triangle reconnects immediately and one undo re
 test("auto-lines button uses marquee-selected points and then all points when deselected",async({page})=>{
  const preset=project();let object=editArtTopology(preset.objects[0],{type:"removeEdge",ids:["v0","v3"]});
  object=editArtTopology(object,{type:"create",point:{x:100,y:20}});preset.objects[0]=object;
- await open(page,preset);await page.keyboard.press("KeyR");await page.keyboard.press("KeyM");
+ await open(page,preset);await page.keyboard.press("KeyR");await page.getByTitle("Вписать сцену",{exact:true}).click();await page.keyboard.press("KeyM");
  const canvas=page.locator(".scene-viewport canvas").first(),box=(await canvas.boundingBox())!;
  const z=Math.max(.05,Math.min((box.width-70)/400,(box.height-70)/300,2));
  const p=(x:number,y:number)=>({x:box.x+(box.width-400*z)/2+(100+x)*z,y:box.y+(box.height-300*z)/2+(80+y)*z});
@@ -392,7 +396,7 @@ test("independent brush stays outside mesh editor and preserves rest mode",async
  await expect.poll(async()=>(await stored(page)).objects[0].artPose.v0?.x??0).toBeGreaterThan(0);
  expect((await stored(page)).objects[0].artMesh).toEqual(preset.objects[0].artMesh);
  await undo(page);await expect.poll(async()=>(await stored(page)).objects[0].artPose).toEqual({});
- await page.keyboard.press("KeyR");await page.keyboard.press("KeyB");
+ await page.keyboard.press("KeyR");await page.getByTitle("Вписать сцену",{exact:true}).click();await page.keyboard.press("KeyB");
  await page.getByRole("button",{name:"Панель артмеша",exact:true}).click();
  await expect(page.getByTitle("Правка базы и топологии артмеша (R)",{exact:true})).toHaveClass("active");
  await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+12*z,y+6*z,{steps:4});await page.mouse.up();
@@ -630,4 +634,84 @@ test('mesh toolbar exposes generation directly without tabs and generator fits c
   const b=(await dialog.boundingBox())!;expect(b.x).toBeGreaterThanOrEqual(0);expect(b.x+b.width).toBeLessThanOrEqual(width+1);
   await expect(dialog.getByRole('button',{name:'Заменить сетку',exact:true})).toBeVisible();
  }
+});
+
+async function artToolScreen(page:Page){
+ await page.getByTitle('Вписать сцену',{exact:true}).click();
+ const canvas=page.locator('.scene-viewport canvas').first(),box=(await canvas.boundingBox())!;
+ const z=Math.max(.05,Math.min((box.width-70)/400,(box.height-70)/300,2));
+ return {canvas,z,point:(x:number,y:number)=>({x:box.x+(box.width-400*z)/2+(100+x)*z,y:box.y+(box.height-300*z)/2+(80+y)*z})};
+}
+
+test('symmetry axis works without a mesh, binds to pivot, drags and creates paired points',async({page})=>{
+ await open(page,project(false));await page.keyboard.press('KeyR');
+ const symmetry=page.getByRole('button',{name:'Симметрия артмеша',exact:true});await symmetry.click();await symmetry.hover();
+ await page.getByLabel('Привязка оси симметрии',{exact:true}).selectOption('pivot');
+ const {point,canvas}=await artToolScreen(page);
+ const a=point(0,0),b=point(30,50);
+ await page.mouse.move(a.x,a.y);await page.mouse.down();await page.mouse.move(b.x,b.y,{steps:5});await page.mouse.up();
+ await symmetry.hover();await expect(page.getByLabel('Привязка оси симметрии',{exact:true})).toHaveValue('manual');
+ const p=point(10,10);await page.mouse.click(p.x,p.y);
+ await expect.poll(async()=>(await stored(page)).objects[0].artMesh?.vertices.length).toBe(2);
+ const vertices=(await stored(page)).objects[0].artMesh.vertices;
+ expect(vertices[0].rest.x).toBeCloseTo(10,0);expect(vertices[1].rest.x).toBeCloseTo(50,0);
+ expect(vertices[0].rest.y).toBeCloseTo(vertices[1].rest.y);
+ // Axis remains a tool setting, not physical geometry or a base transform.
+ expect((await stored(page)).objects[0].base).toEqual(project(false).objects[0].base);
+ await canvas.focus();
+});
+
+test('one clipboard places multiple floating point fragments and Escape leaves placed copies intact',async({page})=>{
+ await open(page,project());await page.keyboard.press('KeyR');
+ const {point,canvas}=await artToolScreen(page);
+ await page.getByRole('button',{name:'Все вершины',exact:true}).click();await canvas.focus();
+ await page.keyboard.press('Control+c');await page.keyboard.press('Control+v');
+ for(const [x,y] of [[210,40],[210,150]]){const p=point(x,y);await page.mouse.move(p.x,p.y);await page.mouse.click(p.x,p.y);}
+ await expect.poll(async()=>(await stored(page)).objects[0].artMesh.vertices.length).toBe(12);
+ await page.keyboard.press('Escape');
+ await expect.poll(async()=>(await stored(page)).objects[0].artMesh.vertices.length).toBe(12);
+ await undo(page);await expect.poll(async()=>(await stored(page)).objects[0].artMesh.vertices.length).toBe(8);
+ await undo(page);await expect.poll(async()=>(await stored(page)).objects[0].artMesh.vertices.length).toBe(4);
+});
+
+test('point frame in transform mode scales selected points without editing object base or topology',async({page})=>{
+ const preset=project();await open(page,preset);
+ await page.getByRole('button',{name:'Все вершины',exact:true}).click();
+ await page.getByTitle('Базовый трансформ (G) · Ctrl — рамка · Alt — пивот · Shift — пропорции / центр',{exact:true}).click();
+ await page.getByRole('button',{name:'Цель трансформации',exact:true}).click();
+ const {point,canvas}=await artToolScreen(page);await canvas.focus();await page.keyboard.press('KeyM');
+ const from=point(-10,-10),to=point(170,130);await page.mouse.move(from.x,from.y);await page.mouse.down();await page.mouse.move(to.x,to.y);await page.mouse.up();await page.keyboard.press('KeyV');
+ await expect(page.getByRole('button',{name:'Цель трансформации',exact:true})).toHaveText('Точки');
+ const a=point(160,120),b=point(180,140);
+ await page.mouse.move(a.x,a.y);await page.mouse.down();await page.mouse.move(b.x,b.y,{steps:5});await page.mouse.up();
+ await expect.poll(async()=>Object.keys((await stored(page)).objects[0].artPose??{}).length).toBe(4);
+ const object=(await stored(page)).objects[0];expect(object.base).toEqual(preset.objects[0].base);expect(object.artMesh).toEqual(preset.objects[0].artMesh);
+ expect(object.artPose.v3.x).toBeGreaterThan(10);expect(object.artPose.v3.y).toBeGreaterThan(10);
+ await undo(page);await expect.poll(async()=>(await stored(page)).objects[0].artPose).toEqual({});
+});
+
+test('right click on symmetry axis mirrors the selected subgraph with one undo',async({page})=>{
+ const preset=project(false);let o=preset.objects[0];
+ for(const p of [{x:80,y:0},{x:20,y:60},{x:80,y:120}])o=editArtTopology(o,{type:'create',point:p,connect:true});preset.objects[0]=o;
+ await open(page,preset);await page.keyboard.press('KeyR');
+ await page.getByRole('button',{name:'Все вершины',exact:true}).click();
+ await page.getByRole('button',{name:'Симметрия артмеша',exact:true}).click();
+ const {point}=await artToolScreen(page),axis=point(80,30);
+ await page.mouse.click(axis.x,axis.y,{button:'right'});
+ await page.getByRole('menuitem',{name:'Зеркально скопировать выделенное',exact:true}).click();
+ await expect.poll(async()=>(await stored(page)).objects[0].artMesh.vertices.length).toBe(4);
+ const m=(await stored(page)).objects[0].artMesh;expect(m.triangles).toHaveLength(2);expect(m.vertices[3].rest.x).toBeCloseTo(140);
+ await undo(page);await expect.poll(async()=>(await stored(page)).objects[0].artMesh.vertices.length).toBe(3);
+});
+
+test('cut uses the shared clipboard; right click ends repeated placement and undo restores the source',async({page})=>{
+ const preset=project();await open(page,preset);await page.keyboard.press('KeyR');
+ const {point,canvas}=await artToolScreen(page);
+ await page.getByRole('button',{name:'Все вершины',exact:true}).click();await canvas.focus();
+ await page.keyboard.press('Control+x');await expect.poll(async()=>(await stored(page)).objects[0].artMesh??null).toBeNull();
+ await page.keyboard.press('Control+v');const p=point(200,150);await page.mouse.move(p.x,p.y);await page.mouse.click(p.x,p.y);
+ await expect.poll(async()=>(await stored(page)).objects[0].artMesh?.vertices.length).toBe(4);
+ await page.mouse.click(p.x,p.y,{button:'right'});await expect(page.getByRole('menuitem')).toHaveCount(0);
+ await undo(page);await expect.poll(async()=>(await stored(page)).objects[0].artMesh??null).toBeNull();
+ await undo(page);await expect.poll(async()=>(await stored(page)).objects[0].artMesh).toEqual(preset.objects[0].artMesh);
 });
