@@ -1,0 +1,5 @@
+import {test,expect} from '@playwright/test';
+import React from 'react';
+import {encodePanel,decodePanel} from '../../src/workspace/linkWire';
+test('linked references serialize values and dispatch only registered callback paths',async()=>{const handlers=new Map();let accepted=0;const tree=React.createElement('div',{onClick:(v:number)=>{accepted+=v;return accepted;}},['text',undefined]);const wire=encodePanel(tree,handlers);const view=decodePanel(wire,(path,args)=>handlers.get(path)(...args));expect(view.props.children).toEqual(['text',undefined]);expect(view.props.onClick(3)).toBe(3);expect(accepted).toBe(3);});
+test('wire preserves undefined and rejects unknown component loading and deep nesting',()=>{expect(decodePanel(encodePanel({x:undefined},new Map()),()=>{})).toEqual({x:undefined});expect(()=>decodePanel({tag:'element',type:'arbitrary/module',key:null,props:null},()=>{})).toThrow();let value:any=null;for(let i=0;i<150;i++)value=[value];expect(()=>encodePanel(value,new Map())).toThrow(/nesting/);});
