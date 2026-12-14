@@ -651,25 +651,29 @@ export default function App() {
   }, []);
 
   /** Возвращает `true`, если файл действительно записан: это нужно обновлению. */
-  const saveFile=useCallback((as=false,automatic=false):Promise<boolean>=>fileWrite.current.run(async()=>{
+  const filePathRef=useRef(presetPath);filePathRef.current=presetPath;
+  const saveFile=useCallback((as=false,automatic=false):Promise<boolean>=>{
+   if(automatic&&fileWrite.current.busy)return Promise.resolve(false);
+   return fileWrite.current.run(async()=>{
     try {
       // Never open Save As on a timer, or download repeated browser copies.
-      if(automatic&&(!isTauri()||!presetPath))return false;
+      if(automatic&&(!isTauri()||!filePathRef.current))return false;
       const {snapshot,result}=await saveEditorSnapshot(
         ()=>dockApi.current?.flush()??Promise.resolve(),
         ()=>presetRef.current,
-        snapshot=>as?savePresetAs(snapshot):savePreset(snapshot,presetPath),
+        snapshot=>as?savePresetAs(snapshot):savePreset(snapshot,filePathRef.current),
       );
       savedPresetRef.current=snapshot;
-      if(!result.downloaded){setPresetPath(result.path);setSavedAt(new Date().toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"}));}
+      if(!result.downloaded){filePathRef.current=result.path;setPresetPath(result.path);setSavedAt(new Date().toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"}));}
       if(!automatic)notify(withMissing(result.downloaded?"Браузерный режим: файл скачан":`Сохранено: ${fileNameOf(result.path)||"пресет"}`,result.missing));
       return true;
     }catch(reason){reportFileError(reason);return false;}
-  }),[notify,presetPath]);
+   },as?'save-as':'save');
+  },[notify]);
   const saveCurrent=useCallback(()=>saveFile(),[saveFile]);
   const closeDependencies=useRef<import('./engine/editorFileFlow').EditorCloseDependencies>(null!);
   closeDependencies.current={
-    flush:()=>dockApi.current?.flush()??Promise.resolve(),
+    flush:async()=>{await fileWrite.current.idle();await dockApi.current?.flush();},
     dirty:()=>savedPresetRef.current!==presetRef.current,
     warn:()=>preferences.warnUnsaved,
     save:saveCurrent,
