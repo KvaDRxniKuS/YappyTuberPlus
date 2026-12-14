@@ -1,3 +1,5 @@
+import {markSceneEdit} from './engine/sceneEditLineage';
+import {cloneElement,type ReactElement} from 'react';
 import {DockWorkspace,type DockApi} from './components/DockWorkspace';
 import {defaultWorkspace,readWorkspace,type Workspace,type PanelInstance} from './engine/workspace';
 import {renameModuleConfigGlobal} from "./modules/configBindings";
@@ -158,7 +160,10 @@ function clamp(value: number, min: number, max: number): number {
 
 export default function App() {
   useEffect(()=>{countAppCommit();});
-  const [preset, setPreset] = useState<RigPreset>(loadPreset);
+  const [preset, setPresetState] = useState<RigPreset>(loadPreset);
+  const sceneMutationSource=useRef<string|null>(null);
+  const setPreset=useCallback((next:RigPreset|((current:RigPreset)=>RigPreset))=>{const source=sceneMutationSource.current;setPresetState(current=>markSceneEdit(current,typeof next==='function'?next(current):next,source));},[]);
+  const withSceneSource=(element:ReactElement,source:string)=>cloneElement(element,Object.fromEntries(Object.entries(element.props as Record<string,unknown>).map(([key,value])=>[key,typeof value==='function'?(...args:unknown[])=>{const before=sceneMutationSource.current;sceneMutationSource.current=source;try{return value(...args);}finally{sceneMutationSource.current=before;}}:value])));
   const [browserImport,setBrowserImport]=useState<{preset:RigPreset;fileName:string;report:CompatibilityReport;missing:string[]}|null>(null);
   useEffect(() => {
     const closeOutputs = () => {
@@ -1505,7 +1510,7 @@ export default function App() {
           onReparent={reparent}
           onReorder={reorderSelected}
         />);
-  const renderScene=()=>(<Scene
+  const renderScene=(source:string)=>withSceneSource(<Scene
             preset={preset}
             frameRef={engine.frameRef}
             selectedIds={selection}
@@ -1588,7 +1593,7 @@ export default function App() {
             onPenDragEnd={endLiveEdit}
             onPenSmoothing={penSmoothing}
             onPenClosed={penClosed}
-          />);
+          />,source);
   const renderDetails=(panel:PanelInstance)=>{
     const live=panel.binding==='auto'?preset.objects.find(o=>o.id===primaryId)??null:preset.objects.find(o=>o.id===panel.binding)??null;
     if(live&&panel.binding!=='auto')pinnedObjects.current.set(panel.id,live);
@@ -1764,7 +1769,7 @@ export default function App() {
         </div>
       </header>
 
-      <DockWorkspace commandContext={linkedCommandContext} value={workspace} onChange={setWorkspace} apiRef={dockApi} render={(panel,active)=>panel.kind==='objects'?renderTree():panel.kind==='scene'?renderScene():renderDetails(panel)}/>
+      <DockWorkspace commandContext={linkedCommandContext} value={workspace} onChange={setWorkspace} apiRef={dockApi} render={(panel,active)=>panel.kind==='objects'?renderTree():panel.kind==='scene'?renderScene(panel.id):renderDetails(panel)}/>
 
       <footer className="statusbar">
         <div className="status-left">

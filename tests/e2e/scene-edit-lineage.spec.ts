@@ -1,0 +1,3 @@
+import {test,expect} from '@playwright/test';
+import {markSceneEdit,canContinueSceneEdit} from '../../src/engine/sceneEditLineage';
+test('own causal stream continues but other panels and owner edits break it',()=>{const start={},one=markSceneEdit(start,{},'scene-a'),two=markSceneEdit(one,{},'scene-a');expect(canContinueSceneEdit(start,two,'scene-a')).toBe(true);expect(canContinueSceneEdit(start,two,'scene-b')).toBe(false);const other=markSceneEdit(two,{},'scene-b');expect(canContinueSceneEdit(start,other,'scene-a')).toBe(false);const external=markSceneEdit(two,{},null);expect(canContinueSceneEdit(start,external,'scene-a')).toBe(false);});

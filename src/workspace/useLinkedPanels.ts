@@ -1,3 +1,4 @@
+import {canContinueSceneEdit} from '../engine/sceneEditLineage';
 import type {SharedDockDrag,DesktopPoint} from '../engine/workspaceDrag';
 import type {DockEdge} from '../engine/workspace';
 import {useEffect,useRef,useState,type ReactNode} from 'react';
@@ -13,7 +14,9 @@ export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,ren
  const flushWaiters=useRef(new Map<string,{resolve:()=>void;reject:(e:Error)=>void;timer:ReturnType<typeof setTimeout>}>());
  const placements=useRef(new Map<string,DesktopPoint>());
  const [error,setError]=useState('');const bus=useRef<LinkBus|null>(null),windows=useRef(new Map<string,LinkedWindowHandle>()),opening=useRef(new Set<string>()),callbacks=useRef(new Map<string,Callbacks>()),ready=useRef(new Set<string>()),startup=useRef(new Map<string,ReturnType<typeof setTimeout>>());
+ const contexts=useRef(new Map<number,{preset:WeakRef<object>;selection:unknown}>());
  const epoch=useRef({context,revision:0});if(epoch.current.context!==context)epoch.current={context,revision:epoch.current.revision+1};
+ const commandContext=context as {preset?:object;selection?:unknown}|undefined;if(commandContext?.preset)contexts.current.set(epoch.current.revision,{preset:new WeakRef(commandContext.preset),selection:commandContext.selection});while(contexts.current.size>512)contexts.current.delete(contexts.current.keys().next().value!);
  const change=(next:Workspace)=>{latest.current={...latest.current,value:next};latest.current.onChange(next);};
  const returnHost=(host:string)=>{const current=latest.current.value;change(moveWorkspaceGroup(current,host,null,dockLeaves(current.root).at(-1)?.id??null,'center'));};
  const broadcastDrag=(next:SharedDockDrag|null)=>{setDrag(next);for(const host of new Set(latest.current.value.panels.filter(p=>p.window==='open').map(panelHost)))bus.current?.send({session,host,type:'drag-state',drag:next});};
@@ -46,7 +49,12 @@ export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,ren
    if(message.type==='hide')change({...current,panels:current.panels.map(p=>panelHost(p)===host&&p.window==='open'?{...p,window:'hidden'}:p)});
    if(message.type==='ui'&&typeof message.panel==='string'&&current.panels.some(p=>p.id===message.panel&&panelHost(p)===host)&&message.values&&typeof message.values==='object')panelUiStore(message.panel).replace(message.values);
    if(message.type==='invoke'&&typeof message.request==='string'&&typeof message.callback==='string'){
-    const key=`${host}:${message.request}`;let result=results.get(key);if(!result){result=Promise.resolve().then(()=>{const p=latest.current.value.panels.find(p=>p.id===message.panel&&p.window==='open'&&panelHost(p)===host);if(!p)throw new Error('Панель перемещена или закрыта.');if(message.epoch!==epoch.current.revision&&message.callback.split('.').at(-1)!=='checkScript')throw new Error('Устаревшее действие не применено. Черновик сохранён.');const callback=callbacks.current.get(p.id)?.get(message.callback);if(!callback)throw new Error('Действие недоступно.');return callback(...decodePanel(message.args,()=>{throw new Error('Callback arguments are not executable');}));}).then(result=>({session,host,type:'result',request:message.request,value:encodePanel(result,new Map())})).catch(e=>({session,host,type:'result',request:message.request,error:String(e)}));results.set(key,result);while(results.size>256)results.delete(results.keys().next().value!);}void result.then(reply=>bus.current?.send(reply));
+    const key=`${host}:${message.request}`;let result=results.get(key);if(!result){result=Promise.resolve().then(()=>{const p=latest.current.value.panels.find(p=>p.id===message.panel&&p.window==='open'&&panelHost(p)===host);if(!p)throw new Error('Панель перемещена или закрыта.');if(message.epoch!==epoch.current.revision&&message.callback.split('.').at(-1)!=='checkScript'){
+     const name=message.callback.split('.').at(-1),before=contexts.current.get(message.epoch),now=latest.current.context as {preset?:object;selection?:unknown}|undefined;
+     const stream=p.kind==='scene'&&['onDragStart','onDragObjects','onTransform','onArtMesh','onPivot','onPenPoints'].includes(name);
+     const previous=before?.preset.deref();const cleanup=p.kind==='scene'&&['onDragEnd','onPenDragEnd'].includes(name);
+     if(!cleanup&&!(stream&&previous&&now?.preset&&before?.selection===now.selection&&canContinueSceneEdit(previous,now.preset,p.id)))throw new Error('Устаревшее действие не применено. Черновик сохранён.');
+    }const callback=callbacks.current.get(p.id)?.get(message.callback);if(!callback)throw new Error('Действие недоступно.');return callback(...decodePanel(message.args,()=>{throw new Error('Callback arguments are not executable');}));}).then(result=>({session,host,type:'result',request:message.request,value:encodePanel(result,new Map())})).catch(e=>({session,host,type:'result',request:message.request,error:String(e)}));results.set(key,result);while(results.size>256)results.delete(results.keys().next().value!);}void result.then(reply=>bus.current?.send(reply));
    }
   }).then(transport=>{if(disposed)transport.close();else bus.current=transport;}).catch(e=>setError(String(e)));
   const timer=setInterval(()=>{for(const host of new Set(latest.current.value.panels.filter(p=>p.window==='open').map(panelHost)))snapshot(host);},150);
