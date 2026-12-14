@@ -1465,6 +1465,7 @@ export default function App() {
     }
   };
 
+  const linkedCommandContext=useMemo(()=>({preset,selection}),[preset,selection]);
   const renderTree=()=>(<TreePanel
           objects={preset.objects}
           selectedIds={selection}
@@ -1760,7 +1761,7 @@ export default function App() {
         </div>
       </header>
 
-      <DockWorkspace value={workspace} onChange={setWorkspace} apiRef={dockApi} render={(panel,active)=>panel.kind==='objects'?renderTree():panel.kind==='scene'?renderScene():renderDetails(panel)}/>
+      <DockWorkspace commandContext={linkedCommandContext} value={workspace} onChange={setWorkspace} apiRef={dockApi} render={(panel,active)=>panel.kind==='objects'?renderTree():panel.kind==='scene'?renderScene():renderDetails(panel)}/>
 
       <footer className="statusbar">
         <div className="status-left">

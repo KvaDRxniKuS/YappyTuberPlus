@@ -18,3 +18,8 @@ test('workspace profile restores visibility after reload',async({page})=>{
  await dialog.getByLabel('Имя раскладки').fill('Saved');await dialog.getByRole('button',{name:'Сохранить раскладку'}).click();await dialog.getByLabel('Объекты',{exact:true}).uncheck();await page.reload();
  await page.getByRole('button',{name:'Настроить рабочую область'}).click();dialog=page.getByRole('dialog',{name:'Рабочая область'});await dialog.getByLabel('Сохранённые раскладки').selectOption('Saved');await expect(page.getByRole('tab',{name:'Объекты',exact:true})).toBeVisible();
 });
+
+test('a detached script is only an owner-backed view and returns pending text',async({page})=>{
+ await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Скрипт объекта',exact:true}).click();const view=await opened;
+ await expect(view.locator('.cm-content')).toBeVisible();await expect(view.locator('.topbar')).toHaveCount(0);await view.locator('.cm-content').click();await view.keyboard.press('Control+End');await view.keyboard.insertText('\n// linked_owner_text');await view.getByRole('button',{name:'Вернуть в редактор',exact:true}).click();await page.bringToFront();await page.getByRole('tab',{name:/Скрипт объекта/}).click();await expect(page.locator('.cm-content:visible')).toContainText('linked_owner_text');
+});

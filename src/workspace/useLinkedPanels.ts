@@ -1,0 +1,35 @@
+import {useEffect,useRef,useState,type ReactNode} from 'react';
+import {dockLeaves,moveWorkspaceGroup,moveWorkspacePanel,panelHost,readWorkspace,windowDockRoot,type PanelInstance,type Workspace} from '../engine/workspace';
+import {createLinkBus,flushEditors,type LinkBus,type LinkMessage} from './linkBus';
+import {encodePanel,decodePanel,type Callbacks} from './linkWire';
+import {openLinkedWindow,type LinkedWindowHandle} from './linkedWindow';
+import {panelUiStore} from './panelUi';
+/** The owner alone executes callbacks and holds project/history/simulation. */
+export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,render:(p:PanelInstance,active:boolean)=>ReactNode,context:unknown,enabled:boolean){
+ const session=useRef(crypto.randomUUID()).current,latest=useRef({value,onChange,render,context});latest.current={value,onChange,render,context};
+ const [error,setError]=useState('');const bus=useRef<LinkBus|null>(null),windows=useRef(new Map<string,LinkedWindowHandle>()),opening=useRef(new Set<string>()),callbacks=useRef(new Map<string,Callbacks>()),ready=useRef(new Set<string>()),startup=useRef(new Map<string,ReturnType<typeof setTimeout>>());
+ const epoch=useRef({context,revision:0});if(epoch.current.context!==context)epoch.current={context,revision:epoch.current.revision+1};
+ const change=(next:Workspace)=>{latest.current={...latest.current,value:next};latest.current.onChange(next);};
+ const returnHost=(host:string)=>{const current=latest.current.value;change(moveWorkspaceGroup(current,host,null,dockLeaves(current.root).at(-1)?.id??null,'center'));};
+ const launch=(panel:PanelInstance)=>{const host=panelHost(panel);if(windows.current.has(host)||opening.current.has(host))return;opening.current.add(host);
+  void openLinkedWindow(session,host,()=>{const current=latest.current.value;if(!current.panels.some(p=>p.window==='open'&&panelHost(p)===host))return;if(!ready.current.has(host)){setError('Окно не подключилось. Панели возвращены.');returnHost(host);}else change({...current,panels:current.panels.map(p=>panelHost(p)===host&&p.window==='open'?{...p,window:'hidden'}:p)});windows.current.delete(host);}).then(handle=>{windows.current.set(host,handle);if(!ready.current.has(host))startup.current.set(host,setTimeout(()=>{startup.current.delete(host);if(!ready.current.has(host)){setError('Окно не подключилось. Панели возвращены.');returnHost(host);}},15000));}).catch(e=>{setError(String(e));returnHost(host);}).finally(()=>opening.current.delete(host));
+ };
+ useEffect(()=>{
+  if(!enabled)return;let disposed=false;const results=new Map<string,Promise<LinkMessage>>();
+  const snapshot=(host:string)=>{const current=latest.current,root=windowDockRoot(current.value,host);bus.current?.send({session,host,type:'layout',workspace:{...current.value,root,panels:current.value.panels.filter(p=>panelHost(p)===host&&p.window==='open').map(({host:_,window:__,...p})=>p),detached:{}}});for(const panel of current.value.panels.filter(p=>p.window==='open'&&panelHost(p)===host))try{const handlers:Callbacks=new Map();const tree=encodePanel(current.render(panel,dockLeaves(root).some(l=>l.active===panel.id)),handlers);callbacks.current.set(panel.id,handlers);bus.current?.send({session,host,type:'snapshot',panel:panel.id,tree,epoch:epoch.current.revision,ui:panelUiStore(panel.id).snapshot()});}catch(e){setError(String(e));}};
+  void createLinkBus(session,message=>{
+   const current=latest.current.value,host=message.host;if(!current.panels.some(p=>p.window==='open'&&panelHost(p)===host))return;
+   if(message.type==='hello'){ready.current.add(host);clearTimeout(startup.current.get(host));startup.current.delete(host);snapshot(host);}
+   if(message.type==='return')returnHost(host);
+   if(message.type==='hide')change({...current,panels:current.panels.map(p=>panelHost(p)===host&&p.window==='open'?{...p,window:'hidden'}:p)});
+   if(message.type==='ui'&&typeof message.panel==='string'&&current.panels.some(p=>p.id===message.panel&&panelHost(p)===host)&&message.values&&typeof message.values==='object')panelUiStore(message.panel).replace(message.values);
+   if(message.type==='invoke'&&typeof message.request==='string'&&typeof message.callback==='string'){
+    const key=`${host}:${message.request}`;let result=results.get(key);if(!result){result=Promise.resolve().then(()=>{const p=latest.current.value.panels.find(p=>p.id===message.panel&&p.window==='open'&&panelHost(p)===host);if(!p)throw new Error('Панель перемещена или закрыта.');if(message.epoch!==epoch.current.revision&&message.callback.split('.').at(-1)!=='checkScript')throw new Error('Устаревшее действие не применено. Черновик сохранён.');const callback=callbacks.current.get(p.id)?.get(message.callback);if(!callback)throw new Error('Действие недоступно.');return callback(...decodePanel(message.args,()=>{throw new Error('Callback arguments are not executable');}));}).then(result=>({session,host,type:'result',request:message.request,value:encodePanel(result,new Map())})).catch(e=>({session,host,type:'result',request:message.request,error:String(e)}));results.set(key,result);while(results.size>256)results.delete(results.keys().next().value!);}void result.then(reply=>bus.current?.send(reply));
+   }
+  }).then(transport=>{if(disposed)transport.close();else bus.current=transport;}).catch(e=>setError(String(e)));
+  const timer=setInterval(()=>{for(const host of new Set(latest.current.value.panels.filter(p=>p.window==='open').map(panelHost)))snapshot(host);},150);
+  return()=>{disposed=true;clearInterval(timer);for(const timeout of startup.current.values())clearTimeout(timeout);startup.current.clear();bus.current?.close();bus.current=null;};
+ },[enabled,session]);
+ useEffect(()=>{if(!enabled)return;const hosts=new Set(value.panels.filter(p=>p.window==='open').map(panelHost));for(const [host,handle] of windows.current)if(!hosts.has(host)){windows.current.delete(host);ready.current.delete(host);clearTimeout(startup.current.get(host));startup.current.delete(host);void handle.close().catch(e=>setError(String(e)));}for(const host of hosts){const panel=value.panels.find(p=>p.window==='open'&&panelHost(p)===host)!;launch(panel);}},[value,enabled]);
+ return {error,detach:(panel:PanelInstance)=>{flushEditors();const host=panel.window?crypto.randomUUID():panel.id;change(moveWorkspacePanel(latest.current.value,panel.id,host,null,'center'));},show:(panel:PanelInstance)=>{const current=latest.current.value;change({...current,panels:current.panels.map(p=>p.id===panel.id?{...p,window:'open'}:p)});},restore:(next:Workspace)=>{flushEditors();change(readWorkspace(next));}};
+}

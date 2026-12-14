@@ -1,3 +1,4 @@
+import {usePanelUi} from '../workspace/panelUi';
 import { useEffect, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { ChevronRight } from "lucide-react";
 import { basicSetup } from "codemirror";
@@ -327,6 +328,8 @@ export function ScriptEditor({
   value, objectIds, globals, moduleInputs = [], moduleInputLabels = {}, events = [],
   constants = [], checkScope, reveal, onOpenIssue, onCheck, onRenameGlobal, onApply,
 }: ScriptEditorProps) {
+  const panelUi=usePanelUi();
+  const externalUpdate=useRef(false);
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const applyRef = useRef(onApply);
@@ -672,10 +675,12 @@ export function ScriptEditor({
         EditorView.updateListener.of((update) => {
           // Переименование — до остальной реакции на правку: подсказки и
           // проверка должны увидеть уже переписанный текст.
-          if (update.docChanged) renameDeclaration(update);
+          if (update.docChanged&&!externalUpdate.current) renameDeclaration(update);
           if (update.docChanged || update.selectionSet) readHint(update.state);
           if (!update.docChanged) return;
           setHints(scriptHints(update.state.doc.toString()));
+          if(externalUpdate.current)return;
+          panelUi?.set(`script:${checkData.current.scope??"global"}:draft`,{text:update.state.doc.toString()});
           if (timer.current) clearTimeout(timer.current);
           timer.current = setTimeout(applyNow, 420);
           scheduleCheck(update.state.doc.toString());
@@ -718,7 +723,11 @@ export function ScriptEditor({
     setHints(scriptHints(value));
     readHint(state);
     runCheck(value);
+    const flush=()=>{if(timer.current)applyNow();};
+    window.addEventListener('yappy-flush-editors',flush);
+    window.addEventListener('beforeunload',flush);
     return () => {
+      flush();window.removeEventListener('yappy-flush-editors',flush);window.removeEventListener('beforeunload',flush);
       if (timer.current) clearTimeout(timer.current);
       if (checkTimer.current) clearTimeout(checkTimer.current);
       if (noteTimer.current) clearTimeout(noteTimer.current);
@@ -734,8 +743,10 @@ export function ScriptEditor({
   useEffect(() => {
     const editor = view.current;
     if (!editor || editor.state.doc.toString() === value) return;
+    if(timer.current){clearTimeout(timer.current);timer.current=null;panelUi?.set(`script:${checkData.current.scope??'global'}:conflict`,{text:editor.state.doc.toString()});setRenameNote('Внешнее изменение: локальный черновик сохранён в состоянии панели.');}
     const cursor = Math.min(editor.state.selection.main.anchor, value.length);
-    editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: value }, selection: { anchor: cursor } });
+    externalUpdate.current=true;
+    try{editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: value }, selection: { anchor: cursor } });}finally{externalUpdate.current=false;}
     runCheckRef.current(value);
   }, [value]);
 
