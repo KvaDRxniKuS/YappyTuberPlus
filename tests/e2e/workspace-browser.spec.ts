@@ -1,22 +1,26 @@
 import {test,expect,type Page} from '@playwright/test';
 async function open(page:Page){await page.goto('/');await expect(page.locator('.tree-row')).toHaveCount(10);await expect(page.getByRole('tab',{name:'Сцена',exact:true})).toBeVisible();}
-test('workspace gear hides and restores panels, creates copies and resets standard layout',async({page})=>{
+test('View hides and restores panel batches, creates copies and keeps Standard immutable',async({page})=>{
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await open(page);
- await page.getByRole('button',{name:'Настроить рабочую область'}).click();const dialog=page.getByRole('dialog',{name:'Рабочая область'});
- await dialog.getByLabel('Сцена',{exact:true}).uncheck();await expect(page.getByRole('tab',{name:'Сцена',exact:true})).toHaveCount(0);
- await dialog.getByLabel('Сцена',{exact:true}).check();await expect(page.locator('.scene-viewport')).toBeVisible();
- await dialog.locator('label').filter({hasText:'Глобальные'}).getByRole('button',{name:'Ещё копия'}).click();await expect(page.getByRole('tab',{name:'Глобальные',exact:true})).toHaveCount(2);
- await dialog.getByRole('button',{name:'Стандартная раскладка'}).click();await expect(page.getByRole('tab',{name:'Глобальные',exact:true})).toHaveCount(1);expect(errors).toEqual([]);
+ await page.getByRole('button',{name:'Вид',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Вид',exact:true});
+ await expect(dialog.getByLabel('Имя раскладки')).toBeDisabled();await expect(dialog.getByRole('button',{name:'Удалить раскладку'})).toBeDisabled();
+ await dialog.getByRole('button',{name:'Панели: Сцена',exact:true}).click();await expect(page.getByRole('tab',{name:'Сцена',exact:true})).toHaveCount(0);
+ await dialog.getByRole('button',{name:'Панели: Сцена',exact:true}).click();await expect(page.locator('.scene-viewport')).toBeVisible();
+ await dialog.getByRole('button',{name:'Копия авто: Глобальные',exact:true}).click();await expect(page.getByRole('tab',{name:'Глобальные',exact:true})).toHaveCount(2);
+ await dialog.getByLabel('Раскладка',{exact:true}).selectOption('standard');await expect(page.getByRole('tab',{name:'Глобальные',exact:true})).toHaveCount(1);expect(errors).toEqual([]);
 });
 test('a parked script retains its CodeMirror DOM and draft while switching tabs',async({page})=>{
  await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const editor=page.locator('.cm-content:visible');await expect(editor).toBeVisible();
  await editor.evaluate(el=>(el as HTMLElement).dataset.identity='original');await editor.click();await page.keyboard.press('Control+End');await page.keyboard.insertText('\n// restored_draft');
  await page.getByRole('tab',{name:/Поведение/}).click();await page.getByRole('tab',{name:/Скрипт объекта/}).click();await expect(editor).toHaveAttribute('data-identity','original');await expect(editor).toContainText('restored_draft');
 });
-test('workspace profile restores visibility after reload',async({page})=>{
- await open(page);await page.getByRole('button',{name:'Настроить рабочую область'}).click();let dialog=page.getByRole('dialog',{name:'Рабочая область'});
- await dialog.getByLabel('Имя раскладки').fill('Saved');await dialog.getByRole('button',{name:'Сохранить раскладку'}).click();await dialog.getByLabel('Объекты',{exact:true}).uncheck();await page.reload();
- await page.getByRole('button',{name:'Настроить рабочую область'}).click();dialog=page.getByRole('dialog',{name:'Рабочая область'});await dialog.getByLabel('Сохранённые раскладки').selectOption('Saved');await expect(page.getByRole('tab',{name:'Объекты',exact:true})).toBeVisible();
+test('user profiles autosave layout edits and support explicit create rename select and delete',async({page})=>{
+ await open(page);await page.getByRole('button',{name:'Вид',exact:true}).click();let dialog=page.getByRole('dialog',{name:'Вид',exact:true});
+ await dialog.getByRole('button',{name:'Создать раскладку'}).click();await dialog.getByLabel('Имя раскладки').fill('Saved');await dialog.getByLabel('Имя раскладки').press('Enter');
+ const id=await dialog.getByLabel('Раскладка',{exact:true}).inputValue();await dialog.getByRole('button',{name:'Панели: Объекты',exact:true}).click();await expect(page.getByRole('tab',{name:'Объекты',exact:true})).toHaveCount(0);
+ await dialog.getByLabel('Раскладка',{exact:true}).selectOption('standard');await expect(page.getByRole('tab',{name:'Объекты',exact:true})).toBeVisible();await page.reload();
+ await page.getByRole('button',{name:'Вид',exact:true}).click();dialog=page.getByRole('dialog',{name:'Вид',exact:true});await dialog.getByLabel('Раскладка',{exact:true}).selectOption(id);await expect(page.getByRole('tab',{name:'Объекты',exact:true})).toHaveCount(0);await expect(dialog.getByLabel('Имя раскладки')).toHaveValue('Saved');
+ await dialog.getByRole('button',{name:'Удалить раскладку'}).click();await expect(dialog.getByLabel('Раскладка',{exact:true}).locator(`option[value="${id}"]`)).toHaveCount(0);
 });
 
 test('a detached script is only an owner-backed view and returns pending text',async({page})=>{
@@ -45,7 +49,7 @@ test('cross-window tab drop flushes source and destination before moving members
 });
 
 test('ambient scene capture stays in owner after hiding every Scene panel',async({page})=>{
- await open(page);await page.getByRole('button',{name:'Настроить рабочую область'}).click();await page.getByRole('dialog',{name:'Рабочая область'}).getByLabel('Сцена',{exact:true}).uncheck();
+ await open(page);await page.getByRole('button',{name:'Вид',exact:true}).click();await page.getByRole('dialog',{name:'Вид',exact:true}).getByRole('button',{name:'Панели: Сцена',exact:true}).click();
  const sample=await page.evaluate(async()=>{const path='/src/render/sceneSample.ts';const {sceneSampler}=await import(path);sceneSampler.request();return sceneSampler.sample({x:.5,y:.5,size:.5});});expect(sample).not.toBeNull();
 });
 

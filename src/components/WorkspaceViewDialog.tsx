@@ -5,7 +5,7 @@ import {createWorkspaceProfile,deleteWorkspaceProfile,renameWorkspaceProfile,typ
 import {hideWorkspacePanels,panelIsOpen,restoreWorkspacePanels} from '../engine/workspaceVisibility';
 interface Batch {workspace:Workspace;ids:string[]}
 const independent=new Set<PanelKind>(['objects','scene','globals','inputs','modules']);
-export function WorkspaceViewDialog({value,onChange,onCreate,onClose,selectedObject,book,setBook}:{value:Workspace;onChange:(w:Workspace)=>Promise<void>;onCreate:(kind:PanelKind,binding:string)=>void;onClose:()=>void;selectedObject:string;book:WorkspaceProfiles;setBook:Dispatch<SetStateAction<WorkspaceProfiles>>}){
+export function WorkspaceViewDialog({value,onChange,onCreate,onOpen,onClose,selectedObject,book,setBook}:{value:Workspace;onChange:(w:Workspace)=>Promise<void>;onCreate:(kind:PanelKind,binding:string)=>void;onOpen:(kind:PanelKind,binding:string)=>void;onClose:()=>void;selectedObject:string;book:WorkspaceProfiles;setBook:Dispatch<SetStateAction<WorkspaceProfiles>>}){
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[draft,setDraft]=useState('');
  const batches=useRef<Record<string,Batch>>({});
  useEffect(()=>{try{const raw=JSON.parse(localStorage.getItem('yappy.hidden-panel-batches.v1')??'{}');for(const [key,batch] of Object.entries(raw)){const b=batch as Batch;if(b&&Array.isArray(b.ids))batches.current[key]={workspace:readWorkspace(b.workspace),ids:b.ids.filter(id=>typeof id==='string')};}}catch{}},[]);
@@ -20,7 +20,7 @@ export function WorkspaceViewDialog({value,onChange,onCreate,onClose,selectedObj
   const batch=batches.current[key],ids=batch?.ids.filter(id=>candidates.some(p=>p.id===id))??[];
   if(ids.length){void apply(restoreWorkspacePanels(value,batch.workspace,new Set(ids))).catch(()=>{});return;}
   if(family&&candidates.length){void apply(restoreWorkspacePanels(value,value,new Set(candidates.map(p=>p.id)))).catch(()=>{});return;}
-  onCreate(kind,family==='fixed'?selectedObject:'auto');
+  onOpen(kind,family==='fixed'?selectedObject:'auto');
  };
  const choose=async(id:string)=>{if(id==='modified')return;const next=id==='standard'?defaultWorkspace():book.items.find(p=>p.id===id)?.workspace;if(!next)return;const previous=book;setBook({...book,selected:id});try{await apply(readWorkspace(next));}catch{setBook(previous);}};
  return <div className="dialog-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)onClose();}}><section className="module-dialog workspace-view-dialog" role="dialog" aria-modal="true" aria-label="Вид">
