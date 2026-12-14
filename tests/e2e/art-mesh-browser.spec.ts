@@ -14,7 +14,7 @@ function project(meshed=true):RigPreset{
  }]};
 }
 async function open(page:Page,preset:RigPreset){
- await page.addInitScript(value=>localStorage.setItem("yappytuberplus.preset.v2",JSON.stringify(value)),preset);
+ await page.addInitScript(value=>{if(!localStorage.getItem("yappytuberplus.preset.v2"))localStorage.setItem("yappytuberplus.preset.v2",JSON.stringify(value));},preset);
  await page.goto("/");await expect(page.locator(".tree-row")).toHaveCount(preset.objects.length);
  await page.locator(".tree-row").first().click();
  await page.getByTitle("Деформация артмеша (T)",{exact:true}).click();
@@ -513,18 +513,16 @@ test("tree arrows expand and collapse hierarchy and Ctrl+D copies a subtree",asy
  await page.keyboard.press("Control+z");await expect(page.locator(".tree-row")).toHaveCount(2);
 });
 
-test("visibility mouth and eye are opt-in factors with removal persistence",async({page})=>{
- const preset=project();preset.modules=[{name:"mic",type:"loudness",enabled:true,source:"live",config:{}},{name:"blink",type:"autoblink",enabled:true,source:"manual",config:{}}];
+test("visibility factors appear immediately and persist their selected variable",async({page})=>{
+ const preset=project();preset.modules=[{name:"mic",type:"loudness",enabled:true,source:"live",config:{}}];
  await open(page,preset);await page.getByRole("tab",{name:/^Поведение/}).click();
- const section=page.locator(".visibility-section"),add=page.getByLabel("Добавить множитель видимости");
- await expect(section.getByText("Множителей нет",{exact:true})).toBeVisible();
- await expect(page.getByLabel("Источник речи")).toHaveCount(0);await expect(page.getByLabel("Источник моргания")).toHaveCount(0);
- await add.selectOption("mouth");await expect(page.getByLabel("Источник речи")).toHaveValue("mic");
- await add.selectOption("eye");await expect(page.getByLabel("Источник моргания")).toHaveValue("blink");
- await expect(page.getByLabel("Множитель рта",{exact:true})).toBeVisible();await expect(page.getByLabel("Множитель глаза",{exact:true})).toBeVisible();
- await page.getByTitle("Удалить множитель рта",{exact:true}).click();await page.getByTitle("Удалить множитель глаза",{exact:true}).click();
- await expect(section.getByText("Множителей нет",{exact:true})).toBeVisible();
- await expect.poll(async()=>{const {readBehaviour}=await import("../../src/engine/behaviour");return readBehaviour((await stored(page)).objects[0].script).eye;}).toBe("none");
+ const section=page.locator(".visibility-section");await expect(section.getByText("Множителей нет",{exact:true})).toBeVisible();
+ await page.getByLabel("Добавить множитель видимости").click();const source=page.getByRole("combobox",{name:"Множитель видимости",exact:true});
+ await expect(source).toBeVisible();await expect(source).toHaveValue("");await source.fill("mic.level");await source.press("Enter");
+ await expect.poll(async()=>{const {readBehaviour}=await import("../../src/engine/behaviour");return readBehaviour((await stored(page)).objects[0].script).visibility.length;}).toBe(1);
+ await page.reload();await page.getByRole("tab",{name:/^Поведение/}).click();await expect(source).toHaveValue("mic.level");
+ await section.getByTitle("Убрать источник",{exact:true}).click();await expect(section.getByText("Множителей нет",{exact:true})).toBeVisible();
+ await expect.poll(async()=>{const {readBehaviour}=await import("../../src/engine/behaviour");return readBehaviour((await stored(page)).objects[0].script).visibility.length;}).toBe(0);
  await page.reload();await page.getByRole("tab",{name:/^Поведение/}).click();await expect(page.locator(".visibility-empty")).toBeVisible();
 });
 
