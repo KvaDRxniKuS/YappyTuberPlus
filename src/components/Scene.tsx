@@ -947,7 +947,7 @@ export function Scene(props: SceneProps) {
       </div>
       {artPanelOpen&&(props.tool==="warp"||props.tool==="deform")&&meshTarget&&["sprite","media","shape","group"].includes(meshTarget.kind??"sprite")&&<ArtMeshToolsPanel onClose={()=>setArtPanelOpen(false)} tools={<><button onClick={()=>chooseSceneTool(props.tool)}>Выйти из артмеша (Esc)</button>
 {props.tool==="deform"&&<label className="artmesh-check"><input type="checkbox" checked={artReference} onChange={e=>setArtReference(e.target.checked)}/>Показывать исходник для обводки</label>}
-{!meshTarget.artMesh&&<span className="artmesh-hint">R: клик по сцене — первая точка. Генерация — кнопкой «Генератор…».</span>}
+
             {meshTarget.artMesh&&<>
               {props.tool==='deform'&&<button aria-label="Ручные рёбра" aria-pressed={edgeTool} title="Соединять вершины по порядку без изменения выделения. Клик мимо вершины завершает цепочку." onClick={()=>{artEdgeAnchor.current=null;setArtEdgeTool(old=>!old);markDirty();}}>Ручные рёбра</button>}
               <button title="Выделить все вершины; Shift+клик — добавить/убрать вершину" onClick={()=>{artSelection.current={objectId:meshTarget.id,ids:new Set(meshTarget.artMesh!.vertices.map(v=>v.id))};markDirty();}}>Все вершины</button>
@@ -966,7 +966,7 @@ export function Scene(props: SceneProps) {
               {artTopologyError&&<span role="status">{artTopologyError}</span>}
               <button title="Снять выделение вершин" onClick={()=>{artEdgeAnchor.current=null;artSelection.current={objectId:meshTarget.id,ids:new Set()};markDirty();}}>Снять</button>
             </>}
-{props.tool==="deform"&&meshTarget.artMesh&&<details className="artmesh-help"><summary>Как редактировать</summary><p className="artmesh-hint">ЛКМ по пустому месту — точка; по вершине и потянуть — перемещение без деформации текстуры. Сетка автоматически перестраивается по текущим точкам. Новая точка внутри выреза локально восстанавливает грани. «Создать автолинии» соединяет выбранные точки с окружением, без выделения — все точки. Alt + ЛКМ — удалить вершину либо вырезать ребро с прилегающими гранями. «Ручные рёбра» соединяет вершины по порядку, не меняя выделение; клик мимо вершины завершает цепочку. Ctrl + клик остаётся быстрым способом создания цепочки; отпускание Ctrl завершает её. Shift + клик — выделение; три вершины закрепляют ручную грань вопреки автоматической диагонали. Alt + клик по грани — вырезать её, без автозаполнения. V / M / L — курсор, рамка, лассо без выхода из артмеша.</p></details>}</>} mesh={<><button title="Сгенерировать артмеш" aria-label="Сгенерировать артмеш" onClick={()=>setArtGenerator("single")}><Grid3X3 size={15}/>Генератор…</button>
+</>} mesh={<><button title="Сгенерировать артмеш" aria-label="Сгенерировать артмеш" onClick={()=>setArtGenerator("single")}><Grid3X3 size={15}/>Генератор…</button>
             <button aria-label="Копировать артмеш" disabled={!meshTarget.artMesh} title="Копировать всю сетку и авторскую деформацию в общий буфер" onClick={()=>{
               try{holdArtMesh(meshTarget);setArtTopologyError("");}catch(error){setArtTopologyError(error instanceof Error?error.message:"Ошибка копирования.");}
             }}>Всю сетку</button>
