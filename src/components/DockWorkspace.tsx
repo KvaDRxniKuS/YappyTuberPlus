@@ -1,3 +1,4 @@
+import {projectDockDrop} from '../engine/dockProjection';
 import {useNativeDragOut} from '../workspace/useNativeDragOut';
 import type {SharedDockDrag,DesktopPoint} from '../engine/workspaceDrag';
 import {useLinkedPanels} from '../workspace/useLinkedPanels';
@@ -14,7 +15,7 @@ export function DockWorkspace({value,onChange,render,apiRef,remote,commandContex
  const linked=useLinkedPanels(value,onChange,render,commandContext,!remote,frameRef,historyActions);
  const [settings,setSettings]=useState(false),[name,setName]=useState('');
  const [profiles,setProfiles]=useState<Record<string,Workspace>>(()=>{try{return JSON.parse(localStorage.getItem('yappytuberplus.workspaces.saved.v1')??'{}');}catch{return {};}});
- const [localDrag,setDrag]=useState<SharedDockDrag|null>(null),[hover,setHover]=useState<{id:string;edge:DockEdge;before?:string}|null>(null);
+ const [localDrag,setDrag]=useState<SharedDockDrag|null>(null),[hover,setHover]=useState<{id:string;edge:DockEdge;before?:string;header?:boolean}|null>(null);
  const drag=localDrag??remote?.drag??linked.drag;
  useEffect(()=>{if(!drag)setHover(null);},[drag]);
  const broadcast=(next:SharedDockDrag|null)=>{setDrag(next);if(remote)remote.broadcastDrag(next);else linked.broadcastDrag(next);};
@@ -23,6 +24,8 @@ export function DockWorkspace({value,onChange,render,apiRef,remote,commandContex
  const startDrag=(value:{panel?:string;node?:string})=>{const source={...value,source:remote?.host??null};native.begin(source);broadcast(source);};
  useEffect(()=>{if(!remote?.drag&&!linked.drag&&!localDrag)native.cancel();},[remote?.drag,linked.drag,localDrag]);
  useEffect(()=>{const wheel=(event:WheelEvent)=>{const header=(event.target as HTMLElement)?.closest<HTMLElement>('.dock-tabs');if(!header||header.scrollWidth<=header.clientWidth)return;event.preventDefault();header.scrollLeft+=event.deltaY||event.deltaX;};document.addEventListener('wheel',wheel,{passive:false});return()=>document.removeEventListener('wheel',wheel);},[]);
+ const surface=useRef<HTMLDivElement|null>(null);
+ const projection=drag&&hover&&!hover.header&&surface.current?projectDockDrop(value,drag,remote?.host??null,hover.id,hover.edge,{left:0,top:0,width:surface.current.clientWidth,height:surface.current.clientHeight},hover.before):null;
  const containers=useRef(new Map<string,HTMLDivElement>()),slots=useRef(new Map<string,HTMLDivElement>()),parking=useRef<HTMLDivElement|null>(null),visited=useRef(new Set<string>());
  for(const leaf of dockLeaves(value.root))visited.current.add(leaf.active);
  for(const panel of value.panels)if(!containers.current.has(panel.id))containers.current.set(panel.id,document.createElement('div'));
@@ -46,29 +49,29 @@ export function DockWorkspace({value,onChange,render,apiRef,remote,commandContex
     const move=(e:PointerEvent)=>{const delta=node.axis==='row'?(e.clientX-start)/box.width:(e.clientY-startY)/box.height;onChange({...value,root:mapDock(value.root,node.id,n=>n.type==='split'?{...n,ratio:Math.max(.05,Math.min(.95,ratio+delta))}:n)});};
     const end=()=>{target.removeEventListener('pointermove',move);target.removeEventListener('pointerup',end);target.removeEventListener('pointercancel',end);};target.addEventListener('pointermove',move);target.addEventListener('pointerup',end);target.addEventListener('pointercancel',end);
    }}/><div className="dock-branch" style={{flex:`${1-node.ratio} 1 0`}}>{tree(node.second)}</div>
-   {hover?.id===node.id&&<div className={`dock-preview dock-preview-${hover.edge}`}/>}
+
   </div>;
   return <section key={node.id} data-dock-node={node.id} className="dock-leaf"><div className="dock-tabs" role="tablist" draggable onDragStart={e=>{if((e.target as HTMLElement).closest('.dock-tab'))return;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('application/x-yappy-dock',node.id);startDrag({node:node.id});}}>
    {node.tabs.map(id=>{const panel=value.panels.find(p=>p.id===id);if(!panel)return null;return <div key={id} data-dock-tab={id} className="dock-tab" draggable onDragStart={e=>{e.stopPropagation();e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('application/x-yappy-dock',id);startDrag({panel:id});}}>
-    <button role="tab" aria-selected={node.active===id} onClick={()=>onChange({...value,root:mapDock(value.root,node.id,n=>n.type==='tabs'?{...n,active:id}:n)})}>{PANEL_TITLES[panel.kind]}{!['objects','scene','globals','inputs','modules'].includes(panel.kind)&&<small>{panel.binding==='auto'?'Авто':'📌'}</small>}</button>
+    {hover?.header&&hover.id===node.id&&hover.before===id&&<span className="dock-insert-marker"/>}<button role="tab" aria-selected={node.active===id} onClick={()=>onChange({...value,root:mapDock(value.root,node.id,n=>n.type==='tabs'?{...n,active:id}:n)})}>{PANEL_TITLES[panel.kind]}{!['objects','scene','globals','inputs','modules'].includes(panel.kind)&&<small>{panel.binding==='auto'?'Авто':'📌'}</small>}</button>
     {!remote&&<button className="dock-tab-action" aria-label={`Отделить: ${PANEL_TITLES[panel.kind]}`} onClick={()=>linked.detach(panel)}>↗</button>}
     <button className="dock-tab-action" aria-label={`Копия: ${PANEL_TITLES[panel.kind]}`} onClick={()=>open(panel.kind,panel.binding,true)}><Copy size={11}/></button>
     <button className="dock-tab-action" aria-label={`Скрыть: ${PANEL_TITLES[panel.kind]}`} onClick={()=>close(id)}><X size={12}/></button>
    </div>;})}
-   <button aria-label="Отделить группу" onClick={()=>{const source={source:remote?.host??null,node:node.id};if(remote)remote.detach(source);else linked.detachDrag(source);}}>↗</button></div><div className="dock-slot" ref={el=>{if(el)slots.current.set(node.active,el);else slots.current.delete(node.active);}} key={node.active}/>
-   {hover?.id===node.id&&<div className={`dock-preview dock-preview-${hover.edge}`}/>}
+   {hover?.header&&hover.id===node.id&&!hover.before&&<span className="dock-insert-marker dock-insert-end"/>}<button aria-label="Отделить группу" onClick={()=>{const source={source:remote?.host??null,node:node.id};if(remote)remote.detach(source);else linked.detachDrag(source);}}>↗</button></div><div className="dock-slot" ref={el=>{if(el)slots.current.set(node.active,el);else slots.current.delete(node.active);}} key={node.active}/>
+
   </section>;
  };
  return <>{linked.starting.length>0&&<span role="status" aria-label="Подключение окна" className="dock-connecting">Подключение окна…</span>}{nativeError&&<div role="alert">{nativeError}</div>}{linked.error&&<div role="alert">{linked.error}</div>}{!remote&&<div className="dock-tools"><button aria-label="Настроить рабочую область" onClick={()=>setSettings(v=>!v)}><Settings size={15}/> Рабочая область</button></div>}
- <div className="dock-workspace" onDragEnd={()=>{native.domEnd();setHover(null);setTimeout(()=>broadcast(null),1000);}} onDragOverCapture={e=>{
+ <div ref={surface} className="dock-workspace" onDragEnd={()=>{native.domEnd();setHover(null);setTimeout(()=>broadcast(null),1000);}} onDragOverCapture={e=>{
   if(!drag)return;e.preventDefault();e.stopPropagation();if(e.dataTransfer)e.dataTransfer.dropEffect='move';const path=e.nativeEvent.composedPath().filter((el):el is HTMLElement=>el instanceof HTMLElement&&!!el.dataset.dockNode);
   const header=(e.target as HTMLElement).closest('.dock-tabs'),leaf=header?.closest<HTMLElement>('[data-dock-node]');
   if(header&&leaf){const tab=(e.target as HTMLElement).closest<HTMLElement>('[data-dock-tab]');let before:string|undefined;
    if(tab){const rect=tab.getBoundingClientRect();before=e.clientX<rect.left+rect.width/2?tab.dataset.dockTab:tab.nextElementSibling instanceof HTMLElement?tab.nextElementSibling.dataset.dockTab:undefined;}
-   setHover({id:leaf.dataset.dockNode!,edge:'center',before});return;
+   setHover({id:leaf.dataset.dockNode!,edge:'center',before,header:true});return;
   }
   const outer=[...path].reverse().find(el=>{const r=el.getBoundingClientRect();return Math.min(e.clientX-r.left,r.right-e.clientX,e.clientY-r.top,r.bottom-e.clientY)<12;});const el=outer??path[0];if(el)setHover({id:el.dataset.dockNode!,edge:dockTarget(el.getBoundingClientRect(),e.clientX,e.clientY)});
- }} onDragLeave={e=>{if(!(e.relatedTarget instanceof Node)||!e.currentTarget.contains(e.relatedTarget))setHover(null);}} onDropCapture={e=>{if(!drag)return;e.preventDefault();e.stopPropagation();drop();}}>{value.root?tree(value.root):<div className="dock-empty"><button onClick={()=>setSettings(true)}>Открыть панели</button><button onClick={reset}>Стандартная раскладка</button></div>}<div hidden ref={parking}/>
+ }} onDragLeave={e=>{if(!(e.relatedTarget instanceof Node)||!e.currentTarget.contains(e.relatedTarget))setHover(null);}} onDropCapture={e=>{if(!drag)return;e.preventDefault();e.stopPropagation();drop();}}>{value.root?tree(value.root):<div className="dock-empty"><button onClick={()=>setSettings(true)}>Открыть панели</button><button onClick={reset}>Стандартная раскладка</button></div>}<div hidden ref={parking}/>{projection&&<div className="dock-preview" style={{inset:'auto',...projection}}/>}
  {value.panels.filter(p=>visited.current.has(p.id)).map(panel=>createPortal(<PanelUiProvider panel={panel.id}>{render(panel,dockLeaves(value.root).some(l=>l.active===panel.id))}</PanelUiProvider>,containers.current.get(panel.id)!,panel.id))}</div>
  {settings&&<div className="dock-settings" role="dialog" aria-label="Рабочая область"><h3>Панели и раскладки</h3><button onClick={()=>setSettings(false)} aria-label="Закрыть настройки">×</button>
  {(Object.keys(PANEL_TITLES) as PanelKind[]).map(kind=>{const visible=dockLeaves(value.root).some(l=>l.tabs.some(id=>value.panels.some(p=>p.id===id&&p.kind===kind&&p.binding==='auto')));return <label key={kind}><input type="checkbox" aria-label={PANEL_TITLES[kind]} checked={visible} onChange={()=>visible?onChange({...value,root:filterDock(value.root,id=>!value.panels.some(p=>p.id===id&&p.kind===kind&&p.binding==='auto'))}):open(kind)}/>{PANEL_TITLES[kind]}<button onClick={()=>open(kind,'auto',true)}>Ещё копия</button></label>;})}
