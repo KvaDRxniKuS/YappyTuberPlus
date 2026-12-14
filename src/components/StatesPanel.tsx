@@ -67,6 +67,7 @@ const HIT = 0.02;
 
 interface StatesPanelProps {
   active?:boolean;
+  onActivatePreview?:()=>void;
   object: RigObject | null;
   frame: RigFrame | null;
   inputs: InputValues;
@@ -105,11 +106,11 @@ export function StatesPanel(props: StatesPanelProps) {
    * ключ — это тот, что стоит под точкой таймлайна, поэтому правка поля,
    * уход фокуса или перерисовка его не сбрасывают.
    */
-  const [pickedKey, setPickedKey] = usePanelState(`states:${object?.id}:key`,0);
+  const [pickedKey, setPickedKey] = usePanelState(`states:${object?.id}:layer:${layerIndex}:key`,0);
   /** Черновик имени слоя: в скрипт уходит по Enter или уходу фокуса. */
   const [nameDraft, setNameDraft] = useState("");
   /** Точка таймлайна. `null` — слой без привязки: там поза выбирается ключом. */
-  const [at, setAt] = usePanelState<number|null>(`states:${object?.id}:at`,null);
+  const [at, setAt] = usePanelState<number|null>(`states:${object?.id}:layer:${layerIndex}:at`,null);
   /** Какая строка редактирует имя: клик по названию, а не по всей строке. */
   const [editName, setEditName] = useState<number | null>(null);
   /** Выделенные строки: копирование и правки из меню идут по ним. */
@@ -199,13 +200,7 @@ export function StatesPanel(props: StatesPanelProps) {
   }, [object, authorBase]);
   /** Смена слоя: точка таймлайна встаёт на его первый ключ. */
   useEffect(() => {
-    const target = states.layers[layerIndex] ?? null;
-    // Предпросмотр нового слоя начинается с чистого листа.
     sent.current = null;
-    // Значение точки не переезжает со слоя на слой: у каждого слоя своя шкала.
-    setAt(target?.param
-      ? (target.poses[0]?.at ?? layerRange(target, metaRange(props, target.param))[0])
-      : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layerIndex, objectId]);
   /** Привязку поменяли: у свободного слоя шкалы нет, у привязанного точка нужна. */
@@ -459,6 +454,7 @@ export function StatesPanel(props: StatesPanelProps) {
    */
   useEffect(() => {
     if (!object || !layer || !authorBase) return;
+    if(props.active===false){lastBase.current={...object.base};return;}
     // Жест ещё идёт — база пусть двигается, поза подождёт.
     if (props.dragging) return;
     const previous = lastBase.current;
@@ -498,6 +494,7 @@ export function StatesPanel(props: StatesPanelProps) {
    */
   useEffect(() => {
     if (!object || !layer) return;
+    if(props.active===false){artCapture.current=null;return;}
     let delta:Record<string,Vec2>|null=null;
     if(object.artMesh){
       if(!props.onArtPose)return;
@@ -748,7 +745,7 @@ export function StatesPanel(props: StatesPanelProps) {
   const bound = !!layer?.param;
 
   return (
-    <div ref={scrollRef} className="states-panel">
+    <div ref={scrollRef} className="states-panel" onPointerDownCapture={()=>{sent.current=null;props.onActivatePreview?.();}} onFocusCapture={()=>{sent.current=null;props.onActivatePreview?.();}}>
       <div className="states-toolbar">
         <button
           className="states-add"

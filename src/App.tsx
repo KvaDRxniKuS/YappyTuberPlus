@@ -1,3 +1,4 @@
+import {PreviewOwnership} from './workspace/previewOwnership';
 import {trackWorkspaceWindowPlacement} from './workspace/linkedWindow';
 import {useEditorMedia} from './workspace/useEditorMedia';
 import {useEditorSceneSample} from './workspace/useEditorSceneSample';
@@ -417,7 +418,8 @@ export default function App() {
   const history = useRef(new History());
   /** Предпросмотр состояний: только для отрисовки, в пресет не попадает. */
   const [statePreview, setStatePreview] = useState<StatePreview | null>(null);
-  const statePreviews=useRef(new Map<string,StatePreview>());
+  const statePreviews=useRef(new PreviewOwnership<StatePreview>());
+  const [statePreviewSource,setStatePreviewSource]=useState<string|null>(null);
   /**
    * Идёт перетаскивание на сцене.
    *
@@ -585,7 +587,7 @@ export default function App() {
   const overlayConfig = preset.overlay || normalizeOverlay(undefined);
   const primaryId = selection.at(-1) ?? null;
   // Предпросмотр принадлежит тому объекту, который был открыт во вкладке.
-  useEffect(() => { statePreviews.current.clear();setStatePreview(null); }, [primaryId]);
+  useEffect(() => { statePreviews.current.clear();setStatePreview(null);setStatePreviewSource(null); }, [primaryId]);
   const selected = preset.objects.find((object) => object.id === primaryId) || null;
   // Порядок важен: последний элемент — основной объект, его и показывает инспектор.
   const selectedObjects = selection
@@ -1070,8 +1072,8 @@ export default function App() {
   const previewState = useCallback((preview: StatePreview | null, objectId?: string, source="default") => {
     // Объект вкладки приходит явно: последний в выделении — не всегда он.
     const id = objectId || selectionRef.current.at(-1);
-    if(id&&preview)statePreviews.current.set(source,{...preview,id});else statePreviews.current.delete(source);
-    setStatePreview([...statePreviews.current.values()].at(-1)??null);
+    setStatePreview(statePreviews.current.update(source,id&&preview?{...preview,id}:null));
+    setStatePreviewSource(statePreviews.current.owner);
   }, []);
 
   /**
@@ -1609,6 +1611,8 @@ export default function App() {
           onStatesQuiet={normalizeStateScripts}
           onBase={(base, id) => restoreBase(base, id)}
           onArtPose={(artPose,id)=>setPreset(current=>({...current,objects:current.objects.map(o=>o.id===id?{...o,artPose}:o)}))}
+          ownsStatePreview={statePreviewSource===null||statePreviewSource===panel.id}
+          onActivatePreview={()=>{setStatePreview(statePreviews.current.claim(panel.id));setStatePreviewSource(panel.id);}}
           onPreviewState={(preview, id) => previewState(preview, id,panel.id)}
           dragging={dragging}
           onText={updateTextObjects}

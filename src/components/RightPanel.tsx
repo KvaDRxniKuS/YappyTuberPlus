@@ -26,6 +26,8 @@ import {
 
 interface RightPanelProps {
   active?:boolean;
+  ownsStatePreview?:boolean;
+  onActivatePreview?:()=>void;
   panelTab?:Tab;
   onNavigate?:(tab:Tab)=>void;
   selected: RigObject | null;
@@ -242,7 +244,7 @@ export function RightPanel(props: RightPanelProps) {
           modules={props.modules}
         /></ParameterSources.Provider>
       ) : tab === "states" ? (
-        <StatesPanel active={props.active}
+        <StatesPanel active={props.active!==false&&props.ownsStatePreview!==false} onActivatePreview={props.onActivatePreview}
           object={props.selected}
           frame={props.frame}
           inputs={props.inputs}
