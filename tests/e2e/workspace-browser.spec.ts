@@ -162,3 +162,16 @@ test('a completed drag cannot clear a new drag and preview leaves a non-hovered 
  await page.locator('.dock-workspace').dispatchEvent('dragleave',{relatedTarget:null});await expect(page.locator('.dock-preview')).toHaveCount(0);
  await leaf.dispatchEvent('dragover',{dataTransfer:transfer,clientX:box.x+box.width/2,clientY:box.y+box.height/2});await leaf.dispatchEvent('drop',{dataTransfer:transfer});await expect(page.locator('.dock-preview')).toHaveCount(0);
 });
+
+test('View family toggles distinguish pinned copies and restore only the last whole-block batch',async({page})=>{
+ await open(page);await page.getByRole('button',{name:'Вид',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Вид',exact:true}),tabs=page.getByRole('tab',{name:/^Поведение/});
+ await dialog.getByRole('button',{name:'Поведение: фикс',exact:true}).click();await expect(tabs).toHaveCount(2);await dialog.getByRole('button',{name:'Копия фикс: Поведение',exact:true}).click();await expect(tabs).toHaveCount(3);
+ const whole=dialog.getByRole('button',{name:'Панели: Поведение',exact:true});await whole.click();await expect(tabs).toHaveCount(0);await whole.click();await expect(tabs).toHaveCount(3);
+ await dialog.getByRole('button',{name:'Поведение: фикс',exact:true}).click();await expect(tabs).toHaveCount(1);await whole.click();await expect(tabs).toHaveCount(0);await whole.click();await expect(tabs).toHaveCount(1);await expect(dialog.getByRole('button',{name:'Поведение: фикс',exact:true})).toHaveAttribute('aria-pressed','false');
+});
+
+test('View sees an automatic panel in a linked host and can hide and reopen it',async({page})=>{
+ await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const popup=page.waitForEvent('popup');await tabAction(page,'Отделить: Скрипт объекта');const child=await popup;await expect(child.locator('.cm-content')).toBeVisible();
+ await page.bringToFront();await page.getByRole('button',{name:'Вид',exact:true}).click();const toggle=page.getByRole('button',{name:'Скрипт объекта: авто',exact:true});await expect(toggle).toHaveAttribute('aria-pressed','true');await toggle.click();await expect(toggle).toHaveAttribute('aria-pressed','false');
+ const reopened=page.waitForEvent('popup');await toggle.click();const other=await reopened;await expect(other.locator('.cm-content')).toBeVisible();await expect(toggle).toHaveAttribute('aria-pressed','true');
+});
