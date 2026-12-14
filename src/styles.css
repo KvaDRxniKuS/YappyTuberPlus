@@ -2713,3 +2713,5 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 10px; heigh
 .dock-preview { transition: left var(--editor-motion-duration) ease-out, top var(--editor-motion-duration) ease-out, width var(--editor-motion-duration) ease-out, height var(--editor-motion-duration) ease-out; }
 .dialog-backdrop { animation-duration: var(--editor-motion-duration); }
 html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html[data-editor-motion="off"] *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+.artmesh-generator-tabs { display: flex; gap: 8px; padding: 0 22px 12px; }
+.artmesh-generator-tabs [aria-selected="true"] { background: #293840; color: var(--accent); }

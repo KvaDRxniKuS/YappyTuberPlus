@@ -78,7 +78,8 @@ test("App descendant preparation applies explicit scope and inheritance in one u
   {...base,id:"child",name:"Прямой",parentId:"root",artMesh:undefined,deformParent:false},
   {...base,id:"grandchild",name:"Вложенный",parentId:"child",artMesh:undefined,deformParent:false}];
  await open(page,preset);
- await page.getByRole("button",{name:"Подготовить потомков…",exact:true}).click();
+ await page.getByRole("button",{name:"Сгенерировать артмеш",exact:true}).click();
+ await page.getByRole("tab",{name:"Потомки",exact:true}).click();
  const dialog=page.getByRole("dialog",{name:"Генерация артмеша"});
  await dialog.getByLabel("Область подготовки").selectOption("direct");
  await expect(dialog).toContainText("Будет обработано: 1");

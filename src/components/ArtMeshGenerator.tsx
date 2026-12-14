@@ -8,7 +8,9 @@ import {createPortal} from "react-dom";
 import {generateRegularArt,type ArtDeformation} from "../engine/artDeformation";
 
 /** Draft-only preview. Project is updated once, on explicit Apply. */
-export function ArtMeshGenerator({width:sourceWidth,height:sourceHeight,nextId,onApply,onClose,batch,object,captureAlpha}:{width:number;height:number;nextId:number;onApply:(mesh:ArtDeformation,dimensions?:{width:number;height:number})=>void;onClose:()=>void;object?:RigObject;captureAlpha?:(object:RigObject)=>AlphaRaster;batch?:{root:string;objects:RigObject[];onApply:(meshes:ArtMeshReplacement[],inherit:boolean)=>void}}){
+export function ArtMeshGenerator({width:sourceWidth,height:sourceHeight,nextId,onApply,onClose,batch:batchOptions,object,captureAlpha}:{width:number;height:number;nextId:number;onApply:(mesh:ArtDeformation,dimensions?:{width:number;height:number})=>void;onClose:()=>void;object?:RigObject;captureAlpha?:(object:RigObject)=>AlphaRaster;batch?:{root:string;objects:RigObject[];onApply:(meshes:ArtMeshReplacement[],inherit:boolean)=>void}}){
+ const [targetTab,setTargetTab]=useState<"object"|"descendants">("object");
+ const batch=targetTab==="descendants"?batchOptions:undefined;
  const explicitGroup=!batch&&object?.kind==="group";
  const [groupWidth,setGroupWidth]=useState(sourceWidth>0?sourceWidth:400),[groupHeight,setGroupHeight]=useState(sourceHeight>0?sourceHeight:400);
  const width=explicitGroup?groupWidth:sourceWidth,height=explicitGroup?groupHeight:sourceHeight;
@@ -73,6 +75,7 @@ export function ArtMeshGenerator({width:sourceWidth,height:sourceHeight,nextId,o
  return createPortal(<div className="dialog-backdrop" onKeyDown={e=>{e.stopPropagation();if(e.key==="Escape")onClose();}}>
   <section className="module-dialog artmesh-generator" role="dialog" aria-modal="true" aria-label="Генерация артмеша">
    <header className="dialog-head"><div className="artmesh-generator-title"><Grid3X3 size={22}/><div><span className="eyebrow">АРТМЕШ / ГЕНЕРАЦИЯ</span><h3>{batch?"Подготовка потомков":"Новая сетка"}</h3></div></div><button className="icon-button" aria-label="Закрыть генератор" onClick={onClose}><X size={18}/></button></header>
+   {batchOptions&&<nav className="artmesh-generator-tabs" role="tablist" aria-label="Объекты генерации"><button role="tab" aria-selected={targetTab==='object'} onClick={()=>setTargetTab('object')}>Объект</button><button role="tab" aria-selected={targetTab==='descendants'} onClick={()=>setTargetTab('descendants')}>Потомки</button></nav>}
    <div className="dialog-body artmesh-generator-layout">
    <div className="artmesh-generator-settings">
     <h4>Параметры</h4>
