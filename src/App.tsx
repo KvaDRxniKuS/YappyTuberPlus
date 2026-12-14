@@ -1,3 +1,5 @@
+import {DockWorkspace,type DockApi} from './components/DockWorkspace';
+import {defaultWorkspace,readWorkspace,type Workspace,type PanelInstance} from './engine/workspace';
 import {renameModuleConfigGlobal} from "./modules/configBindings";
 import {bakeBaseGesture,setBaseBinding,clearChangedBaseBindings,clearEditedBaseBindings,clearChangedBases,type BaseBindableField} from "./engine/baseBindings";
 import {synchronizePhysicsNames} from "./engine/physicsRename";
@@ -33,7 +35,6 @@ import { TreePanel } from "./components/TreePanel";
 import { Scene, type SceneTool } from "./components/Scene";
 import { Inspector } from "./components/Inspector";
 import { RightPanel } from "./components/RightPanel";
-import { Splitter } from "./components/Splitter";
 import { OverlayDialog } from "./components/OverlayDialog";
 import { ModuleApplyDialog } from "./components/ModuleApplyDialog";
 import { FilesDialog } from "./components/FilesDialog";
@@ -213,6 +214,9 @@ export default function App() {
   const [renameId, setRenameId] = useState<string | null>(null);
   const [historyVersion, setHistoryVersion] = useState(0);
   const [layout, setLayout] = useState<EditorLayout>(loadLayout);
+  const [workspace,setWorkspace]=useState<Workspace>(()=>{try{return readWorkspace(JSON.parse(localStorage.getItem('yappytuberplus.workspace.v1')??'null'));}catch{return defaultWorkspace();}});
+  const dockApi=useRef<DockApi|null>(null);
+  useEffect(()=>{try{localStorage.setItem('yappytuberplus.workspace.v1',JSON.stringify(workspace));}catch{}},[workspace]);
   const [paused, setPaused] = useState(false);
   const [tool, setTool] = useState<SceneTool>("move");
   const [artSelectionTool,setArtSelectionTool]=useState<"move"|"marquee"|"lasso"|"brush">("move");
@@ -1461,33 +1465,211 @@ export default function App() {
     }
   };
 
-  const resize = (key: "leftWidth" | "rightWidth", delta: number) => {
-    setLayout((current) => {
-      const limits = layoutLimits(current);
-      const [min, max] = limits[key];
-      // Предел берётся от окна: панель не может вытолкнуть сцену и уехать за край.
-      return { ...current, [key]: Math.min(max, Math.max(min, current[key] + delta)) };
-    });
+  const renderTree=()=>(<TreePanel
+          objects={preset.objects}
+          selectedIds={selection}
+          primaryId={primaryId}
+          renamingId={renameId}
+          onSelect={selectOnly}
+          onToggleSelect={toggleSelection}
+          onSelectRange={selectRange}
+          onRename={renameObject}
+          onRequestRename={requestRename}
+          onRenameCancel={() => setRenameId(null)}
+          onImport={() => fileInput.current?.click()}
+          onAddText={addText}
+          onAddShape={addShape}
+          onAddLight={addLight}
+          onAddGroup={() => {
+            const current = presetRef.current;
+            const id = uniqueId(current.objects, "group");
+            const spot = groupSpot(current, selectionRef.current);
+            const group = makeGroup(id, "Новая группа", spot.x, spot.y);
+            const objects = parentNewObject([...current.objects, group], [group], selectionRef.current);
+            commit({ ...current, objects }, { label: "Новая группа" });
+            setSelection([id]);
+          }}
+          onDelete={deleteSelected}
+          onDuplicate={duplicateSelected}
+          onToggleVisibility={(id) => {
+            const object = presetRef.current.objects.find((item) => item.id === id);
+            if (!object) return;
+            // Глаз гасит только собственный флаг enabled: видимость из скрипта не переписывается.
+            updateObject(
+              { ...object, enabled: object.enabled === false },
+              { label: (object.enabled === false ? "Показать" : "Скрыть") + ` «${object.name}»` },
+            );
+          }}
+          onReparent={reparent}
+          onReorder={reorderSelected}
+        />);
+  const renderScene=()=>(<Scene
+            preset={preset}
+            frameRef={engine.frameRef}
+            selectedIds={selection}
+            primaryId={primaryId}
+            tool={tool}
+            showGrid={showGrid}
+            preview={statePreview}
+            ghosts={(paused || stopped) && ghosts}
+            ghostPref={ghosts}
+            onToggleGhosts={() => setGhosts((value) => !value)}
+            onToggleGhost={(id) => {
+              const object = presetRef.current.objects.find((item) => item.id === id);
+              if (!object) return;
+              updateObject(
+                { ...object, enabled: object.enabled === false },
+                { label: (object.enabled === false ? "Показать" : "Скрыть") + ` «${object.name}»` },
+              );
+            }}
+            bounds={layout.showBounds}
+            pivots={layout.showPivots}
+            texts={engineTexts}
+            colors={engineColors}
+            onDropFiles={(files) => { void importFiles(files); }}
+            artSelectionTool={artSelectionTool}
+            onTool={chooseTool}
+            onToggleGrid={() => setShowGrid(!showGrid)}
+            onCycleBounds={() => setLayout((current) => ({ ...current, showBounds: nextGuideMode(current.showBounds) }))}
+            onCyclePivots={() => setLayout((current) => ({ ...current, showPivots: nextGuideMode(current.showPivots) }))}
+            onCanvasSize={(width, height) => {
+              const current = presetRef.current;
+              if (current.canvas.width === width && current.canvas.height === height) return;
+              // Окно оверлея по умолчанию равно холсту, поэтому в пресете держим
+              // размер оверлея тем же: его видит и ссылка для OBS, и окно захвата.
+              const overlay = current.overlay;
+              const nextOverlay = overlay && overlay.followCanvas !== false
+                ? { ...overlay, followCanvas: true, width, height }
+                : overlay;
+              commit({ ...current, canvas: { width, height }, overlay: nextOverlay }, { label: `Холст ${width} × ${height}` });
+              notify(`Холст: ${width} × ${height}`);
+            }}
+            onSelect={(id, mode) => {
+              if (mode === "toggle") toggleSelection(id!);
+              else if (mode === "add") { if (id) selectMany([id], "add"); }
+              else selectOnly(id);
+            }}
+            onSelectMany={selectMany}
+            onTransform={(id,base,frame)=>{
+              setPreset(current=>{
+                if(!base)return {...current,objects:current.objects.map(o=>o.id===id&&frame?{...o,transformFrame:frame}:o)};
+                const original=(baseGesture.current?.objects??current.objects).find(o=>o.id===id);
+                if(!original)return current;
+                const baked=bakeBaseGesture(original,base,baseGesture.current?.frame??engine.frameRef.current);
+                const objects=withBases(current.objects,[id],()=>baked.base).map(o=>o.id===id?{...o,baseBindings:baked.baseBindings}:o);
+                return {...current,objects};
+              });
+            }}
+            onDragStart={() => { baseGesture.current={objects:presetRef.current.objects,frame:engine.frameRef.current};setDragging(true); pushUndo("Перемещение"); }}
+            onDragEnd={() => {baseGesture.current=null;setDragging(false);}}
+            onDragObjects={(ids, initial: Record<string, BasePose>, delta) => {
+              const source=baseGesture.current?.objects??presetRef.current.objects;
+              let moved=source;
+              for(const id of ids){
+                const original=source.find(o=>o.id===id);if(!original||!initial[id])continue;
+                const raw={...initial[id],x:initial[id].x+delta.x,y:initial[id].y+delta.y};
+                const baked=bakeBaseGesture(original,raw,baseGesture.current?.frame??null);
+                moved=withBases(moved,[id],()=>baked.base).map(o=>o.id===id?{...o,baseBindings:baked.baseBindings}:o);
+              }
+              const moving=new Set(subtreeIds(source,ids)),byId=new Map(moved.map(o=>[o.id,o]));
+              setPreset(current=>({...current,objects:current.objects.map(o=>{
+                const next=byId.get(o.id);return moving.has(o.id)&&next?{...o,base:next.base,baseBindings:next.baseBindings}:o;
+              })}));
+            }}
+            onPivot={pivotObject}
+            onArtMesh={artMeshObject}
+            onArtTopology={artTopologyObject}
+            onArtBatch={artBatchObjects}
+            onArtPaste={artPasteObject}
+            pen={pen}
+            onPenPoints={penPoints}
+            onPenDragEnd={endLiveEdit}
+            onPenSmoothing={penSmoothing}
+            onPenClosed={penClosed}
+          />);
+  const renderDetails=(panel:PanelInstance)=>{
+    const selected=panel.binding==='auto'?preset.objects.find(o=>o.id===primaryId)??null:preset.objects.find(o=>o.id===panel.binding)??null;
+    const selectedObjects=panel.binding==='auto'?preset.objects.filter(o=>selection.includes(o.id)):selected?[selected]:[];
+    return (<RightPanel panelTab={panel.kind as import("./components/RightPanel").Tab} onNavigate={kind=>dockApi.current?.open(kind)}
+          selected={selected}
+          selectedCount={selection.length}
+          objects={preset.objects}
+          globals={globalNames}
+          globalScript={preset.globals}
+          frame={engine.snapshot}
+          frameRef={engine.frameRef}
+          engineError={engine.error}
+          inputs={moduleInputs.inputs}
+          modules={preset.modules}
+          audio={moduleInputs.audio}
+          manual={moduleInputs.manual}
+          auto={moduleInputs.auto}
+          devices={moduleInputs.devices}
+          monitors={moduleInputs.monitors}
+          audioError={moduleInputs.error}
+          onObjectScript={(script) => {
+            if (!selected) return;
+            // Скрипт — истина для маски: правку блока в редакторе переносим
+            // в настройки объекта. Нет блока — маски у объекта нет.
+            updateObject({ ...selected, script, mask: parseMaskBlock(script) ?? undefined });
+          }}
+          selectedObjects={selectedObjects}
+          onBehaviour={updateScripts}
+          onStates={updateStateScripts}
+          onStatesQuiet={normalizeStateScripts}
+          onBase={(base, id) => restoreBase(base, id)}
+          onArtPose={(artPose,id)=>setPreset(current=>({...current,objects:current.objects.map(o=>o.id===id?{...o,artPose}:o)}))}
+          onPreviewState={(preview, id) => previewState(preview, id)}
+          dragging={dragging}
+          onText={updateTextObjects}
+          onColors={updateColorObjects}
+          onObject={(object) => updateObject(object)}
+          pen={pen}
+          onPen={startPen}
+          onGlobalScript={(globals) => updateObjectScriptGlobals(globals)}
+          onRenameGlobal={renameGlobalVariable}
+          onModules={updateModules}
+          onManual={moduleInputs.setManual}
+          onInsertSnippet={insertEventSnippet}
+          checkScript={engine.checkScript}
+          onSelectObject={selectOnly}
+          calibrate={moduleInputs.calibrate}
+          cancelCalibration={moduleInputs.cancelCalibration}
+          externalStatuses={moduleInputs.externalStatuses}
+          onAuthorizeSource={moduleInputs.authorizeSource}
+          onSignOutSource={moduleInputs.signOutSource}
+          externalLogs={moduleInputs.externalLogs}
+          onProbeSource={moduleInputs.probeSource}
+          externalTexts={moduleInputs.externalTexts}
+          externalPreviews={moduleInputs.externalPreviews}
+          ambientObs={moduleInputs.ambientObs}
+          onProbeAmbient={moduleInputs.probeAmbient}
+          inspector={(
+            <Inspector
+              object={selected}
+              selection={selectedObjects}
+              objects={preset.objects}
+              canvas={preset.canvas}
+              frame={engine.snapshot}
+              onChange={updateObject}
+              onSelect={selectOnly}
+              onToggleSelect={toggleSelection}
+              onBaseValue={updateSelectedBaseValue}
+              onBases={updateSelectedBases}
+              onPivot={pivotObject}
+              onOffset={offsetSelected}
+              onLayer={setSelectedLayer}
+              onVisible={setSelectedVisible}
+              onDelete={deleteSelected}
+              onDuplicate={duplicateSelected}
+              pen={pen}
+              onPen={startPen}
+              environment={preset.environment}
+              onEnvironment={setEnvironment}
+            />
+          )}
+        />);
   };
-
-  // Окно уменьшили — панели ужимаются вместе с ним, иначе правая уедет за
-  // границу экрана и до неё будет не добраться.
-  useEffect(() => {
-    const fit = () => setLayout((current) => {
-      const limits = layoutLimits(current);
-      const next = {
-        ...current,
-        leftWidth: clamp(current.leftWidth, limits.leftWidth[0], limits.leftWidth[1]),
-        rightWidth: clamp(current.rightWidth, limits.rightWidth[0], limits.rightWidth[1]),
-      };
-      return next.leftWidth === current.leftWidth && next.rightWidth === current.rightWidth
-        ? current
-        : next;
-    });
-    window.addEventListener("resize", fit);
-    fit();
-    return () => window.removeEventListener("resize", fit);
-  }, []);
 
   // Библиотека модулей читается из папки modules при старте. Ждём её, иначе
   // первый кадр ушёл бы в ядро без входов и завалил диагностику именами.
@@ -1578,227 +1760,10 @@ export default function App() {
         </div>
       </header>
 
-      <div
-        className={`workspace ${layout.leftCollapsed ? "left-collapsed" : ""} ${layout.rightCollapsed ? "right-collapsed" : ""}`}
-        style={{
-          gridTemplateColumns: `${layout.leftCollapsed ? 0 : layout.leftWidth}px ${layout.leftCollapsed ? 0 : 8}px minmax(300px, 1fr) ${layout.rightCollapsed ? 0 : 8}px ${layout.rightCollapsed ? 0 : layout.rightWidth}px`,
-        }}
-      >
-        <div className="workspace-panel left-workspace"><TreePanel
-          objects={preset.objects}
-          selectedIds={selection}
-          primaryId={primaryId}
-          renamingId={renameId}
-          onSelect={selectOnly}
-          onToggleSelect={toggleSelection}
-          onSelectRange={selectRange}
-          onRename={renameObject}
-          onRequestRename={requestRename}
-          onRenameCancel={() => setRenameId(null)}
-          onImport={() => fileInput.current?.click()}
-          onAddText={addText}
-          onAddShape={addShape}
-          onAddLight={addLight}
-          onAddGroup={() => {
-            const current = presetRef.current;
-            const id = uniqueId(current.objects, "group");
-            const spot = groupSpot(current, selectionRef.current);
-            const group = makeGroup(id, "Новая группа", spot.x, spot.y);
-            const objects = parentNewObject([...current.objects, group], [group], selectionRef.current);
-            commit({ ...current, objects }, { label: "Новая группа" });
-            setSelection([id]);
-          }}
-          onDelete={deleteSelected}
-          onDuplicate={duplicateSelected}
-          onToggleVisibility={(id) => {
-            const object = presetRef.current.objects.find((item) => item.id === id);
-            if (!object) return;
-            // Глаз гасит только собственный флаг enabled: видимость из скрипта не переписывается.
-            updateObject(
-              { ...object, enabled: object.enabled === false },
-              { label: (object.enabled === false ? "Показать" : "Скрыть") + ` «${object.name}»` },
-            );
-          }}
-          onReparent={reparent}
-          onReorder={reorderSelected}
-        /></div>
-        <Splitter className="splitter-left" orientation="vertical" onDelta={(delta) => resize("leftWidth", delta)} onReset={() => setLayout((current) => ({ ...current, leftWidth: DEFAULT_LAYOUT.leftWidth }))} label="Ширина дерева объектов" />
-
-        {/* Центр — только сцена: инспектор переехал вкладкой в правую панель,
-            поэтому обзор сцены больше не делится с ним по высоте. */}
-        <main className="center-workspace">
-          <Scene
-            preset={preset}
-            frameRef={engine.frameRef}
-            selectedIds={selection}
-            primaryId={primaryId}
-            tool={tool}
-            showGrid={showGrid}
-            preview={statePreview}
-            ghosts={(paused || stopped) && ghosts}
-            ghostPref={ghosts}
-            onToggleGhosts={() => setGhosts((value) => !value)}
-            onToggleGhost={(id) => {
-              const object = presetRef.current.objects.find((item) => item.id === id);
-              if (!object) return;
-              updateObject(
-                { ...object, enabled: object.enabled === false },
-                { label: (object.enabled === false ? "Показать" : "Скрыть") + ` «${object.name}»` },
-              );
-            }}
-            bounds={layout.showBounds}
-            pivots={layout.showPivots}
-            texts={engineTexts}
-            colors={engineColors}
-            onDropFiles={(files) => { void importFiles(files); }}
-            artSelectionTool={artSelectionTool}
-            onTool={chooseTool}
-            onToggleGrid={() => setShowGrid(!showGrid)}
-            onCycleBounds={() => setLayout((current) => ({ ...current, showBounds: nextGuideMode(current.showBounds) }))}
-            onCyclePivots={() => setLayout((current) => ({ ...current, showPivots: nextGuideMode(current.showPivots) }))}
-            onCanvasSize={(width, height) => {
-              const current = presetRef.current;
-              if (current.canvas.width === width && current.canvas.height === height) return;
-              // Окно оверлея по умолчанию равно холсту, поэтому в пресете держим
-              // размер оверлея тем же: его видит и ссылка для OBS, и окно захвата.
-              const overlay = current.overlay;
-              const nextOverlay = overlay && overlay.followCanvas !== false
-                ? { ...overlay, followCanvas: true, width, height }
-                : overlay;
-              commit({ ...current, canvas: { width, height }, overlay: nextOverlay }, { label: `Холст ${width} × ${height}` });
-              notify(`Холст: ${width} × ${height}`);
-            }}
-            onSelect={(id, mode) => {
-              if (mode === "toggle") toggleSelection(id!);
-              else if (mode === "add") { if (id) selectMany([id], "add"); }
-              else selectOnly(id);
-            }}
-            onSelectMany={selectMany}
-            onTransform={(id,base,frame)=>{
-              setPreset(current=>{
-                if(!base)return {...current,objects:current.objects.map(o=>o.id===id&&frame?{...o,transformFrame:frame}:o)};
-                const original=(baseGesture.current?.objects??current.objects).find(o=>o.id===id);
-                if(!original)return current;
-                const baked=bakeBaseGesture(original,base,baseGesture.current?.frame??engine.frameRef.current);
-                const objects=withBases(current.objects,[id],()=>baked.base).map(o=>o.id===id?{...o,baseBindings:baked.baseBindings}:o);
-                return {...current,objects};
-              });
-            }}
-            onDragStart={() => { baseGesture.current={objects:presetRef.current.objects,frame:engine.frameRef.current};setDragging(true); pushUndo("Перемещение"); }}
-            onDragEnd={() => {baseGesture.current=null;setDragging(false);}}
-            onDragObjects={(ids, initial: Record<string, BasePose>, delta) => {
-              const source=baseGesture.current?.objects??presetRef.current.objects;
-              let moved=source;
-              for(const id of ids){
-                const original=source.find(o=>o.id===id);if(!original||!initial[id])continue;
-                const raw={...initial[id],x:initial[id].x+delta.x,y:initial[id].y+delta.y};
-                const baked=bakeBaseGesture(original,raw,baseGesture.current?.frame??null);
-                moved=withBases(moved,[id],()=>baked.base).map(o=>o.id===id?{...o,baseBindings:baked.baseBindings}:o);
-              }
-              const moving=new Set(subtreeIds(source,ids)),byId=new Map(moved.map(o=>[o.id,o]));
-              setPreset(current=>({...current,objects:current.objects.map(o=>{
-                const next=byId.get(o.id);return moving.has(o.id)&&next?{...o,base:next.base,baseBindings:next.baseBindings}:o;
-              })}));
-            }}
-            onPivot={pivotObject}
-            onArtMesh={artMeshObject}
-            onArtTopology={artTopologyObject}
-            onArtBatch={artBatchObjects}
-            onArtPaste={artPasteObject}
-            pen={pen}
-            onPenPoints={penPoints}
-            onPenDragEnd={endLiveEdit}
-            onPenSmoothing={penSmoothing}
-            onPenClosed={penClosed}
-          />
-        </main>
-
-        <Splitter className="splitter-right" orientation="vertical" onDelta={(delta) => resize("rightWidth", -delta)} onReset={() => setLayout((current) => ({ ...current, rightWidth: DEFAULT_LAYOUT.rightWidth }))} label="Ширина панели скрипта" />
-        <div className="workspace-panel right-workspace"><RightPanel
-          selected={selected}
-          selectedCount={selection.length}
-          objects={preset.objects}
-          globals={globalNames}
-          globalScript={preset.globals}
-          frame={engine.snapshot}
-          frameRef={engine.frameRef}
-          engineError={engine.error}
-          inputs={moduleInputs.inputs}
-          modules={preset.modules}
-          audio={moduleInputs.audio}
-          manual={moduleInputs.manual}
-          auto={moduleInputs.auto}
-          devices={moduleInputs.devices}
-          monitors={moduleInputs.monitors}
-          audioError={moduleInputs.error}
-          onObjectScript={(script) => {
-            if (!selected) return;
-            // Скрипт — истина для маски: правку блока в редакторе переносим
-            // в настройки объекта. Нет блока — маски у объекта нет.
-            updateObject({ ...selected, script, mask: parseMaskBlock(script) ?? undefined });
-          }}
-          selectedObjects={selectedObjects}
-          onBehaviour={updateScripts}
-          onStates={updateStateScripts}
-          onStatesQuiet={normalizeStateScripts}
-          onBase={(base, id) => restoreBase(base, id)}
-          onArtPose={(artPose,id)=>setPreset(current=>({...current,objects:current.objects.map(o=>o.id===id?{...o,artPose}:o)}))}
-          onPreviewState={(preview, id) => previewState(preview, id)}
-          dragging={dragging}
-          onText={updateTextObjects}
-          onColors={updateColorObjects}
-          onObject={(object) => updateObject(object)}
-          pen={pen}
-          onPen={startPen}
-          onGlobalScript={(globals) => updateObjectScriptGlobals(globals)}
-          onRenameGlobal={renameGlobalVariable}
-          onModules={updateModules}
-          onManual={moduleInputs.setManual}
-          onInsertSnippet={insertEventSnippet}
-          checkScript={engine.checkScript}
-          onSelectObject={selectOnly}
-          calibrate={moduleInputs.calibrate}
-          cancelCalibration={moduleInputs.cancelCalibration}
-          externalStatuses={moduleInputs.externalStatuses}
-          onAuthorizeSource={moduleInputs.authorizeSource}
-          onSignOutSource={moduleInputs.signOutSource}
-          externalLogs={moduleInputs.externalLogs}
-          onProbeSource={moduleInputs.probeSource}
-          externalTexts={moduleInputs.externalTexts}
-          externalPreviews={moduleInputs.externalPreviews}
-          ambientObs={moduleInputs.ambientObs}
-          onProbeAmbient={moduleInputs.probeAmbient}
-          inspector={(
-            <Inspector
-              object={selected}
-              selection={selectedObjects}
-              objects={preset.objects}
-              canvas={preset.canvas}
-              frame={engine.snapshot}
-              onChange={updateObject}
-              onSelect={selectOnly}
-              onToggleSelect={toggleSelection}
-              onBaseValue={updateSelectedBaseValue}
-              onBases={updateSelectedBases}
-              onPivot={pivotObject}
-              onOffset={offsetSelected}
-              onLayer={setSelectedLayer}
-              onVisible={setSelectedVisible}
-              onDelete={deleteSelected}
-              onDuplicate={duplicateSelected}
-              pen={pen}
-              onPen={startPen}
-              environment={preset.environment}
-              onEnvironment={setEnvironment}
-            />
-          )}
-        /></div>
-      </div>
+      <DockWorkspace value={workspace} onChange={setWorkspace} apiRef={dockApi} render={(panel,active)=>panel.kind==='objects'?renderTree():panel.kind==='scene'?renderScene():renderDetails(panel)}/>
 
       <footer className="statusbar">
         <div className="status-left">
-          <button className="status-collapse" onClick={() => setLayout((current) => ({ ...current, leftCollapsed: !current.leftCollapsed }))}>{layout.leftCollapsed ? <ChevronRight size={13} /> : <ChevronLeft size={13} />} Объекты</button>
-          <button className="status-collapse" onClick={() => setLayout((current) => ({ ...current, rightCollapsed: !current.rightCollapsed }))}>Скрипт {layout.rightCollapsed ? <ChevronLeft size={13} /> : <ChevronRight size={13} />}</button>
           <span className="status-file" title={presetPath || "Файл ещё не сохранён"}>
             <Save size={11} /> {fileNameOf(presetPath) || "файл не сохранён"}
             {savedAt ? ` · ${savedAt}` : ""}

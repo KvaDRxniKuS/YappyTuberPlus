@@ -1,0 +1,56 @@
+import {useLayoutEffect,useRef,useState,type ReactNode} from 'react';
+import {createPortal} from 'react-dom';
+import {Settings,X,Copy} from 'lucide-react';
+import {defaultWorkspace,dockId,dockLeaves,dockTarget,filterDock,mapDock,moveWorkspaceNode,moveWorkspacePanel,placeDockTab,readWorkspace,PANEL_TITLES,type DockEdge,type DockNode,type PanelInstance,type PanelKind,type Workspace} from '../engine/workspace';
+export interface DockApi {open:(kind:PanelKind,binding?:string,copy?:boolean)=>void}
+interface Props {value:Workspace;onChange:(value:Workspace)=>void;render:(panel:PanelInstance,active:boolean)=>ReactNode;apiRef:React.MutableRefObject<DockApi|null>}
+/** Each panel has one stable portal container. Reparent containers, never remount editors. */
+export function DockWorkspace({value,onChange,render,apiRef}:Props){
+ const [settings,setSettings]=useState(false),[name,setName]=useState('');
+ const [profiles,setProfiles]=useState<Record<string,Workspace>>(()=>{try{return JSON.parse(localStorage.getItem('yappytuberplus.workspaces.saved.v1')??'{}');}catch{return {};}});
+ const [drag,setDrag]=useState<{panel?:string;node?:string}|null>(null),[hover,setHover]=useState<{id:string;edge:DockEdge}|null>(null);
+ const containers=useRef(new Map<string,HTMLDivElement>()),slots=useRef(new Map<string,HTMLDivElement>()),parking=useRef<HTMLDivElement|null>(null),visited=useRef(new Set<string>());
+ for(const leaf of dockLeaves(value.root))visited.current.add(leaf.active);
+ for(const panel of value.panels)if(!containers.current.has(panel.id))containers.current.set(panel.id,document.createElement('div'));
+ useLayoutEffect(()=>{for(const panel of value.panels){const container=containers.current.get(panel.id)!;container.className='dock-panel-content';const slot=slots.current.get(panel.id)??parking.current;if(slot&&container.parentElement!==slot)slot.appendChild(container);}});
+ const open=(kind:PanelKind,binding='auto',copy=false)=>{
+  const existing=!copy&&value.panels.find(p=>p.kind===kind&&p.binding===binding&&!p.window);
+  const panel=existing||{id:dockId(),kind,binding};const leaf=dockLeaves(value.root).find(l=>l.tabs.includes(panel.id));
+  onChange({...value,panels:existing?value.panels:[...value.panels,panel],root:leaf?mapDock(value.root,leaf.id,n=>n.type==='tabs'?{...n,active:panel.id}:n):placeDockTab(value.root,panel.id,dockLeaves(value.root).at(-1)?.id??null,'center')});
+ };
+ apiRef.current={open};
+ const close=(id:string)=>{window.dispatchEvent(new Event('yappy-flush-editors'));onChange({...value,root:filterDock(value.root,tab=>tab!==id)});};
+ const reset=()=>{window.dispatchEvent(new Event('yappy-flush-editors'));onChange(defaultWorkspace());};
+ const drop=()=>{if(!drag||!hover)return;window.dispatchEvent(new Event('yappy-flush-editors'));onChange(drag.panel?moveWorkspacePanel(value,drag.panel,null,hover.id,hover.edge):moveWorkspaceNode(value,null,drag.node!,null,hover.id,hover.edge));setDrag(null);setHover(null);};
+ const tree=(node:DockNode):ReactNode=>{
+  if(node.type==='split')return <div key={node.id} data-dock-node={node.id} className={`dock-split dock-${node.axis}`}>
+   <div className="dock-branch" style={{flex:`${node.ratio} 1 0`}}>{tree(node.first)}</div>
+   <div role="separator" aria-label="Размер панелей" aria-orientation={node.axis==='row'?'vertical':'horizontal'} className="dock-divider" onDoubleClick={()=>onChange({...value,root:mapDock(value.root,node.id,n=>n.type==='split'?{...n,ratio:.5}:n)})} onPointerDown={event=>{
+    event.preventDefault();const parent=event.currentTarget.parentElement!,box=parent.getBoundingClientRect(),start=event.clientX,startY=event.clientY,ratio=node.ratio;event.currentTarget.setPointerCapture(event.pointerId);
+    const target=event.currentTarget;
+    const move=(e:PointerEvent)=>{const delta=node.axis==='row'?(e.clientX-start)/box.width:(e.clientY-startY)/box.height;onChange({...value,root:mapDock(value.root,node.id,n=>n.type==='split'?{...n,ratio:Math.max(.05,Math.min(.95,ratio+delta))}:n)});};
+    const end=()=>{target.removeEventListener('pointermove',move);target.removeEventListener('pointerup',end);target.removeEventListener('pointercancel',end);};target.addEventListener('pointermove',move);target.addEventListener('pointerup',end);target.addEventListener('pointercancel',end);
+   }}/><div className="dock-branch" style={{flex:`${1-node.ratio} 1 0`}}>{tree(node.second)}</div>
+   {hover?.id===node.id&&<div className={`dock-preview dock-preview-${hover.edge}`}/>}
+  </div>;
+  return <section key={node.id} data-dock-node={node.id} className="dock-leaf"><div className="dock-tabs" role="tablist" draggable onDragStart={e=>{if((e.target as HTMLElement).closest('.dock-tab'))return;e.dataTransfer.setData('text/plain',node.id);setDrag({node:node.id});}}>
+   {node.tabs.map(id=>{const panel=value.panels.find(p=>p.id===id);if(!panel)return null;return <div key={id} className="dock-tab" draggable onDragStart={e=>{e.stopPropagation();e.dataTransfer.setData('text/plain',id);setDrag({panel:id});}}>
+    <button role="tab" aria-selected={node.active===id} onClick={()=>onChange({...value,root:mapDock(value.root,node.id,n=>n.type==='tabs'?{...n,active:id}:n)})}>{PANEL_TITLES[panel.kind]}{!['objects','scene','globals','inputs','modules'].includes(panel.kind)&&<small>{panel.binding==='auto'?'Авто':'📌'}</small>}</button>
+    <button className="dock-tab-action" aria-label={`Копия: ${PANEL_TITLES[panel.kind]}`} onClick={()=>open(panel.kind,panel.binding,true)}><Copy size={11}/></button>
+    <button className="dock-tab-action" aria-label={`Скрыть: ${PANEL_TITLES[panel.kind]}`} onClick={()=>close(id)}><X size={12}/></button>
+   </div>;})}
+   </div><div className="dock-slot" ref={el=>{if(el)slots.current.set(node.active,el);else slots.current.delete(node.active);}} key={node.active}/>
+   {hover?.id===node.id&&<div className={`dock-preview dock-preview-${hover.edge}`}/>}
+  </section>;
+ };
+ return <><div className="dock-tools"><button aria-label="Настроить рабочую область" onClick={()=>setSettings(v=>!v)}><Settings size={15}/> Рабочая область</button></div>
+ <div className="dock-workspace" onDragEnd={()=>{setDrag(null);setHover(null);}} onDragOver={e=>{
+  if(!drag)return;e.preventDefault();const path=e.nativeEvent.composedPath().filter((el):el is HTMLElement=>el instanceof HTMLElement&&!!el.dataset.dockNode);
+  const outer=[...path].reverse().find(el=>{const r=el.getBoundingClientRect();return Math.min(e.clientX-r.left,r.right-e.clientX,e.clientY-r.top,r.bottom-e.clientY)<12;});const el=outer??path[0];if(el)setHover({id:el.dataset.dockNode!,edge:dockTarget(el.getBoundingClientRect(),e.clientX,e.clientY)});
+ }} onDrop={e=>{e.preventDefault();drop();}}>{value.root?tree(value.root):<div className="dock-empty"><button onClick={()=>setSettings(true)}>Открыть панели</button><button onClick={reset}>Стандартная раскладка</button></div>}<div hidden ref={parking}/>
+ {value.panels.filter(p=>visited.current.has(p.id)).map(panel=>createPortal(render(panel,dockLeaves(value.root).some(l=>l.active===panel.id)),containers.current.get(panel.id)!,panel.id))}</div>
+ {settings&&<div className="dock-settings" role="dialog" aria-label="Рабочая область"><h3>Панели и раскладки</h3><button onClick={()=>setSettings(false)} aria-label="Закрыть настройки">×</button>
+ {(Object.keys(PANEL_TITLES) as PanelKind[]).map(kind=>{const visible=dockLeaves(value.root).some(l=>l.tabs.some(id=>value.panels.some(p=>p.id===id&&p.kind===kind&&p.binding==='auto')));return <label key={kind}><input type="checkbox" checked={visible} onChange={()=>visible?onChange({...value,root:filterDock(value.root,id=>!value.panels.some(p=>p.id===id&&p.kind===kind&&p.binding==='auto'))}):open(kind)}/>{PANEL_TITLES[kind]}<button onClick={()=>open(kind,'auto',true)}>Ещё копия</button></label>;})}
+ <label>Имя раскладки<input value={name} onChange={e=>setName(e.target.value)}/></label><button disabled={!name.trim()} onClick={()=>{const next={...profiles,[name.trim()]:value};setProfiles(next);localStorage.setItem('yappytuberplus.workspaces.saved.v1',JSON.stringify(next));}}>Сохранить раскладку</button>
+ <select aria-label="Сохранённые раскладки" value="" onChange={e=>{const saved=profiles[e.target.value];if(saved)onChange(readWorkspace(saved));}}><option value="" disabled>Выбрать раскладку</option>{Object.keys(profiles).map(key=><option key={key}>{key}</option>)}</select><button onClick={reset}>Стандартная раскладка</button></div>}</>;
+}

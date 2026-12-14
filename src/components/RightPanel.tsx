@@ -25,6 +25,8 @@ import {
 } from "../engine/scripts";
 
 interface RightPanelProps {
+  panelTab?:Tab;
+  onNavigate?:(tab:Tab)=>void;
   selected: RigObject | null;
   /** Сколько всего объектов выделено — скрипт показывается для основного. */
   selectedCount: number;
@@ -117,27 +119,12 @@ interface RightPanelProps {
  * «Фигура» появляется только у объекта-фигуры и стоит второй: её контуры
  * правят почти так же часто, как поведение.
  */
-type Tab = "behaviour" | "states" | "parameters" | "inputs" | "modules" | "object" | "shape" | "globals";
+export type Tab = "behaviour" | "states" | "parameters" | "inputs" | "modules" | "object" | "shape" | "globals";
 
 export function RightPanel(props: RightPanelProps) {
-  const [tab, setTab] = useState<Tab>("behaviour");
-  // Смена выделения не выбивает из «Входов», «Модулей» и «Поведения»:
-  // там как раз удобно переключать объекты подряд.
-  const isShape = props.selected?.kind === "shape";
-  useEffect(() => {
-    setTab((current) => {
-      // Вкладка фигуры есть только у фигуры: у остальных объектов она не
-      // должна висеть пустой.
-      if (current === "shape" && props.selected?.kind !== "shape") return "object";
-      return current;
-    });
-  }, [props.selected?.id, props.selected?.kind]);
-  // Смена выделения не выбивает из «Входов», «Модулей», «Поведения» и
-  // «Фигуры»: там как раз удобно переключать объекты подряд.
-  useEffect(() => {
-    setTab((current) => (current === "behaviour" || current === "states" || current === "parameters"
-      || current === "inputs" || current === "modules" || current === "shape" ? current : "object"));
-  }, [props.selected?.id]);
+  const [localTab,setLocalTab]=useState<Tab>('behaviour');
+  const tab=props.panelTab??localTab;
+  const setTab=(next:Tab|((current:Tab)=>Tab))=>{const value=typeof next==='function'?next(tab):next;if(props.panelTab)props.onNavigate?.(value);else setLocalTab(value);};
   // Значения кадра — свёрнутая секция: скрипт забирает всю высоту колонки,
   // а кадр открывается по клику и не висит пустой третью экрана.
   const [valuesOpen, setValuesOpen] = useState(false);
@@ -241,24 +228,6 @@ export function RightPanel(props: RightPanelProps) {
   },[props.modules,props.globalScript,props.objects,props.selected?.id]);
   return (
     <ParameterSources.Provider value={catalogs.modules}><aside className="right-panel panel-surface">
-      <div className="right-tabs">
-        <button className={tab === "behaviour" ? "active" : ""} onClick={() => setTab("behaviour")}><Spline size={14} /> Поведение</button>
-        {/* «Состояния» — сразу за поведением: это тоже сборка рига из формул,
-            и они правятся вместе. */}
-        <button className={tab === "states" ? "active" : ""} onClick={() => setTab("states")}><Layers size={14} /> Состояния</button>
-        {/* Параметры — третья: позиция, размер, слой и материал нужны не реже,
-            а сцена теперь занимает весь центр. */}
-        <button className={tab === "parameters" ? "active" : ""} onClick={() => setTab("parameters")}><Crosshair size={14} /> Параметры</button>
-        {/* «Фигура» стоит сразу после «Поведения»: у фигуры это вторая по
-            частоте правка, а вкладка есть только у неё. */}
-        {isShape && (
-          <button className={tab === "shape" ? "active" : ""} onClick={() => setTab("shape")}><Shapes size={14} /> Фигура</button>
-        )}
-        <button className={tab === "inputs" ? "active" : ""} onClick={() => setTab("inputs")}><SlidersHorizontal size={14} /> Входы</button>
-        <button className={tab === "modules" ? "active" : ""} onClick={() => setTab("modules")}><Blocks size={14} /> Модули</button>
-        <button className={tab === "object" ? "active" : ""} onClick={() => setTab("object")}><Braces size={14} /> Объект</button>
-        <button className={tab === "globals" ? "active" : ""} onClick={() => setTab("globals")}><Globe2 size={14} /> Глобальные</button>
-      </div>
 
       {tab === "parameters" ? (
         <div className="inspector-slot">{props.inspector}</div>
