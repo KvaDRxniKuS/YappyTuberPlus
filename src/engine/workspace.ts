@@ -31,7 +31,13 @@ export function placeDockNode(root:DockNode|null,incoming:DockNode,target:string
  const before=edge==='left'||edge==='top';
  return mapDock(root,at.id,n=>({id:dockId(),type:'split',axis:edge==='left'||edge==='right'?'row':'column',ratio:.5,first:before?incoming:n,second:before?n:incoming}))!;
 }
-export const placeDockTab=(root:DockNode|null,id:string,target:string|null,edge:DockEdge)=>placeDockNode(root,{id:dockId(),type:'tabs',tabs:[id],active:id},target,edge);
+export function placeDockTab(root:DockNode|null,id:string,target:string|null,edge:DockEdge,before?:string):DockNode{
+ if(edge==='center'&&root&&before){
+  const at=target?findDock(root,target):root,leaf=at?.type==='tabs'?at:dockLeaves(at??null)[0];
+  if(leaf)return mapDock(root,leaf.id,node=>{if(node.type!=='tabs')return node;const tabs=[...node.tabs],index=tabs.indexOf(before);tabs.splice(index<0?tabs.length:index,0,id);return {...node,tabs,active:id};})!;
+ }
+ return placeDockNode(root,{id:dockId(),type:'tabs',tabs:[id],active:id},target,edge);
+}
 export const panelHost=(panel:PanelInstance)=>panel.host??panel.id;
 export function windowDockRoot(workspace:Workspace,host:string,includeHidden=false){
  return filterDock(workspace.detached[host]??null,id=>workspace.panels.some(p=>p.id===id&&panelHost(p)===host&&(p.window==='open'||includeHidden&&p.window==='hidden')));
@@ -64,15 +70,16 @@ export function moveWorkspaceNode(workspace:Workspace,source:string|null,nodeId:
  dest=placeDockNode(dest,incoming,resolved,edge);next=setRoot(next,destination,dest);
  return {...next,panels:next.panels.map(p=>{if(!ids.has(p.id))return p;const {host:_,window:__,...local}=p;return destination===null?local:{...local,host:destination,window:'open'};})};
 }
-export function moveWorkspacePanel(workspace:Workspace,id:string,destination:string|null,target:string|null,edge:DockEdge):Workspace {
+export function moveWorkspacePanel(workspace:Workspace,id:string,destination:string|null,target:string|null,edge:DockEdge,before?:string):Workspace {
  const panel=workspace.panels.find(p=>p.id===id);if(!panel)return workspace;
+ if(before===id)return workspace;
  const source=panel.window?panelHost(panel):null,root=rootOf(workspace,source);
  if(target&&!findDock(rootOf(workspace,destination),target))return workspace;
  const leaf=dockLeaves(root).find(n=>n.tabs.includes(id));
  if(leaf?.id===target&&source===destination&&leaf.tabs.length===1)return workspace;
  let next=setRoot(workspace,source,removeDockTab(root,id));
  const dest=rootOf(next,destination),resolved=survivingTarget(rootOf(workspace,destination),dest,target);
- next=setRoot(next,destination,placeDockTab(dest,id,resolved,edge));
+ next=setRoot(next,destination,placeDockTab(dest,id,resolved,edge,before));
  return {...next,panels:next.panels.map(p=>{if(p.id!==id)return p;const {host:_,window:__,...local}=p;return destination===null?local:{...local,host:destination,window:'open'};})};
 }
 export function moveWorkspaceGroup(workspace:Workspace,source:string,destination:string|null,target:string|null,edge:DockEdge){const root=windowDockRoot(workspace,source);return root?moveWorkspaceNode(workspace,source,root.id,destination,target,edge):workspace;}

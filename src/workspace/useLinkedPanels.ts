@@ -28,7 +28,7 @@ export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,ren
  const flushHost=(host:string|null)=>{if(host===null){flushEditors();return Promise.resolve();}return new Promise<void>((resolve,reject)=>{const request=crypto.randomUUID();const timer=setTimeout(()=>{flushWaiters.current.delete(request);reject(new Error('Окно не подтвердило сохранение. Перенос отменён.'));},15000);flushWaiters.current.set(request,{resolve,reject,timer});bus.current?.send({session,host,type:'flush',request});});};
  const flushAll=()=>Promise.all([flushHost(null),...[...new Set(latest.current.value.panels.filter(p=>p.window==='open').map(panelHost))].map(flushHost)]).then(()=>{});
  const afterFlush=(hosts:(string|null)[],perform:()=>void)=>{void Promise.all([...new Set(hosts)].map(flushHost)).then(perform).catch(e=>setError(String(e)));};
- const move=(source:SharedDockDrag,destination:string|null,target:string|null,edge:DockEdge)=>afterFlush([source.source,...(destination&&latest.current.value.panels.some(p=>p.window==='open'&&panelHost(p)===destination)?[destination]:[])],()=>{const current=latest.current.value;change(source.panel?moveWorkspacePanel(current,source.panel,destination,target,edge):moveWorkspaceNode(current,source.source,source.node!,destination,target,edge));broadcastDrag(null);});
+ const move=(source:SharedDockDrag,destination:string|null,target:string|null,edge:DockEdge,before?:string)=>afterFlush([source.source,...(destination&&latest.current.value.panels.some(p=>p.window==='open'&&panelHost(p)===destination)?[destination]:[])],()=>{const current=latest.current.value;change(source.panel?moveWorkspacePanel(current,source.panel,destination,target,edge,before):moveWorkspaceNode(current,source.source,source.node!,destination,target,edge));broadcastDrag(null);});
  const detachDrag=(source:SharedDockDrag,point?:DesktopPoint)=>{const host=crypto.randomUUID();if(point)placements.current.set(host,point);move(source,host,null,'center');};
  const launch=(panel:PanelInstance)=>{const host=panelHost(panel);if(windows.current.has(host)||opening.current.has(host))return;opening.current.add(host);setStarting(list=>[...new Set([...list,host])]);
   clearTimeout(startup.current.get(host));startup.current.set(host,setTimeout(()=>{startup.current.delete(host);setStarting(list=>list.filter(id=>id!==host));if(!ready.current.has(host)){setError('Окно не подключилось. Панели возвращены.');returnHost(host);}},15000));
@@ -47,7 +47,7 @@ export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,ren
    }
    if(message.type==='flush-result'){const waiter=flushWaiters.current.get(message.request);if(waiter){clearTimeout(waiter.timer);flushWaiters.current.delete(message.request);if(message.error)waiter.reject(new Error(message.error));else waiter.resolve();}}
    if(message.type==='drag-state')broadcastDrag(message.drag??null);
-   if(message.type==='drop'&&message.drag)move(message.drag,host,message.target??null,message.edge);
+   if(message.type==='drop'&&message.drag)move(message.drag,host,message.target??null,message.edge,message.before);
    if(message.type==='detach-drag'&&message.drag)detachDrag(message.drag,message.point);
    if(message.type==='undo'||message.type==='redo')latest.current.historyActions?.[message.type]();
    if(message.type==='hello'){setStarting(list=>list.includes(host)?list.filter(id=>id!==host):list);ready.current.add(host);clearTimeout(startup.current.get(host));startup.current.delete(host);snapshot(host);}

@@ -16,3 +16,11 @@ test('dropping beside a collapsed source ancestor stays within that ancestor, no
  expect(dockLeaves(next.root.second.first)[0].tabs).toEqual(['objects']);expect(dockLeaves(next.root.second.second)[0].tabs).toEqual(['object']);
  const center=moveWorkspacePanel(w,'object',null,'pair','center');expect(dockLeaves(center.root).find(l=>l.tabs.includes('objects'))?.tabs).toEqual(['objects','object']);
 });
+test('tab insertion reorders in either direction and supports incoming tabs without changing siblings',()=>{
+ let w=defaultWorkspace();w=moveWorkspacePanel(w,'globals',null,'details','center','states');
+ expect(dockLeaves(w.root).find(l=>l.id==='details')?.tabs.slice(0,4)).toEqual(['behaviour','globals','states','parameters']);
+ w=moveWorkspacePanel(w,'behaviour',null,'details','center','object');
+ expect(dockLeaves(w.root).find(l=>l.id==='details')?.tabs.slice(-3)).toEqual(['modules','behaviour','object']);
+ const unchanged=moveWorkspacePanel(w,'states',null,'details','center','states');expect(unchanged).toBe(w);
+ w=moveWorkspacePanel(w,'scene',null,'details','center','globals');expect(dockLeaves(w.root).find(l=>l.id==='details')?.tabs[0]).toBe('scene');
+});
