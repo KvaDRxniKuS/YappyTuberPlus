@@ -739,3 +739,17 @@ test('selected object appears in Objects heading and whole mesh and selected fra
  const clip=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('yappytuberplus.artmesh.clip.v1')!));expect((await clip()).mesh.vertices).toHaveLength(4);
  await toolbar.getByRole('button',{name:'Копировать точки',exact:true}).click();expect((await clip()).mesh.vertices).toHaveLength(4);
 });
+
+test('dedicated edge tool chains vertices without modifying point selection and Escape returns to editing',async({page})=>{
+ await open(page,project());await page.keyboard.press('KeyR');await page.getByTitle('Вписать сцену',{exact:true}).click();
+ const box=(await page.locator('.scene-viewport canvas').first().boundingBox())!;
+ const z=Math.max(.05,Math.min((box.width-70)/400,(box.height-70)/300,2));
+ const click=async(x:number,y:number)=>page.mouse.click(box.x+(box.width-400*z)/2+(100+x)*z,box.y+(box.height-300*z)/2+(80+y)*z);
+ await click(160,120);const tool=page.getByRole('button',{name:'Ручные рёбра',exact:true});await tool.click();await expect(tool).toHaveAttribute('aria-pressed','true');
+ await click(160,0);await click(0,120);await click(0,0);
+ const mesh=async()=>(await stored(page)).objects[0].artMesh;
+ await expect.poll(async()=>(await mesh()).manualEdges).toEqual([['v1','v2'],['v2','v0']]);
+ await page.keyboard.press('Escape');await expect(tool).toHaveAttribute('aria-pressed','false');
+ await page.keyboard.press('Delete');await expect.poll(async()=>(await mesh()).vertices.map((v:any)=>v.id)).toEqual(['v0','v1','v2']);
+ await undo(page);await expect.poll(async()=>(await mesh()).vertices.length).toBe(4);
+});

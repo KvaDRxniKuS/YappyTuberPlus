@@ -205,6 +205,9 @@ export function Scene(props: SceneProps) {
   const interaction = useRef<Interaction>(null);
   const [artPanelOpen,setArtPanelOpen]=usePanelState('scene.artPanelOpen',true);
   const [artGenerator,setArtGenerator]=useState<false|"single"|"descendants">(false);
+  const [artEdgeTool,setArtEdgeTool]=usePanelState('scene.artEdgeTool',false);
+  const edgeTool=artEdgeTool&&props.tool==='deform';
+  const edgeToolRef=useRef(edgeTool);edgeToolRef.current=edgeTool;
   const [artTopologyError,setArtTopologyError]=useState("");
   const [artPaste,setArtPaste]=usePanelState<ArtMeshClip|null>('scene.artPaste',null);
   const previousPasteObject=useRef(props.primaryId);
@@ -214,7 +217,7 @@ export function Scene(props: SceneProps) {
   const [transformPick,setTransformPick]=usePanelState<'move'|'marquee'|'lasso'|'brush'>('scene.transformPick','move');
   const chosenPointTool=props.tool==='transform'&&artPointTarget?transformPick:props.artSelectionTool;
   const chooseSceneTool=(next:Parameters<typeof props.onTool>[0])=>{if(props.tool==='transform'&&artPointTarget&&(next==='move'||next==='marquee'||next==='lasso'||next==='brush'))setTransformPick(next);else props.onTool(next);};
-  const artBrush=props.tool==="brush"||((props.tool==="warp"||props.tool==="deform"||props.tool==="pen"||(props.tool==='transform'&&artPointTarget))&&chosenPointTool==="brush");
+  const artBrush=!edgeTool&&(props.tool==="brush"||((props.tool==="warp"||props.tool==="deform"||props.tool==="pen"||(props.tool==='transform'&&artPointTarget))&&chosenPointTool==="brush"));
   const artPickMode=artBrush||chosenPointTool==="brush"?"move":chosenPointTool==="marquee"?"rect":chosenPointTool??"move";
   const artArea=useRef<{objectId:string;shape:"rect"|"lasso";path:Vec2[];points:ArtSelectionPoint[];previous:Set<string>;mode:"replace"|"add"|"subtract"}|null>(null);
   const [artPressure,setArtPressure]=usePanelState('scene.artPressure',true);
@@ -284,6 +287,8 @@ export function Scene(props: SceneProps) {
   useEffect(()=>{
     const key=(event:KeyboardEvent)=>{
       const current=propsRef.current;
+      if(edgeToolRef.current&&event.key==='Escape'){artEdgeAnchor.current=null;setArtEdgeTool(false);markDirty();event.preventDefault();event.stopImmediatePropagation();return;}
+      if(!event.ctrlKey&&!event.metaKey&&['KeyV','KeyM','KeyL','KeyB'].includes(event.code)&&!(event.target as HTMLElement)?.closest('input,textarea,select,[contenteditable=true]'))setArtEdgeTool(false);
       if(event.key==='Escape'&&floatingPaste.current){floatingPaste.current=null;setArtContext(null);markDirty();event.preventDefault();event.stopImmediatePropagation();return;}
       if(current.tool!=="deform"&&current.tool!=="warp"&&current.tool!=="brush"&&!(current.tool==="transform"&&artToolRef.current.pointTarget))return;
       if((event.target as HTMLElement)?.closest("input,textarea,select,[contenteditable=true]"))return;
@@ -307,9 +312,9 @@ export function Scene(props: SceneProps) {
   useEffect(()=>{if(!artContext)return;const close=(e:KeyboardEvent)=>{if(e.key==='Escape'){setArtContext(null);e.preventDefault();e.stopImmediatePropagation();}};const outside=(e:PointerEvent)=>{if(!(e.target as Element)?.closest('.artmesh-context'))setArtContext(null);};window.addEventListener('keydown',close,true);window.addEventListener('pointerdown',outside,true);return()=>{window.removeEventListener('keydown',close,true);window.removeEventListener('pointerdown',outside,true);};},[artContext]);
   const lastPaste=useRef(props.primaryId);useEffect(()=>{if(lastPaste.current===props.primaryId)return;lastPaste.current=props.primaryId;floatingPaste.current=null;axisDrag.current=null;setArtContext(null);},[props.primaryId]);
   const lastPivot=useRef([props.primaryId,props.tool,artPointTarget]);useEffect(()=>{const next=[props.primaryId,props.tool,artPointTarget];if(next.every((v,i)=>v===lastPivot.current[i]))return;lastPivot.current=next;pointPivot.current=null;markDirty();},[props.primaryId,props.tool,artPointTarget]);
-  const lastEdge=useRef([props.primaryId,props.tool,artPickMode]);useEffect(()=>{const next=[props.primaryId,props.tool,artPickMode];if(next.every((v,i)=>v===lastEdge.current[i]))return;lastEdge.current=next;artEdgeAnchor.current=null;artArea.current=null;markDirty();},[props.primaryId,props.tool,artPickMode]);
+  const lastEdge=useRef([props.primaryId,props.tool,artPickMode,edgeTool]);useEffect(()=>{const next=[props.primaryId,props.tool,artPickMode,edgeTool];if(next.every((v,i)=>v===lastEdge.current[i]))return;lastEdge.current=next;artEdgeAnchor.current=null;artArea.current=null;markDirty();},[props.primaryId,props.tool,artPickMode,edgeTool]);
   useEffect(()=>{
-    const release=(event:KeyboardEvent)=>{if(event.key==="Control"||event.key==="Meta")artEdgeAnchor.current=null;};
+    const release=(event:KeyboardEvent)=>{if(!edgeToolRef.current&&(event.key==="Control"||event.key==="Meta"))artEdgeAnchor.current=null;};
     window.addEventListener("keyup",release);return()=>window.removeEventListener("keyup",release);
   },[]);
 
@@ -944,6 +949,7 @@ export function Scene(props: SceneProps) {
 {props.tool==="deform"&&<label className="artmesh-check"><input type="checkbox" checked={artReference} onChange={e=>setArtReference(e.target.checked)}/>Показывать исходник для обводки</label>}
 {!meshTarget.artMesh&&<span className="artmesh-hint">R: клик по сцене — первая точка. Генерация — кнопкой «Генератор…».</span>}
             {meshTarget.artMesh&&<>
+              {props.tool==='deform'&&<button aria-label="Ручные рёбра" aria-pressed={edgeTool} title="Соединять вершины по порядку без изменения выделения. Клик мимо вершины завершает цепочку." onClick={()=>{artEdgeAnchor.current=null;setArtEdgeTool(old=>!old);markDirty();}}>Ручные рёбра</button>}
               <button title="Выделить все вершины; Shift+клик — добавить/убрать вершину" onClick={()=>{artSelection.current={objectId:meshTarget.id,ids:new Set(meshTarget.artMesh!.vertices.map(v=>v.id))};markDirty();}}>Все вершины</button>
               {props.tool==="deform"&&<button title="Без выделения — восстановить автолинии всех точек. С выделением — соединить выбранные точки между собой и с окружением, восстанавливая затронутые вырезы. Ручные рёбра сохраняют приоритет." onClick={()=>{
                 const selection=artSelection.current;
@@ -960,7 +966,7 @@ export function Scene(props: SceneProps) {
               {artTopologyError&&<span role="status">{artTopologyError}</span>}
               <button title="Снять выделение вершин" onClick={()=>{artEdgeAnchor.current=null;artSelection.current={objectId:meshTarget.id,ids:new Set()};markDirty();}}>Снять</button>
             </>}
-{props.tool==="deform"&&meshTarget.artMesh&&<details className="artmesh-help"><summary>Как редактировать</summary><p className="artmesh-hint">ЛКМ по пустому месту — точка; по вершине и потянуть — перемещение без деформации текстуры. Сетка автоматически перестраивается по текущим точкам. Новая точка внутри выреза локально восстанавливает грани. «Создать автолинии» соединяет выбранные точки с окружением, без выделения — все точки. Alt + ЛКМ — удалить вершину либо вырезать ребро с прилегающими гранями. Ctrl + клик по вершинам — цепочка ручных рёбер; отпускание Ctrl завершает цепочку. Shift + клик — выделение; три вершины закрепляют ручную грань вопреки автоматической диагонали. Alt + клик по грани — вырезать её, без автозаполнения. V / M / L — курсор, рамка, лассо без выхода из артмеша.</p></details>}</>} mesh={<><button title="Сгенерировать артмеш" aria-label="Сгенерировать артмеш" onClick={()=>setArtGenerator("single")}><Grid3X3 size={15}/>Генератор…</button>
+{props.tool==="deform"&&meshTarget.artMesh&&<details className="artmesh-help"><summary>Как редактировать</summary><p className="artmesh-hint">ЛКМ по пустому месту — точка; по вершине и потянуть — перемещение без деформации текстуры. Сетка автоматически перестраивается по текущим точкам. Новая точка внутри выреза локально восстанавливает грани. «Создать автолинии» соединяет выбранные точки с окружением, без выделения — все точки. Alt + ЛКМ — удалить вершину либо вырезать ребро с прилегающими гранями. «Ручные рёбра» соединяет вершины по порядку, не меняя выделение; клик мимо вершины завершает цепочку. Ctrl + клик остаётся быстрым способом создания цепочки; отпускание Ctrl завершает её. Shift + клик — выделение; три вершины закрепляют ручную грань вопреки автоматической диагонали. Alt + клик по грани — вырезать её, без автозаполнения. V / M / L — курсор, рамка, лассо без выхода из артмеша.</p></details>}</>} mesh={<><button title="Сгенерировать артмеш" aria-label="Сгенерировать артмеш" onClick={()=>setArtGenerator("single")}><Grid3X3 size={15}/>Генератор…</button>
             <button aria-label="Копировать артмеш" disabled={!meshTarget.artMesh} title="Копировать всю сетку и авторскую деформацию в общий буфер" onClick={()=>{
               try{holdArtMesh(meshTarget);setArtTopologyError("");}catch(error){setArtTopologyError(error instanceof Error?error.message:"Ошибка копирования.");}
             }}>Всю сетку</button>
@@ -1022,7 +1028,7 @@ export function Scene(props: SceneProps) {
               const rotate=Math.hypot(t.x-point.x,t.y-point.y)<8/camera.current.zoom;
               if(rotate||Math.hypot(c.x-point.x,c.y-point.y)<8/camera.current.zoom){axisDrag.current={object:selectedObject,matrix,center,rotate};setArtContext(null);return;}
             }
-            if(selectedObject?.artMesh&&pointFrame.current&&(current.tool==='deform'||current.tool==='warp'||(current.tool==='transform'&&artPointTarget))&&!artBrush&&artPickMode==='move'&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){
+            if(!edgeTool&&selectedObject?.artMesh&&pointFrame.current&&(current.tool==='deform'||current.tool==='warp'||(current.tool==='transform'&&artPointTarget))&&!artBrush&&artPickMode==='move'&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){
               const f=pointFrame.current,handle=hitPointFrame(f.bounds,point,camera.current.zoom,f.pivot);
               if(handle){const frame=liveFrame(current.preset),matrix=objectMatrix(selectedObject,frame?.objects[selectedObject.id]??staticValues(selectedObject)),points=artFramePoints(current.preset,frame,undefined,current.preview),deform=createParentMeshTransforms(current.preset,frame,points)?.(selectedObject),rest=current.tool==='deform',pose=addArtOffsets(selectedObject.artPose,points.get(selectedObject.id));
                 const vertices=selectedObject.artMesh.vertices.filter(v=>artSelection.current.ids.has(v.id)).map(v=>{const local=rest?v.rest:artPosition(v,pose),q=deform?deform(local):local;return {id:v.id,local,world:transformPoint(matrix,q.x-selectedObject.pivot.x*selectedObject.width,q.y-selectedObject.pivot.y*selectedObject.height)};});
@@ -1067,8 +1073,8 @@ export function Scene(props: SceneProps) {
               });
               if(artSelection.current.objectId!==artObject.id)artSelection.current={objectId:artObject.id,ids:new Set()};
               const selected=artSelection.current.ids;
-              if(!(event.ctrlKey||event.metaKey)||event.altKey)artEdgeAnchor.current=null;
-              if(rest&&!artBrush&&artPickMode==="move"&&(event.ctrlKey||event.metaKey)&&!event.altKey){
+              if((!edgeTool&&!(event.ctrlKey||event.metaKey))||event.altKey)artEdgeAnchor.current=null;
+              if(rest&&!artBrush&&(edgeTool||(artPickMode==="move"&&(event.ctrlKey||event.metaKey)))&&!event.altKey){
                 if(!nearest){artEdgeAnchor.current=null;markDirty();return;}
                 const anchor=artEdgeAnchor.current;
                 try{
@@ -1077,10 +1083,11 @@ export function Scene(props: SceneProps) {
                     editArtTopology(artObject,command); // Validate before committing/history.
                     commitArtTopology(artObject.id,command);
                   }
-                  selected.add(nearest);artEdgeAnchor.current={objectId:artObject.id,id:nearest};setArtTopologyError("");
+                  if(!edgeTool)selected.add(nearest);artEdgeAnchor.current={objectId:artObject.id,id:nearest};setArtTopologyError("");
                 }catch(error){setArtTopologyError(error instanceof Error?error.message:"Не удалось создать ручное ребро.");}
                 markDirty();return;
               }
+              if(edgeTool&&!event.altKey){markDirty();return;}
               if(rest&&!artBrush&&event.altKey&&artPickMode==="move"){
                 const cursor=artEditorPoint(artObject,point,matrix);
                 const local=inverseArtEditorPoint(cursor,candidates.find(v=>v.id===nearest)?.start??cursor,deform);
