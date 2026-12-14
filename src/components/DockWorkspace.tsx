@@ -61,7 +61,7 @@ export function DockWorkspace({value,onChange,render,apiRef,remote,commandContex
  };
  return <>{linked.starting.length>0&&<span role="status" aria-label="Подключение окна" className="dock-connecting">Подключение окна…</span>}{nativeError&&<div role="alert">{nativeError}</div>}{linked.error&&<div role="alert">{linked.error}</div>}{!remote&&<div className="dock-tools"><button aria-label="Настроить рабочую область" onClick={()=>setSettings(v=>!v)}><Settings size={15}/> Рабочая область</button></div>}
  <div className="dock-workspace" onDragEnd={()=>{native.domEnd();setHover(null);setTimeout(()=>broadcast(null),1000);}} onDragOverCapture={e=>{
-  if(!drag)return;e.preventDefault();e.stopPropagation();e.dataTransfer.dropEffect='move';const path=e.nativeEvent.composedPath().filter((el):el is HTMLElement=>el instanceof HTMLElement&&!!el.dataset.dockNode);
+  if(!drag)return;e.preventDefault();e.stopPropagation();if(e.dataTransfer)e.dataTransfer.dropEffect='move';const path=e.nativeEvent.composedPath().filter((el):el is HTMLElement=>el instanceof HTMLElement&&!!el.dataset.dockNode);
   const header=(e.target as HTMLElement).closest('.dock-tabs'),leaf=header?.closest<HTMLElement>('[data-dock-node]');
   if(header&&leaf){const tab=(e.target as HTMLElement).closest<HTMLElement>('[data-dock-tab]');let before:string|undefined;
    if(tab){const rect=tab.getBoundingClientRect();before=e.clientX<rect.left+rect.width/2?tab.dataset.dockTab:tab.nextElementSibling instanceof HTMLElement?tab.nextElementSibling.dataset.dockTab:undefined;}
