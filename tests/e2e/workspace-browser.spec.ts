@@ -56,3 +56,7 @@ test('physics test controls in a linked module view are written to the owner sin
  await view.evaluate(async key=>{const path='/src/modules/physics.ts';const {physicsTest}=await import(path);physicsTest.set(key,{x:23,y:41,rotation:12,xyEnabled:true});},key);
  await expect.poll(()=>page.evaluate(async key=>{const path='/src/modules/physics.ts';const {physicsTest}=await import(path);return physicsTest.get(key)?.x;},key)).toBe(23);
 });
+
+test('a host that never starts returns its panels after the startup deadline',async({page})=>{
+ await page.clock.install();await open(page);await page.route('**/*linkedPanel=*',route=>route.fulfill({status:200,contentType:'text/html',body:'<html><body>Host failed to start</body></html>'}));await page.getByRole('tab',{name:/Скрипт объекта/}).click();const opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Скрипт объекта',exact:true}).click();await opened;await page.bringToFront();await expect(page.getByRole('tab',{name:/Скрипт объекта/})).toHaveCount(0);await page.clock.fastForward(16000);await expect(page.getByRole('tab',{name:/Скрипт объекта/})).toBeVisible();await expect(page.getByRole('alert')).toContainText('Панели возвращены');
+});

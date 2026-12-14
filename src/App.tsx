@@ -1,3 +1,4 @@
+import {trackWorkspaceWindowPlacement} from './workspace/linkedWindow';
 import {useEditorMedia} from './workspace/useEditorMedia';
 import {useEditorSceneSample} from './workspace/useEditorSceneSample';
 import {markSceneEdit} from './engine/sceneEditLineage';
@@ -204,8 +205,7 @@ export default function App() {
         };
         const stopListening = await main.onCloseRequested((event) => {
           event.preventDefault();
-          void Promise.all([closeOverlayWindow(), closeCaptureWindow()]).finally(finish);
-          window.setTimeout(finish, 400);
+          void (dockApi.current?.flush()??Promise.resolve()).then(()=>Promise.all([closeOverlayWindow(),closeCaptureWindow()])).then(finish).catch(error=>notify(String(error)));
         });
         if (disposed) stopListening();
         else unlisten = stopListening;
@@ -223,6 +223,7 @@ export default function App() {
   const [layout, setLayout] = useState<EditorLayout>(loadLayout);
   const [workspace,setWorkspace]=useState<Workspace>(()=>{try{return readWorkspace(JSON.parse(localStorage.getItem('yappytuberplus.workspace.v1')??'null'));}catch{return defaultWorkspace();}});
   const dockApi=useRef<DockApi|null>(null);
+  useEffect(()=>{let disposed=false,stop:(()=>void)|undefined;void trackWorkspaceWindowPlacement(e=>console.error('Window placement:',e)).then(cleanup=>{if(disposed)cleanup();else stop=cleanup;});return()=>{disposed=true;stop?.();};},[]);
   const pinnedObjects=useRef(new Map<string,RigObject>());
   useEffect(()=>{try{localStorage.setItem('yappytuberplus.workspace.v1',JSON.stringify(workspace));}catch{}},[workspace]);
   const [paused, setPaused] = useState(false);
