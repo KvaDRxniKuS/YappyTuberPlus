@@ -1680,6 +1680,7 @@ export default function App() {
     <div className="app-shell">
       <header className="topbar">
         <div className="brand"><div className="brand-mark"><Box size={19} /></div><div><b>YappyTuber<span>Plus</span></b><small>RIG STUDIO · MVP</small></div></div>
+        <button className="button ghost" aria-label="Вид" onClick={()=>dockApi.current?.showView()}>Вид</button>
         <div className="topbar-divider" />
         <div className="preset-identity">
           <input

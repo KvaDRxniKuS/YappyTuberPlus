@@ -2679,3 +2679,21 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 10px; heigh
 .dock-tab { position: relative; }
 .dock-insert-marker { position: absolute; left: 0; top: 3px; bottom: 3px; width: 3px; border-radius: 2px; background: #70b5ff; pointer-events: none; z-index: 21; }
 .dock-insert-end { position: relative; flex: 0 0 3px; align-self: stretch; height: 23px; margin-top: 3px; }
+
+.workspace-view-dialog { width: min(580px, 100%); max-height: min(760px, calc(100vh - 48px)); display: flex; flex-direction: column; padding: 20px; gap: 14px; }
+.workspace-view-heading { display: flex; justify-content: space-between; align-items: center; }
+.workspace-view-heading small { color: #8a98a6; font-size: 10px; letter-spacing: .13em; }
+.workspace-view-heading h2 { margin: 4px 0 0; font-size: 20px; }
+.workspace-profile-field { display: flex; gap: 4px; }
+.workspace-profile-field input { flex: 1; min-width: 0; border-radius: 6px 0 0 6px; }
+.workspace-profile-field select { width: 36px; border-radius: 0 6px 6px 0; color: transparent; }
+.workspace-profile-field select option { color: #dce4eb; }
+.workspace-view-note { margin: 0; font-size: 11px; line-height: 1.5; color: #8a98a6; }
+.workspace-panel-list { overflow: auto; min-height: 0; display: flex; flex-direction: column; gap: 5px; }
+.workspace-panel-row { display: flex; gap: 5px; border: 1px solid #2b3540; padding: 4px; border-radius: 7px; background: #151b22; }
+.workspace-panel-row > button { flex: 1; text-align: left; padding: 7px 10px; }
+.workspace-panel-row button { border: 0; border-radius: 4px; background: transparent; color: #9ba9b7; }
+.workspace-panel-row button:hover { background: #26333f; }
+.workspace-panel-row button.active { color: #b9dfff; background: #29445b; }
+.workspace-family { display: flex; align-items: center; gap: 3px; }
+.workspace-family > button:not(.icon-button) { padding: 6px 8px; }
