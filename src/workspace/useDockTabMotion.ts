@@ -1,6 +1,6 @@
 import {useLayoutEffect,useRef,type RefObject} from 'react';
 
-type Position={element:HTMLElement;left:number;top:number};
+type Position={element:HTMLElement;left:number;top:number;header:HTMLElement|null;scrollLeft:number};
 /** FLIP is presentation only: React commits order and panel ownership first.
  * Keep just one animation per tab; interrupted moves start at the visual position.
  */
@@ -17,14 +17,15 @@ export function useDockTabMotion(root:RefObject<HTMLElement|null>,order:string){
    // The old element can have been reparented/replaced during docking.
    const transform=old.element.isConnected?getComputedStyle(old.element).transform:'none';
    const matrix=transform==='none'?null:new DOMMatrixReadOnly(transform);
-   origins.set(id,{left:old.left+(matrix?.m41??0),top:old.top+(matrix?.m42??0)});
+   origins.set(id,{left:old.left+(matrix?.m41??0)-((old.header?.scrollLeft??0)-old.scrollLeft),top:old.top+(matrix?.m42??0)});
   }
   for(const animation of running.current.values())animation.cancel();
   running.current.clear();
   const next=new Map<string,Position>();
   for(const element of host.querySelectorAll<HTMLElement>('[data-dock-tab]')){
    const id=element.dataset.dockTab!,rect=element.getBoundingClientRect();
-   next.set(id,{element,left:rect.left,top:rect.top});
+   const header=element.closest<HTMLElement>('.dock-tabs');
+   next.set(id,{element,left:rect.left,top:rect.top,header,scrollLeft:header?.scrollLeft??0});
    const from=origins.get(id);if(!enabled||!from||typeof element.animate!=='function')continue;
    const dx=from.left-rect.left,dy=from.top-rect.top;
    if(Math.abs(dx)<.5&&Math.abs(dy)<.5)continue;

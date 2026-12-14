@@ -1,7 +1,18 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useLayoutEffect,useState} from 'react';
 import {readEditorPreferences} from '../engine/editorPreferences';
-export function useEditorPreferences(){
- const [preferences,setPreferences]=useState(()=>{try{return readEditorPreferences(JSON.parse(localStorage.getItem('yappy.editor-preferences.v1')??'null'));}catch{return readEditorPreferences(null);}});
- useEffect(()=>{const apply=()=>{document.documentElement.dataset.editorMotion=preferences.animations?'on':'off';document.documentElement.style.setProperty('--editor-motion-duration',`${preferences.animationMs}ms`);};apply();try{localStorage.setItem('yappy.editor-preferences.v1',JSON.stringify(preferences));}catch{}},[preferences]);
+const KEY='yappy.editor-preferences.v1';
+function load(){try{return readEditorPreferences(JSON.parse(localStorage.getItem(KEY)??'null'));}catch{return readEditorPreferences(null);}}
+/** Child hosts observe preferences, but never become writers of owner settings. */
+export function useEditorPreferences(persist=true){
+ const [preferences,setPreferences]=useState(load);
+ useEffect(()=>{
+  const storage=(event:StorageEvent)=>{if(event.storageArea===localStorage&&(event.key===KEY||event.key===null)){const next=load();setPreferences(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);}};
+  window.addEventListener('storage',storage);return()=>window.removeEventListener('storage',storage);
+ },[]);
+ useLayoutEffect(()=>{
+  document.documentElement.dataset.editorMotion=preferences.animations?'on':'off';
+  document.documentElement.style.setProperty('--editor-motion-duration',`${preferences.animationMs}ms`);
+  if(persist)try{localStorage.setItem(KEY,JSON.stringify(preferences));}catch{}
+ },[preferences,persist]);
  return [preferences,setPreferences] as const;
 }

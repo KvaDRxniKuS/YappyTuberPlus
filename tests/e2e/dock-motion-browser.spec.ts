@@ -26,3 +26,14 @@ test('tab motion follows committed order and duration; preference change cancels
 test('disabled motion commits the same tab order without creating animations',async({page})=>{
  await setup(page,false);await reorder(page);expect(await page.evaluate(()=>(window as any).dockMotions)).toEqual([]);
 });
+
+test('detached hosts follow owner motion changes without taking over preference writes',async({page})=>{
+ await page.goto('/');await expect(page.locator('.tree-row')).toHaveCount(10);
+ await page.getByRole('tab',{name:/Скрипт объекта/}).click();const popup=page.waitForEvent('popup');await page.getByRole('tab',{name:/Скрипт объекта/}).click({button:'right'});await page.getByRole('button',{name:'Отделить: Скрипт объекта',exact:true}).click();const child=await popup;
+ await expect(child.locator('.cm-content')).toBeVisible();await page.bringToFront();await page.getByRole('button',{name:'Параметры',exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:'Параметры приложения'});await dialog.getByRole('tab',{name:'Анимации',exact:true}).click();
+ await dialog.getByLabel('Анимации редактора',{exact:true}).uncheck();await expect(child.locator('html')).toHaveAttribute('data-editor-motion','off');
+ await dialog.getByLabel('Анимации редактора',{exact:true}).check();await dialog.getByLabel('Длительность анимаций',{exact:true}).fill('300');
+ await expect(child.locator('html')).toHaveAttribute('data-editor-motion','on');await expect.poll(()=>child.locator('html').evaluate(el=>(el as HTMLElement).style.getPropertyValue('--editor-motion-duration'))).toBe('300ms');
+ await child.bringToFront();await child.reload();await expect(child.locator('.cm-content')).toBeVisible();await expect.poll(()=>child.locator('html').evaluate(el=>(el as HTMLElement).style.getPropertyValue('--editor-motion-duration'))).toBe('300ms');
+});

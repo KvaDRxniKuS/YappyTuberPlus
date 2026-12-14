@@ -1,3 +1,4 @@
+import {useEditorPreferences} from "./useEditorPreferences";
 import {frameProduced} from '../engine/frameSignal';
 import {readPhysicsFrame,replacePhysicsTests} from '../modules/physics';
 import type {SharedDockDrag} from '../engine/workspaceDrag';
@@ -10,6 +11,7 @@ import {panelUiStore} from './panelUi';
 import {trackWorkspaceWindowPlacement} from './linkedWindow';
 import {isTauri} from '../overlay/window';
 export function LinkedPanelWindow({session,host}:{session:string;host:string}){
+ useEditorPreferences(false);
  const [connected,setConnected]=useState(false);const lastOwnerMessage=useRef(0);
  const [drag,setDrag]=useState<SharedDockDrag|null>(null);
  const [workspace,setWorkspace]=useState<Workspace>({...defaultWorkspace(),panels:[],root:null}),[views,setViews]=useState<Record<string,ReactNode>>({}),[error,setError]=useState('');const api=useRef<DockApi|null>(null),bus=useRef<LinkBus|null>(null),sequence=useRef(0),inFlight=useRef(new Set<Promise<unknown>>());
