@@ -2706,3 +2706,10 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 10px; heigh
 .editor-settings-fields label { display: flex; align-items: center; gap: 10px; }
 .editor-settings-dialog p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; white-space: normal; }
 .editor-settings-dialog .dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Presentation follows committed layout; no delayed mutations or interaction locks. */
+:root { --editor-motion-duration: 180ms; }
+.dock-tab { border-radius: 6px 6px 0 0; transition: background-color var(--editor-motion-duration) ease-out; }
+.dock-tab [role=tab] { transition: color var(--editor-motion-duration) ease-out, background-color var(--editor-motion-duration) ease-out; }
+.dock-preview { transition: left var(--editor-motion-duration) ease-out, top var(--editor-motion-duration) ease-out, width var(--editor-motion-duration) ease-out, height var(--editor-motion-duration) ease-out; }
+.dialog-backdrop { animation-duration: var(--editor-motion-duration); }
+html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html[data-editor-motion="off"] *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }

@@ -13,3 +13,9 @@ test('save and exit waits for successful file save; disabled warning still flush
  const b=fixture();b.state.warn=false;await b.flow.request(b.finish);expect(b.calls).not.toContain('prompt');expect(b.calls).toContain('recovery');expect(b.calls).toContain('exit');
  const c=fixture();c.state.fail=true;await c.flow.request(c.finish);expect(c.calls).not.toContain('exit');expect(c.calls).toContain('error');
 });
+
+test('late child edits after save cannot be discarded by Save and exit',async()=>{
+ let dirty=true,flushes=0;const calls:string[]=[];
+ const flow=new EditorCloseFlow(()=>({flush:async()=>{if(++flushes===2)dirty=true;},dirty:()=>dirty,warn:()=>true,save:async()=>{dirty=false;return true;},persistRecovery:()=>calls.push('recovery'),closeOutputs:async()=>{},prompt:()=>{},error:()=>calls.push('error')}));
+ await flow.request(()=>calls.push('exit'));await flow.accept(true);expect(calls).toEqual(['error']);expect(flow.pending).toBe(true);
+});
