@@ -1,3 +1,4 @@
+import {useDockTabMotion} from "../workspace/useDockTabMotion";
 import {ContextMenu} from './ContextMenu';
 import {WorkspaceViewDialog} from './WorkspaceViewDialog';
 import {useWorkspaceProfiles} from '../workspace/useWorkspaceProfiles';
@@ -31,6 +32,7 @@ export function DockWorkspace({value,onChange,render,apiRef,remote,commandContex
  useEffect(()=>{if(!remote?.drag&&!linked.drag&&!localDrag)native.cancel();},[remote?.drag,linked.drag,localDrag]);
  useEffect(()=>{const wheel=(event:WheelEvent)=>{const header=(event.target as HTMLElement)?.closest<HTMLElement>('.dock-tabs');if(!header||header.scrollWidth<=header.clientWidth)return;event.preventDefault();header.scrollLeft+=event.deltaY||event.deltaX;};document.addEventListener('wheel',wheel,{passive:false});return()=>document.removeEventListener('wheel',wheel);},[]);
  const surface=useRef<HTMLDivElement|null>(null);
+ useDockTabMotion(surface,JSON.stringify(dockLeaves(value.root).map(leaf=>[leaf.id,leaf.tabs])));
  const projection=drag&&hover&&!hover.header&&surface.current?projectDockDrop(value,drag,remote?.host??null,hover.id,hover.edge,{left:0,top:0,width:surface.current.clientWidth,height:surface.current.clientHeight},hover.before):null;
  const containers=useRef(new Map<string,HTMLDivElement>()),slots=useRef(new Map<string,HTMLDivElement>()),parking=useRef<HTMLDivElement|null>(null),visited=useRef(new Set<string>());
  for(const leaf of dockLeaves(value.root))visited.current.add(leaf.active);

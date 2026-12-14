@@ -1,0 +1,45 @@
+import {useLayoutEffect,useRef,type RefObject} from 'react';
+
+type Position={element:HTMLElement;left:number;top:number};
+/** FLIP is presentation only: React commits order and panel ownership first.
+ * Keep just one animation per tab; interrupted moves start at the visual position.
+ */
+export function useDockTabMotion(root:RefObject<HTMLElement|null>,order:string){
+ const previous=useRef(new Map<string,Position>());
+ const running=useRef(new Map<HTMLElement,Animation>());
+ useLayoutEffect(()=>{
+  const host=root.current;if(!host)return;
+  const style=getComputedStyle(document.documentElement);
+  const duration=Number.parseFloat(style.getPropertyValue('--editor-motion-duration'))||180;
+  const enabled=document.documentElement.dataset.editorMotion!=='off'&&!matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const origins=new Map<string,{left:number;top:number}>();
+  for(const [id,old] of previous.current){
+   // The old element can have been reparented/replaced during docking.
+   const transform=old.element.isConnected?getComputedStyle(old.element).transform:'none';
+   const matrix=transform==='none'?null:new DOMMatrixReadOnly(transform);
+   origins.set(id,{left:old.left+(matrix?.m41??0),top:old.top+(matrix?.m42??0)});
+  }
+  for(const animation of running.current.values())animation.cancel();
+  running.current.clear();
+  const next=new Map<string,Position>();
+  for(const element of host.querySelectorAll<HTMLElement>('[data-dock-tab]')){
+   const id=element.dataset.dockTab!,rect=element.getBoundingClientRect();
+   next.set(id,{element,left:rect.left,top:rect.top});
+   const from=origins.get(id);if(!enabled||!from||typeof element.animate!=='function')continue;
+   const dx=from.left-rect.left,dy=from.top-rect.top;
+   if(Math.abs(dx)<.5&&Math.abs(dy)<.5)continue;
+   const animation=element.animate([{transform:`translate(${dx}px, ${dy}px)`},{transform:'translate(0px, 0px)'}],{duration,easing:'cubic-bezier(.2,.7,.2,1)'});
+   running.current.set(element,animation);
+   const clear=()=>{if(running.current.get(element)===animation)running.current.delete(element);};
+   animation.onfinish=clear;animation.oncancel=clear;
+  }
+  previous.current=next;
+ },[root,order]);
+ useLayoutEffect(()=>{
+  const cancel=()=>{for(const animation of running.current.values())animation.cancel();running.current.clear();};
+  // A preference change interrupts ongoing motion immediately, not on next drop.
+  const observer=new MutationObserver(cancel);observer.observe(document.documentElement,{attributes:true,attributeFilter:['data-editor-motion','style']});
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)');reduced.addEventListener('change',cancel);
+  return ()=>{observer.disconnect();reduced.removeEventListener('change',cancel);cancel();previous.current.clear();};
+ },[]);
+}
