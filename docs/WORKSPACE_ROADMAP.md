@@ -128,3 +128,22 @@ entire roadmap.
   undo and the new workflow checks. TypeScript passed before this run. No native
   runtime certification is implied. Remaining presentation and native/WASM gates
   are unchanged.
+
+### Dock motion and linked settings checkpoint
+- Added presentation-only FLIP tab movement after committed order/membership
+  changes. No delayed layout/history updates, editor remounts or transfer locks.
+  New moves cancel old animations and start from their current visual positions;
+  completed/cancelled handles and unmounted observers are released.
+- Motion duration follows Settings. Disable and reduced-motion changes cancel
+  running animations immediately. Header scrolling is accounted for when finding
+  prior visual positions, avoiding a false displacement during tab overflow.
+- Detached hosts now observe owner settings and apply them before paint without
+  writing preferences themselves. Changes propagate live and survive reload.
+- Browser regression: workspace 22, motion 3 and settings 1 have each passed
+  (**26 distinct checks**). Combined run: 22 passed / 4 Chromium context-setup
+  failures; reruns: 3 passed / 1 context-setup failure, then final isolated check
+  passed. This is not a single clean full-suite run. Earlier child-settings reload
+  check also needed an isolated rerun after an editor-visibility timeout; bringing
+  the reloaded child to the foreground is now explicit in that test.
+- TypeScript and standalone Vite build passed. Native Windows performance,
+  native save/exit validation and required WASM core build remain release gates.
