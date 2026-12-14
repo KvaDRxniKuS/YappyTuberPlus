@@ -138,3 +138,12 @@ test('reloading a connected linked host receives a fresh layout even when owner 
  await expect(child.locator('.cm-content')).toBeVisible();await child.reload();await expect(child.locator('.cm-content')).toBeVisible();
  await child.getByRole('button',{name:'Вернуть в редактор',exact:true}).click();await page.bringToFront();await expect(page.getByRole('tab',{name:/Скрипт объекта/})).toBeVisible();
 });
+
+test('dragging within a tab header inserts before the hovered tab instead of appending',async({page})=>{
+ await open(page);const transfer=await page.evaluateHandle(()=>new DataTransfer());
+ await page.getByRole('tab',{name:'Глобальные',exact:true}).locator('..').dispatchEvent('dragstart',{dataTransfer:transfer});
+ const target=page.getByRole('tab',{name:/^Состояния/}),box=(await target.boundingBox())!;
+ await target.dispatchEvent('dragover',{dataTransfer:transfer,clientX:box.x+2,clientY:box.y+box.height/2});await expect(page.locator('.dock-insert-marker')).toHaveCount(1);
+ await target.dispatchEvent('drop',{dataTransfer:transfer,clientX:box.x+2,clientY:box.y+box.height/2});
+ const tabs=page.locator('[data-dock-node="details"] [role="tab"]');await expect(tabs.nth(1)).toHaveText('Глобальные');await expect(tabs.nth(2)).toContainText('Состояния');await expect(page.locator('.dock-insert-marker')).toHaveCount(0);
+});
