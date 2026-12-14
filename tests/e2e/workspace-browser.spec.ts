@@ -1,0 +1,20 @@
+import {test,expect,type Page} from '@playwright/test';
+async function open(page:Page){await page.goto('/');await expect(page.locator('.tree-row')).toHaveCount(10);await expect(page.getByRole('tab',{name:'Сцена',exact:true})).toBeVisible();}
+test('workspace gear hides and restores panels, creates copies and resets standard layout',async({page})=>{
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await open(page);
+ await page.getByRole('button',{name:'Настроить рабочую область'}).click();const dialog=page.getByRole('dialog',{name:'Рабочая область'});
+ await dialog.getByLabel('Сцена',{exact:true}).uncheck();await expect(page.getByRole('tab',{name:'Сцена',exact:true})).toHaveCount(0);
+ await dialog.getByLabel('Сцена',{exact:true}).check();await expect(page.locator('.scene-viewport')).toBeVisible();
+ await dialog.locator('label').filter({hasText:'Глобальные'}).getByRole('button',{name:'Ещё копия'}).click();await expect(page.getByRole('tab',{name:'Глобальные',exact:true})).toHaveCount(2);
+ await dialog.getByRole('button',{name:'Стандартная раскладка'}).click();await expect(page.getByRole('tab',{name:'Глобальные',exact:true})).toHaveCount(1);expect(errors).toEqual([]);
+});
+test('a parked script retains its CodeMirror DOM and draft while switching tabs',async({page})=>{
+ await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const editor=page.locator('.cm-content:visible');await expect(editor).toBeVisible();
+ await editor.evaluate(el=>(el as HTMLElement).dataset.identity='original');await editor.click();await page.keyboard.press('Control+End');await page.keyboard.insertText('\n// restored_draft');
+ await page.getByRole('tab',{name:/Поведение/}).click();await page.getByRole('tab',{name:/Скрипт объекта/}).click();await expect(editor).toHaveAttribute('data-identity','original');await expect(editor).toContainText('restored_draft');
+});
+test('workspace profile restores visibility after reload',async({page})=>{
+ await open(page);await page.getByRole('button',{name:'Настроить рабочую область'}).click();let dialog=page.getByRole('dialog',{name:'Рабочая область'});
+ await dialog.getByLabel('Имя раскладки').fill('Saved');await dialog.getByRole('button',{name:'Сохранить раскладку'}).click();await dialog.getByLabel('Объекты',{exact:true}).uncheck();await page.reload();
+ await page.getByRole('button',{name:'Настроить рабочую область'}).click();dialog=page.getByRole('dialog',{name:'Рабочая область'});await dialog.getByLabel('Сохранённые раскладки').selectOption('Saved');await expect(page.getByRole('tab',{name:'Объекты',exact:true})).toBeVisible();
+});
