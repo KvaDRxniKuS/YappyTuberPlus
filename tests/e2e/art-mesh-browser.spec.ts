@@ -13,6 +13,9 @@ function project(meshed=true):RigPreset{
   artMesh:meshed?generateRegularArt(2,2,160,120):undefined,artPose:{},
  }]};
 }
+async function tabAction(page:Page,name:string,which:'first'|'last'='first'){
+ const title=name.slice(name.indexOf(':')+1).trim();const tabs=page.getByRole('tab',{name:new RegExp('^'+title)});await tabs[which]().click({button:'right'});await page.getByRole('button',{name,exact:true}).click();
+}
 async function open(page:Page,preset:RigPreset){
  await page.addInitScript(value=>{if(!localStorage.getItem("yappytuberplus.preset.v2"))localStorage.setItem("yappytuberplus.preset.v2",JSON.stringify(value));},preset);
  await page.goto("/");await expect(page.locator(".tree-row")).toHaveCount(preset.objects.length);
@@ -719,7 +722,7 @@ test('cut uses the shared clipboard; right click ends repeated placement and und
 test('States copies hand preview ownership over explicitly while Scene interaction retains the key context',async({page})=>{
  const preset=project(),object=preset.objects[0],a=makeLayer(0,'test'),b=makeLayer(1,'test');a.poses=[{at:0,pose:{x:45}}];b.poses=[{at:0,pose:{x:-45}}];object.script=writeStates(object.script,{layers:[a,b]},object).script;
  await open(page,preset);await page.getByRole('tab',{name:/^Состояния/}).click();
- await page.getByRole('button',{name:'Копия: Состояния',exact:true}).click();const popup=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Состояния',exact:true}).last().click();const child=await popup;await expect(child.locator('.states-layer')).toHaveCount(2);
+ await tabAction(page,'Копия: Состояния');const popup=page.waitForEvent('popup');await tabAction(page,'Отделить: Состояния','last');const child=await popup;await expect(child.locator('.states-layer')).toHaveCount(2);
  await page.bringToFront();await page.getByRole('tab',{name:/^Состояния/}).click();await page.locator('.states-layer').first().click();await page.mouse.move(0,0);
  const canvas=page.locator('.scene-viewport canvas').first(),box=(await canvas.boundingBox())!,shot=()=>page.screenshot({clip:{...box,height:Math.min(box.height,450)}});const first=await shot();
  await child.locator('.states-layer').nth(1).click();await expect.poll(async()=>(await shot()).equals(first)).toBe(false);await page.bringToFront();await page.locator('.scene-title').click({position:{x:5,y:5}});await page.mouse.move(0,0);const second=await shot();

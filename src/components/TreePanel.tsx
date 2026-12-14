@@ -321,7 +321,7 @@ export function TreePanel(props: TreePanelProps) {
     const target = objects.find((item) => item.id === id);
     if (!target) return [];
     return [
-      ...(props.onOpenPanel?(['behaviour','states','parameters','shape','object'] as PanelKind[]).map(kind=>({label:`Открыть отдельно: ${PANEL_TITLES[kind]}`,onSelect:()=>props.onOpenPanel?.(kind,id)})):[]),
+      ...(props.onOpenPanel?(['behaviour','states','parameters','shape','object'] as PanelKind[]).map(kind=>({label:PANEL_TITLES[kind],onSelect:()=>props.onOpenPanel?.(kind,id)})):[]),
       { label: "Переименовать", hint: "F2", onSelect: () => props.onRequestRename(id) },
       { label: "Дублировать", hint: "Ctrl+D", onSelect: () => { props.onSelect(id); props.onDuplicate(); } },
       { label: "", rule: true },

@@ -1,3 +1,4 @@
+import {ContextMenu} from './ContextMenu';
 import {WorkspaceViewDialog} from './WorkspaceViewDialog';
 import {useWorkspaceProfiles} from '../workspace/useWorkspaceProfiles';
 import {projectDockDrop} from '../engine/dockProjection';
@@ -16,6 +17,7 @@ interface Props {historyActions?:{undo:()=>void;redo:()=>void};frameRef?:React.R
 export function DockWorkspace({value,onChange,render,apiRef,remote,commandContext,frameRef,historyActions}:Props){
  const linked=useLinkedPanels(value,onChange,render,commandContext,!remote,frameRef,historyActions);
  const [settings,setSettings]=useState(false);
+ const [tabMenu,setTabMenu]=useState<{id:string;x:number;y:number}|null>(null);
  const [book,setBook]=useWorkspaceProfiles(value,!remote);
  const [localDrag,setDrag]=useState<SharedDockDrag|null>(null),[hover,setHover]=useState<{id:string;edge:DockEdge;before?:string;header?:boolean}|null>(null);
  const drag=localDrag??remote?.drag??linked.drag;
@@ -44,6 +46,7 @@ export function DockWorkspace({value,onChange,render,apiRef,remote,commandContex
  const close=(id:string)=>{window.dispatchEvent(new Event('yappy-flush-editors'));onChange({...value,root:filterDock(value.root,tab=>tab!==id)});};
  const reset=()=>{window.dispatchEvent(new Event('yappy-flush-editors'));onChange(defaultWorkspace());};
  const drop=()=>{if(!drag||!hover)return;native.cancel();if(remote)remote.move(drag,hover.id,hover.edge,hover.before);else linked.move(drag,null,hover.id,hover.edge,hover.before);broadcast(null);setHover(null);};
+ const menuPanel=value.panels.find(p=>p.id===tabMenu?.id);
  const tree=(node:DockNode):ReactNode=>{
   if(node.type==='split')return <div key={node.id} data-dock-node={node.id} className={`dock-split dock-${node.axis}`}>
    <div className="dock-branch" style={{flex:`${node.ratio} 1 0`}}>{tree(node.first)}</div>
@@ -56,10 +59,8 @@ export function DockWorkspace({value,onChange,render,apiRef,remote,commandContex
 
   </div>;
   return <section key={node.id} data-dock-node={node.id} className="dock-leaf"><div className="dock-tabs" role="tablist" draggable onDragStart={e=>{if((e.target as HTMLElement).closest('.dock-tab'))return;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('application/x-yappy-dock',node.id);startDrag({node:node.id});}}>
-   {node.tabs.map(id=>{const panel=value.panels.find(p=>p.id===id);if(!panel)return null;return <div key={id} data-dock-tab={id} className="dock-tab" draggable onDragStart={e=>{e.stopPropagation();e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('application/x-yappy-dock',id);startDrag({panel:id});}}>
-    {hover?.header&&hover.id===node.id&&hover.before===id&&<span className="dock-insert-marker"/>}<button role="tab" aria-selected={node.active===id} onClick={()=>onChange({...value,root:mapDock(value.root,node.id,n=>n.type==='tabs'?{...n,active:id}:n)})}>{PANEL_TITLES[panel.kind]}{!['objects','scene','globals','inputs','modules'].includes(panel.kind)&&<small>{panel.binding==='auto'?'Авто':'📌'}</small>}</button>
-    {!remote&&<button className="dock-tab-action" aria-label={`Отделить: ${PANEL_TITLES[panel.kind]}`} onClick={()=>linked.detach(panel)}>↗</button>}
-    <button className="dock-tab-action" aria-label={`Копия: ${PANEL_TITLES[panel.kind]}`} onClick={()=>open(panel.kind,panel.binding,true)}><Copy size={11}/></button>
+   {node.tabs.map(id=>{const panel=value.panels.find(p=>p.id===id);if(!panel)return null;return <div key={id} data-dock-tab={id} className="dock-tab" onContextMenu={e=>{e.preventDefault();e.stopPropagation();setTabMenu({id,x:e.clientX,y:e.clientY});}} draggable onDragStart={e=>{e.stopPropagation();e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('application/x-yappy-dock',id);startDrag({panel:id});}}>
+    {hover?.header&&hover.id===node.id&&hover.before===id&&<span className="dock-insert-marker"/>}<button role="tab" aria-selected={node.active===id} onClick={()=>onChange({...value,root:mapDock(value.root,node.id,n=>n.type==='tabs'?{...n,active:id}:n)})}>{PANEL_TITLES[panel.kind]}{panel.binding!=='auto'&&<small title="Закреплённая панель">📌</small>}</button>
     <button className="dock-tab-action" aria-label={`Скрыть: ${PANEL_TITLES[panel.kind]}`} onClick={()=>close(id)}><X size={12}/></button>
    </div>;})}
    {hover?.header&&hover.id===node.id&&!hover.before&&<span className="dock-insert-marker dock-insert-end"/>}<button aria-label="Отделить группу" onClick={()=>{const source={source:remote?.host??null,node:node.id};if(remote)remote.detach(source);else linked.detachDrag(source);}}>↗</button></div><div className="dock-slot" ref={el=>{if(el)slots.current.set(node.active,el);else slots.current.delete(node.active);}} key={node.active}/>
@@ -77,5 +78,10 @@ export function DockWorkspace({value,onChange,render,apiRef,remote,commandContex
   const outer=[...path].reverse().find(el=>{const r=el.getBoundingClientRect();return Math.min(e.clientX-r.left,r.right-e.clientX,e.clientY-r.top,r.bottom-e.clientY)<12;});const el=outer??path[0];if(el)setHover({id:el.dataset.dockNode!,edge:dockTarget(el.getBoundingClientRect(),e.clientX,e.clientY)});
  }} onDragLeave={e=>{if(!(e.relatedTarget instanceof Node)||!e.currentTarget.contains(e.relatedTarget))setHover(null);}} onDropCapture={e=>{if(!drag)return;e.preventDefault();e.stopPropagation();drop();}}>{value.root?tree(value.root):<div className="dock-empty"><button onClick={()=>setSettings(true)}>Открыть панели</button><button onClick={reset}>Стандартная раскладка</button></div>}<div hidden ref={parking}/>{projection&&<div className="dock-preview" style={{inset:'auto',...projection}}/>}
  {value.panels.filter(p=>visited.current.has(p.id)).map(panel=>createPortal(<PanelUiProvider panel={panel.id}>{render(panel,dockLeaves(value.root).some(l=>l.active===panel.id))}</PanelUiProvider>,containers.current.get(panel.id)!,panel.id))}</div>
+ {tabMenu&&menuPanel&&<ContextMenu x={tabMenu.x} y={tabMenu.y} onClose={()=>setTabMenu(null)} items={[
+  {label:`Копия: ${PANEL_TITLES[menuPanel.kind]}`,onSelect:()=>open(menuPanel.kind,menuPanel.binding,true)},
+  {label:`Отделить: ${PANEL_TITLES[menuPanel.kind]}`,onSelect:()=>{if(remote)remote.detach({source:remote.host,panel:menuPanel.id});else linked.detach(menuPanel);}},
+  {label:`Скрыть: ${PANEL_TITLES[menuPanel.kind]}`,onSelect:()=>close(menuPanel.id)},
+ ]}/>}
  {settings&&!remote&&<WorkspaceViewDialog value={value} book={book} setBook={setBook} selectedObject={(commandContext as {selection?:string[]})?.selection?.at(-1)??''} onClose={()=>setSettings(false)} onOpen={(kind,binding)=>open(kind,binding)} onCreate={(kind,binding)=>open(kind,binding,true)} onChange={async next=>{await linked.flushAll();onChange(next);}}/>}</>;
 }

@@ -1,4 +1,7 @@
 import {test,expect,type Page} from '@playwright/test';
+async function tabAction(page:Page,name:string,which:'first'|'last'='first'){
+ const title=name.slice(name.indexOf(':')+1).trim();const tabs=page.getByRole('tab',{name:new RegExp('^'+title)});await tabs[which]().click({button:'right'});await page.getByRole('button',{name,exact:true}).click();
+}
 async function open(page:Page){await page.goto('/');await expect(page.locator('.tree-row')).toHaveCount(10);await expect(page.getByRole('tab',{name:'Сцена',exact:true})).toBeVisible();}
 test('View hides and restores panel batches, creates copies and keeps Standard immutable',async({page})=>{
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await open(page);
@@ -24,23 +27,23 @@ test('user profiles autosave layout edits and support explicit create rename sel
 });
 
 test('a detached script is only an owner-backed view and returns pending text',async({page})=>{
- await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Скрипт объекта',exact:true}).click();const view=await opened;
+ await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const opened=page.waitForEvent('popup');await tabAction(page,'Отделить: Скрипт объекта');const view=await opened;
  await expect(view.locator('.cm-content')).toBeVisible();await expect(view.locator('.topbar')).toHaveCount(0);await view.locator('.cm-content').click();await view.keyboard.press('Control+End');await view.keyboard.insertText('\n// linked_owner_text');await view.getByRole('button',{name:'Вернуть в редактор',exact:true}).click();await page.bringToFront();await page.getByRole('tab',{name:/Скрипт объекта/}).click();await expect(page.locator('.cm-content:visible')).toContainText('linked_owner_text');
 });
 
 test('linked layout copies remain in one host and return as a group',async({page})=>{
- await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Скрипт объекта',exact:true}).click();const view=await opened;
- await expect(view.locator('.cm-content')).toBeVisible();await view.getByRole('button',{name:'Копия: Скрипт объекта',exact:true}).click();await expect(view.getByRole('tab',{name:/Скрипт объекта/})).toHaveCount(2);
+ await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const opened=page.waitForEvent('popup');await tabAction(page,'Отделить: Скрипт объекта');const view=await opened;
+ await expect(view.locator('.cm-content')).toBeVisible();await tabAction(view,'Копия: Скрипт объекта');await expect(view.getByRole('tab',{name:/Скрипт объекта/})).toHaveCount(2);
  await view.getByRole('button',{name:'Вернуть в редактор',exact:true}).click();await page.bringToFront();await expect(page.getByRole('tab',{name:/Скрипт объекта/})).toHaveCount(2);
 });
 
 test('object context menu opens a pinned reference and hides it outside the gear list',async({page})=>{
- await open(page);await page.locator('.tree-row').first().click({button:'right'});const opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Открыть отдельно: Скрипт объекта',exact:true}).click();const view=await opened;
+ await open(page);await page.locator('.tree-row').first().click({button:'right'});const opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Скрипт объекта',exact:true}).click();const view=await opened;
  await expect(view.locator('.cm-content')).toBeVisible();await expect(view.getByLabel('Объект закреплённой панели')).toHaveValue('character');await page.bringToFront();await page.locator('.tree-row').filter({hasText:'Тело'}).click();await expect(view.getByLabel('Объект закреплённой панели')).toHaveValue('character');await view.getByRole('button',{name:'Вернуть в редактор',exact:true}).click();await page.bringToFront();await expect(page.getByRole('tab',{name:/Скрипт объекта.*📌/})).toHaveCount(1);
 });
 
 test('cross-window tab drop flushes source and destination before moving membership',async({page})=>{
- await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Скрипт объекта',exact:true}).click();const view=await opened;await expect(view.locator('.cm-content')).toBeVisible();
+ await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const opened=page.waitForEvent('popup');await tabAction(page,'Отделить: Скрипт объекта');const view=await opened;await expect(view.locator('.cm-content')).toBeVisible();
  await page.bringToFront();const transfer=await page.evaluateHandle(()=>new DataTransfer());await page.getByRole('tab',{name:/Состояния/}).dispatchEvent('dragstart',{dataTransfer:transfer});
  await view.bringToFront();const leaf=view.locator('.dock-leaf').first(),box=(await leaf.boundingBox())!;
  await expect(async()=>{await leaf.dispatchEvent('dragover',{clientX:box.x+box.width/2,clientY:box.y+box.height/2});await expect(view.locator('.dock-preview')).toBeVisible();}).toPass({timeout:5000});
@@ -56,27 +59,27 @@ test('ambient scene capture stays in owner after hiding every Scene panel',async
 test('physics test controls in a linked module view are written to the owner singleton',async({page})=>{
  await open(page);await expect.poll(()=>page.evaluate(()=>localStorage.getItem('yappytuberplus.preset.v2'))).not.toBeNull();
  const key=await page.evaluate(async()=>{const path='/src/modules/physics.ts';const {newPhysicsChain}=await import(path);const p=JSON.parse(localStorage.getItem('yappytuberplus.preset.v2')!);const chain=newPhysicsChain();p.modules.push({name:'sim',type:'physics',enabled:true,source:'manual',config:{chains:[chain]}});localStorage.setItem('yappytuberplus.preset.v2',JSON.stringify(p));return `sim.${chain.name}`;});
- await page.reload();await page.getByRole('tab',{name:'Модули',exact:true}).click();const opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Модули',exact:true}).first().click();const view=await opened;await expect(view.locator('.physics-preview')).toBeVisible();
+ await page.reload();await page.getByRole('tab',{name:'Модули',exact:true}).click();const opened=page.waitForEvent('popup');await tabAction(page,'Отделить: Модули','first');const view=await opened;await expect(view.locator('.physics-preview')).toBeVisible();
  await view.evaluate(async key=>{const path='/src/modules/physics.ts';const {physicsTest}=await import(path);physicsTest.set(key,{x:23,y:41,rotation:12,xyEnabled:true});},key);
  await expect.poll(()=>page.evaluate(async key=>{const path='/src/modules/physics.ts';const {physicsTest}=await import(path);return physicsTest.get(key)?.x;},key)).toBe(23);
 });
 
 test('a host that never starts returns its panels after the startup deadline',async({page})=>{
- await page.clock.install();await open(page);await page.context().route('**/*linkedPanel=*',route=>route.fulfill({status:200,contentType:'text/html',body:'<html><body>Host failed to start</body></html>'}));await page.getByRole('tab',{name:/Скрипт объекта/}).click();const opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Скрипт объекта',exact:true}).click();const child=await opened;await child.waitForLoadState('domcontentloaded');await expect(child.locator('body')).toContainText('Host failed to start');await page.bringToFront();await expect(page.getByRole('tab',{name:/Скрипт объекта/})).toHaveCount(0);await expect(page.getByRole('status',{name:'Подключение окна'})).toBeVisible();await page.clock.fastForward(20000);await expect(page.getByRole('tab',{name:/Скрипт объекта/})).toBeVisible();await expect(page.getByRole('alert')).toContainText('Панели возвращены');
+ await page.clock.install();await open(page);await page.context().route('**/*linkedPanel=*',route=>route.fulfill({status:200,contentType:'text/html',body:'<html><body>Host failed to start</body></html>'}));await page.getByRole('tab',{name:/Скрипт объекта/}).click();const opened=page.waitForEvent('popup');await tabAction(page,'Отделить: Скрипт объекта');const child=await opened;await child.waitForLoadState('domcontentloaded');await expect(child.locator('body')).toContainText('Host failed to start');await page.bringToFront();await expect(page.getByRole('tab',{name:/Скрипт объекта/})).toHaveCount(0);await expect(page.getByRole('status',{name:'Подключение окна'})).toBeVisible();await page.clock.fastForward(20000);await expect(page.getByRole('tab',{name:/Скрипт объекта/})).toBeVisible();await expect(page.getByRole('alert')).toContainText('Панели возвращены');
 });
 
 test('scene camera and script cursor survive a linked-window round trip',async({page})=>{
  await open(page);const canvas=page.locator('.scene-viewport canvas').first();await canvas.hover();await page.mouse.wheel(0,-180);
  const camera=await page.evaluate(()=>JSON.parse(localStorage.getItem('yappy.panel-ui.scene')!)['scene.view'].camera);
- let opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Сцена',exact:true}).click();let view=await opened;await expect(view.locator('.scene-viewport')).toBeVisible();
+ let opened=page.waitForEvent('popup');await tabAction(page,'Отделить: Сцена');let view=await opened;await expect(view.locator('.scene-viewport')).toBeVisible();
  await expect.poll(()=>view.evaluate(()=>JSON.parse(localStorage.getItem('yappy.panel-ui.scene')!)['scene.view'].camera)).toEqual(camera);await view.getByRole('button',{name:'Вернуть в редактор',exact:true}).click();await page.bringToFront();await page.getByRole('tab',{name:/Скрипт объекта/}).click();
  await page.locator('.cm-content:visible').click();await page.keyboard.press('Control+Home');await page.keyboard.press('ArrowRight');await page.keyboard.press('ArrowRight');
  const key=await page.evaluate(()=>Object.keys(JSON.parse(localStorage.getItem('yappy.panel-ui.object')!)).find(k=>k.endsWith(':view'))!);
- const cursor=await page.evaluate(key=>JSON.parse(localStorage.getItem('yappy.panel-ui.object')!)[key].anchor,key);opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Скрипт объекта',exact:true}).click();view=await opened;await expect(view.locator('.cm-content')).toBeVisible();await expect.poll(()=>view.evaluate(key=>JSON.parse(localStorage.getItem('yappy.panel-ui.object')!)[key].anchor,key)).toBe(cursor);
+ const cursor=await page.evaluate(key=>JSON.parse(localStorage.getItem('yappy.panel-ui.object')!)[key].anchor,key);opened=page.waitForEvent('popup');await tabAction(page,'Отделить: Скрипт объекта');view=await opened;await expect(view.locator('.cm-content')).toBeVisible();await expect.poll(()=>view.evaluate(key=>JSON.parse(localStorage.getItem('yappy.panel-ui.object')!)[key].anchor,key)).toBe(cursor);
 });
 
 test('mesh and state-key clipboards are shared with linked windows without sharing mutable data',async({page})=>{
- await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Скрипт объекта',exact:true}).click();const view=await opened;await expect(view.locator('.cm-content')).toBeVisible();
+ await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const opened=page.waitForEvent('popup');await tabAction(page,'Отделить: Скрипт объекта');const view=await opened;await expect(view.locator('.cm-content')).toBeVisible();
  await page.evaluate(async()=>{const clipPath='/src/engine/artMeshClipboard.ts',meshPath='/src/engine/artDeformation.ts',statePath='/src/engine/stateKeyActions.ts';const {holdArtMesh}=await import(clipPath),{generateRegularArt}=await import(meshPath),{copyStateKey}=await import(statePath);holdArtMesh({width:100,height:100,artMesh:generateRegularArt(2,2,100,100),artPose:{}} as any);copyStateKey({at:.25,pose:{x:7}});});
  const result=await view.evaluate(async()=>{const clipPath='/src/engine/artMeshClipboard.ts',statePath='/src/engine/stateKeyActions.ts';const {heldArtMesh}=await import(clipPath),{heldStateKey}=await import(statePath);const first=heldArtMesh();first.mesh.vertices.length=0;return {vertices:heldArtMesh().mesh.vertices.length,key:heldStateKey()};});expect(result.vertices).toBe(4);expect(result.key.pose.x).toBe(7);
 });
@@ -84,9 +87,9 @@ test('mesh and state-key clipboards are shared with linked windows without shari
 test('module filter survives detaching and returning without leaking into a copy',async({page})=>{
  await open(page);await page.getByRole('tab',{name:'Модули',exact:true}).click();
  const search=page.locator('input[placeholder="Поиск по модулям и входам"]:visible');await search.fill('mouse');
- await page.getByRole('button',{name:'Копия: Модули',exact:true}).click();await expect(search).toHaveValue('');
+ await tabAction(page,'Копия: Модули');await expect(search).toHaveValue('');
  await page.getByRole('tab',{name:'Модули',exact:true}).first().click();await expect(search).toHaveValue('mouse');
- const opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Модули',exact:true}).first().click();const child=await opened;
+ const opened=page.waitForEvent('popup');await tabAction(page,'Отделить: Модули','first');const child=await opened;
  await expect(child.getByPlaceholder('Поиск по модулям и входам')).toHaveValue('mouse');await child.getByRole('button',{name:'Вернуть в редактор',exact:true}).click();await page.bringToFront();
  await expect(search).toHaveValue('mouse');await page.reload();await expect(search).toHaveValue('mouse');
 });
@@ -103,7 +106,7 @@ test('a stale script draft offers explicit recovery after reopening',async({page
 });
 
 test('linked view reports owner silence and recovers without losing its script cursor',async({page})=>{
- await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Скрипт объекта',exact:true}).click();const child=await opened;
+ await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const opened=page.waitForEvent('popup');await tabAction(page,'Отделить: Скрипт объекта');const child=await opened;
  const editor=child.locator('.cm-content');await expect(editor).toBeVisible();await editor.click();await child.keyboard.press('Control+Home');await child.keyboard.press('ArrowRight');
  const status=child.getByRole('status',{name:'Связь с редактором'});await expect(status).toHaveCount(0);
  await page.evaluate(()=>{const original=BroadcastChannel.prototype.postMessage;BroadcastChannel.prototype.postMessage=function(message){if(!(window as any).__pauseOwnerMessages)return original.call(this,message);};(window as any).__pauseOwnerMessages=true;});
@@ -130,7 +133,7 @@ test('dock drag never advertises text and drop capture shields CodeMirror',async
 });
 
 test('linked non-text Undo and Redo operate on the sole owner history',async({page})=>{
- await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const popup=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Скрипт объекта',exact:true}).click();const child=await popup;
+ await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const popup=page.waitForEvent('popup');await tabAction(page,'Отделить: Скрипт объекта');const child=await popup;
  const editor=child.locator('.cm-content');await expect(editor).toBeVisible();await editor.click();await child.keyboard.press('Control+End');await child.keyboard.insertText('\n// owner_history_probe');await child.keyboard.press('Control+s');
  const script=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('yappytuberplus.preset.v2')??'{}').objects?.[0]?.script??'');
  await expect.poll(script).toContain('owner_history_probe');await child.locator('.linked-panel-title b').click();await child.keyboard.press('Control+z');await expect.poll(script).not.toContain('owner_history_probe');
@@ -138,7 +141,7 @@ test('linked non-text Undo and Redo operate on the sole owner history',async({pa
 });
 
 test('reloading a connected linked host receives a fresh layout even when owner data is unchanged',async({page})=>{
- await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const popup=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Скрипт объекта',exact:true}).click();const child=await popup;
+ await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const popup=page.waitForEvent('popup');await tabAction(page,'Отделить: Скрипт объекта');const child=await popup;
  await expect(child.locator('.cm-content')).toBeVisible();await child.reload();await expect(child.locator('.cm-content')).toBeVisible();
  await child.getByRole('button',{name:'Вернуть в редактор',exact:true}).click();await page.bringToFront();await expect(page.getByRole('tab',{name:/Скрипт объекта/})).toBeVisible();
 });
