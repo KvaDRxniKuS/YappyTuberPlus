@@ -1750,7 +1750,7 @@ export default function App() {
         </div>
       </header>
 
-      <DockWorkspace frameRef={engine.frameRef} commandContext={linkedCommandContext} value={workspace} onChange={setWorkspace} apiRef={dockApi} render={(panel,active)=>panel.kind==='objects'?renderTree():panel.kind==='scene'?renderScene(panel.id):renderDetails(panel,active)}/>
+      <DockWorkspace historyActions={{undo,redo}} frameRef={engine.frameRef} commandContext={linkedCommandContext} value={workspace} onChange={setWorkspace} apiRef={dockApi} render={(panel,active)=>panel.kind==='objects'?renderTree():panel.kind==='scene'?renderScene(panel.id):renderDetails(panel,active)}/>
 
       <footer className="statusbar">
         <div className="status-left">

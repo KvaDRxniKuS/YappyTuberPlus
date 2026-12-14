@@ -124,3 +124,11 @@ test('dock drag never advertises text and drop capture shields CodeMirror',async
  await expect(page.locator('.dock-preview')).toHaveCount(0);
  await page.getByRole('tab',{name:/Поведение/}).click();await page.getByRole('tab',{name:/Скрипт объекта/}).click();await expect(original).toBeVisible();
 });
+
+test('linked non-text Undo and Redo operate on the sole owner history',async({page})=>{
+ await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const popup=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Скрипт объекта',exact:true}).click();const child=await popup;
+ const editor=child.locator('.cm-content');await expect(editor).toBeVisible();await editor.click();await child.keyboard.press('Control+End');await child.keyboard.insertText('\n// owner_history_probe');await child.keyboard.press('Control+s');
+ const script=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('yappytuberplus.preset.v2')??'{}').objects?.[0]?.script??'');
+ await expect.poll(script).toContain('owner_history_probe');await child.locator('.linked-panel-title b').click();await child.keyboard.press('Control+z');await expect.poll(script).not.toContain('owner_history_probe');
+ await child.keyboard.press('Control+Shift+z');await expect.poll(script).toContain('owner_history_probe');await expect(editor).toContainText('owner_history_probe');
+});
