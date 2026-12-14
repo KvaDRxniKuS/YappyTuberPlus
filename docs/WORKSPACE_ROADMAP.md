@@ -109,3 +109,22 @@ entire roadmap.
 - `npm run build` remains blocked at the existing WASM gate: cargo unavailable,
   prebuilt core reports unknown versus required 36. The guard was not bypassed;
   standalone Vite compilation does not certify the WASM/runtime artifact.
+
+### Artmesh workflow checkpoint
+- Selected object name (and additional selected count) lives in the Objects
+  heading; the mesh toolbar has a stable short title rather than duplicating it.
+- Clipboard audit: full-mesh copy includes the complete mesh/pose, while point
+  copy extracts only the induced selected subgraph/pose. Both operations remain,
+  with explicit visible labels; regression checks four versus one copied vertex.
+- Added independent constrained-edge tool: sequential vertex clicks create manual
+  priority edges without changing point selection or dragging points. Empty clicks
+  end the chain without inserting points. Escape returns to point editing without
+  leaving mesh mode. Existing Ctrl-series shortcut and Undo/Redo remain supported.
+- Moved workflow documentation from the crowded toolbar into the existing Scene
+  keyboard guide, including generation/descendants, autolines, edge tool, shared
+  clipboard, repeated placement and cancellation.
+- Full `art-mesh-browser.spec.ts`: **47 passed (4.4 minutes)**, including state
+  preview ownership, topology, brush/symmetry, clipboard, descendant generation,
+  undo and the new workflow checks. TypeScript passed before this run. No native
+  runtime certification is implied. Remaining presentation and native/WASM gates
+  are unchanged.
