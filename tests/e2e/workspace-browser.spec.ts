@@ -97,3 +97,14 @@ test('a stale script draft offers explicit recovery after reopening',async({page
  await recovery.getByRole('button',{name:'Восстановить черновик',exact:true}).click();await expect(editor).toContainText('recovered_explicitly');await expect(recovery).toHaveCount(0);
  await page.keyboard.press('Control+s');await expect.poll(()=>page.evaluate(()=>localStorage.getItem('yappytuberplus.preset.v2'))).toContain('recovered_explicitly');await page.reload();await expect(editor).toContainText('recovered_explicitly');await expect(recovery).toHaveCount(0);
 });
+
+test('linked view reports owner silence and recovers without losing its script cursor',async({page})=>{
+ await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Скрипт объекта',exact:true}).click();const child=await opened;
+ const editor=child.locator('.cm-content');await expect(editor).toBeVisible();await editor.click();await child.keyboard.press('Control+Home');await child.keyboard.press('ArrowRight');
+ const status=child.getByRole('status',{name:'Связь с редактором'});await expect(status).toHaveCount(0);
+ await page.evaluate(()=>{const original=BroadcastChannel.prototype.postMessage;BroadcastChannel.prototype.postMessage=function(message){if(!(window as any).__pauseOwnerMessages)return original.call(this,message);};(window as any).__pauseOwnerMessages=true;});
+ await child.clock.install();await child.clock.fastForward(10000);await expect(status).toBeVisible();await expect(editor).toBeVisible();
+ await page.evaluate(()=>(window as any).__pauseOwnerMessages=false);await expect(status).toHaveCount(0);
+ await expect.poll(()=>child.evaluate(()=>JSON.parse(localStorage.getItem('yappy.panel-ui.object')??'{}')['script:character:view']?.anchor)).toBe(1);
+ await child.getByRole('button',{name:'Вернуть в редактор',exact:true}).click();await page.bringToFront();await expect(page.getByRole('tab',{name:/Скрипт объекта/})).toBeVisible();
+});
