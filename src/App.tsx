@@ -443,6 +443,7 @@ export default function App() {
   const history = useRef(new History());
   /** Предпросмотр состояний: только для отрисовки, в пресет не попадает. */
   const [statePreview, setStatePreview] = useState<StatePreview | null>(null);
+  const statePreviews=useRef(new Map<string,StatePreview>());
   /**
    * Идёт перетаскивание на сцене.
    *
@@ -610,7 +611,7 @@ export default function App() {
   const overlayConfig = preset.overlay || normalizeOverlay(undefined);
   const primaryId = selection.at(-1) ?? null;
   // Предпросмотр принадлежит тому объекту, который был открыт во вкладке.
-  useEffect(() => { setStatePreview(null); }, [primaryId]);
+  useEffect(() => { statePreviews.current.clear();setStatePreview(null); }, [primaryId]);
   const selected = preset.objects.find((object) => object.id === primaryId) || null;
   // Порядок важен: последний элемент — основной объект, его и показывает инспектор.
   const selectedObjects = selection
@@ -1092,10 +1093,11 @@ export default function App() {
    * Поэтому уход из вкладки сам возвращает объект на место, а отменять нечего —
    * истории у предпросмотра нет.
    */
-  const previewState = useCallback((preview: StatePreview | null, objectId?: string) => {
+  const previewState = useCallback((preview: StatePreview | null, objectId?: string, source="default") => {
     // Объект вкладки приходит явно: последний в выделении — не всегда он.
     const id = objectId || selectionRef.current.at(-1);
-    setStatePreview(id && preview ? { ...preview, id } : null);
+    if(id&&preview)statePreviews.current.set(source,{...preview,id});else statePreviews.current.delete(source);
+    setStatePreview([...statePreviews.current.values()].at(-1)??null);
   }, []);
 
   /**
@@ -1599,12 +1601,12 @@ export default function App() {
             onPenSmoothing={penSmoothing}
             onPenClosed={penClosed}
           />,source);
-  const renderDetails=(panel:PanelInstance)=>{
+  const renderDetails=(panel:PanelInstance,active:boolean)=>{
     const live=panel.binding==='auto'?preset.objects.find(o=>o.id===primaryId)??null:preset.objects.find(o=>o.id===panel.binding)??null;
     if(live&&panel.binding!=='auto')pinnedObjects.current.set(panel.id,live);
     const selected=live??(panel.binding!=='auto'?pinnedObjects.current.get(panel.id)??null:null);
     const selectedObjects=panel.binding==='auto'?preset.objects.filter(o=>selection.includes(o.id)):selected?[selected]:[];
-    return (<div className="dock-bound-view">{panel.binding!=='auto'&&<label className="dock-binding">{live?'Объект':'Объект удалён'}<select aria-label="Объект закреплённой панели" value={live?.id??''} onChange={e=>setWorkspace(current=>({...current,panels:current.panels.map(p=>p.id===panel.id?{...p,binding:e.target.value}:p)}))}><option value="" disabled>Выберите объект</option>{preset.objects.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></label>}<div style={{display:panel.binding!=='auto'&&!live?'none':'contents'}}><RightPanel panelTab={panel.kind as import("./components/RightPanel").Tab} onNavigate={kind=>dockApi.current?.open(kind)}
+    return (<div className="dock-bound-view">{panel.binding!=='auto'&&<label className="dock-binding">{live?'Объект':'Объект удалён'}<select aria-label="Объект закреплённой панели" value={live?.id??''} onChange={e=>setWorkspace(current=>({...current,panels:current.panels.map(p=>p.id===panel.id?{...p,binding:e.target.value}:p)}))}><option value="" disabled>Выберите объект</option>{preset.objects.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></label>}<div style={{display:panel.binding!=='auto'&&!live?'none':'contents'}}><RightPanel active={active} panelTab={panel.kind as import("./components/RightPanel").Tab} onNavigate={kind=>dockApi.current?.open(kind)}
           selected={selected}
           selectedCount={selection.length}
           objects={preset.objects}
@@ -1633,7 +1635,7 @@ export default function App() {
           onStatesQuiet={normalizeStateScripts}
           onBase={(base, id) => restoreBase(base, id)}
           onArtPose={(artPose,id)=>setPreset(current=>({...current,objects:current.objects.map(o=>o.id===id?{...o,artPose}:o)}))}
-          onPreviewState={(preview, id) => previewState(preview, id)}
+          onPreviewState={(preview, id) => previewState(preview, id,panel.id)}
           dragging={dragging}
           onText={updateTextObjects}
           onColors={updateColorObjects}
@@ -1774,7 +1776,7 @@ export default function App() {
         </div>
       </header>
 
-      <DockWorkspace frameRef={engine.frameRef} commandContext={linkedCommandContext} value={workspace} onChange={setWorkspace} apiRef={dockApi} render={(panel,active)=>panel.kind==='objects'?renderTree():panel.kind==='scene'?renderScene(panel.id):renderDetails(panel)}/>
+      <DockWorkspace frameRef={engine.frameRef} commandContext={linkedCommandContext} value={workspace} onChange={setWorkspace} apiRef={dockApi} render={(panel,active)=>panel.kind==='objects'?renderTree():panel.kind==='scene'?renderScene(panel.id):renderDetails(panel,active)}/>
 
       <footer className="statusbar">
         <div className="status-left">

@@ -25,6 +25,7 @@ import {
 } from "../engine/scripts";
 
 interface RightPanelProps {
+  active?:boolean;
   panelTab?:Tab;
   onNavigate?:(tab:Tab)=>void;
   selected: RigObject | null;
@@ -241,7 +242,7 @@ export function RightPanel(props: RightPanelProps) {
           modules={props.modules}
         /></ParameterSources.Provider>
       ) : tab === "states" ? (
-        <StatesPanel
+        <StatesPanel active={props.active}
           object={props.selected}
           frame={props.frame}
           inputs={props.inputs}

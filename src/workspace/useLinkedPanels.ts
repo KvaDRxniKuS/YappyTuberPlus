@@ -60,7 +60,7 @@ export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,ren
    if(message.type==='hide')change({...current,panels:current.panels.map(p=>panelHost(p)===host&&p.window==='open'?{...p,window:'hidden'}:p)});
    if(message.type==='ui'&&typeof message.panel==='string'&&current.panels.some(p=>p.id===message.panel&&panelHost(p)===host)&&message.values&&typeof message.values==='object')panelUiStore(message.panel).replace(message.values);
    if(message.type==='invoke'&&typeof message.request==='string'&&typeof message.callback==='string'){
-    const key=`${host}:${message.request}`;let result=results.get(key);if(!result){result=Promise.resolve().then(()=>{const p=latest.current.value.panels.find(p=>p.id===message.panel&&p.window==='open'&&panelHost(p)===host);if(!p)throw new Error('Панель перемещена или закрыта.');if(message.epoch!==epoch.current.revision&&message.callback.split('.').at(-1)!=='checkScript'){
+    const key=`${host}:${message.request}`;let result=results.get(key);if(!result){result=Promise.resolve().then(()=>{const p=latest.current.value.panels.find(p=>p.id===message.panel&&p.window==='open'&&panelHost(p)===host);if(!p)throw new Error('Панель перемещена или закрыта.');if(message.epoch!==epoch.current.revision&&!['checkScript','onPreviewState'].includes(message.callback.split('.').at(-1)!)){
      const name=message.callback.split('.').at(-1),before=contexts.current.get(message.epoch),now=latest.current.context as {preset?:object;selection?:unknown}|undefined;
      const stream=p.kind==='scene'&&['onDragStart','onDragObjects','onTransform','onArtMesh','onPivot','onPenPoints'].includes(name);
      const previous=before?.preset.deref();const cleanup=p.kind==='scene'&&['onDragEnd','onPenDragEnd'].includes(name);

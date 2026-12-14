@@ -261,7 +261,7 @@ test("brush recording in layer key is undone in one step and key context menu co
  test.setTimeout(60000);
  const preset=project(),object=preset.objects[0],layer=makeLayer(0,"test");layer.poses=[{at:0,pose:{}},{at:1,pose:{}}];
  object.script=writeStates(object.script,{layers:[layer]},object).script;
- await open(page,preset);await page.getByRole("button",{name:"Состояния",exact:true}).click();
+ await open(page,preset);await page.getByRole("tab",{name:/^Состояния/}).click();
  await expect(page.locator(".states-key")).toHaveCount(2);
  const brush=page.getByRole("button",{name:"Кисть артмеша",exact:true});await brush.click();await brush.hover();await page.getByLabel("Радиус кисти артмеша").fill("25");
  const canvas=page.locator(".scene-viewport canvas").first(),box=(await canvas.boundingBox())!;
@@ -289,7 +289,7 @@ test("brush recording in layer key is undone in one step and key context menu co
 test("source picker selects individual ancestors or unrelated surfaces",async({page})=>{
  const preset=project(),base=preset.objects[0];
  preset.objects=[{...base,id:"face",name:"Лицо",kind:"group"},{...base,id:"mask",name:"Маска",kind:"group",parentId:"face"},{...base,id:"eye",name:"Глаз",parentId:"mask",deformParent:true,deformSources:["face"]},{...base,id:"other",name:"Другой",kind:"group"}];
- await open(page,preset);await page.locator(".tree-row").filter({hasText:"Глаз"}).click();await page.getByRole("button",{name:"Параметры",exact:true}).click();
+ await open(page,preset);await page.locator(".tree-row").filter({hasText:"Глаз"}).click();await page.getByRole("tab",{name:/^Параметры/}).click();
  const sources=page.getByRole("group",{name:"Источники деформации"});
  await expect(sources.getByRole("button",{name:"Лицо",exact:true})).toHaveAttribute("aria-pressed","true");
  await expect(sources.getByRole("button",{name:"Маска",exact:true})).toHaveAttribute("aria-pressed","false");
@@ -428,11 +428,13 @@ test("deleting the last state layer clears its preview without closing the panel
  const canvas=page.locator(".scene-viewport canvas").first();
  await page.mouse.move(0,0);
  const box=(await canvas.boundingBox())!;
- const shot=()=>page.screenshot({clip:{...box,height:Math.min(box.height,500)}});
+ const shot=()=>page.screenshot({clip:{...box,height:Math.min(box.height,450)}});
  const before=await shot();
- await page.getByRole("button",{name:"Состояния",exact:true}).click();
+ await page.getByRole("tab",{name:/^Состояния/}).click();
  await expect(page.locator(".states-key")).toHaveCount(1);
  await expect.poll(async()=>(await shot()).equals(before)).toBe(false);
+ await page.getByRole('tab',{name:/^Поведение/}).click();await expect.poll(async()=>(await shot()).equals(before)).toBe(true);
+ await page.getByRole('tab',{name:/^Состояния/}).click();await expect.poll(async()=>(await shot()).equals(before)).toBe(false);
  await page.getByTitle("Удалить слой",{exact:true}).click();
  await expect(page.locator(".states-key")).toHaveCount(0);
  await expect.poll(async()=>(await shot()).equals(before)).toBe(true);
@@ -460,7 +462,7 @@ test("transform scales base and edits Ctrl zone separately with one undo",async(
 
 test("base transform records scale in selected state key without changing mesh",async({page})=>{
  const preset=project(),object=preset.objects[0],layer=makeLayer(0,"test");layer.poses=[{at:0,pose:{}}];object.script=writeStates(object.script,{layers:[layer]},object).script;
- await open(page,preset);await page.getByRole("button",{name:"Состояния",exact:true}).click();await expect(page.locator(".states-key")).toHaveCount(1);
+ await open(page,preset);await page.getByRole("tab",{name:/^Состояния/}).click();await expect(page.locator(".states-key")).toHaveCount(1);
  await page.keyboard.press("KeyG");await page.getByTitle("Вписать сцену",{exact:true}).click();
  const canvas=page.locator(".scene-viewport canvas").first(),box=(await canvas.boundingBox())!,z=Math.max(.05,Math.min((box.width-70)/400,(box.height-70)/300,2));
  const x=box.x+(box.width-400*z)/2+260*z,y=box.y+(box.height-300*z)/2+200*z;
@@ -513,7 +515,7 @@ test("tree arrows expand and collapse hierarchy and Ctrl+D copies a subtree",asy
 
 test("visibility mouth and eye are opt-in factors with removal persistence",async({page})=>{
  const preset=project();preset.modules=[{name:"mic",type:"loudness",enabled:true,source:"live",config:{}},{name:"blink",type:"autoblink",enabled:true,source:"manual",config:{}}];
- await open(page,preset);await page.getByRole("button",{name:"Поведение",exact:true}).click();
+ await open(page,preset);await page.getByRole("tab",{name:/^Поведение/}).click();
  const section=page.locator(".visibility-section"),add=page.getByLabel("Добавить множитель видимости");
  await expect(section.getByText("Множителей нет",{exact:true})).toBeVisible();
  await expect(page.getByLabel("Источник речи")).toHaveCount(0);await expect(page.getByLabel("Источник моргания")).toHaveCount(0);
@@ -523,7 +525,7 @@ test("visibility mouth and eye are opt-in factors with removal persistence",asyn
  await page.getByTitle("Удалить множитель рта",{exact:true}).click();await page.getByTitle("Удалить множитель глаза",{exact:true}).click();
  await expect(section.getByText("Множителей нет",{exact:true})).toBeVisible();
  await expect.poll(async()=>{const {readBehaviour}=await import("../../src/engine/behaviour");return readBehaviour((await stored(page)).objects[0].script).eye;}).toBe("none");
- await page.reload();await page.getByRole("button",{name:"Поведение",exact:true}).click();await expect(page.locator(".visibility-empty")).toBeVisible();
+ await page.reload();await page.getByRole("tab",{name:/^Поведение/}).click();await expect(page.locator(".visibility-empty")).toBeVisible();
 });
 
 test("state angle preview rotates child position as well as its mesh orientation",async({page})=>{
@@ -531,17 +533,17 @@ test("state angle preview rotates child position as well as its mesh orientation
  const preset=project(),parent=preset.objects[0],layer=makeLayer(0,"test");
  layer.poses=[{at:0,pose:{rotation:90}}];parent.script=writeStates(parent.script,{layers:[layer]},parent).script;
  preset.objects.push({...structuredClone(parent),id:"child",name:"Ребёнок",parentId:parent.id,script:childScript(),base:{...parent.base,x:200,y:80},width:50,height:40,artMesh:generateRegularArt(2,2,50,40)});
- await open(page,preset);await page.getByRole("button",{name:"Состояния",exact:true}).click();await expect(page.locator(".states-key")).toHaveCount(1);
+ await open(page,preset);await page.getByRole("tab",{name:/^Состояния/}).click();await expect(page.locator(".states-key")).toHaveCount(1);
  await page.mouse.move(0,0);
  const canvas=page.locator(".scene-viewport canvas").first(),box=(await canvas.boundingBox())!;
- const clip={...box,height:Math.min(500,box.height)};
+ const clip={...box,height:Math.min(450,box.height)};
  const expected=structuredClone(preset);expected.objects[0].script=rootScript();expected.objects[0].base.rotation=90;
  expected.objects[1].script=rootScript();expected.objects[1].base={...expected.objects[1].base,x:100,y:180,rotation:90};
  const reference=await page.context().newPage();
  try{
   await open(reference,expected);await reference.mouse.move(0,0);
   const refCanvas=reference.locator(".scene-viewport canvas").first(),refBox=(await refCanvas.boundingBox())!;
-  const referenceImage=await reference.screenshot({clip:{...refBox,height:Math.min(500,refBox.height)}});
+  const referenceImage=await reference.screenshot({clip:{...refBox,height:Math.min(450,refBox.height)}});
   await expect.poll(async()=>(await page.screenshot({clip})).equals(referenceImage)).toBe(true);
  }finally{await reference.close();}
 });

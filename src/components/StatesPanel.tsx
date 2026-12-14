@@ -66,6 +66,7 @@ const SNAP = 0.05;
 const HIT = 0.02;
 
 interface StatesPanelProps {
+  active?:boolean;
   object: RigObject | null;
   frame: RigFrame | null;
   inputs: InputValues;
@@ -406,7 +407,7 @@ export function StatesPanel(props: StatesPanelProps) {
    * возвращает объект на место — без истории и без «двойного применения».
    */
   useEffect(() => {
-    if (!object || !layer) {
+    if (props.active===false || !object || !layer) {
       // Удаление последнего слоя не размонтирует панель. Нельзя оставлять
       // предпросмотр удалённого слоя в сцене и у наследующих его детей.
       if (sent.current !== null) {
