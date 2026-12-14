@@ -216,6 +216,7 @@ export default function App() {
   const [layout, setLayout] = useState<EditorLayout>(loadLayout);
   const [workspace,setWorkspace]=useState<Workspace>(()=>{try{return readWorkspace(JSON.parse(localStorage.getItem('yappytuberplus.workspace.v1')??'null'));}catch{return defaultWorkspace();}});
   const dockApi=useRef<DockApi|null>(null);
+  const pinnedObjects=useRef(new Map<string,RigObject>());
   useEffect(()=>{try{localStorage.setItem('yappytuberplus.workspace.v1',JSON.stringify(workspace));}catch{}},[workspace]);
   const [paused, setPaused] = useState(false);
   const [tool, setTool] = useState<SceneTool>("move");
@@ -1466,7 +1467,7 @@ export default function App() {
   };
 
   const linkedCommandContext=useMemo(()=>({preset,selection}),[preset,selection]);
-  const renderTree=()=>(<TreePanel
+  const renderTree=()=>(<TreePanel onOpenPanel={(kind,id)=>dockApi.current?.openReference(kind,id)}
           objects={preset.objects}
           selectedIds={selection}
           primaryId={primaryId}
@@ -1589,9 +1590,11 @@ export default function App() {
             onPenClosed={penClosed}
           />);
   const renderDetails=(panel:PanelInstance)=>{
-    const selected=panel.binding==='auto'?preset.objects.find(o=>o.id===primaryId)??null:preset.objects.find(o=>o.id===panel.binding)??null;
+    const live=panel.binding==='auto'?preset.objects.find(o=>o.id===primaryId)??null:preset.objects.find(o=>o.id===panel.binding)??null;
+    if(live&&panel.binding!=='auto')pinnedObjects.current.set(panel.id,live);
+    const selected=live??(panel.binding!=='auto'?pinnedObjects.current.get(panel.id)??null:null);
     const selectedObjects=panel.binding==='auto'?preset.objects.filter(o=>selection.includes(o.id)):selected?[selected]:[];
-    return (<RightPanel panelTab={panel.kind as import("./components/RightPanel").Tab} onNavigate={kind=>dockApi.current?.open(kind)}
+    return (<div className="dock-bound-view">{panel.binding!=='auto'&&<label className="dock-binding">{live?'Объект':'Объект удалён'}<select aria-label="Объект закреплённой панели" value={live?.id??''} onChange={e=>setWorkspace(current=>({...current,panels:current.panels.map(p=>p.id===panel.id?{...p,binding:e.target.value}:p)}))}><option value="" disabled>Выберите объект</option>{preset.objects.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></label>}<div style={{display:panel.binding!=='auto'&&!live?'none':'contents'}}><RightPanel panelTab={panel.kind as import("./components/RightPanel").Tab} onNavigate={kind=>dockApi.current?.open(kind)}
           selected={selected}
           selectedCount={selection.length}
           objects={preset.objects}
@@ -1669,7 +1672,7 @@ export default function App() {
               onEnvironment={setEnvironment}
             />
           )}
-        />);
+        /></div></div>);
   };
 
   // Библиотека модулей читается из папки modules при старте. Ждём её, иначе

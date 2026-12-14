@@ -29,3 +29,8 @@ test('linked layout copies remain in one host and return as a group',async({page
  await expect(view.locator('.cm-content')).toBeVisible();await view.getByRole('button',{name:'Копия: Скрипт объекта',exact:true}).click();await expect(view.getByRole('tab',{name:/Скрипт объекта/})).toHaveCount(2);
  await view.getByRole('button',{name:'Вернуть в редактор',exact:true}).click();await page.bringToFront();await expect(page.getByRole('tab',{name:/Скрипт объекта/})).toHaveCount(2);
 });
+
+test('object context menu opens a pinned reference and hides it outside the gear list',async({page})=>{
+ await open(page);await page.locator('.tree-row').first().click({button:'right'});const opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Открыть отдельно: Скрипт объекта',exact:true}).click();const view=await opened;
+ await expect(view.locator('.cm-content')).toBeVisible();await expect(view.getByLabel('Объект закреплённой панели')).toHaveValue('character');await page.bringToFront();await page.locator('.tree-row').filter({hasText:'Тело'}).click();await expect(view.getByLabel('Объект закреплённой панели')).toHaveValue('character');await view.getByRole('button',{name:'Вернуть в редактор',exact:true}).click();await page.bringToFront();await expect(page.getByRole('tab',{name:/Скрипт объекта.*📌/})).toHaveCount(1);
+});

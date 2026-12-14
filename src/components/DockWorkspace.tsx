@@ -4,7 +4,7 @@ import {useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {Settings,X,Copy} from 'lucide-react';
 import {defaultWorkspace,dockId,dockLeaves,dockTarget,filterDock,mapDock,moveWorkspaceNode,moveWorkspacePanel,placeDockTab,readWorkspace,PANEL_TITLES,type DockEdge,type DockNode,type PanelInstance,type PanelKind,type Workspace} from '../engine/workspace';
-export interface DockApi {open:(kind:PanelKind,binding?:string,copy?:boolean)=>void}
+export interface DockApi {openReference:(kind:PanelKind,binding:string)=>void;open:(kind:PanelKind,binding?:string,copy?:boolean)=>void}
 interface Props {remote?:boolean;commandContext?:unknown;value:Workspace;onChange:(value:Workspace)=>void;render:(panel:PanelInstance,active:boolean)=>ReactNode;apiRef:React.MutableRefObject<DockApi|null>}
 /** Each panel has one stable portal container. Reparent containers, never remount editors. */
 export function DockWorkspace({value,onChange,render,apiRef,remote=false,commandContext}:Props){
@@ -22,7 +22,7 @@ export function DockWorkspace({value,onChange,render,apiRef,remote=false,command
   const panel=existing||{id:dockId(),kind,binding};const leaf=dockLeaves(value.root).find(l=>l.tabs.includes(panel.id));
   onChange({...value,panels:existing?value.panels:[...value.panels,panel],root:leaf?mapDock(value.root,leaf.id,n=>n.type==='tabs'?{...n,active:panel.id}:n):placeDockTab(value.root,panel.id,dockLeaves(value.root).at(-1)?.id??null,'center')});
  };
- apiRef.current={open};
+ apiRef.current={open,openReference:(kind,binding)=>{const old=value.panels.find(p=>p.kind===kind&&p.binding===binding&&p.window==='hidden');if(old){linked.show(old);return;}const id=dockId();onChange({...value,panels:[...value.panels,{id,kind,binding,host:id,window:'open'}],detached:{...value.detached,[id]:{id:dockId(),type:'tabs',tabs:[id],active:id}}});}};
  const close=(id:string)=>{window.dispatchEvent(new Event('yappy-flush-editors'));onChange({...value,root:filterDock(value.root,tab=>tab!==id)});};
  const reset=()=>{window.dispatchEvent(new Event('yappy-flush-editors'));onChange(defaultWorkspace());};
  const drop=()=>{if(!drag||!hover)return;window.dispatchEvent(new Event('yappy-flush-editors'));onChange(drag.panel?moveWorkspacePanel(value,drag.panel,null,hover.id,hover.edge):moveWorkspaceNode(value,null,drag.node!,null,hover.id,hover.edge));setDrag(null);setHover(null);};

@@ -2663,3 +2663,9 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 10px; heigh
 .dock-settings { position:fixed; top:70px; right:16px; z-index:90; background:#1e252e; padding:16px; border:1px solid #59616f; max-height:80vh; overflow:auto; width:340px; box-shadow:0 12px 40px #0008; }
 .dock-settings label { display:flex; align-items:center; gap:8px; padding:4px 0; }.dock-settings label button { margin-left:auto; }
 .dock-empty { display:flex; align-items:center; justify-content:center; flex:1; gap:10px; }
+.dock-bound-view { display:flex; flex-direction:column; min-width:0; min-height:0; width:100%; }
+.dock-bound-view > .dock-binding { padding:5px; display:flex; gap:8px; align-items:center; font-size:11px; }
+.dock-binding select { min-width:0; flex:1; background:#15191e; }
+.dock-bound-view .right-panel { flex:1; min-height:0; width:100%; }
+.linked-panel-title { display:flex; align-items:center; justify-content:space-between; padding:8px; background:#202630; }
+.linked-panel-window { min-width:340px; }.linked-panel-error { padding:8px; background:#6f302f; }

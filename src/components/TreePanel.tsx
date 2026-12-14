@@ -1,3 +1,4 @@
+import {PANEL_TITLES,type PanelKind} from '../engine/workspace';
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Box, ChevronDown, ChevronRight, Copy, Eye, EyeOff, FileImage, FileVideo, Film,
@@ -30,6 +31,7 @@ function TreeThumbnail({ object }: { object: RigObject }) {
 }
 
 interface TreePanelProps {
+  onOpenPanel?:(kind:PanelKind,id:string)=>void;
   objects: RigObject[];
   selectedIds: string[];
   primaryId: string | null;
@@ -319,6 +321,7 @@ export function TreePanel(props: TreePanelProps) {
     const target = objects.find((item) => item.id === id);
     if (!target) return [];
     return [
+      ...(props.onOpenPanel?(['behaviour','states','parameters','shape','object'] as PanelKind[]).map(kind=>({label:`Открыть отдельно: ${PANEL_TITLES[kind]}`,onSelect:()=>props.onOpenPanel?.(kind,id)})):[]),
       { label: "Переименовать", hint: "F2", onSelect: () => props.onRequestRename(id) },
       { label: "Дублировать", hint: "Ctrl+D", onSelect: () => { props.onSelect(id); props.onDuplicate(); } },
       { label: "", rule: true },
