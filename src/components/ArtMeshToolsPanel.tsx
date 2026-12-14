@@ -1,7 +1,7 @@
 import type {ReactNode} from "react";
 import {X,Layers3} from "lucide-react";
 /** One secondary toolbar: generation is always visible, no empty tool tabs. */
-export function ArtMeshToolsPanel({onClose,tools,mesh}:{name:string;onClose:()=>void;tools:ReactNode;mesh:ReactNode}){
+export function ArtMeshToolsPanel({onClose,tools,mesh}:{onClose:()=>void;tools:ReactNode;mesh:ReactNode}){
  return <aside className="artmesh-panel artmesh-toolbar" aria-label="Редактор артмеша">
   <div className="artmesh-toolbar-title"><Layers3 size={14}/><span>Артмеш</span></div>
   <div className="artmesh-panel-body">

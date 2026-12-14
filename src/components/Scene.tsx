@@ -287,7 +287,7 @@ export function Scene(props: SceneProps) {
   useEffect(()=>{
     const key=(event:KeyboardEvent)=>{
       const current=propsRef.current;
-      if(edgeToolRef.current&&event.key==='Escape'){artEdgeAnchor.current=null;setArtEdgeTool(false);markDirty();event.preventDefault();event.stopImmediatePropagation();return;}
+      if(edgeToolRef.current&&event.key==='Escape'&&!(event.target as HTMLElement)?.closest('input,textarea,select,[contenteditable=true]')){artEdgeAnchor.current=null;setArtEdgeTool(false);markDirty();event.preventDefault();event.stopImmediatePropagation();return;}
       if(!event.ctrlKey&&!event.metaKey&&['KeyV','KeyM','KeyL','KeyB'].includes(event.code)&&!(event.target as HTMLElement)?.closest('input,textarea,select,[contenteditable=true]'))setArtEdgeTool(false);
       if(event.key==='Escape'&&floatingPaste.current){floatingPaste.current=null;setArtContext(null);markDirty();event.preventDefault();event.stopImmediatePropagation();return;}
       if(current.tool!=="deform"&&current.tool!=="warp"&&current.tool!=="brush"&&!(current.tool==="transform"&&artToolRef.current.pointTarget))return;
@@ -945,7 +945,7 @@ export function Scene(props: SceneProps) {
           <button title="Вписать сцену" onClick={fit}><Focus size={15} /></button>
         </div>
       </div>
-      {artPanelOpen&&(props.tool==="warp"||props.tool==="deform")&&meshTarget&&["sprite","media","shape","group"].includes(meshTarget.kind??"sprite")&&<ArtMeshToolsPanel name={meshTarget.name||meshTarget.id} onClose={()=>setArtPanelOpen(false)} tools={<><button onClick={()=>chooseSceneTool(props.tool)}>Выйти из артмеша (Esc)</button>
+      {artPanelOpen&&(props.tool==="warp"||props.tool==="deform")&&meshTarget&&["sprite","media","shape","group"].includes(meshTarget.kind??"sprite")&&<ArtMeshToolsPanel onClose={()=>setArtPanelOpen(false)} tools={<><button onClick={()=>chooseSceneTool(props.tool)}>Выйти из артмеша (Esc)</button>
 {props.tool==="deform"&&<label className="artmesh-check"><input type="checkbox" checked={artReference} onChange={e=>setArtReference(e.target.checked)}/>Показывать исходник для обводки</label>}
 {!meshTarget.artMesh&&<span className="artmesh-hint">R: клик по сцене — первая точка. Генерация — кнопкой «Генератор…».</span>}
             {meshTarget.artMesh&&<>
@@ -1045,7 +1045,7 @@ export function Scene(props: SceneProps) {
             const shapeItem=artBrush&&pointObject?.shape&&(current.tool==="pen"||!pointObject.artMesh)?pointObject.shape.items.find(item=>item.points.length>0&&(!current.pen||current.pen.objectId!==pointObject.id||item.id===current.pen.itemId)):undefined;
             const shapeBrush=shapeItem?{itemId:shapeItem.id,smoothing:shapeItem.points.map((_,i)=>smoothingOf(shapeItem,i))}:undefined;
             const artObject=pointObject&&shapeItem?{...pointObject,artPose:{},artMesh:{schema:1 as const,nextId:shapeItem.points.length,vertices:shapeItem.points.map((rest,i)=>({id:`v${i}`,rest,uv:{x:rest.x/pointObject.width,y:rest.y/pointObject.height}})),triangles:[] as [string,string,string][]}}:pointObject;
-            if(artObject&&!artObject.artMesh&&current.tool==="deform"&&!artBrush&&!event.altKey&&!event.ctrlKey&&!event.metaKey){
+            if(!edgeTool&&artObject&&!artObject.artMesh&&current.tool==="deform"&&!artBrush&&!event.altKey&&!event.ctrlKey&&!event.metaKey){
               const frame=liveFrame(current.preset),matrix=objectMatrix(artObject,frame?.objects[artObject.id]??staticValues(artObject));
               try{commitArtTopology(artObject.id,{type:"create",point:artEditorPoint(artObject,point,matrix),connect:true});setArtTopologyError("");}catch(error){setArtTopologyError(error instanceof Error?error.message:"Не удалось создать точку.");}markDirty();return;
             }

@@ -737,7 +737,10 @@ test('selected object appears in Objects heading and whole mesh and selected fra
  const toolbar=page.getByLabel('Редактор артмеша',{exact:true});await expect(toolbar.locator('.artmesh-toolbar-title')).toHaveText('Артмеш');
  await toolbar.getByRole('button',{name:'Копировать артмеш',exact:true}).click();
  const clip=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('yappytuberplus.artmesh.clip.v1')!));expect((await clip()).mesh.vertices).toHaveLength(4);
- await toolbar.getByRole('button',{name:'Копировать точки',exact:true}).click();expect((await clip()).mesh.vertices).toHaveLength(4);
+ await page.keyboard.press('KeyR');await page.getByTitle('Вписать сцену',{exact:true}).click();
+ const box=(await page.locator('.scene-viewport canvas').first().boundingBox())!,z=Math.max(.05,Math.min((box.width-70)/400,(box.height-70)/300,2));
+ await page.mouse.click(box.x+(box.width-400*z)/2+100*z,box.y+(box.height-300*z)/2+80*z);
+ await toolbar.getByRole('button',{name:'Копировать точки',exact:true}).click();expect((await clip()).mesh.vertices).toHaveLength(1);expect((await clip()).mesh.triangles).toHaveLength(0);
 });
 
 test('dedicated edge tool chains vertices without modifying point selection and Escape returns to editing',async({page})=>{
@@ -749,6 +752,7 @@ test('dedicated edge tool chains vertices without modifying point selection and 
  await click(160,0);await click(0,120);await click(0,0);
  const mesh=async()=>(await stored(page)).objects[0].artMesh;
  await expect.poll(async()=>(await mesh()).manualEdges).toEqual([['v1','v2'],['v2','v0']]);
+ await click(70,60);await expect.poll(async()=>(await mesh()).vertices.length).toBe(4);
  await page.keyboard.press('Escape');await expect(tool).toHaveAttribute('aria-pressed','false');
  await page.keyboard.press('Delete');await expect.poll(async()=>(await mesh()).vertices.map((v:any)=>v.id)).toEqual(['v0','v1','v2']);
  await undo(page);await expect.poll(async()=>(await mesh()).vertices.length).toBe(4);
