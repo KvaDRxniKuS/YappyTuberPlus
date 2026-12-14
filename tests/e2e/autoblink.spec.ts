@@ -54,7 +54,7 @@ const blinkModule = (config: Record<string, unknown>, name = "auto"): ModuleInst
 async function openAutoBlinkCard(page: Page) {
   await page.goto("/");
   await expect(page.locator(".engine-status")).toHaveClass(/ready/, { timeout: 15_000 });
-  await page.getByRole("button", { name: /Модули/ }).click();
+  await page.getByRole("tab", { name: "Модули", exact:true }).click();
   const cards = page.locator(".module-card");
   for (let index = 0; index < await cards.count(); index += 1) {
     const card = cards.nth(index);

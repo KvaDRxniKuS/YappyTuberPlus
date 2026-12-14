@@ -17,11 +17,10 @@ test("закрытие главного окна не ждёт самого се
   // Уничтожение вместо закрытия: destroy() не поднимает closeRequested.
   expect(app).toContain("main.destroy()");
   expect(app).not.toContain("await main.close()");
-  // Дочерние окна закрываются, но обработчик их не ждёт: иначе зависшее
-  // дочернее окно держало бы крестик.
-  expect(app).toContain("void Promise.all([closeOverlayWindow(), closeCaptureWindow()]).finally(finish);");
-  // Страховка на случай, если дочернее окно не ответило вовсе.
-  expect(app).toContain("window.setTimeout(finish, 400);");
+  // Flush linked drafts before destroying the owner; never force-close at 400ms.
+  expect(app).toContain("dockApi.current?.flush()");
+  expect(app).toContain(".then(()=>Promise.all([closeOverlayWindow(),closeCaptureWindow()])).then(finish)");
+  expect(app).not.toContain("window.setTimeout(finish, 400)");
 });
 
 test("крестик завершает процесс, а не только окно", () => {

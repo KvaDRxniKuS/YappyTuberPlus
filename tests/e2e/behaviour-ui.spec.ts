@@ -10,7 +10,7 @@ async function openStudio(page: Page): Promise<void> {
 test("source selectors show one source and retain an explicit second-source choice", async ({ page }) => {
   await openStudio(page);
 
-  await page.locator(".right-tabs button").filter({hasText:"Поведение"}).click();
+  await page.getByRole("tab",{name:/^Поведение/}).click();
   await page.getByLabel("Добавить множитель видимости").selectOption("mouth");
   await page.getByLabel("Добавить множитель видимости").selectOption("eye");
   // Explicit factors show their source even when only one module is available.
@@ -25,7 +25,7 @@ test("source selectors show one source and retain an explicit second-source choi
 
   // Open the module palette and verify it overlays the connected-module list
   // while remaining within the available height of the tab.
-  await page.locator(".right-tabs button").filter({ hasText: "Модули" }).click();
+  await page.getByRole("tab",{name:"Модули",exact:true}).click();
   const addButton = page.getByRole("button", { name: "Добавить модуль" });
   await expect(addButton).toBeVisible();
   const addBox = await addButton.boundingBox();
@@ -45,7 +45,7 @@ test("source selectors show one source and retain an explicit second-source choi
 
   // Adding another Loudness creates a second selectable source.
   await palette.locator(".module-palette-item").filter({ hasText: "Loudness" }).first().click();
-  await page.locator(".right-tabs button").filter({ hasText: "Поведение" }).click();
+  await page.getByRole("tab",{name:/^Поведение/}).click();
   await expect(voice).toBeEnabled();
   await expect(voice.locator("option")).toHaveCount(2);
   await voice.selectOption("loudness");
@@ -68,7 +68,7 @@ test("source selectors show one source and retain an explicit second-source choi
 
 test("секции «Поведения» сворачиваются по одной и сначала раскрыты", async ({ page }) => {
   await openStudio(page);
-  await page.locator(".right-tabs button").filter({ hasText: "Поведение" }).click();
+  await page.getByRole("tab",{name:/^Поведение/}).click();
 
   const wiggle = page.locator(".behaviour-panel .section-toggle").filter({ hasText: "Покачивание" });
   const reaction = page.locator(".behaviour-panel .section-toggle").filter({ hasText: "Реакция" });
@@ -93,7 +93,7 @@ test("секции «Поведения» сворачиваются по одн
 
 test("сброс поведения — возврат к значениям, а не закрытие панели", async ({ page }) => {
   await openStudio(page);
-  await page.locator(".right-tabs button").filter({ hasText: "Поведение" }).click();
+  await page.getByRole("tab",{name:/^Поведение/}).click();
   const reset = page.locator(".behaviour-head .icon-button");
   await expect(reset).toHaveAttribute("title", /Сбросить поведение/);
   // Иконка — круглая стрелка: крестик читался как «закрыть».
@@ -102,7 +102,7 @@ test("сброс поведения — возврат к значениям, а
 
 test("«Добавить модуль» остаётся на виду при прокрутке, а входы шаблона — под описанием", async ({ page }) => {
   await openStudio(page);
-  await page.locator(".right-tabs button").filter({ hasText: "Модули" }).click();
+  await page.getByRole("tab",{name:"Модули",exact:true}).click();
 
   // Кнопка закреплена: после прокрутки списка она не уезжает вверх.
   const panel = page.locator(".modules-panel");
@@ -133,7 +133,7 @@ test("«Добавить модуль» остаётся на виду при п
 
 test("следование за мышью без модуля объясняет, каких входов нет", async ({ page }) => {
   await openStudio(page);
-  await page.locator(".right-tabs button").filter({ hasText: "Поведение" }).click();
+  await page.getByRole("tab",{name:/^Поведение/}).click();
 
   // В стартовом пресете модуля мыши нет: секция есть, но говорит об этом прямо.
   const follow = page.locator(".behaviour-section").filter({ hasText: "Следование за мышью" });
