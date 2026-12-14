@@ -1,0 +1,6 @@
+import {test,expect} from '@playwright/test';
+import {ExternalDockDrag} from '../../src/engine/workspaceDrag';
+const bounds=async()=>[{x:0,y:0,width:500,height:400}];
+test('OS release outside authorizes detach but DOM dragend alone does not',async()=>{let calls=0;const d=new ExternalDockDrag(()=>calls++);d.begin({source:null,panel:'scene'});d.domEnd();expect(calls).toBe(0);expect(await d.release({x:800,y:30},bounds)).toBe(true);expect(calls).toBe(1);});
+test('inside release, cancellation and stale release never detach',async()=>{let calls=0;const d=new ExternalDockDrag(()=>calls++);d.begin({source:null,panel:'scene'});expect(await d.release({x:20,y:20},bounds)).toBe(false);d.begin({source:null,panel:'scene'});const token=d.token;d.cancel();expect(await d.release({x:800,y:20},bounds,token)).toBe(false);d.begin({source:null,panel:'states'});expect(await d.release({x:800,y:20},bounds,token)).toBe(false);expect(calls).toBe(0);d.cancel();});
+test('an async boundary lookup cannot detach a superseded session',async()=>{let done!:(v:{x:number;y:number;width:number;height:number}[])=>void,calls=0;const d=new ExternalDockDrag(()=>calls++);d.begin({source:null,node:'group'});const result=d.release({x:900,y:20},()=>new Promise(resolve=>{done=resolve;}));d.cancel();done(await bounds());expect(await result).toBe(false);expect(calls).toBe(0);});
