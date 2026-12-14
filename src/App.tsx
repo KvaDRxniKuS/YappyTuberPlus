@@ -1,3 +1,5 @@
+import {useEditorMedia} from './workspace/useEditorMedia';
+import {useEditorSceneSample} from './workspace/useEditorSceneSample';
 import {markSceneEdit} from './engine/sceneEditLineage';
 import {cloneElement,type ReactElement} from 'react';
 import {DockWorkspace,type DockApi} from './components/DockWorkspace';
@@ -487,6 +489,8 @@ export default function App() {
   const engine = useRigEngine(
     preset, inputsRef, paused || stopped, overlay.sinkRef, textsRef, moduleInputs.marks,
   );
+  useEditorMedia(presetRef,engine.frameRef);
+  useEditorSceneSample(presetRef,engine.frameRef,engineColors,engineTexts);
   moduleSourceFrame.current=()=>engine.frameRef.current;
   // Требование сцены к ядру считается **по содержимому**: правка формулы, не
   // использующей новых возможностей, требования не поднимает. Число из файла

@@ -43,3 +43,8 @@ test('cross-window tab drop flushes source and destination before moving members
  await leaf.dispatchEvent('drop',{clientX:box.x+box.width/2,clientY:box.y+box.height/2});await expect(view.getByRole('tab',{name:/Состояния/})).toHaveCount(1);await expect(page.getByRole('tab',{name:/Состояния/})).toHaveCount(0);
  await view.getByRole('button',{name:'Вернуть в редактор',exact:true}).click();await page.bringToFront();await expect(page.getByRole('tab',{name:/Состояния/})).toHaveCount(1);
 });
+
+test('ambient scene capture stays in owner after hiding every Scene panel',async({page})=>{
+ await open(page);await page.getByRole('button',{name:'Настроить рабочую область'}).click();await page.getByRole('dialog',{name:'Рабочая область'}).getByLabel('Сцена',{exact:true}).uncheck();
+ const sample=await page.evaluate(async()=>{const path='/src/render/sceneSample.ts';const {sceneSampler}=await import(path);sceneSampler.request();return sceneSampler.sample({x:.5,y:.5,size:.5});});expect(sample).not.toBeNull();
+});

@@ -236,7 +236,7 @@ test("ambient: точка привязывается к цвету так же, 
 });
 
 test("ambient: своя сцена замеряется отдельным проходом без интерфейса", () => {
-  const scene = readFileSync(join(process.cwd(), "src", "components", "Scene.tsx"), "utf8");
+  const scene = readFileSync(join(process.cwd(), "src", "workspace", "useEditorSceneSample.ts"), "utf8");
   expect(scene).toContain("sceneSampler.prepare(");
   expect(scene).toContain("sceneSampler.commit()");
 

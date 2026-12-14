@@ -194,7 +194,7 @@ export function Scene(props: SceneProps) {
   const assets = useRef(new SpriteAssets());
   /** Свет и нормали текущего кадра для прохода объёма. */
   const lighting = useRef(createCollector());
-  const mediaAssets = useRef(new MediaAssets());
+  const mediaAssets = useRef(new MediaAssets({visualOnly:true}));
   /** Видео-маски: маской может быть фильм, тогда видно его текущий кадр. */
   const maskMedia = useRef(new MaskMedia());
   const dirty = useRef(true);
@@ -448,16 +448,6 @@ export function Scene(props: SceneProps) {
     // Замер для ambient — второй проход по тому же кадру, но маленький и без
     // интерфейса: сетка, выделение и серый фон вокруг артборда в средний цвет
     // попасть не должны. Просим его только пока включён модуль «Свет из экрана».
-    const probe = sceneSampler.prepare(preset.canvas.width, preset.canvas.height);
-    if (probe) {
-      drawRig(probe.ctx, shown, frame, assets.current, {
-        preparedMeshes,
-        placeholders: false, lineScale: 1,
-        media: mediaAssets.current, texts: current.texts, maskMedia: maskMedia.current,
-        environment: shown.environment,
-      });
-      sceneSampler.commit();
-    }
     drawGuides(ctx, shown, frame, zoom, current.bounds, current.pivots, current.selectedIds);
     drawSelection(ctx, shown, frame, zoom, current.selectedIds, current.primaryId, current.tool === "pivot");
     // Одна топология: показ базы либо деформированных вершин.
@@ -620,7 +610,6 @@ export function Scene(props: SceneProps) {
   useEffect(() => assets.current.onChange(() => { markDirty("assets"); }), []);
   // Замер для ambient нужен и в простое (стоп, расстановка), когда кадров нет:
   // просьба о замере сама будит отрисовку, иначе свет замирал бы до движения мыши.
-  useEffect(() => sceneSampler.onRequest(() => { markDirty("sampler"); }), []);
   // Файлы из хранилища читаются асинхронно: когда картинка появилась,
   // спрайт нужно поставить в очередь декодирования и перерисовать сцену.
   useEffect(() => onAssetsChanged(() => {
@@ -631,7 +620,6 @@ export function Scene(props: SceneProps) {
     assets.current.dispose();
     mediaAssets.current.dispose();
     maskMedia.current.dispose();
-    sceneSampler.reset();
     if (shadowRef.current) {
       shadowRef.current.width = 0;
       shadowRef.current.height = 0;

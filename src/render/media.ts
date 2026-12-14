@@ -64,6 +64,7 @@ const clamp = (value: number, min: number, max: number) =>
  * источник или доиграть текущий.
  */
 export class MediaAssets {
+  constructor(private options:{visualOnly?:boolean}={}){}
   private entries = new Map<string, Entry>();
 
   /**
@@ -75,7 +76,9 @@ export class MediaAssets {
     for (const object of preset.objects) {
       if (object.kind !== "media") continue;
       alive.add(object.id);
-      const spec = object.media ?? DEFAULT_MEDIA;
+      const original=object.media??DEFAULT_MEDIA;
+      if(this.options.visualOnly&&original.type==="audio")continue;
+      const spec=this.options.visualOnly?{...original,muted:true,volume:0}:original;
       const entry = this.entry(object.id, spec);
       const values = frame?.objects[object.id];
       const visible = object.enabled !== false && (values ? values.visible : object.base.visible) !== 0;
