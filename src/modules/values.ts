@@ -448,23 +448,12 @@ export interface LegacyMigration {
 export function migrateLegacyScript(script: string): LegacyMigration {
   const used: string[] = [];
   let changed = false;
-  // Моргание раньше жило в движке (`signal.blink`) и в ручном модуле
-  // (`manual.blink`); теперь за него отвечает модуль AutoBlink.
-  let result = script.replace(/\b(?:signal|manual)\.blink\b/g, () => {
-    changed = true;
-    used.push("auto");
-    return "auto.blink";
+  // Metadata comments and quoted text are data, not executable identifiers.
+  const result=script.replace(/\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?<![\w.$])[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*/g,token=>{
+    const replacement=token==='signal.blink'||token==='manual.blink'?'auto.blink':LEGACY_ALIASES[token];
+    if(!replacement)return token;
+    changed=true;used.push(replacement.split('.')[0]);return replacement;
   });
-  result = result.replace(
-    /(^|[^\w.$])(speak|loudness|db|talking|viseme_[aeiou])(?![\w.])/g,
-    (match, prefix: string, name: string) => {
-      const replacement = LEGACY_ALIASES[name];
-      if (!replacement) return match;
-      changed = true;
-      used.push(replacement.split(".")[0]);
-      return `${prefix}${replacement}`;
-    },
-  );
   return { script: result, used: [...new Set(used)], changed };
 }
 

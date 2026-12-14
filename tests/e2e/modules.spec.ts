@@ -250,3 +250,11 @@ test("вход value ручного источника не дублируетс
   const rest = groups.find((group) => group.title === "значения кадра");
   expect(rest?.items.map((item) => item.name) ?? []).not.toContain("manual.value");
 });
+
+test("legacy input migration never rewrites metadata, strings or qualified module names",()=>{
+ const metadata='// @behaviour {"visibility":[{"kind":"input","module":"loudness","name":"speak"}]}';
+ const script=metadata+'\ntext = "speak signal.blink"\nx = loudness.speak + speak // talking\n/* manual.blink */';
+ const migrated=migrateLegacyScript(script);
+ expect(migrated.script).toBe(metadata+'\ntext = "speak signal.blink"\nx = loudness.speak + mic.speak // talking\n/* manual.blink */');
+ expect(migrated.used).toEqual(['mic']);expect(migrateLegacyScript(migrated.script).changed).toBe(false);
+});

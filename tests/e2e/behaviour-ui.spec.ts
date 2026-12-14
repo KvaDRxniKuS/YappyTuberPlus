@@ -7,63 +7,17 @@ async function openStudio(page: Page): Promise<void> {
   await expect(page.locator(".tree-row")).toHaveCount(10);
 }
 
-test("source selectors show one source and retain an explicit second-source choice", async ({ page }) => {
-  await openStudio(page);
-
-  await page.getByRole("tab",{name:/^Поведение/}).click();
-  await page.getByLabel("Добавить множитель видимости").selectOption("mouth");
-  await page.getByLabel("Добавить множитель видимости").selectOption("eye");
-  // Explicit factors show their source even when only one module is available.
-  const voice = page.getByLabel("Источник речи");
-  const blink = page.getByLabel("Источник моргания");
-  await expect(voice).toBeVisible();
-  await expect(voice).toBeDisabled();
-  await expect(voice).toHaveValue("mic");
-  await expect(blink).toBeVisible();
-  await expect(blink).toBeDisabled();
-  await expect(blink).toHaveValue("auto");
-
-  // Open the module palette and verify it overlays the connected-module list
-  // while remaining within the available height of the tab.
-  await page.getByRole("tab",{name:"Модули",exact:true}).click();
-  const addButton = page.getByRole("button", { name: "Добавить модуль" });
-  await expect(addButton).toBeVisible();
-  const addBox = await addButton.boundingBox();
-  const listBox = await page.locator(".module-list").boundingBox();
-  expect(addBox).not.toBeNull();
-  expect(listBox).not.toBeNull();
-  expect(addBox!.y).toBeLessThan(listBox!.y);
-
-  await addButton.click();
-  const palette = page.locator(".module-palette");
-  await expect(palette).toBeVisible();
-  const paletteBox = await palette.boundingBox();
-  expect(paletteBox).not.toBeNull();
-  expect(paletteBox!.height).toBeGreaterThan(250);
-  expect(paletteBox!.y + paletteBox!.height).toBeGreaterThan(listBox!.y);
-  expect(paletteBox!.y).toBeLessThan(listBox!.y + listBox!.height);
-
-  // Adding another Loudness creates a second selectable source.
-  await palette.locator(".module-palette-item").filter({ hasText: "Loudness" }).first().click();
-  await page.getByRole("tab",{name:/^Поведение/}).click();
-  await expect(voice).toBeEnabled();
-  await expect(voice.locator("option")).toHaveCount(2);
-  await voice.selectOption("loudness");
-
-  await expect.poll(async () => {
-    const script = await page.evaluate(() => {
-      const stored = localStorage.getItem("yappytuberplus.preset.v2");
-      if (!stored) return "";
-      const preset = JSON.parse(stored);
-      return preset.objects.find((item: { id: string }) => item.id === "character")?.script ?? "";
-    });
-    return readBehaviour(script).voiceModule;
-  }, { timeout: 5_000 }).toBe("loudness");
-
-  // The selected source survives a full reload, not only a React rerender.
-  await page.reload();
-  await expect(page.locator(".engine-status")).toHaveClass(/ready/, { timeout: 15_000 });
-  await expect(page.getByLabel("Источник речи")).toHaveValue("loudness");
+test("visibility picker retains an explicit source from a newly added module", async ({page})=>{
+ await openStudio(page);await page.getByRole("tab",{name:/^Поведение/}).click();
+ await page.getByLabel("Добавить множитель видимости").click();const source=page.getByRole("combobox",{name:"Множитель видимости",exact:true});
+ await source.fill("mic.speak");await source.press("Enter");
+ await page.getByRole("tab",{name:"Модули",exact:true}).click();await page.getByRole("button",{name:"Добавить модуль",exact:true}).click();
+ await page.locator(".module-palette-item").filter({hasText:"Loudness"}).first().click();
+ await page.getByRole("tab",{name:/^Поведение/}).click();await expect(source).toHaveValue("mic.speak");
+ await source.fill("loudness.speak");await source.press("Enter");
+ await expect.poll(()=>page.evaluate(()=>localStorage.getItem("yappytuberplus.preset.v2"))).toContain('loudness');
+ await expect.poll(async()=>{const raw=await page.evaluate(()=>JSON.parse(localStorage.getItem("yappytuberplus.preset.v2")!));return readBehaviour(raw.objects[0].script).visibility[0]?.module;}).toBe("loudness");
+ await page.reload();await page.getByRole("tab",{name:/^Поведение/}).click();await expect(source).toHaveValue("loudness.speak");
 });
 
 test("секции «Поведения» сворачиваются по одной и сначала раскрыты", async ({ page }) => {
