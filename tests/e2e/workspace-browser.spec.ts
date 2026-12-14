@@ -52,7 +52,7 @@ test('ambient scene capture stays in owner after hiding every Scene panel',async
 test('physics test controls in a linked module view are written to the owner singleton',async({page})=>{
  await open(page);await expect.poll(()=>page.evaluate(()=>localStorage.getItem('yappytuberplus.preset.v2'))).not.toBeNull();
  const key=await page.evaluate(async()=>{const path='/src/modules/physics.ts';const {newPhysicsChain}=await import(path);const p=JSON.parse(localStorage.getItem('yappytuberplus.preset.v2')!);const chain=newPhysicsChain();p.modules.push({name:'sim',type:'physics',enabled:true,source:'manual',config:{chains:[chain]}});localStorage.setItem('yappytuberplus.preset.v2',JSON.stringify(p));return `sim.${chain.name}`;});
- await page.reload();await page.getByRole('tab',{name:'Модули',exact:true}).click();const opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Модули',exact:true}).click();const view=await opened;await expect(view.locator('.physics-preview')).toBeVisible();
+ await page.reload();await page.getByRole('tab',{name:'Модули',exact:true}).click();const opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Модули',exact:true}).first().click();const view=await opened;await expect(view.locator('.physics-preview')).toBeVisible();
  await view.evaluate(async key=>{const path='/src/modules/physics.ts';const {physicsTest}=await import(path);physicsTest.set(key,{x:23,y:41,rotation:12,xyEnabled:true});},key);
  await expect.poll(()=>page.evaluate(async key=>{const path='/src/modules/physics.ts';const {physicsTest}=await import(path);return physicsTest.get(key)?.x;},key)).toBe(23);
 });
@@ -75,4 +75,14 @@ test('mesh and state-key clipboards are shared with linked windows without shari
  await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Скрипт объекта',exact:true}).click();const view=await opened;await expect(view.locator('.cm-content')).toBeVisible();
  await page.evaluate(async()=>{const clipPath='/src/engine/artMeshClipboard.ts',meshPath='/src/engine/artDeformation.ts',statePath='/src/engine/stateKeyActions.ts';const {holdArtMesh}=await import(clipPath),{generateRegularArt}=await import(meshPath),{copyStateKey}=await import(statePath);holdArtMesh({width:100,height:100,artMesh:generateRegularArt(2,2,100,100),artPose:{}} as any);copyStateKey({at:.25,pose:{x:7}});});
  const result=await view.evaluate(async()=>{const clipPath='/src/engine/artMeshClipboard.ts',statePath='/src/engine/stateKeyActions.ts';const {heldArtMesh}=await import(clipPath),{heldStateKey}=await import(statePath);const first=heldArtMesh();first.mesh.vertices.length=0;return {vertices:heldArtMesh().mesh.vertices.length,key:heldStateKey()};});expect(result.vertices).toBe(4);expect(result.key.pose.x).toBe(7);
+});
+
+test('module filter survives detaching and returning without leaking into a copy',async({page})=>{
+ await open(page);await page.getByRole('tab',{name:'Модули',exact:true}).click();
+ const search=page.locator('input[placeholder="Поиск по модулям и входам"]:visible');await search.fill('mouse');
+ await page.getByRole('button',{name:'Копия: Модули',exact:true}).click();await expect(search).toHaveValue('');
+ await page.getByRole('tab',{name:'Модули',exact:true}).first().click();await expect(search).toHaveValue('mouse');
+ const opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Модули',exact:true}).first().click();const child=await opened;
+ await expect(child.getByPlaceholder('Поиск по модулям и входам')).toHaveValue('mouse');await child.getByRole('button',{name:'Вернуть в редактор',exact:true}).click();await page.bringToFront();
+ await expect(search).toHaveValue('mouse');await page.reload();await expect(search).toHaveValue('mouse');
 });
