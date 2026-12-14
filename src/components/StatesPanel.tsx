@@ -1,3 +1,4 @@
+import {usePanelState,usePanelScroll} from '../workspace/panelUi';
 import {ScalarField} from "./ScalarField";
 import {scalarValue} from "../engine/scalarValue";
 import {mirrorStateKey,pasteStateKey,copyStateKey,heldStateKey} from "../engine/stateKeyActions";
@@ -95,22 +96,23 @@ interface StatesPanelProps {
 
 export function StatesPanel(props: StatesPanelProps) {
   const object = props.object;
+  const scrollRef=usePanelScroll<HTMLDivElement>(`states:${object?.id}:scroll`);
   const states = useMemo(() => (object ? readStates(object.script) : { layers: [] }), [object]);
-  const [layerIndex, setLayerIndex] = useState(0);
+  const [layerIndex, setLayerIndex] = usePanelState(`states:${object?.id}:layer`,0);
   /**
    * Выбранный ключ свободного слоя. У привязанного слоя выбор не хранится:
    * ключ — это тот, что стоит под точкой таймлайна, поэтому правка поля,
    * уход фокуса или перерисовка его не сбрасывают.
    */
-  const [pickedKey, setPickedKey] = useState(0);
+  const [pickedKey, setPickedKey] = usePanelState(`states:${object?.id}:key`,0);
   /** Черновик имени слоя: в скрипт уходит по Enter или уходу фокуса. */
   const [nameDraft, setNameDraft] = useState("");
   /** Точка таймлайна. `null` — слой без привязки: там поза выбирается ключом. */
-  const [at, setAt] = useState<number | null>(null);
+  const [at, setAt] = usePanelState<number|null>(`states:${object?.id}:at`,null);
   /** Какая строка редактирует имя: клик по названию, а не по всей строке. */
   const [editName, setEditName] = useState<number | null>(null);
   /** Выделенные строки: копирование и правки из меню идут по ним. */
-  const [picked, setPicked] = useState<number[]>([]);
+  const [picked, setPicked] = usePanelState<number[]>(`states:${object?.id}:picked`,[]);
   /** Открытое контекстное меню: где и для какой строки. */
   const [keyMenu,setKeyMenu]=useState<{x:number;y:number;index:number;at:number}|null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; index: number } | null>(null);
@@ -123,7 +125,7 @@ export function StatesPanel(props: StatesPanelProps) {
   const [replaceScale, setReplaceScale] = useState(false);
   /** Зеркало: точка оси в сцене и угол. */
   const [mirrorFor, setMirrorFor] = useState<number[] | null>(null);
-  const [axis, setAxis] = useState({ x: 0, y: 0, angle: 90 });
+  const [axis, setAxis] = usePanelState(`states:${object?.id}:axis`,{ x: 0, y: 0, angle: 90 });
 
   /** Авторская поза объекта: база, снятая при открытии вкладки. */
   const [authorBase, setAuthorBase] = useState<BasePose | null>(null);
@@ -745,7 +747,7 @@ export function StatesPanel(props: StatesPanelProps) {
   const bound = !!layer?.param;
 
   return (
-    <div className="states-panel">
+    <div ref={scrollRef} className="states-panel">
       <div className="states-toolbar">
         <button
           className="states-add"

@@ -1,3 +1,4 @@
+import {PanelUiProvider} from '../workspace/panelUi';
 import {useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {Settings,X,Copy} from 'lucide-react';
@@ -48,7 +49,7 @@ export function DockWorkspace({value,onChange,render,apiRef}:Props){
   if(!drag)return;e.preventDefault();const path=e.nativeEvent.composedPath().filter((el):el is HTMLElement=>el instanceof HTMLElement&&!!el.dataset.dockNode);
   const outer=[...path].reverse().find(el=>{const r=el.getBoundingClientRect();return Math.min(e.clientX-r.left,r.right-e.clientX,e.clientY-r.top,r.bottom-e.clientY)<12;});const el=outer??path[0];if(el)setHover({id:el.dataset.dockNode!,edge:dockTarget(el.getBoundingClientRect(),e.clientX,e.clientY)});
  }} onDrop={e=>{e.preventDefault();drop();}}>{value.root?tree(value.root):<div className="dock-empty"><button onClick={()=>setSettings(true)}>Открыть панели</button><button onClick={reset}>Стандартная раскладка</button></div>}<div hidden ref={parking}/>
- {value.panels.filter(p=>visited.current.has(p.id)).map(panel=>createPortal(render(panel,dockLeaves(value.root).some(l=>l.active===panel.id)),containers.current.get(panel.id)!,panel.id))}</div>
+ {value.panels.filter(p=>visited.current.has(p.id)).map(panel=>createPortal(<PanelUiProvider panel={panel.id}>{render(panel,dockLeaves(value.root).some(l=>l.active===panel.id))}</PanelUiProvider>,containers.current.get(panel.id)!,panel.id))}</div>
  {settings&&<div className="dock-settings" role="dialog" aria-label="Рабочая область"><h3>Панели и раскладки</h3><button onClick={()=>setSettings(false)} aria-label="Закрыть настройки">×</button>
  {(Object.keys(PANEL_TITLES) as PanelKind[]).map(kind=>{const visible=dockLeaves(value.root).some(l=>l.tabs.some(id=>value.panels.some(p=>p.id===id&&p.kind===kind&&p.binding==='auto')));return <label key={kind}><input type="checkbox" aria-label={PANEL_TITLES[kind]} checked={visible} onChange={()=>visible?onChange({...value,root:filterDock(value.root,id=>!value.panels.some(p=>p.id===id&&p.kind===kind&&p.binding==='auto'))}):open(kind)}/>{PANEL_TITLES[kind]}<button onClick={()=>open(kind,'auto',true)}>Ещё копия</button></label>;})}
  <label>Имя раскладки<input value={name} onChange={e=>setName(e.target.value)}/></label><button disabled={!name.trim()} onClick={()=>{const next={...profiles,[name.trim()]:value};setProfiles(next);localStorage.setItem('yappytuberplus.workspaces.saved.v1',JSON.stringify(next));}}>Сохранить раскладку</button>
