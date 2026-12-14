@@ -1045,6 +1045,8 @@ npm run build:wasm
 - [ VARIABLE_SUPPORT_AUDIT.md ](docs/VARIABLE_SUPPORT_AUDIT.md)
 - [ WORKSPACES.md ](docs/WORKSPACES.md)
 
+- [Workspace follow-up roadmap](docs/WORKSPACE_ROADMAP.md)
+
 ## Структура
 
 ```text

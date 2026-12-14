@@ -54,3 +54,34 @@ branch. Browser tests do not certify native Windows behavior.
 - Targeted regression per step, full suite then Windows build/checklist.
 - Keep native runtime and prebuilt WASM limitations explicit; do not bypass checks.
 - No AI work in this roadmap.
+
+## Checkpoint: reliability/docking foundations
+
+Implemented and pushed (each checkpoint tested independently):
+- Per-endpoint self-echo suppression for the native event bus, also tested with
+  broadcast-to-everyone delivery (the behavior that differs from browser IPC).
+- Non-text dock payloads and capture-phase drop interception before CodeMirror.
+- Idempotent native destruction, preserving errors if a live window really
+  cannot close. The native close button remains available.
+- Owner Undo/Redo from linked non-text contexts.
+- Explicit States preview ownership, no fallback to old previews; per-layer
+  timeline/cursor state. Browser handoff between owner and child plus interaction
+  with Scene tested; existing mesh-key recording/preview-clear tests pass.
+- Collapsed-target resolution within the original subtree and geometry preview
+  projected from the same removal/insertion model as commit.
+- Header insertion positions, markers, strip wheel scroll/edge drag scroll;
+  drag-leave preview cleanup and protection from a previous drag-end timeout.
+- Snapshot deduplication, independent frame stream (no frame embedded in each
+  serialized ref), callbacks/views cleaned when panels leave. Reconnection of a
+  host with a new endpoint invalidates cached snapshots; heartbeat remains active.
+
+Combined core regression: **41 passed**, no retries. Additional state preview /
+mesh key regression: **3 passed**; explicit cross-window preview handoff: **1
+passed**. These do not constitute full-suite or native Windows validation.
+
+Still pending: measure native performance after fixing self-echo, broaden stress
+coverage of simultaneous external transfers; finish all View/profile changes,
+context-menu redesign, artmesh UI/tool changes, Settings/autosave/dirty-file exit
+warning, animations and final full regression. No additional product agreement
+has been required so far. The above items are foundations, not completion of the
+entire roadmap.
