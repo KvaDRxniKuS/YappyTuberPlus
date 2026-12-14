@@ -147,3 +147,11 @@ test('dragging within a tab header inserts before the hovered tab instead of app
  await target.dispatchEvent('drop',{dataTransfer:transfer,clientX:box.x+2,clientY:box.y+box.height/2});
  const tabs=page.locator('[data-dock-node="details"] [role="tab"]');await expect(tabs.nth(1)).toHaveText('Глобальные');await expect(tabs.nth(2)).toContainText('Состояния');await expect(page.locator('.dock-insert-marker')).toHaveCount(0);
 });
+
+test('a completed drag cannot clear a new drag and preview leaves a non-hovered window',async({page})=>{
+ await page.clock.install();await open(page);const transfer=await page.evaluateHandle(()=>new DataTransfer()),tab=page.getByRole('tab',{name:'Глобальные',exact:true}).locator('..'),leaf=page.locator('[data-dock-node="view"]'),box=(await leaf.boundingBox())!;
+ await tab.dispatchEvent('dragstart',{dataTransfer:transfer});await tab.dispatchEvent('dragend',{dataTransfer:transfer});await tab.dispatchEvent('dragstart',{dataTransfer:transfer});await page.clock.fastForward(1200);
+ await leaf.dispatchEvent('dragover',{dataTransfer:transfer,clientX:box.x+box.width/2,clientY:box.y+box.height/2});await expect(page.locator('.dock-preview')).toBeVisible();
+ await page.locator('.dock-workspace').dispatchEvent('dragleave',{relatedTarget:null});await expect(page.locator('.dock-preview')).toHaveCount(0);
+ await leaf.dispatchEvent('dragover',{dataTransfer:transfer,clientX:box.x+box.width/2,clientY:box.y+box.height/2});await leaf.dispatchEvent('drop',{dataTransfer:transfer});await expect(page.locator('.dock-preview')).toHaveCount(0);
+});

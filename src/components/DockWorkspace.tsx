@@ -18,7 +18,9 @@ export function DockWorkspace({value,onChange,render,apiRef,remote,commandContex
  const [localDrag,setDrag]=useState<SharedDockDrag|null>(null),[hover,setHover]=useState<{id:string;edge:DockEdge;before?:string;header?:boolean}|null>(null);
  const drag=localDrag??remote?.drag??linked.drag;
  useEffect(()=>{if(!drag)setHover(null);},[drag]);
- const broadcast=(next:SharedDockDrag|null)=>{setDrag(next);if(remote)remote.broadcastDrag(next);else linked.broadcastDrag(next);};
+ const dragEndTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
+ useEffect(()=>()=>clearTimeout(dragEndTimer.current),[]);
+ const broadcast=(next:SharedDockDrag|null)=>{clearTimeout(dragEndTimer.current);setDrag(next);if(remote)remote.broadcastDrag(next);else linked.broadcastDrag(next);};
  const [nativeError,setNativeError]=useState('');
  const native=useNativeDragOut((source,point)=>{if(remote)remote.detach(source,point);else linked.detachDrag(source,point);broadcast(null);},()=>broadcast(null),e=>setNativeError(String(e)));
  const startDrag=(value:{panel?:string;node?:string})=>{const source={...value,source:remote?.host??null};native.begin(source);broadcast(source);};
@@ -63,10 +65,10 @@ export function DockWorkspace({value,onChange,render,apiRef,remote,commandContex
   </section>;
  };
  return <>{linked.starting.length>0&&<span role="status" aria-label="Подключение окна" className="dock-connecting">Подключение окна…</span>}{nativeError&&<div role="alert">{nativeError}</div>}{linked.error&&<div role="alert">{linked.error}</div>}{!remote&&<div className="dock-tools"><button aria-label="Настроить рабочую область" onClick={()=>setSettings(v=>!v)}><Settings size={15}/> Рабочая область</button></div>}
- <div ref={surface} className="dock-workspace" onDragEnd={()=>{native.domEnd();setHover(null);setTimeout(()=>broadcast(null),1000);}} onDragOverCapture={e=>{
+ <div ref={surface} className="dock-workspace" onDragEnd={()=>{native.domEnd();setHover(null);dragEndTimer.current=setTimeout(()=>broadcast(null),1000);}} onDragOverCapture={e=>{
   if(!drag)return;e.preventDefault();e.stopPropagation();if(e.dataTransfer)e.dataTransfer.dropEffect='move';const path=e.nativeEvent.composedPath().filter((el):el is HTMLElement=>el instanceof HTMLElement&&!!el.dataset.dockNode);
   const header=(e.target as HTMLElement).closest('.dock-tabs'),leaf=header?.closest<HTMLElement>('[data-dock-node]');
-  if(header&&leaf){const tab=(e.target as HTMLElement).closest<HTMLElement>('[data-dock-tab]');let before:string|undefined;
+  if(header&&leaf){const r=header.getBoundingClientRect();if(e.clientX<r.left+24)header.scrollLeft-=18;else if(e.clientX>r.right-24)header.scrollLeft+=18;const tab=(e.target as HTMLElement).closest<HTMLElement>('[data-dock-tab]');let before:string|undefined;
    if(tab){const rect=tab.getBoundingClientRect();before=e.clientX<rect.left+rect.width/2?tab.dataset.dockTab:tab.nextElementSibling instanceof HTMLElement?tab.nextElementSibling.dataset.dockTab:undefined;}
    setHover({id:leaf.dataset.dockNode!,edge:'center',before,header:true});return;
   }
