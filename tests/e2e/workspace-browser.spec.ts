@@ -60,3 +60,13 @@ test('physics test controls in a linked module view are written to the owner sin
 test('a host that never starts returns its panels after the startup deadline',async({page})=>{
  await page.clock.install();await open(page);await page.route('**/*linkedPanel=*',route=>route.fulfill({status:200,contentType:'text/html',body:'<html><body>Host failed to start</body></html>'}));await page.getByRole('tab',{name:/Скрипт объекта/}).click();const opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Скрипт объекта',exact:true}).click();await opened;await page.bringToFront();await expect(page.getByRole('tab',{name:/Скрипт объекта/})).toHaveCount(0);await page.clock.fastForward(16000);await expect(page.getByRole('tab',{name:/Скрипт объекта/})).toBeVisible();await expect(page.getByRole('alert')).toContainText('Панели возвращены');
 });
+
+test('scene camera and script cursor survive a linked-window round trip',async({page})=>{
+ await open(page);const canvas=page.locator('.scene-viewport canvas').first();await canvas.hover();await page.mouse.wheel(0,-180);
+ const camera=await page.evaluate(()=>JSON.parse(localStorage.getItem('yappy.panel-ui.scene')!)['scene.view'].camera);
+ let opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Сцена',exact:true}).click();let view=await opened;await expect(view.locator('.scene-viewport')).toBeVisible();
+ await expect.poll(()=>view.evaluate(()=>JSON.parse(localStorage.getItem('yappy.panel-ui.scene')!)['scene.view'].camera)).toEqual(camera);await view.getByRole('button',{name:'Вернуть в редактор',exact:true}).click();await page.bringToFront();await page.getByRole('tab',{name:/Скрипт объекта/}).click();
+ await page.locator('.cm-content:visible').click();await page.keyboard.press('Control+Home');await page.keyboard.press('ArrowRight');await page.keyboard.press('ArrowRight');
+ const key=await page.evaluate(()=>Object.keys(JSON.parse(localStorage.getItem('yappy.panel-ui.object')!)).find(k=>k.endsWith(':view'))!);
+ const cursor=await page.evaluate(key=>JSON.parse(localStorage.getItem('yappy.panel-ui.object')!)[key].anchor,key);opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Скрипт объекта',exact:true}).click();view=await opened;await expect(view.locator('.cm-content')).toBeVisible();await expect.poll(()=>view.evaluate(key=>JSON.parse(localStorage.getItem('yappy.panel-ui.object')!)[key].anchor,key)).toBe(cursor);
+});

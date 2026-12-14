@@ -311,6 +311,7 @@ export function RightPanel(props: RightPanelProps) {
           </div>
           {(tab === "globals" || props.selected) ? <ScriptEditor
             key={editorKey}
+            uiKey={editorKey}
             value={editorValue}
             objectIds={props.objects.map((object) => object.id)}
             globals={props.globals}

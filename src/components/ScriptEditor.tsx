@@ -1,4 +1,4 @@
-import {usePanelUi} from '../workspace/panelUi';
+import {usePanelUi,usePanelState} from '../workspace/panelUi';
 import { useEffect, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { ChevronRight } from "lucide-react";
 import { basicSetup } from "codemirror";
@@ -288,6 +288,7 @@ const hintTooltip = showTooltip.compute([hintField], (state) => {
 });
 
 interface ScriptEditorProps {
+  uiKey?:string;
   value: string;
   objectIds: string[];
   globals: string[];
@@ -326,10 +327,12 @@ interface ScriptEditorProps {
 
 export function ScriptEditor({
   value, objectIds, globals, moduleInputs = [], moduleInputLabels = {}, events = [],
-  constants = [], checkScope, reveal, onOpenIssue, onCheck, onRenameGlobal, onApply,
+  constants = [], checkScope, uiKey=checkScope?.scope??'global', reveal, onOpenIssue, onCheck, onRenameGlobal, onApply,
 }: ScriptEditorProps) {
   const panelUi=usePanelUi();
   const externalUpdate=useRef(false);
+  const valueRef=useRef(value);valueRef.current=value;
+  const uiStoreKey=`script:${uiKey}:view`;
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const applyRef = useRef(onApply);
@@ -365,9 +368,9 @@ export function ScriptEditor({
   renameCallback.current = onRenameGlobal;
   const [renameNote, setRenameNote] = useState<string | null>(null);
   // Шпаргалка и список функций свёрнуты: редактор важнее, подсказки — по клику.
-  const [helpOpen, setHelpOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = usePanelState(`script:${uiKey}:help`,false);
   // Высота шпаргалки: её тянут за верхний край и запоминают между сессиями.
-  const [helpHeight, setHelpHeight] = useState(() => {
+  const [helpHeight, setHelpHeight] = usePanelState(`script:${uiKey}:helpHeight`,() => {
     try {
       const stored = Number(localStorage.getItem(HELP_HEIGHT_KEY));
       return Number.isFinite(stored) && stored >= 90 ? stored : 190;
@@ -660,8 +663,12 @@ export function ScriptEditor({
       });
       return { from: word.from, options, validFor: /^[A-Za-z0-9_.]*$/ };
     };
+    const saved=panelUi?.get<{text:string;base:string;anchor:number;head:number;top:number;left:number}|null>(uiStoreKey,null);
+    const initial=saved&&saved.base===value? saved.text:value;
+    const persist=(editor:EditorView)=>{const selection=editor.state.selection.main;panelUi?.set(uiStoreKey,{text:editor.state.doc.toString(),base:valueRef.current,anchor:selection.anchor,head:selection.head,top:editor.scrollDOM.scrollTop,left:editor.scrollDOM.scrollLeft});};
     const state = EditorState.create({
-      doc: value,
+      doc: initial,
+      selection:saved?{anchor:Math.max(0,Math.min(initial.length,saved.anchor??0)),head:Math.max(0,Math.min(initial.length,saved.head??0))}:undefined,
       extensions: [
         basicSetup,
         language,
@@ -677,6 +684,7 @@ export function ScriptEditor({
           // проверка должны увидеть уже переписанный текст.
           if (update.docChanged&&!externalUpdate.current) renameDeclaration(update);
           if (update.docChanged || update.selectionSet) readHint(update.state);
+          if(!externalUpdate.current&&(update.docChanged||update.selectionSet))persist(update.view);
           if (!update.docChanged) return;
           setHints(scriptHints(update.state.doc.toString()));
           if(externalUpdate.current)return;
@@ -720,14 +728,17 @@ export function ScriptEditor({
     });
     const editor = new EditorView({ state, parent: host.current });
     view.current = editor;
+    if(saved){editor.scrollDOM.scrollTop=saved.top??0;editor.scrollDOM.scrollLeft=saved.left??0;}
+    const scroll=()=>persist(editor);editor.scrollDOM.addEventListener('scroll',scroll,{passive:true});
+    if(initial!==value)timer.current=setTimeout(applyNow,420);
     setHints(scriptHints(value));
     readHint(state);
     runCheck(value);
-    const flush=()=>{if(timer.current)applyNow();};
+    const flush=()=>{if(editor.dom.getClientRects().length)persist(editor);if(timer.current)applyNow();};
     window.addEventListener('yappy-flush-editors',flush);
     window.addEventListener('beforeunload',flush);
     return () => {
-      flush();window.removeEventListener('yappy-flush-editors',flush);window.removeEventListener('beforeunload',flush);
+      flush();editor.scrollDOM.removeEventListener('scroll',scroll);window.removeEventListener('yappy-flush-editors',flush);window.removeEventListener('beforeunload',flush);
       if (timer.current) clearTimeout(timer.current);
       if (checkTimer.current) clearTimeout(checkTimer.current);
       if (noteTimer.current) clearTimeout(noteTimer.current);
@@ -744,7 +755,8 @@ export function ScriptEditor({
     const editor = view.current;
     if (!editor || editor.state.doc.toString() === value) return;
     if(timer.current){clearTimeout(timer.current);timer.current=null;panelUi?.set(`script:${checkData.current.scope??'global'}:conflict`,{text:editor.state.doc.toString()});setRenameNote('Внешнее изменение: локальный черновик сохранён в состоянии панели.');}
-    const cursor = Math.min(editor.state.selection.main.anchor, value.length);
+    const saved=panelUi?.get<{text:string;anchor:number}|null>(uiStoreKey,null);
+    const cursor = Math.min(saved?.text===value?saved.anchor:editor.state.selection.main.anchor,value.length);
     externalUpdate.current=true;
     try{editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: value }, selection: { anchor: cursor } });}finally{externalUpdate.current=false;}
     runCheckRef.current(value);

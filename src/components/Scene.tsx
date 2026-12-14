@@ -1,3 +1,4 @@
+import {usePanelUi,usePanelState} from '../workspace/panelUi';
 import {artPointBounds,pointHandles,hitPointFrame,transformArtPoint,type PointBounds,type PointHandle} from "../engine/artPointTransform";
 import {resolveObjectData} from "../engine/objectData";
 import {PressureCurveEditor} from "./PressureCurveEditor";
@@ -187,10 +188,13 @@ const PIVOT_COLOR = "#e4bd7c";
 const HIDDEN_COLOR = "#7d8790";
 
 export function Scene(props: SceneProps) {
+  const panelUi=usePanelUi();
+  const restored=useRef(panelUi?.get<Record<string,any>>('scene.view',{})??{});
+  const storedStamp=useRef(JSON.stringify(restored.current));
   const viewport = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const camera = useRef<Camera>({ zoom: 0.8, x: 80, y: 40 });
-  const [zoomLabel, setZoomLabel] = useState(80);
+  const camera = useRef<Camera>(restored.current.camera??{ zoom: 0.8, x: 80, y: 40 });
+  const [zoomLabel, setZoomLabel] = useState(()=>Math.round(camera.current.zoom*100));
   const assets = useRef(new SpriteAssets());
   /** Свет и нормали текущего кадра для прохода объёма. */
   const lighting = useRef(createCollector());
@@ -199,43 +203,44 @@ export function Scene(props: SceneProps) {
   const maskMedia = useRef(new MaskMedia());
   const dirty = useRef(true);
   const interaction = useRef<Interaction>(null);
-  const [artPanelOpen,setArtPanelOpen]=useState(true);
+  const [artPanelOpen,setArtPanelOpen]=usePanelState('scene.artPanelOpen',true);
   const [artGenerator,setArtGenerator]=useState<false|"single"|"descendants">(false);
   const [artTopologyError,setArtTopologyError]=useState("");
-  const [artPaste,setArtPaste]=useState<ArtMeshClip|null>(null);
-  useEffect(()=>setArtPaste(null),[props.primaryId]);
-  const [artReference,setArtReference]=useState(true);
-  const [artPointTarget,setArtPointTarget]=useState(false);
-  const [transformPick,setTransformPick]=useState<'move'|'marquee'|'lasso'|'brush'>('move');
+  const [artPaste,setArtPaste]=usePanelState<ArtMeshClip|null>('scene.artPaste',null);
+  const previousPasteObject=useRef(props.primaryId);
+  useEffect(()=>{if(previousPasteObject.current!==props.primaryId)setArtPaste(null);previousPasteObject.current=props.primaryId;},[props.primaryId]);
+  const [artReference,setArtReference]=usePanelState('scene.artReference',true);
+  const [artPointTarget,setArtPointTarget]=usePanelState('scene.artPointTarget',false);
+  const [transformPick,setTransformPick]=usePanelState<'move'|'marquee'|'lasso'|'brush'>('scene.transformPick','move');
   const chosenPointTool=props.tool==='transform'&&artPointTarget?transformPick:props.artSelectionTool;
   const chooseSceneTool=(next:Parameters<typeof props.onTool>[0])=>{if(props.tool==='transform'&&artPointTarget&&(next==='move'||next==='marquee'||next==='lasso'||next==='brush'))setTransformPick(next);else props.onTool(next);};
   const artBrush=props.tool==="brush"||((props.tool==="warp"||props.tool==="deform"||props.tool==="pen"||(props.tool==='transform'&&artPointTarget))&&chosenPointTool==="brush");
   const artPickMode=artBrush||chosenPointTool==="brush"?"move":chosenPointTool==="marquee"?"rect":chosenPointTool??"move";
   const artArea=useRef<{objectId:string;shape:"rect"|"lasso";path:Vec2[];points:ArtSelectionPoint[];previous:Set<string>;mode:"replace"|"add"|"subtract"}|null>(null);
-  const [artPressure,setArtPressure]=useState(true);
-  const [artPressureCurve,setArtPressureCurve]=useState<PressureCurve>(defaultPressureCurve);
-  const [artHardness,setArtHardness]=useState(.5);
-  const [artDynamic,setArtDynamic]=useState(false);
-  const [artRadius,setArtRadius]=useState(80);
-  const [artSymmetry,setArtSymmetry]=useState(false);
-  const [artSymmetryAngle,setArtSymmetryAngle]=useState(0);
+  const [artPressure,setArtPressure]=usePanelState('scene.artPressure',true);
+  const [artPressureCurve,setArtPressureCurve]=usePanelState<PressureCurve>('scene.artPressureCurve',defaultPressureCurve);
+  const [artHardness,setArtHardness]=usePanelState('scene.artHardness',.5);
+  const [artDynamic,setArtDynamic]=usePanelState('scene.artDynamic',false);
+  const [artRadius,setArtRadius]=usePanelState('scene.artRadius',()=>Math.round(camera.current.zoom*100));
+  const [artSymmetry,setArtSymmetry]=usePanelState('scene.artSymmetry',false);
+  const [artSymmetryAngle,setArtSymmetryAngle]=usePanelState('scene.artSymmetryAngle',0);
   const [artAxes,setArtAxes]=useState<Record<string,{mode:'center'|'pivot'|'manual';point:Vec2}>>({});
   const [artContext,setArtContext]=useState<{x:number;y:number}|null>(null);
-  const floatingPaste=useRef<{clip:ArtMeshClip;objectId:string;at:Vec2}|null>(null);
+  const floatingPaste=useRef<{clip:ArtMeshClip;objectId:string;at:Vec2}|null>(restored.current.floatingPaste??null);
   const axisDrag=useRef<{object:RigObject;matrix:Affine;rotate:boolean;center:Vec2}|null>(null);
   const artToolRef=useRef({brush:artBrush,radius:artRadius,symmetry:artSymmetry,angle:artSymmetryAngle,reference:artReference,axes:artAxes,pointTarget:artPointTarget});
   artToolRef.current={brush:artBrush,radius:artRadius,symmetry:artSymmetry,angle:artSymmetryAngle,reference:artReference,axes:artAxes,pointTarget:artPointTarget};
-  const artEdgeAnchor=useRef<{objectId:string;id:string}|null>(null);
-  const artSelection=useRef<{objectId:string;ids:Set<string>}>({objectId:"",ids:new Set()});
+  const artEdgeAnchor=useRef<{objectId:string;id:string}|null>(restored.current.edgeAnchor??null);
+  const artSelection=useRef<{objectId:string;ids:Set<string>}>({objectId:restored.current.selection?.objectId??"",ids:new Set(restored.current.selection?.ids??[])});
   const transformDrag=useRef<{object:RigObject;values:ReturnType<typeof staticValues>;zone:Affine;handle:TransformHandle;start:Vec2;ctrl:boolean}|null>(null);
-  const pointPivot=useRef<{signature:string;point:Vec2}|null>(null);
+  const pointPivot=useRef<{signature:string;point:Vec2}|null>(restored.current.pointPivot??null);
   const pointFrame=useRef<{bounds:PointBounds;pivot:Vec2;signature:string}|null>(null);
   const groupDrag=useRef<{object:RigObject;matrix:Affine;mode:'rest'|'pose';handle:PointHandle;start:Vec2;bounds:PointBounds;pivot:Vec2;vertices:{id:string;local:Vec2;world:Vec2}[];deform?:((p:Vec2)=>Vec2);symmetry?:{axis:number;pairs:Map<string,string>}}|null>(null);
   const artDrag=useRef<{object:RigObject;matrix:Affine;mode:"rest"|"pose";deform?:((point:Vec2)=>Vec2);vertices:Array<{id:string;start:Vec2;seed:Vec2;weight:number;mirrored?:boolean}>;cursor:Vec2;shape?:{itemId:string;smoothing:number[]};brush?:{pressure:boolean;curve:PressureCurve;travel:Vec2;dynamic:boolean;radius:number;hardness:number;center:Vec2;angle?:number;last:Vec2;deltas:ArtOffsets};symmetry?:{axis:number;pairs:Map<string,string>}}|null>(null);
   /** Курсор в мировых координатах: по нему кисть показывает свой радиус. */
   const hover = useRef<Point | null>(null);
   const spaceDown = useRef(false);
-  const initialized = useRef(false);
+  const initialized = useRef(!!restored.current.camera);
   const marqueeRef = useRef<Marquee | null>(null);
   // Размер холста правится прямо по подписи у артборда: подпись — HTML-кнопка
   // поверх канвы, а её положение обновляет draw() вместе с камерой.
@@ -300,9 +305,9 @@ export function Scene(props: SceneProps) {
     window.addEventListener("keydown",key,true);return()=>window.removeEventListener("keydown",key,true);
   },[]);
   useEffect(()=>{if(!artContext)return;const close=(e:KeyboardEvent)=>{if(e.key==='Escape'){setArtContext(null);e.preventDefault();e.stopImmediatePropagation();}};const outside=(e:PointerEvent)=>{if(!(e.target as Element)?.closest('.artmesh-context'))setArtContext(null);};window.addEventListener('keydown',close,true);window.addEventListener('pointerdown',outside,true);return()=>{window.removeEventListener('keydown',close,true);window.removeEventListener('pointerdown',outside,true);};},[artContext]);
-  useEffect(()=>{floatingPaste.current=null;axisDrag.current=null;setArtContext(null);},[props.primaryId]);
-  useEffect(()=>{pointPivot.current=null;markDirty();},[props.primaryId,props.tool,artPointTarget]);
-  useEffect(()=>{artEdgeAnchor.current=null;artArea.current=null;markDirty();},[props.primaryId,props.tool,artPickMode]);
+  const lastPaste=useRef(props.primaryId);useEffect(()=>{if(lastPaste.current===props.primaryId)return;lastPaste.current=props.primaryId;floatingPaste.current=null;axisDrag.current=null;setArtContext(null);},[props.primaryId]);
+  const lastPivot=useRef([props.primaryId,props.tool,artPointTarget]);useEffect(()=>{const next=[props.primaryId,props.tool,artPointTarget];if(next.every((v,i)=>v===lastPivot.current[i]))return;lastPivot.current=next;pointPivot.current=null;markDirty();},[props.primaryId,props.tool,artPointTarget]);
+  const lastEdge=useRef([props.primaryId,props.tool,artPickMode]);useEffect(()=>{const next=[props.primaryId,props.tool,artPickMode];if(next.every((v,i)=>v===lastEdge.current[i]))return;lastEdge.current=next;artEdgeAnchor.current=null;artArea.current=null;markDirty();},[props.primaryId,props.tool,artPickMode]);
   useEffect(()=>{
     const release=(event:KeyboardEvent)=>{if(event.key==="Control"||event.key==="Meta")artEdgeAnchor.current=null;};
     window.addEventListener("keyup",release);return()=>window.removeEventListener("keyup",release);
@@ -312,7 +317,9 @@ export function Scene(props: SceneProps) {
   // процессор в простое), но любая правка или новый кадр планирует ровно один
   // кадр отрисовки.
   const loop = useRef<{ request: () => void; stop: () => void } | null>(null);
+  const saveView=()=>{if(!panelUi)return;const view={camera:camera.current,selection:{objectId:artSelection.current.objectId,ids:[...artSelection.current.ids]},pointPivot:pointPivot.current,edgeAnchor:artEdgeAnchor.current,floatingPaste:floatingPaste.current};const stamp=JSON.stringify(view);if(stamp!==storedStamp.current){storedStamp.current=stamp;panelUi.set('scene.view',view);}};
   const markDirty = (reason="interaction") => {
+    saveView();
     countSceneWake(reason);
     dirty.current = true;
     loop.current?.request();
@@ -358,6 +365,7 @@ export function Scene(props: SceneProps) {
     pending?.();
   };
 
+  useEffect(()=>panelUi?.subscribe(()=>{const view=panelUi.get<Record<string,any>>('scene.view',{}),stamp=JSON.stringify(view);if(stamp===storedStamp.current)return;storedStamp.current=stamp;if(view.camera){camera.current=view.camera;setZoomLabel(Math.round(view.camera.zoom*100));initialized.current=true;}if(view.selection)artSelection.current={objectId:view.selection.objectId,ids:new Set(view.selection.ids)};pointPivot.current=view.pointPivot??null;artEdgeAnchor.current=view.edgeAnchor??null;floatingPaste.current=view.floatingPaste??null;markDirty();}),[panelUi]);
   const setCamera = (next: Camera) => {
     camera.current = next;
     setZoomLabel(Math.round(next.zoom * 100));
