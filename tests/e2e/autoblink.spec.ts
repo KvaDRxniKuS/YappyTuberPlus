@@ -184,11 +184,11 @@ test("вся строка заголовка вывода моргания св�
   const box = await toggle.boundingBox();
   expect(box).not.toBeNull();
   // Пустое поле слева от текста тоже входит в широкую кнопку, а не только сам текст.
-  await page.mouse.click(box!.x + 2, box!.y + box!.height / 2);
+  await toggle.click({position:{x:2,y:box!.height/2}});
   await expect(body).toBeHidden();
   const collapsedBox = await toggle.boundingBox();
   expect(collapsedBox).not.toBeNull();
-  await page.mouse.click(collapsedBox!.x + 2, collapsedBox!.y + collapsedBox!.height / 2);
+  await toggle.click({position:{x:2,y:collapsedBox!.height/2}});
   await expect(body).toBeVisible();
 });
 

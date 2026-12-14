@@ -30,12 +30,15 @@ test("overlay window receives the live scene from the editor", async ({ page, co
   // The editor knows a viewer is attached.
   await expect(page.locator(".overlay-button")).toHaveClass(/live/, { timeout: 10_000 });
   await expect(page.locator(".overlay-dialog .overlay-state")).toContainText("Подключено оверлеев: 1", { timeout: 10_000 });
+  await overlay.close();
 });
 
 test("overlay without an editor shows the waiting state and keeps the page transparent", async ({ page }) => {
   await page.goto("/overlay.html?overlay=1&guide=1");
-  await expect(page.locator(".overlay-pill b")).toHaveText("Ожидание редактора", { timeout: 10_000 });
+  await expect(page.locator(".overlay-pill b")).toHaveText("Ожидание кадров", { timeout: 10_000 });
   await expect(page.locator(".overlay-hint")).toBeVisible();
+  await page.goto("/overlay.html?overlay=1");
+  await expect(page.locator(".overlay-hud")).toHaveCount(0);
   const background = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   expect(background).toBe("rgba(0, 0, 0, 0)");
 });
@@ -47,7 +50,7 @@ test("overlay settings persist in the preset", async ({ page }) => {
   const width = dialog.locator(".number-field input").first();
   await width.fill("1280");
   await width.press("Enter");
-  await dialog.getByText("Хромакей").click();
+  await dialog.locator("select").filter({has:page.locator('option[value="chroma"]')}).selectOption("chroma");
   await page.waitForTimeout(900);
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("yappytuberplus.preset.v2")!));
   expect(stored.overlay.width).toBe(1280);
