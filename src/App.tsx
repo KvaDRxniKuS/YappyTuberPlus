@@ -1773,7 +1773,7 @@ export default function App() {
         </div>
       </header>
 
-      <DockWorkspace commandContext={linkedCommandContext} value={workspace} onChange={setWorkspace} apiRef={dockApi} render={(panel,active)=>panel.kind==='objects'?renderTree():panel.kind==='scene'?renderScene(panel.id):renderDetails(panel)}/>
+      <DockWorkspace frameRef={engine.frameRef} commandContext={linkedCommandContext} value={workspace} onChange={setWorkspace} apiRef={dockApi} render={(panel,active)=>panel.kind==='objects'?renderTree():panel.kind==='scene'?renderScene(panel.id):renderDetails(panel)}/>
 
       <footer className="statusbar">
         <div className="status-left">

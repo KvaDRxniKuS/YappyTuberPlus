@@ -4,7 +4,7 @@ import {TreePanel} from '../components/TreePanel';
 import {Scene} from '../components/Scene';
 import {Inspector} from '../components/Inspector';
 const components={RightPanel,TreePanel,Scene,Inspector};
-export type WireValue=null|boolean|string|number|{tag:'undefined'}|{tag:'callback';path:string}|{tag:'array';items:WireValue[]}|{tag:'object';entries:[string,WireValue][]}|{tag:'element';type:string;key:string|null;props:WireValue};
+export type WireValue=null|boolean|string|number|{tag:'ref';path:string;value:WireValue}|{tag:'undefined'}|{tag:'callback';path:string}|{tag:'array';items:WireValue[]}|{tag:'object';entries:[string,WireValue][]}|{tag:'element';type:string;key:string|null;props:WireValue};
 export type Callbacks=Map<string,(...args:any[])=>unknown>;
 /** No eval/module loading from the wire. Only explicit component and property types. */
 export function encodePanel(value:unknown,callbacks:Callbacks,path='root',depth=0):WireValue {
@@ -17,21 +17,23 @@ export function encodePanel(value:unknown,callbacks:Callbacks,path='root',depth=
   if(!type)throw new Error('Unsupported linked component');
   return {tag:'element',type,key:value.key,props:encodePanel(value.props,callbacks,`${path}.props`,depth+1)};
  }
+ if(path.endsWith('.frameRef')&&value&&typeof value==='object'&&'current' in value)return {tag:'ref',path,value:encodePanel((value as {current:unknown}).current,callbacks,`${path}.current`,depth+1)};
  if(Array.isArray(value))return {tag:'array',items:value.map((v,i)=>encodePanel(v,callbacks,`${path}.${i}`,depth+1))};
  if(typeof value==='object')return {tag:'object',entries:Object.entries(value).map(([key,v])=>[key,encodePanel(v,callbacks,`${path}.${key}`,depth+1)])};
  throw new Error('Unsupported linked value');
 }
-export function decodePanel(value:WireValue,call:(path:string,args:unknown[])=>unknown,depth=0):any {
+export function decodePanel(value:WireValue,call:(path:string,args:unknown[])=>unknown,depth=0,refs?:Map<string,{current:any}>):any {
  if(depth>100)throw new Error('Panel data exceeds nesting limit');
  if(value===null||typeof value!=='object')return value;
+ if(value.tag==='ref'){let ref=refs?.get(value.path);if(!ref){ref={current:null};refs?.set(value.path,ref);}ref.current=decodePanel(value.value,call,depth+1,refs);return ref;}
  if(value.tag==='undefined')return undefined;
  if(value.tag==='callback')return (...args:unknown[])=>call(value.path,args);
- if(value.tag==='array')return value.items.map(v=>decodePanel(v,call,depth+1));
- if(value.tag==='object')return Object.fromEntries(value.entries.filter(([key])=>!['__proto__','constructor','prototype'].includes(key)).map(([key,v])=>[key,decodePanel(v,call,depth+1)]));
+ if(value.tag==='array')return value.items.map(v=>decodePanel(v,call,depth+1,refs));
+ if(value.tag==='object')return Object.fromEntries(value.entries.filter(([key])=>!['__proto__','constructor','prototype'].includes(key)).map(([key,v])=>[key,decodePanel(v,call,depth+1,refs)]));
  if(value.tag==='element'){
   const type=value.type==='fragment'?React.Fragment:value.type.startsWith('html:')?value.type.slice(5):Object.hasOwn(components,value.type)?components[value.type as keyof typeof components]:null;
   if(!type||typeof type==='string'&&!/^[a-z][a-z0-9-]*$/.test(type))throw new Error('Unsupported linked component');
-  return React.createElement(type as React.ElementType,{...decodePanel(value.props,call,depth+1),key:value.key});
+  return React.createElement(type as React.ElementType,{...decodePanel(value.props,call,depth+1,refs),key:value.key});
  }
  throw new Error('Unsupported wire value');
 }

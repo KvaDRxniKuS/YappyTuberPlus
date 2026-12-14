@@ -15,7 +15,7 @@ export function PhysicsEditor({module,modules,variables=[],onConfig}:{module:Mod
  const chains=physicsChains(module),[selected,setSelected]=useState(0),[,refresh]=useState(0),[testing,setTesting]=useState(false),[turnRange,setTurnRange]=useState({min:-180,max:180});
  const chain=chains[selected],key=`${module.name}.${chain?.name}`;
  useEffect(()=>{const timer=setInterval(()=>refresh(n=>n+1),50);return()=>clearInterval(timer);},[]);
- useEffect(()=>{setTesting(false);setSelectedNode(null);return()=>{physicsTest.delete(key);};},[key]);
+ useEffect(()=>{setTesting(false);setSelectedNode(null);},[key]);
  const save=(next:PhysicsChain[])=>onConfig({...module.config,chains:next},"Настройка физики");
  const patch=(next:Partial<PhysicsChain>)=>save(chains.map((c,i)=>i===selected?{...c,...next}:c));
  const node=(index:number,next:Partial<PhysicsNode>)=>patch({nodes:chain.nodes.map((n,i)=>i===index?{...n,...next}:n)});

@@ -29,7 +29,13 @@ export function physicsChains(module:ModuleInstance):PhysicsChain[]{
 }
 export interface PhysicsPose {x:number;y:number;angle:number;value:number}
 export const physicsPreview=new Map<string,PhysicsPose[]>();
-export const physicsTest=new Map<string,{x:number;y:number;rotation:number;xyEnabled?:boolean;rotationEnabled?:boolean}>();
+export interface PhysicsTestState {x:number;y:number;rotation:number;xyEnabled?:boolean;rotationEnabled?:boolean}
+class PhysicsTests extends Map<string,PhysicsTestState>{
+ override set(key:string,value:PhysicsTestState){super.set(key,value);if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('yappy-physics-test',{detail:{key,value}}));return this;}
+ override delete(key:string){const result=super.delete(key);if(result&&typeof window!=='undefined')window.dispatchEvent(new CustomEvent('yappy-physics-test',{detail:{key,value:null}}));return result;}
+}
+export const physicsTest=new PhysicsTests();
+export function replacePhysicsTests(entries:[string,PhysicsTestState][]){Map.prototype.clear.call(physicsTest);for(const [key,value] of entries)Map.prototype.set.call(physicsTest,key,value);}
 /** Only Rust owns simulation state. JS keeps the latest frame for editor readers. */
 export function readPhysicsFrame(frame:RigFrame){
  physicsPreview.clear();for(const [key,pose] of Object.entries(frame.physics??{}))physicsPreview.set(key,pose);

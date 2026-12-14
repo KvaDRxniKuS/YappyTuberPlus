@@ -48,3 +48,11 @@ test('ambient scene capture stays in owner after hiding every Scene panel',async
  await open(page);await page.getByRole('button',{name:'Настроить рабочую область'}).click();await page.getByRole('dialog',{name:'Рабочая область'}).getByLabel('Сцена',{exact:true}).uncheck();
  const sample=await page.evaluate(async()=>{const path='/src/render/sceneSample.ts';const {sceneSampler}=await import(path);sceneSampler.request();return sceneSampler.sample({x:.5,y:.5,size:.5});});expect(sample).not.toBeNull();
 });
+
+test('physics test controls in a linked module view are written to the owner singleton',async({page})=>{
+ await open(page);await expect.poll(()=>page.evaluate(()=>localStorage.getItem('yappytuberplus.preset.v2'))).not.toBeNull();
+ const key=await page.evaluate(async()=>{const path='/src/modules/physics.ts';const {newPhysicsChain}=await import(path);const p=JSON.parse(localStorage.getItem('yappytuberplus.preset.v2')!);const chain=newPhysicsChain();p.modules.push({name:'sim',type:'physics',enabled:true,source:'manual',config:{chains:[chain]}});localStorage.setItem('yappytuberplus.preset.v2',JSON.stringify(p));return `sim.${chain.name}`;});
+ await page.reload();await page.getByRole('tab',{name:'Модули',exact:true}).click();const opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Модули',exact:true}).click();const view=await opened;await expect(view.locator('.physics-preview')).toBeVisible();
+ await view.evaluate(async key=>{const path='/src/modules/physics.ts';const {physicsTest}=await import(path);physicsTest.set(key,{x:23,y:41,rotation:12,xyEnabled:true});},key);
+ await expect.poll(()=>page.evaluate(async key=>{const path='/src/modules/physics.ts';const {physicsTest}=await import(path);return physicsTest.get(key)?.x;},key)).toBe(23);
+});

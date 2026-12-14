@@ -8,10 +8,10 @@ import {Settings,X,Copy} from 'lucide-react';
 import {defaultWorkspace,dockId,dockLeaves,dockTarget,filterDock,mapDock,moveWorkspaceNode,moveWorkspacePanel,placeDockTab,readWorkspace,PANEL_TITLES,type DockEdge,type DockNode,type PanelInstance,type PanelKind,type Workspace} from '../engine/workspace';
 export interface DockApi {openReference:(kind:PanelKind,binding:string)=>void;open:(kind:PanelKind,binding?:string,copy?:boolean)=>void}
 export interface RemoteDockActions {host:string;drag:SharedDockDrag|null;broadcastDrag:(drag:SharedDockDrag|null)=>void;move:(drag:SharedDockDrag,target:string|null,edge:DockEdge)=>void;detach:(drag:SharedDockDrag,point?:DesktopPoint)=>void}
-interface Props {remote?:RemoteDockActions;commandContext?:unknown;value:Workspace;onChange:(value:Workspace)=>void;render:(panel:PanelInstance,active:boolean)=>ReactNode;apiRef:React.MutableRefObject<DockApi|null>}
+interface Props {frameRef?:React.RefObject<import("../types").RigFrame|null>;remote?:RemoteDockActions;commandContext?:unknown;value:Workspace;onChange:(value:Workspace)=>void;render:(panel:PanelInstance,active:boolean)=>ReactNode;apiRef:React.MutableRefObject<DockApi|null>}
 /** Each panel has one stable portal container. Reparent containers, never remount editors. */
-export function DockWorkspace({value,onChange,render,apiRef,remote,commandContext}:Props){
- const linked=useLinkedPanels(value,onChange,render,commandContext,!remote);
+export function DockWorkspace({value,onChange,render,apiRef,remote,commandContext,frameRef}:Props){
+ const linked=useLinkedPanels(value,onChange,render,commandContext,!remote,frameRef);
  const [settings,setSettings]=useState(false),[name,setName]=useState('');
  const [profiles,setProfiles]=useState<Record<string,Workspace>>(()=>{try{return JSON.parse(localStorage.getItem('yappytuberplus.workspaces.saved.v1')??'{}');}catch{return {};}});
  const [localDrag,setDrag]=useState<SharedDockDrag|null>(null),[hover,setHover]=useState<{id:string;edge:DockEdge}|null>(null);
