@@ -1,3 +1,4 @@
+import {usePanelState,usePanelScroll} from "../workspace/panelUi";
 import {useModuleMasonry} from "./useModuleMasonry";
 import {moveItem,MODULE_DRAG} from "./orderedLayout";
 import {physicsChains,physicsPreview} from "../modules/physics";
@@ -59,11 +60,12 @@ interface InputsPanelProps extends CalibrationApi {
  * модели есть включённый микрофонный модуль.
  */
 export function InputsPanel(props: InputsPanelProps) {
+  const panelScroll=usePanelScroll<HTMLDivElement>("inputs.scroll");
   const collapsed=props.modules.filter(m=>m.layout?.inputsCollapsed).map(m=>m.name);
   const dragModule=useRef<string|null>(null);
   const setCollapsed=(update:string[]|((names:string[])=>string[]))=>{const next=typeof update==="function"?update(collapsed):update;props.onModules(props.modules.map(m=>({...m,layout:{...m.layout,inputsCollapsed:next.includes(m.name)}})),"Раскладка входов");};
   // «Действия» — список готовых блоков событий для модуля.
-  const [actions, setActions] = useState<string[]>([]);
+  const [actions, setActions] = usePanelState<string[]>("inputs.actions", []);
   const recorder = useVisemeRecorder(props);
   const isActionsOpen = (name: string) => actions.includes(name);
   const toggleActions = (name: string) => {
@@ -90,7 +92,7 @@ export function InputsPanel(props: InputsPanelProps) {
 
   const masonryRef=useModuleMasonry(props.modules.map(m=>`${m.name}:${!!m.layout?.inputsCollapsed}:${!!m.layout?.fullWidth}`).join('|'));
   return (
-    <div className="inputs-panel">
+    <div ref={panelScroll} className="inputs-panel">
       {recorder.error && <div className="inline-error">{recorder.error}</div>}
       {liveModules.length > 0 && (
         <div className={`audio-meter ${liveModules.length ? "live" : ""}`}>

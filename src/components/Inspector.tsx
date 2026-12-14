@@ -1,3 +1,4 @@
+import {usePanelState} from "../workspace/panelUi";
 import {BaseValueField} from "./BaseValueField";
 import {setBaseBinding,clearEditedBaseBindings,type BaseBindableField} from "../engine/baseBindings";
 import {ObjectDataField} from "./ObjectDataField";
@@ -26,23 +27,8 @@ function Fold({ title, note, className, id, children }: {
   id?: string;
   children: ReactNode;
 }) {
-  const key = `yappytuberplus.fold.${id ?? title}`;
-  const [open, setOpen] = useState(() => {
-    try {
-      return localStorage.getItem(key) !== "0";
-    } catch {
-      return true;
-    }
-  });
-  const toggle = () => {
-    const next = !open;
-    setOpen(next);
-    try {
-      localStorage.setItem(key, next ? "1" : "0");
-    } catch {
-      // Профиль может быть недоступен — тогда блок просто не запомнится.
-    }
-  };
+  const [open, setOpen] = usePanelState(`inspector.fold.${id ?? title}`, true);
+  const toggle = () => setOpen(previous => !previous);
   return (
     <div className={className}>
       <button className="section-title fold-title" type="button" aria-expanded={open} onClick={toggle}>

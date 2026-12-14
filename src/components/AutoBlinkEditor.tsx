@@ -1,3 +1,4 @@
+import {usePanelState} from "../workspace/panelUi";
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import type { ModuleInstance } from "../types";
@@ -23,10 +24,10 @@ export function AutoBlinkEditor(props: {
   onOutputs: (outputs: BlinkOutput[], label?: string) => void;
 }) {
   const outputs = autoBlinkOutputs(props.module);
-  const [open, setOpen] = useState<string | null>(outputs[0]?.name ?? null);
+  const [open, setOpen] = usePanelState<string | null>(`blink:${props.module.name}:open`, outputs[0]?.name ?? null);
   // Черновики не меняют ключ карточки на каждый символ: имя сохраняется только
   // при уходе из поля, иначе React размонтирует input и теряет выделение.
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [drafts, setDrafts] = usePanelState<Record<string, string>>(`blink:${props.module.name}:drafts`, {});
 
   const draftKey = (name: string, field: string) => `${name}\u0000${field}`;
   const setDraft = (key: string, value: string) => setDrafts((current) => ({ ...current, [key]: value }));

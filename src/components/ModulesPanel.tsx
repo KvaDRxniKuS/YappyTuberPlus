@@ -1,3 +1,4 @@
+import {usePanelState,usePanelScroll} from "../workspace/panelUi";
 import {ScalarField} from "./ScalarField";
 import {moduleConfigRange,setModuleConfigValue} from "../modules/configBindings";
 import {ParamPicker} from "./ParamPicker";
@@ -84,9 +85,10 @@ interface ModulesPanelProps extends CalibrationApi {
  * сворачиваются, настройки идут сеткой «поле — значение».
  */
 export function ModulesPanel(props: ModulesPanelProps) {
-  const [query, setQuery] = useState("");
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const [paletteQuery, setPaletteQuery] = useState("");
+  const panelScroll=usePanelScroll<HTMLDivElement>("modules.scroll");
+  const [query, setQuery] = usePanelState("modules.query", "");
+  const [paletteOpen, setPaletteOpen] = usePanelState("modules.palette.open", false);
+  const [paletteQuery, setPaletteQuery] = usePanelState("modules.palette.query", "");
   const collapsed=props.modules.filter(m=>m.layout?.collapsed).map(m=>m.name);
   const dragModule=useRef<string|null>(null);
   const setCollapsed=(update:string[]|((current:string[])=>string[]))=>{
@@ -217,7 +219,7 @@ export function ModulesPanel(props: ModulesPanelProps) {
 
   const masonryRef=useModuleMasonry(visibleModules.map(m=>`${m.name}:${!!m.layout?.collapsed}:${!!m.layout?.fullWidth}:${moduleDefinition(m.type).editor?.cardMinWidth??480}`).join('|'));
   return (
-    <div className={`modules-panel ${paletteOpen ? "palette-open" : ""}`}>
+    <div ref={panelScroll} className={`modules-panel ${paletteOpen ? "palette-open" : ""}`}>
       <div className="module-add module-add-top">
         <button className={`button primary module-add-button ${paletteOpen ? "active" : ""}`} onClick={() => setPaletteOpen(!paletteOpen)}>
           <Plus size={14} /> Добавить модуль

@@ -1,3 +1,4 @@
+import {usePanelState,usePanelScroll} from "../workspace/panelUi";
 import {NumberField} from "./NumberField";
 import {ScalarField} from "./ScalarField";
 import {ParamPicker,ParameterSources} from "./ParamPicker";
@@ -306,7 +307,8 @@ export function BehaviourPanel({parameters = [], object, selection, onChange, on
    * вкладку можно привести к нужному виду: открытой остаётся та, с которой
    * сейчас работают.
    */
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const panelScroll=usePanelScroll<HTMLDivElement>("behaviour.scroll");
+  const [collapsed, setCollapsed] = usePanelState<Record<string, boolean>>("behaviour.collapsed", {});
   const isOpen = (id: string) => !collapsed[id];
   const toggleSection = (id: string) => setCollapsed((previous) => ({ ...previous, [id]: !previous[id] }));
   /** Класс секции: свёрнутая прячет всё, кроме заголовка. */
@@ -468,7 +470,7 @@ export function BehaviourPanel({parameters = [], object, selection, onChange, on
   const missing = [missingMouth, missingVoice, missingEye].filter(Boolean);
 
   return (
-    <div className="behaviour-panel">
+    <div ref={panelScroll} className="behaviour-panel">
       <div className="behaviour-head">
         <div>
           <span className="eyebrow">ПРЕСЕТ ПОВЕДЕНИЯ</span>

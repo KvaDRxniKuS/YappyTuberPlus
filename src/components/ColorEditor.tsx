@@ -1,3 +1,4 @@
+import {usePanelState} from "../workspace/panelUi";
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import type { ModuleInstance } from "../types";
@@ -23,7 +24,7 @@ export function ColorEditor(props: {
   onChannels: (channels: ColorChannel[], label?: string) => void;
 }) {
   const channels = colorChannels(props.module);
-  const [open, setOpen] = useState<string | null>(channels[0]?.name ?? null);
+  const [open, setOpen] = usePanelState<string | null>(`color:${props.module.name}:open`, channels[0]?.name ?? null);
 
   const patch = (channel: ColorChannel, changes: Partial<ColorChannel>, label: string) => {
     props.onChannels(channels.map((item) => (item.name === channel.name ? { ...item, ...changes } : item)), label);

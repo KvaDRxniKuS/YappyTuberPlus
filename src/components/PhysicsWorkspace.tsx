@@ -1,8 +1,9 @@
+import {usePanelState} from "../workspace/panelUi";
 import {useRef,useState,type ReactNode,type PointerEvent} from 'react';
 
 /** View-only dimensions: resizing must not modify the physics configuration. */
 export function PhysicsWorkspace({canvas,children}:{canvas:ReactNode;children:ReactNode}){
- const [ratio,setRatio]=useState(42),[height,setHeight]=useState(460);
+ const [ratio,setRatio]=usePanelState("physics.ratio",42),[height,setHeight]=usePanelState("physics.height",460);
  const root=useRef<HTMLDivElement>(null);
  const drag=useRef<{id:number;axis:'width'|'height';y:number;height:number}|null>(null);
  const limitRatio=(v:number)=>setRatio(Math.max(25,Math.min(65,v)));

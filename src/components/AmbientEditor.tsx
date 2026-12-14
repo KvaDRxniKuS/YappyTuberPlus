@@ -1,3 +1,4 @@
+import {usePanelState} from "../workspace/panelUi";
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import type { ModuleConfig, ModuleInstance } from "../types";
@@ -29,7 +30,7 @@ export function AmbientEditor(props: {
   };
 }) {
   const points = ambientPoints(props.module);
-  const [open, setOpen] = useState<string | null>(points[0]?.name ?? null);
+  const [open, setOpen] = usePanelState<string | null>(`ambient:${props.module.name}:open`, points[0]?.name ?? null);
 
   const patchPoint = (point: AmbientPoint, changes: Partial<AmbientPoint>, label: string) => {
     props.onConfig({
