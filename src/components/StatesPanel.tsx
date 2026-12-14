@@ -135,6 +135,7 @@ export function StatesPanel(props: StatesPanelProps) {
   const lastBase = useRef<BasePose | null>(null);
   /** Что уже отправлено в предпросмотр: без этого эффект крутился бы вечно. */
   const sent = useRef<string | null>(null);
+  const hasPreview=useRef(false);
   /** Вклад, посчитанный по входам: помним, к какому кадру он относится. */
   const liveCache = useRef<{ key: string; live: Partial<Record<StateField, number>> } | null>(null);
   /** Колбэки в ref: уборка при закрытии вкладки видит актуальные. */
@@ -405,7 +406,8 @@ export function StatesPanel(props: StatesPanelProps) {
     if (props.active===false || !object || !layer) {
       // Удаление последнего слоя не размонтирует панель. Нельзя оставлять
       // предпросмотр удалённого слоя в сцене и у наследующих его детей.
-      if (sent.current !== null) {
+      if (hasPreview.current) {
+        hasPreview.current=false;
         sent.current = null;
         previewApi.current?.(null, objectId);
       }
@@ -429,6 +431,7 @@ export function StatesPanel(props: StatesPanelProps) {
     const stamp = JSON.stringify({ pose, live, points, pointLayer });
     if (sent.current === stamp) return;
     sent.current = stamp;
+    hasPreview.current=true;
     // Id передаём явно: предпросмотр — про объект вкладки, а не про последний
     // в выделении. Иначе при мультивыделении поза уезжала чужому объекту.
     props.onPreviewState(
