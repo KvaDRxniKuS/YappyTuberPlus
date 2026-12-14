@@ -6,16 +6,18 @@ import {replaceArtStateMesh} from "./artMeshStates";
 export interface ArtMeshClip {mesh:ArtDeformation;pose:ArtOffsets;width:number;height:number}
 export type ArtMeshPasteScale="local"|"fit";
 let held:ArtMeshClip|null=null;
+const CLIP_KEY='yappytuberplus.artmesh.clip.v1';
+function save(clip:ArtMeshClip){held=copy(clip);try{localStorage.setItem(CLIP_KEY,JSON.stringify(held));}catch{}}
 function copy(clip:ArtMeshClip):ArtMeshClip {
  if(!Number.isFinite(clip.width)||!Number.isFinite(clip.height)||clip.width<=0||clip.height<=0)throw new Error("Invalid clipboard dimensions");
  const mesh=readArtMesh(clip.mesh);return {...clip,mesh,pose:readArtOffsets(clip.pose,mesh)};
 }
-/** In-memory buffer, never shares mutable mesh/offset arrays with an object. */
+/** Shared across workspace windows; validated copies never share mutable project arrays. */
 export function holdArtMesh(object:RigObject):void {
  if(!object.artMesh)throw new Error("Нет артмеша для копирования.");
- held=copy({mesh:object.artMesh,pose:object.artPose??{},width:object.width,height:object.height});
+ save({mesh:object.artMesh,pose:object.artPose??{},width:object.width,height:object.height});
 }
-export function heldArtMesh():ArtMeshClip|null{return held?copy(held):null;}
+export function heldArtMesh():ArtMeshClip|null{try{const raw=localStorage.getItem(CLIP_KEY);if(raw)held=copy(JSON.parse(raw));}catch{}return held?structuredClone(copy(held)):null;}
 /** Full replacement transaction. No numeric-grid resampling or ID guessing.
  * UV stay normalized; fit scales rest and, optionally, authored local offsets. */
 export function pasteArtMesh(object:RigObject,source:ArtMeshClip,scale:ArtMeshPasteScale,includePose:boolean):RigObject {
@@ -45,7 +47,7 @@ export function holdArtSelection(object:RigObject,selected:ReadonlySet<string>):
  const mesh:ArtDeformation={...object.artMesh,vertices,triangles:object.artMesh.triangles.filter(f=>f.every(id=>selected.has(id)))};
  if(mesh.manualEdges)mesh.manualEdges=mesh.manualEdges.filter(e=>e.every(id=>selected.has(id)));
  for(const key of ['manualFaces','excludedFaces'] as const)if(mesh[key])mesh[key]=mesh[key]!.filter(f=>f.every(id=>selected.has(id)));
- held=copy({mesh,pose:Object.fromEntries(Object.entries(object.artPose??{}).filter(([id])=>selected.has(id))),width:object.width,height:object.height});
+ save({mesh,pose:Object.fromEntries(Object.entries(object.artPose??{}).filter(([id])=>selected.has(id))),width:object.width,height:object.height});
 }
 export function artClipCenter(clip:ArtMeshClip){
  const v=clip.mesh.vertices;if(!v.length)throw new Error('Буфер точек пуст.');

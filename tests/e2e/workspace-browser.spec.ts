@@ -70,3 +70,9 @@ test('scene camera and script cursor survive a linked-window round trip',async({
  const key=await page.evaluate(()=>Object.keys(JSON.parse(localStorage.getItem('yappy.panel-ui.object')!)).find(k=>k.endsWith(':view'))!);
  const cursor=await page.evaluate(key=>JSON.parse(localStorage.getItem('yappy.panel-ui.object')!)[key].anchor,key);opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Скрипт объекта',exact:true}).click();view=await opened;await expect(view.locator('.cm-content')).toBeVisible();await expect.poll(()=>view.evaluate(key=>JSON.parse(localStorage.getItem('yappy.panel-ui.object')!)[key].anchor,key)).toBe(cursor);
 });
+
+test('mesh and state-key clipboards are shared with linked windows without sharing mutable data',async({page})=>{
+ await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Скрипт объекта',exact:true}).click();const view=await opened;await expect(view.locator('.cm-content')).toBeVisible();
+ await page.evaluate(async()=>{const clipPath='/src/engine/artMeshClipboard.ts',meshPath='/src/engine/artDeformation.ts',statePath='/src/engine/stateKeyActions.ts';const {holdArtMesh}=await import(clipPath),{generateRegularArt}=await import(meshPath),{copyStateKey}=await import(statePath);holdArtMesh({width:100,height:100,artMesh:generateRegularArt(2,2,100,100),artPose:{}} as any);copyStateKey({at:.25,pose:{x:7}});});
+ const result=await view.evaluate(async()=>{const clipPath='/src/engine/artMeshClipboard.ts',statePath='/src/engine/stateKeyActions.ts';const {heldArtMesh}=await import(clipPath),{heldStateKey}=await import(statePath);const first=heldArtMesh();first.mesh.vertices.length=0;return {vertices:heldArtMesh().mesh.vertices.length,key:heldStateKey()};});expect(result.vertices).toBe(4);expect(result.key.pose.x).toBe(7);
+});

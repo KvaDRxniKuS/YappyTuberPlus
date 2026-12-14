@@ -1,4 +1,4 @@
-import {mirrorStateBindings,type Pose} from "./states";
+import {mirrorStateBindings,readStates,makeLayer,STATES_META,type Pose} from "./states";
 import type {ArtDeformation} from "./artDeformation";
 import {artSymmetryPairs,reflectArtVector} from "./artMeshSymmetry";
 export function mirrorStateKey(key:Pose,mesh:ArtDeformation|undefined,width:number,height:number,angle:number):Pose{
@@ -14,5 +14,7 @@ export function pasteStateKey(source:Pose,target:Pose):Pose{
  return {...structuredClone(source),at:target.at,weight:target.weight};
 }
 let held:Pose|null=null;
-export const copyStateKey=(pose:Pose)=>{held=structuredClone(pose);};
-export const heldStateKey=()=>held?structuredClone(held):null;
+const CLIP_KEY='yappytuberplus.state-key.clip.v1';
+function validate(value:unknown):Pose|null{if(!value||typeof value!=='object')return null;const p=value as Pose;if(!Number.isFinite(p.at)||!p.pose||typeof p.pose!=='object')return null;return readStates(STATES_META+JSON.stringify({layers:[{...makeLayer(0),poses:[p]}]})).layers[0]?.poses[0]??null;}
+export const copyStateKey=(pose:Pose)=>{held=validate(pose);if(!held)return;try{localStorage.setItem(CLIP_KEY,JSON.stringify(held));}catch{}};
+export const heldStateKey=()=>{try{const raw=localStorage.getItem(CLIP_KEY);if(raw){const next=validate(JSON.parse(raw));if(next)held=next;}}catch{}return held?structuredClone(held):null;};
