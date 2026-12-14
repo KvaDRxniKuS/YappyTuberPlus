@@ -1,3 +1,4 @@
+import {idempotentWindowClose} from './windowLifecycle';
 import type {DesktopPoint} from '../engine/workspaceDrag';
 import {isTauri} from '../overlay/window';
 import {recoverWindowBounds,type WindowBounds} from '../engine/panelLink';
@@ -8,7 +9,7 @@ export async function openLinkedWindow(session:string,host:string,onClose:()=>vo
   const {WebviewWindow}=await import('@tauri-apps/api/webviewWindow');const existing=await WebviewWindow.getByLabel(label);if(existing)await existing.destroy();
   const child=new WebviewWindow(label,{url:url.toString(),title:'YappyTuberPlus — Панели',width:850,height:750,minWidth:340,minHeight:240,visible:false,dragDropEnabled:false});
   try{await new Promise<void>((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('Окно не создано за 15 секунд')),15000);void child.once('tauri://created',()=>{clearTimeout(timer);resolve();});void child.once('tauri://error',e=>{clearTimeout(timer);reject(new Error(String(e.payload)));});});}catch(e){await child.destroy().catch(()=>{});throw e;}
-  await child.once('tauri://destroyed',onClose);return {show:async()=>{await child.show();await child.setFocus();},close:()=>child.destroy()};
+  await child.once('tauri://destroyed',onClose);return {show:async()=>{await child.show();await child.setFocus();},close:idempotentWindowClose(()=>child.destroy(),async()=>!!await WebviewWindow.getByLabel(label))};
  }
  const popup=window.open(url.toString(),label,'popup,width=850,height=750');if(!popup)throw new Error('Разрешите всплывающие окна редактора.');const timer=setInterval(()=>{if(popup.closed){clearInterval(timer);onClose();}},500);return {show:async()=>popup.focus(),close:async()=>{clearInterval(timer);popup.close();}};
 }
