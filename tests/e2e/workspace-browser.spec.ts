@@ -132,3 +132,9 @@ test('linked non-text Undo and Redo operate on the sole owner history',async({pa
  await expect.poll(script).toContain('owner_history_probe');await child.locator('.linked-panel-title b').click();await child.keyboard.press('Control+z');await expect.poll(script).not.toContain('owner_history_probe');
  await child.keyboard.press('Control+Shift+z');await expect.poll(script).toContain('owner_history_probe');await expect(editor).toContainText('owner_history_probe');
 });
+
+test('reloading a connected linked host receives a fresh layout even when owner data is unchanged',async({page})=>{
+ await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const popup=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Скрипт объекта',exact:true}).click();const child=await popup;
+ await expect(child.locator('.cm-content')).toBeVisible();await child.reload();await expect(child.locator('.cm-content')).toBeVisible();
+ await child.getByRole('button',{name:'Вернуть в редактор',exact:true}).click();await page.bringToFront();await expect(page.getByRole('tab',{name:/Скрипт объекта/})).toBeVisible();
+});

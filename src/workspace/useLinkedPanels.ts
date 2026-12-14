@@ -36,7 +36,7 @@ export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,ren
   void openLinkedWindow(session,host,()=>{const current=latest.current.value;if(!current.panels.some(p=>p.window==='open'&&panelHost(p)===host))return;if(!ready.current.has(host)){setError('Окно не подключилось. Панели возвращены.');returnHost(host);}else change({...current,panels:current.panels.map(p=>panelHost(p)===host&&p.window==='open'?{...p,window:'hidden'}:p)});windows.current.delete(host);ready.current.delete(host);clearTimeout(startup.current.get(host));startup.current.delete(host);},placements.current.get(host)).then(handle=>{placements.current.delete(host);if(!latest.current.value.panels.some(p=>p.window==='open'&&panelHost(p)===host)){void handle.close();return;}windows.current.set(host,handle);}).catch(e=>{setError(String(e));returnHost(host);}).finally(()=>opening.current.delete(host));
  };
  useEffect(()=>{
-  if(!enabled)return;let disposed=false;const results=new Map<string,Promise<LinkMessage>>(),snapshots=new SnapshotCache();
+  if(!enabled)return;let disposed=false;const results=new Map<string,Promise<LinkMessage>>(),snapshots=new SnapshotCache(),peers=new Map<string,unknown>();
   const snapshot=(host:string)=>{
    const current=latest.current,root=windowDockRoot(current.value,host);
    const workspace={...current.value,root,panels:current.value.panels.filter(p=>panelHost(p)===host&&p.window==='open').map(({host:_,window:__,...p})=>p),detached:{}};
@@ -62,7 +62,7 @@ export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,ren
    if(message.type==='drop'&&message.drag)move(message.drag,host,message.target??null,message.edge,message.before);
    if(message.type==='detach-drag'&&message.drag)detachDrag(message.drag,message.point);
    if(message.type==='undo'||message.type==='redo')latest.current.historyActions?.[message.type]();
-   if(message.type==='hello'){setStarting(list=>list.includes(host)?list.filter(id=>id!==host):list);ready.current.add(host);clearTimeout(startup.current.get(host));startup.current.delete(host);bus.current?.send({session,host,type:'heartbeat'});snapshot(host);}
+   if(message.type==='hello'){if(peers.get(host)!==message.endpoint){peers.set(host,message.endpoint);snapshots.forget(`layout:${host}`);for(const panel of current.panels.filter(p=>panelHost(p)===host))snapshots.forget(`panel:${panel.id}`);}setStarting(list=>list.includes(host)?list.filter(id=>id!==host):list);ready.current.add(host);clearTimeout(startup.current.get(host));startup.current.delete(host);bus.current?.send({session,host,type:'heartbeat'});snapshot(host);}
    if(message.type==='layout-edit'){
     const local=readWorkspace(message.workspace);const ids=new Set(dockLeaves(local.root).flatMap(l=>l.tabs));
     const existing=current.panels.filter(p=>panelHost(p)!==host||!p.window);
