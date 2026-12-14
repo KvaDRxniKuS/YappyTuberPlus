@@ -943,17 +943,8 @@ export function nextGuideMode(mode: GuideMode): GuideMode {
   return GUIDE_MODES[(GUIDE_MODES.indexOf(mode) + 1) % GUIDE_MODES.length];
 }
 
-export interface EditorLayout {
-  leftWidth: number;
-  rightWidth: number;
-  /**
-   * Высота сцены, когда под ней жил инспектор. Поле больше не используется:
-   * инспектор — вкладка правой панели, а сцена занимает весь центр. Оставлено
-   * только в старых раскладках в localStorage — читаются они без ошибок.
-   */
-  sceneHeight?: number;
-  leftCollapsed: boolean;
-  rightCollapsed: boolean;
+/** Scene guides are independent from the docking tree. */
+export interface GuideSettings {
   showBounds: GuideMode;
   showPivots: GuideMode;
 }
@@ -990,12 +981,7 @@ export const DEFAULT_MODULES: ModuleInstance[] = [
   },
 ];
 
-export const DEFAULT_LAYOUT: EditorLayout = {
-  leftWidth: 248,
-  rightWidth: 440,
-
-  leftCollapsed: false,
-  rightCollapsed: false,
+export const DEFAULT_GUIDES: GuideSettings = {
   showBounds: "selected",
   showPivots: "selected",
 };

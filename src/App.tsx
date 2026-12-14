@@ -87,14 +87,14 @@ import { ContextMenu, type ContextMenuItem } from "./components/ContextMenu";
 import { useModuleInputs } from "./hooks/useModuleInputs";
 import { useModuleLibrary } from "./hooks/useModuleLibrary";
 import {
-  DEFAULT_LAYOUT, nextGuideMode, type BasePose, type EditorLayout, type EnvironmentSpec,
+  DEFAULT_GUIDES, nextGuideMode, type BasePose, type GuideSettings, type EnvironmentSpec,
   type ModuleInstance, type RigObject, type RigFrame, type RigPreset, type Vec2,
 } from "./types";
 import { readStates, writeStates } from "./engine/states";
 import type { StatePreview } from "./engine/states";
 
 const PRESET_KEY = "yappytuberplus.preset.v2";
-const LAYOUT_KEY = "yappytuberplus.layout.v1";
+const GUIDES_KEY = "yappytuberplus.guides.v1";
 /**
  * Последний файл пресета: по нему на старте подключается папка `<имя>.assets`.
  * В самом пресете лежат только ссылки, поэтому путь к папке надо помнить.
@@ -126,39 +126,12 @@ function loadPreset(): RigPreset {
   return createDemoPreset();
 }
 
-function loadLayout(): EditorLayout {
+function loadGuides(): GuideSettings {
   try {
-    return { ...DEFAULT_LAYOUT, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) || "{}") };
-  } catch { return DEFAULT_LAYOUT; }
-}
-
-/** Ширина разделителя: она тоже занимает место в раскладке. */
-const SPLITTER_WIDTH = 8;
-/** Сколько места обязано остаться сцене: меньше — и рисовать негде. */
-const SCENE_MIN = 300;
-
-/**
- * Пределы панелей считаются от окна, а не берутся из головы: тянуть разделитель
- * можно до тех пор, пока сцена не упрётся в минимум. Иначе на узком экране
- * «максимальная» панель вылезала бы за границу и утаскивала раскладку вправо.
- */
-function layoutLimits(layout: { leftWidth: number; rightWidth: number; leftCollapsed: boolean; rightCollapsed: boolean }) {
-  const width = typeof window === "undefined" ? 1440 : window.innerWidth;
-  const leftSplitter = layout.leftCollapsed ? 0 : SPLITTER_WIDTH;
-  const rightSplitter = layout.rightCollapsed ? 0 : SPLITTER_WIDTH;
-  const leftShown = layout.leftCollapsed ? 0 : layout.leftWidth;
-  const rightShown = layout.rightCollapsed ? 0 : layout.rightWidth;
-  const maxLeft = Math.max(170, width - SCENE_MIN - rightSplitter - rightShown);
-  const maxRight = Math.max(300, width - SCENE_MIN - leftSplitter - leftShown);
-  return {
-    leftWidth: [170, maxLeft] as const,
-    rightWidth: [300, maxRight] as const,
-  };
-}
-
-function clamp(value: number, min: number, max: number): number {
-  if (!Number.isFinite(value)) return min;
-  return Math.min(max, Math.max(min, value));
+    const saved=JSON.parse(localStorage.getItem(GUIDES_KEY) || "{}");
+    const valid=(value:unknown)=>value==='all'||value==='selected'||value==='none';
+    return {showBounds:valid(saved.showBounds)?saved.showBounds:DEFAULT_GUIDES.showBounds,showPivots:valid(saved.showPivots)?saved.showPivots:DEFAULT_GUIDES.showPivots};
+  } catch { return DEFAULT_GUIDES; }
 }
 
 export default function App() {
@@ -220,7 +193,7 @@ export default function App() {
   const [selection, setSelection] = useState<string[]>(() => (preset.objects[0] ? [preset.objects[0].id] : []));
   const [renameId, setRenameId] = useState<string | null>(null);
   const [historyVersion, setHistoryVersion] = useState(0);
-  const [layout, setLayout] = useState<EditorLayout>(loadLayout);
+  const [layout, setLayout] = useState<GuideSettings>(loadGuides);
   const [workspace,setWorkspace]=useState<Workspace>(()=>{try{return readWorkspace(JSON.parse(localStorage.getItem('yappytuberplus.workspace.v1')??'null'));}catch{return defaultWorkspace();}});
   const dockApi=useRef<DockApi|null>(null);
   useEffect(()=>{let disposed=false,stop:(()=>void)|undefined;void trackWorkspaceWindowPlacement(e=>console.error('Window placement:',e)).then(cleanup=>{if(disposed)cleanup();else stop=cleanup;});return()=>{disposed=true;stop?.();};},[]);
@@ -848,19 +821,19 @@ export default function App() {
   }, [stopped]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)), 250);
+    const timer = window.setTimeout(() => localStorage.setItem(GUIDES_KEY, JSON.stringify(layout)), 250);
     return () => window.clearTimeout(timer);
   }, [layout]);
 
   /** F2: переименование на месте в дереве, а если оно свёрнуто — в инспекторе. */
   const requestRename = useCallback((id: string | null) => {
     if (!id) return;
-    if (layout.leftCollapsed) {
+    if (!document.querySelector(".tree-row")?.getClientRects().length) {
       const input = document.querySelector<HTMLInputElement>(".inspector-title input");
       if (input) { input.focus(); input.select(); return; }
     }
     setRenameId(id);
-  }, [layout.leftCollapsed]);
+  }, []);
 
   const renameObject = useCallback((id: string, name: string) => {
     const current = presetRef.current;
