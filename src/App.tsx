@@ -587,7 +587,7 @@ export default function App() {
   const overlayConfig = preset.overlay || normalizeOverlay(undefined);
   const primaryId = selection.at(-1) ?? null;
   // Предпросмотр принадлежит тому объекту, который был открыт во вкладке.
-  useEffect(() => { statePreviews.current.clear();setStatePreview(null);setStatePreviewSource(null); }, [primaryId]);
+  useLayoutEffect(() => { statePreviews.current.clear();setStatePreview(null);setStatePreviewSource(null); }, [primaryId]);
   const selected = preset.objects.find((object) => object.id === primaryId) || null;
   // Порядок важен: последний элемент — основной объект, его и показывает инспектор.
   const selectedObjects = selection
@@ -1611,7 +1611,7 @@ export default function App() {
           onStatesQuiet={normalizeStateScripts}
           onBase={(base, id) => restoreBase(base, id)}
           onArtPose={(artPose,id)=>setPreset(current=>({...current,objects:current.objects.map(o=>o.id===id?{...o,artPose}:o)}))}
-          ownsStatePreview={statePreviewSource===null||statePreviewSource===panel.id}
+          ownsStatePreview={statePreviewSource===panel.id}
           onActivatePreview={()=>{setStatePreview(statePreviews.current.claim(panel.id));setStatePreviewSource(panel.id);}}
           onPreviewState={(preview, id) => previewState(preview, id,panel.id)}
           dragging={dragging}

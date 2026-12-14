@@ -244,7 +244,7 @@ export function RightPanel(props: RightPanelProps) {
           modules={props.modules}
         /></ParameterSources.Provider>
       ) : tab === "states" ? (
-        <StatesPanel active={props.active!==false&&props.ownsStatePreview!==false} onActivatePreview={props.onActivatePreview}
+        <StatesPanel visible={props.active} active={props.active!==false&&props.ownsStatePreview!==false} onActivatePreview={props.onActivatePreview}
           object={props.selected}
           frame={props.frame}
           inputs={props.inputs}

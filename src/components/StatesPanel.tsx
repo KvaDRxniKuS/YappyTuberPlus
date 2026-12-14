@@ -67,6 +67,7 @@ const HIT = 0.02;
 
 interface StatesPanelProps {
   active?:boolean;
+  visible?:boolean;
   onActivatePreview?:()=>void;
   object: RigObject | null;
   frame: RigFrame | null;
@@ -168,6 +169,9 @@ export function StatesPanel(props: StatesPanelProps) {
   /** Смена объекта: авторская поза и предпросмотр начинаются заново. */
   const objectId = object?.id ?? "";
   const objectRef = useRef(objectId);
+  // Visibility/target transitions activate this view; ownership loss alone must
+  // never reactivate a previously visible, now passive copy.
+  useEffect(()=>{if(props.visible!==false)previewApi.current&&props.onActivatePreview?.();},[props.visible,objectId]);
   useEffect(() => {
     if (objectRef.current === objectId) return;
     objectRef.current = objectId;
