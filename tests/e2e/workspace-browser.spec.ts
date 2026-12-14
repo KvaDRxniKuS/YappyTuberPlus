@@ -23,3 +23,9 @@ test('a detached script is only an owner-backed view and returns pending text',a
  await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Скрипт объекта',exact:true}).click();const view=await opened;
  await expect(view.locator('.cm-content')).toBeVisible();await expect(view.locator('.topbar')).toHaveCount(0);await view.locator('.cm-content').click();await view.keyboard.press('Control+End');await view.keyboard.insertText('\n// linked_owner_text');await view.getByRole('button',{name:'Вернуть в редактор',exact:true}).click();await page.bringToFront();await page.getByRole('tab',{name:/Скрипт объекта/}).click();await expect(page.locator('.cm-content:visible')).toContainText('linked_owner_text');
 });
+
+test('linked layout copies remain in one host and return as a group',async({page})=>{
+ await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Скрипт объекта',exact:true}).click();const view=await opened;
+ await expect(view.locator('.cm-content')).toBeVisible();await view.getByRole('button',{name:'Копия: Скрипт объекта',exact:true}).click();await expect(view.getByRole('tab',{name:/Скрипт объекта/})).toHaveCount(2);
+ await view.getByRole('button',{name:'Вернуть в редактор',exact:true}).click();await page.bringToFront();await expect(page.getByRole('tab',{name:/Скрипт объекта/})).toHaveCount(2);
+});

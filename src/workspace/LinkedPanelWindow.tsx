@@ -10,8 +10,9 @@ export function LinkedPanelWindow({session,host}:{session:string;host:string}){
  const [workspace,setWorkspace]=useState<Workspace>({...defaultWorkspace(),panels:[],root:null}),[views,setViews]=useState<Record<string,ReactNode>>({}),[error,setError]=useState('');const api=useRef<DockApi|null>(null),bus=useRef<LinkBus|null>(null),sequence=useRef(0),inFlight=useRef(new Set<Promise<unknown>>());
  const recoveryKey=`yappy.recovery.${host}`,readRecovery=()=>{try{return JSON.parse(localStorage.getItem(recoveryKey)??'[]') as unknown[];}catch{return [];}};
  const [recovery,setRecovery]=useState<unknown[]>(readRecovery);const recoveryRef=useRef(recovery);recoveryRef.current=recovery;
+ const layout=useRef<{request:string;resolve:()=>void;reject:(e:Error)=>void;promise:Promise<void>;timer:ReturnType<typeof setTimeout>}|null>(null);
  const pending=useRef(new Map<string,{resolve:(value:unknown)=>void;reject:(e:Error)=>void;timer:ReturnType<typeof setTimeout>}>());
- const flush=async()=>{flushEditors();const results=await Promise.allSettled([...inFlight.current]);if(results.some(r=>r.status==='rejected')||recoveryRef.current.length)throw new Error('Есть неподтверждённые правки. Скопируйте сохранённый черновик перед переносом.');};
+ const flush=async()=>{flushEditors();const results=await Promise.allSettled([...inFlight.current]);if(layout.current)await layout.current.promise;if(results.some(r=>r.status==='rejected')||recoveryRef.current.length)throw new Error('Есть неподтверждённые правки. Скопируйте сохранённый черновик перед переносом.');};
  const action=(type:string)=>void flush().then(()=>bus.current?.send({session,host,type})).catch(e=>setError(String(e)));
  useEffect(()=>{let disposed=false,stopPlacement:(()=>void)|undefined,stopClose:(()=>void)|undefined;
   const call=(panel:string,epoch:number,callback:string,args:unknown[])=>{
@@ -20,7 +21,7 @@ export function LinkedPanelWindow({session,host}:{session:string;host:string}){
    if(!readOnly)inFlight.current.add(promise);void promise.then(()=>inFlight.current.delete(promise),()=>inFlight.current.delete(promise));return promise;
   };
   void createLinkBus(session,message=>{if(message.host!==host)return;
-   if(message.type==='layout')setWorkspace(readWorkspace(message.workspace));
+   if(message.type==='layout'&&(!layout.current||message.ack===layout.current.request)){if(layout.current){clearTimeout(layout.current.timer);layout.current.resolve();layout.current=null;}setWorkspace(readWorkspace(message.workspace));}
    if(message.type==='snapshot')try{panelUiStore(message.panel).replace(message.ui??{});const view=decodePanel(message.tree,(path,args)=>call(message.panel,message.epoch,path,args));setViews(old=>({...old,[message.panel]:view}));}catch(e){setError(String(e));}
    if(message.type==='result'){const item=pending.current.get(message.request);if(item){clearTimeout(item.timer);pending.current.delete(message.request);if(message.error)item.reject(new Error(message.error));else item.resolve(decodePanel(message.value,()=>{}));}}
    if(message.type==='owner-closed')setError('Основной редактор закрыт. Сохраните локальные черновики.');
@@ -31,5 +32,9 @@ export function LinkedPanelWindow({session,host}:{session:string;host:string}){
   if(isTauri())void import('@tauri-apps/api/window').then(async({getCurrentWindow})=>{const win=getCurrentWindow();const stop=await win.onCloseRequested(e=>{e.preventDefault();void flush().then(()=>{bus.current?.send({session,host,type:'hide'});return win.destroy();}).catch(e=>setError(String(e)));});if(disposed)stop();else stopClose=stop;});
   return()=>{disposed=true;clearInterval(hello);window.removeEventListener('yappy-panel-ui',ui);bus.current?.close();bus.current=null;stopPlacement?.();stopClose?.();for(const item of pending.current.values()){clearTimeout(item.timer);item.reject(new Error('Окно закрыто'));}pending.current.clear();};
  },[session,host]);
- return <div className="app-shell linked-panel-window"><header className="linked-panel-title"><b>Панели — YappyTuberPlus</b><button onClick={()=>action('return')}>Вернуть в редактор</button></header>{error&&<div role="alert" className="linked-panel-error">{error}</div>}{recovery.length>0&&<details open><summary>Неподтверждённые правки</summary><textarea readOnly value={JSON.stringify(recovery,null,2)}/><button onClick={()=>{if(confirm('Черновик скопирован? Удалить запись, не применяя правки?')){localStorage.removeItem(recoveryKey);recoveryRef.current=[];setRecovery([]);}}}>Очистить после копирования</button></details>}<DockWorkspace value={workspace} onChange={()=>setError('Перестройка группы в дополнительном окне ещё восстанавливается.')} apiRef={api} remote render={panel=>views[panel.id]??<p>Подключение…</p>}/></div>;
+ const editLayout=(next:Workspace)=>{void flush().then(()=>{
+  const request=`layout-${++sequence.current}`;let resolve!:()=>void,reject!:(e:Error)=>void;const promise=new Promise<void>((yes,no)=>{resolve=yes;reject=no;});void promise.catch(e=>setError(String(e)));
+  const timer=setTimeout(()=>{if(layout.current?.request===request){layout.current=null;reject(new Error('Раскладка не подтверждена редактором.'));}},15000);layout.current={request,resolve,reject,promise,timer};setWorkspace(next);bus.current?.send({session,host,type:'layout-edit',request,workspace:next});
+ }).catch(e=>setError(String(e)));};
+ return <div className="app-shell linked-panel-window"><header className="linked-panel-title"><b>Панели — YappyTuberPlus</b><button onClick={()=>action('return')}>Вернуть в редактор</button></header>{error&&<div role="alert" className="linked-panel-error">{error}</div>}{recovery.length>0&&<details open><summary>Неподтверждённые правки</summary><textarea readOnly value={JSON.stringify(recovery,null,2)}/><button onClick={()=>{if(confirm('Черновик скопирован? Удалить запись, не применяя правки?')){localStorage.removeItem(recoveryKey);recoveryRef.current=[];setRecovery([]);}}}>Очистить после копирования</button></details>}<DockWorkspace value={workspace} onChange={editLayout} apiRef={api} remote render={panel=>views[panel.id]??<p>Подключение…</p>}/></div>;
 }

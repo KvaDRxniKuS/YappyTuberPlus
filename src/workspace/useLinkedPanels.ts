@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react';
-import {dockLeaves,moveWorkspaceGroup,moveWorkspacePanel,panelHost,readWorkspace,windowDockRoot,type PanelInstance,type Workspace} from '../engine/workspace';
+import {dockLeaves,moveWorkspaceGroup,moveWorkspacePanel,panelHost,placeDockTab,readWorkspace,windowDockRoot,type PanelInstance,type Workspace} from '../engine/workspace';
 import {createLinkBus,flushEditors,type LinkBus,type LinkMessage} from './linkBus';
 import {encodePanel,decodePanel,type Callbacks} from './linkWire';
 import {openLinkedWindow,type LinkedWindowHandle} from './linkedWindow';
@@ -20,6 +20,14 @@ export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,ren
   void createLinkBus(session,message=>{
    const current=latest.current.value,host=message.host;if(!current.panels.some(p=>p.window==='open'&&panelHost(p)===host))return;
    if(message.type==='hello'){ready.current.add(host);clearTimeout(startup.current.get(host));startup.current.delete(host);snapshot(host);}
+   if(message.type==='layout-edit'){
+    const local=readWorkspace(message.workspace);const ids=new Set(dockLeaves(local.root).flatMap(l=>l.tabs));
+    const existing=current.panels.filter(p=>panelHost(p)!==host||!p.window);
+    // Metadata from another host may not be retargeted by a linked layout edit.
+    const localPanels=local.panels.filter(p=>!current.panels.some(old=>old.id===p.id&&(!old.window||panelHost(old)!==host)));
+    const next={...current,panels:[...existing,...localPanels.map(p=>({...p,host,window:ids.has(p.id)?'open' as const:'hidden' as const}))],detached:{...current.detached,[host]:local.root}};
+    change(next);bus.current?.send({session,host,type:'layout',ack:message.request,workspace:local});
+   }
    if(message.type==='return')returnHost(host);
    if(message.type==='hide')change({...current,panels:current.panels.map(p=>panelHost(p)===host&&p.window==='open'?{...p,window:'hidden'}:p)});
    if(message.type==='ui'&&typeof message.panel==='string'&&current.panels.some(p=>p.id===message.panel&&panelHost(p)===host)&&message.values&&typeof message.values==='object')panelUiStore(message.panel).replace(message.values);
@@ -31,5 +39,5 @@ export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,ren
   return()=>{disposed=true;clearInterval(timer);for(const timeout of startup.current.values())clearTimeout(timeout);startup.current.clear();bus.current?.close();bus.current=null;};
  },[enabled,session]);
  useEffect(()=>{if(!enabled)return;const hosts=new Set(value.panels.filter(p=>p.window==='open').map(panelHost));for(const [host,handle] of windows.current)if(!hosts.has(host)){windows.current.delete(host);ready.current.delete(host);clearTimeout(startup.current.get(host));startup.current.delete(host);void handle.close().catch(e=>setError(String(e)));}for(const host of hosts){const panel=value.panels.find(p=>p.window==='open'&&panelHost(p)===host)!;launch(panel);}},[value,enabled]);
- return {error,detach:(panel:PanelInstance)=>{flushEditors();const host=panel.window?crypto.randomUUID():panel.id;change(moveWorkspacePanel(latest.current.value,panel.id,host,null,'center'));},show:(panel:PanelInstance)=>{const current=latest.current.value;change({...current,panels:current.panels.map(p=>p.id===panel.id?{...p,window:'open'}:p)});},restore:(next:Workspace)=>{flushEditors();change(readWorkspace(next));}};
+ return {error,detach:(panel:PanelInstance)=>{flushEditors();const host=panel.window?crypto.randomUUID():panel.id;change(moveWorkspacePanel(latest.current.value,panel.id,host,null,'center'));},show:(panel:PanelInstance)=>{const current=latest.current.value;const host=panelHost(panel);const root=current.detached[host];change({...current,panels:current.panels.map(p=>p.id===panel.id?{...p,window:'open'}:p),detached:{...current.detached,[host]:dockLeaves(root??null).some(l=>l.tabs.includes(panel.id))?root:placeDockTab(root??null,panel.id,null,'center')}});},restore:(next:Workspace)=>{flushEditors();change(readWorkspace(next));}};
 }
