@@ -17,7 +17,7 @@ import type {ArtDeformation,ArtOffsets} from "./engine/artDeformation";
 import {countAppCommit} from "./engine/meter";
 import { PerformanceTest } from "./components/PerformanceTest";
 import { toolForCode } from "./engine/shortcuts";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Box, Check, ChevronDown, ChevronLeft, ChevronRight, FilePlus2, FolderOpen, RefreshCw,
   Gauge, HardDrive, ImagePlus, MonitorPlay, Pause, Play, Redo2, RotateCcw, Save, Square,
@@ -198,7 +198,8 @@ export default function App() {
   const dockApi=useRef<DockApi|null>(null);
   useEffect(()=>{let disposed=false,stop:(()=>void)|undefined;void trackWorkspaceWindowPlacement(e=>console.error('Window placement:',e)).then(cleanup=>{if(disposed)cleanup();else stop=cleanup;});return()=>{disposed=true;stop?.();};},[]);
   const pinnedObjects=useRef(new Map<string,RigObject>());
-  useEffect(()=>{try{localStorage.setItem('yappytuberplus.workspace.v1',JSON.stringify(workspace));}catch{}},[workspace]);
+  // Persist before paint: an immediately reloaded/redocked view must not load an older tree.
+  useLayoutEffect(()=>{try{localStorage.setItem('yappytuberplus.workspace.v1',JSON.stringify(workspace));}catch{}},[workspace]);
   const [paused, setPaused] = useState(false);
   const [tool, setTool] = useState<SceneTool>("move");
   const [artSelectionTool,setArtSelectionTool]=useState<"move"|"marquee"|"lasso"|"brush">("move");
