@@ -37,8 +37,9 @@ export function LinkedPanelWindow({session,host}:{session:string;host:string}){
    if(!readOnly)inFlight.current.add(promise);void promise.then(()=>inFlight.current.delete(promise),()=>inFlight.current.delete(promise));return promise;
   };
   void createLinkBus(session,message=>{if(message.host!==host)return;
-   if(['snapshot','frame','layout','result'].includes(message.type)){lastOwnerMessage.current=Date.now();setConnected(true);}
-   if(message.type==='layout'&&(!layout.current||message.ack===layout.current.request)){if(layout.current){clearTimeout(layout.current.timer);layout.current.resolve();layout.current=null;}setWorkspace(readWorkspace(message.workspace));}
+   if(['snapshot','frame','layout','result','heartbeat'].includes(message.type)){lastOwnerMessage.current=Date.now();setConnected(true);}
+   if(message.type==='layout'&&(!layout.current||message.ack===layout.current.request)){if(layout.current){clearTimeout(layout.current.timer);layout.current.resolve();layout.current=null;}const next=readWorkspace(message.workspace),ids=new Set(next.panels.map(p=>p.id));setWorkspace(next);
+    setViews(old=>Object.fromEntries(Object.entries(old).filter(([id])=>ids.has(id))));for(const id of frameRefs.current.keys())if(!ids.has(id))frameRefs.current.delete(id);}
    if(message.type==='frame'){if(message.frame)readPhysicsFrame(message.frame);for(const refs of frameRefs.current.values())for(const ref of refs.values())ref.current=message.frame;frameProduced();}
    if(message.type==='drag-state')setDrag(message.drag??null);
    if(message.type==='flush')void flush().then(()=>bus.current?.send({session,host,type:'flush-result',request:message.request})).catch(e=>bus.current?.send({session,host,type:'flush-result',request:message.request,error:String(e)}));
