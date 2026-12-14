@@ -3,6 +3,7 @@ test('canvas selection, child creation, subtree reparenting and deletion use one
  await page.goto('/tests/fixtures/physics-tree.html');
  const config=async()=>JSON.parse((await page.getByTestId('config').textContent())!);
  const canvas=page.locator('svg.physics-preview');
+ await expect.poll(()=>canvas.evaluate(svg=>{const view=(svg as SVGSVGElement).viewBox.baseVal,style=getComputedStyle(svg);return Math.abs(view.width-(parseFloat(style.width)-parseFloat(style.borderLeftWidth)-parseFloat(style.borderRightWidth)))+Math.abs(view.height-(parseFloat(style.height)-parseFloat(style.borderTopWidth)-parseFloat(style.borderBottomWidth)));})).toBeLessThan(.1);
  const before=await canvas.getAttribute('viewBox');
  await page.getByRole('button',{name:'Выбрать звено left',exact:true}).press('Enter');
  await expect(page.getByRole('textbox',{name:'Имя выхода звена'})).toHaveValue('left');
