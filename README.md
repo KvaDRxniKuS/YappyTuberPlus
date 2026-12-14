@@ -1033,6 +1033,18 @@ npm run build:wasm
 пресетом), а альтернативные кадры лиц оставляйте выключенными (`visible = 0`) — нужный
 включается вместо основного.
 
+Дополнительные документы:
+- [ BROWSER_PRESET_ASSETS.md ](docs/BROWSER_PRESET_ASSETS.md)
+- [ MODULE_LAYOUT.md ](docs/MODULE_LAYOUT.md)
+- [ PARAMETER_FIELDS.md ](docs/PARAMETER_FIELDS.md)
+- [ PHYSICS_MVP.md ](docs/PHYSICS_MVP.md)
+- [ PLAN-0.3.md ](docs/PLAN-0.3.md)
+- [ PLAN-0.4.md ](docs/PLAN-0.4.md)
+- [ PULSE_MODULE.md ](docs/PULSE_MODULE.md)
+- [ TODO.md ](docs/TODO.md)
+- [ VARIABLE_SUPPORT_AUDIT.md ](docs/VARIABLE_SUPPORT_AUDIT.md)
+- [ WORKSPACES.md ](docs/WORKSPACES.md)
+
 ## Структура
 
 ```text

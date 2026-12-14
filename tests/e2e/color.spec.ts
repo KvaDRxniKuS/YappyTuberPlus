@@ -192,7 +192,7 @@ test("цвет: оверлей получает цвета вместе с ка�
   expect(host).toContain("colors: Object.keys(this.colors).length ? this.colors : undefined");
 
   const app = readFileSync(join(process.cwd(), "src", "overlay", "OverlayApp.tsx"), "utf8");
-  expect(app).toContain("applyColors(current, colors)");
+  expect(app).toContain("applyColors(resolved, colors)");
 });
 
 test("цвет: секция в «Поведении» и шаблон в палитре", () => {
@@ -206,5 +206,5 @@ test("цвет: секция в «Поведении» и шаблон в пал
   expect(template.kind).toBe("color");
 
   const scene = readFileSync(join(process.cwd(), "src", "components", "Scene.tsx"), "utf8");
-  expect(scene).toContain("applyColors(previewed, colors)");
+  expect(scene).toContain("applyColors(resolved, colors)");
 });

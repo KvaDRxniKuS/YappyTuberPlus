@@ -27,30 +27,15 @@ function between(text: string, start: string, end: string): string {
   return text.slice(from, to);
 }
 
-test("инспектор — вкладка правой панели, а не блок под сценой", () => {
-  const app = read("src/App.tsx");
-  const center = between(app, '<main className="center-workspace">', "</main>");
-  // В центре только сцена: ни инспектора, ни сплиттера высоты.
-  expect(center).toContain("<Scene");
-  expect(center).not.toContain("<Inspector");
-  expect(center).not.toContain("sceneHeight");
-  // Инспектор передаётся в правую панель готовым элементом.
-  expect(app).toContain("inspector={(");
+test("inspector and scene are independent dock panels", () => {
+  const app=read("src/App.tsx"),dock=read("src/components/DockWorkspace.tsx");
+  expect(app).toContain("<DockWorkspace");expect(app).toContain("inspector={(");
+  expect(dock).toContain('role="tab"');expect(dock).toContain('role="separator"');
+  expect(app).not.toContain('className="right-workspace"');
 });
-
-test("вкладка «Параметры» стоит сразу после «Поведения»", () => {
-  const panel = read("src/components/RightPanel.tsx");
-  const behaviour = panel.indexOf('setTab("behaviour")');
-  const parameters = panel.indexOf('setTab("parameters")');
-  const inputs = panel.indexOf('setTab("inputs")');
-  expect(behaviour).toBeGreaterThan(-1);
-  expect(parameters).toBeGreaterThan(behaviour);
-  expect(inputs).toBeGreaterThan(parameters);
-  // Смена выделения не выбивает из параметров: объекты переключают подряд.
-  expect(panel).toContain('current === "parameters"');
-  // Вкладка показывает переданный инспектор и растягивает его на всю высоту.
-  expect(panel).toContain('className="inspector-slot"');
-  expect(panel).toContain("inspector?: ReactNode");
+test("default workspace contains every panel once with parameters following states", () => {
+  const source=read("src/engine/workspace.ts");
+  expect(source).toContain("['behaviour','states','parameters','shape','inputs','modules','object','globals']");
 });
 
 test("сцена занимает центр целиком, поле sceneHeight больше не используется", () => {

@@ -27,7 +27,7 @@ test("batch replaces geometry and vertex keys only, preserves inheritance by def
  expect(changed.objects[0]).toBe(preset.objects[0]);
  expect(changed.objects[1].artMesh?.vertices[0].id).toBe("v4");
  expect(changed.objects[1].artPose).toEqual({});
- expect(readStates(changed.objects[1].script).layers[0].poses[0]).toEqual({pose:{x:7}});
+ expect(readStates(changed.objects[1].script).layers[0].poses[0]).toEqual({at:0,pose:{x:7}});
  expect(changed.objects[1].deformParent).toBe(false);expect(changed.objects[2].deformParent).toBeUndefined();
  const enabled=replaceArtMeshes(preset,meshes,true);
  expect(enabled.objects[1].deformParent).toBe(true);expect(enabled.objects[2].deformParent).toBe(true);
