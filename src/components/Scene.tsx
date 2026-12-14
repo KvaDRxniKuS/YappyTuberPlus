@@ -961,11 +961,11 @@ export function Scene(props: SceneProps) {
               <button title="Снять выделение вершин" onClick={()=>{artEdgeAnchor.current=null;artSelection.current={objectId:meshTarget.id,ids:new Set()};markDirty();}}>Снять</button>
             </>}
 {props.tool==="deform"&&meshTarget.artMesh&&<details className="artmesh-help"><summary>Как редактировать</summary><p className="artmesh-hint">ЛКМ по пустому месту — точка; по вершине и потянуть — перемещение без деформации текстуры. Сетка автоматически перестраивается по текущим точкам. Новая точка внутри выреза локально восстанавливает грани. «Создать автолинии» соединяет выбранные точки с окружением, без выделения — все точки. Alt + ЛКМ — удалить вершину либо вырезать ребро с прилегающими гранями. Ctrl + клик по вершинам — цепочка ручных рёбер; отпускание Ctrl завершает цепочку. Shift + клик — выделение; три вершины закрепляют ручную грань вопреки автоматической диагонали. Alt + клик по грани — вырезать её, без автозаполнения. V / M / L — курсор, рамка, лассо без выхода из артмеша.</p></details>}</>} mesh={<><button title="Сгенерировать артмеш" aria-label="Сгенерировать артмеш" onClick={()=>setArtGenerator("single")}><Grid3X3 size={15}/>Генератор…</button>
-            <button aria-label="Копировать артмеш" disabled={!meshTarget.artMesh} title="Скопировать новый артмеш и авторскую деформацию" onClick={()=>{
+            <button aria-label="Копировать артмеш" disabled={!meshTarget.artMesh} title="Копировать всю сетку и авторскую деформацию в общий буфер" onClick={()=>{
               try{holdArtMesh(meshTarget);setArtTopologyError("");}catch(error){setArtTopologyError(error instanceof Error?error.message:"Ошибка копирования.");}
-            }}>Копировать</button>
+            }}>Всю сетку</button>
             <button title="Вставлять точки из общего буфера: ЛКМ — копия, ПКМ/Esc — завершить" aria-label="Вставить точки" onClick={()=>{if(props.tool!=='deform')chooseSceneTool('deform');startFloatingPaste();}}>Вставить точки</button>
-            <button title="Копировать выделенные точки и внутренние связи в общий буфер" onClick={()=>{if(artSelection.current.objectId===meshTarget.id&&artSelection.current.ids.size)holdArtSelection(meshTarget,artSelection.current.ids);}}>Копировать точки</button>
+            <button aria-label="Копировать точки" title="Копировать только выделенные точки, их внутренние связи и деформацию в общий буфер" onClick={()=>{if(artSelection.current.objectId===meshTarget.id&&artSelection.current.ids.size)holdArtSelection(meshTarget,artSelection.current.ids);}}>Выбранные точки</button>
             <button aria-label="Вставить артмеш…" title="Вставить новый артмеш с подтверждением замены" onClick={()=>{
               const clip=heldArtMesh();if(clip)setArtPaste(clip);else setArtTopologyError("Буфер артмеша пуст.");
             }}>Заменить сетку…</button>

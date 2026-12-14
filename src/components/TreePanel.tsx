@@ -128,6 +128,7 @@ export function TreePanel(props: TreePanelProps) {
         <div>
           <span className="eyebrow">СТРУКТУРА</span>
           <h2>Объекты <span className="count-badge">{objects.length}</span></h2>
+          {primary&&<div className="tree-selected-name" title={primary.name} aria-label="Выбранный объект">{primary.name}{selectedIds.length>1?` (+${selectedIds.length-1})`:""}</div>}
         </div>
         <button
           className="icon-button"

@@ -731,3 +731,11 @@ test('States copies hand preview ownership over explicitly while Scene interacti
  await page.locator('.states-layer').first().click();await page.mouse.move(0,0);await expect.poll(async()=>(await shot()).equals(first)).toBe(true);
  await child.getByRole('button',{name:'Вернуть в редактор',exact:true}).click();
 });
+
+test('selected object appears in Objects heading and whole mesh and selected fragment copying remain distinct',async({page})=>{
+ await open(page,project());await expect(page.getByLabel('Выбранный объект',{exact:true})).toHaveText('Проверка артмеша');
+ const toolbar=page.getByLabel('Редактор артмеша',{exact:true});await expect(toolbar.locator('.artmesh-toolbar-title')).toHaveText('Артмеш');
+ await toolbar.getByRole('button',{name:'Копировать артмеш',exact:true}).click();
+ const clip=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('yappytuberplus.artmesh.clip.v1')!));expect((await clip()).mesh.vertices).toHaveLength(4);
+ await toolbar.getByRole('button',{name:'Копировать точки',exact:true}).click();expect((await clip()).mesh.vertices).toHaveLength(4);
+});
