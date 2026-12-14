@@ -108,3 +108,19 @@ test('linked view reports owner silence and recovers without losing its script c
  await expect.poll(()=>child.evaluate(()=>JSON.parse(localStorage.getItem('yappy.panel-ui.object')??'{}')['script:character:view']?.anchor)).toBe(1);
  await child.getByRole('button',{name:'Вернуть в редактор',exact:true}).click();await page.bringToFront();await expect(page.getByRole('tab',{name:/Скрипт объекта/})).toBeVisible();
 });
+
+test('dock drag never advertises text and drop capture shields CodeMirror',async({page})=>{
+ await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();
+ const editor=page.locator('.cm-content:visible'),before=await editor.textContent();
+ const transfer=await page.evaluateHandle(()=>new DataTransfer());
+ await page.getByRole('tab',{name:'Глобальные',exact:true}).locator('..').dispatchEvent('dragstart',{dataTransfer:transfer});
+ expect(await transfer.evaluate(dt=>[...dt.types])).toEqual(['application/x-yappy-dock']);
+ // A text editor must not get an opportunity to insert even a legacy text payload.
+ await transfer.evaluate(dt=>dt.setData('text/plain','globals'));
+ await editor.evaluate(el=>{el.setAttribute('data-shield-editor','yes');el.addEventListener('drop',()=>el.setAttribute('data-unwanted-drop','yes'));});
+ await editor.dispatchEvent('dragover',{dataTransfer:transfer,clientX:1100,clientY:450});
+ await editor.dispatchEvent('drop',{dataTransfer:transfer,clientX:1100,clientY:450});
+ const original=page.locator('.cm-content[data-shield-editor]');await expect(original).not.toHaveAttribute('data-unwanted-drop','yes');await expect(original).toHaveText(before!);
+ await expect(page.locator('.dock-preview')).toHaveCount(0);
+ await page.getByRole('tab',{name:/Поведение/}).click();await page.getByRole('tab',{name:/Скрипт объекта/}).click();await expect(original).toBeVisible();
+});
