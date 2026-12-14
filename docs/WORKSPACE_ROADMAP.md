@@ -147,3 +147,24 @@ entire roadmap.
   the reloaded child to the foreground is now explicit in that test.
 - TypeScript and standalone Vite build passed. Native Windows performance,
   native save/exit validation and required WASM core build remain release gates.
+
+### Serialized file commands and full-suite checkpoint
+- Distinct Save As commands now queue behind an active save instead of adopting
+  its result. Adjacent duplicate requests coalesce, timed writes skip a busy
+  queue, and failed writes do not poison subsequent operations. Queued Save reads
+  the current path at execution, including an immediately preceding Save As.
+- Closing waits for queued writes before flushing/deciding. An initially clean
+  project that becomes dirty in the final child flush now asks for a decision
+  rather than exiting automatically. Explicit discard still retains recovery.
+- File-flow/close targeted regression: **9 passed**. Browser integration verifies
+  the actual downloaded JSON includes a focused linked CodeMirror draft before
+  normal debounce/blur; the child editor remains intact.
+- Fresh full suite, 901 tests, one retry allowed: **891 passed, 9 flaky, 1 skipped**
+  in 25.9 minutes; no final failures. Eight flaky tests failed while creating the
+  Chromium context, before executing the scenario. The remaining FPS test measured
+  26 against the lower bound 27 on first attempt and passed on retry. This is not
+  a clean no-retry run or native reliability certification.
+- The one skipped object-data test still requires current WASM text/locals/watch.
+  Required core 36 remains unverified in the bundled artifact; Cargo is absent.
+  TypeScript and standalone Vite build passed after the full suite. Native build,
+  save/exit behavior, interwindow resource use and Windows checklist remain gates.
