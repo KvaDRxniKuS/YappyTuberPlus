@@ -7,3 +7,12 @@ test('whole subtree move preserves its internal structure',()=>{let w=defaultWor
 test('self or missing target is a no-op',()=>{const w=defaultWorkspace();expect(moveWorkspaceNode(w,null,'root',null,'view','left')).toBe(w);expect(moveWorkspacePanel(w,'scene',null,'missing','center')).toBe(w);});
 test('layout decoding bounds hostile nesting and repairs open window membership',()=>{const w=defaultWorkspace();w.panels[0]={...w.panels[0],host:'other',window:'open'};const value=readWorkspace({...w,root:{id:'bad',type:'tabs',tabs:['scene','scene','missing'],active:'missing'}});expect(dockLeaves(value.root)[0].tabs).toEqual(['scene']);expect(dockLeaves(value.detached.other)[0].tabs).toEqual(['objects']);let deep:any={id:'leaf',type:'tabs',tabs:['scene'],active:'scene'};for(let i=0;i<1000;i++)deep={id:String(i),type:'split',axis:'row',first:deep,second:null};expect(()=>readWorkspace({...w,root:deep})).not.toThrow();});
 test('drop targets use nearest edge and center',()=>{const r={left:0,top:0,width:200,height:100};expect(dockTarget(r,100,50)).toBe('center');expect(dockTarget(r,100,2)).toBe('top');expect(dockTarget(r,199,50)).toBe('right');});
+test('dropping beside a collapsed source ancestor stays within that ancestor, not the whole workspace',()=>{
+ const w=defaultWorkspace();w.root={id:'all',type:'split',axis:'row',ratio:.3,first:{id:'parameters-group',type:'tabs',tabs:['parameters'],active:'parameters'},second:{id:'pair',type:'split',axis:'row',ratio:.5,first:{id:'objects-group',type:'tabs',tabs:['objects'],active:'objects'},second:{id:'script-group',type:'tabs',tabs:['object'],active:'object'}}};
+ const next=moveWorkspacePanel(w,'object',null,'pair','bottom');
+ expect(next.root?.type).toBe('split');if(next.root?.type!=='split')throw new Error('root');
+ expect(next.root.first.id).toBe('parameters-group');expect(next.root.second.type).toBe('split');
+ if(next.root.second.type!=='split')throw new Error('pair');expect(next.root.second.axis).toBe('column');
+ expect(dockLeaves(next.root.second.first)[0].tabs).toEqual(['objects']);expect(dockLeaves(next.root.second.second)[0].tabs).toEqual(['object']);
+ const center=moveWorkspacePanel(w,'object',null,'pair','center');expect(dockLeaves(center.root).find(l=>l.tabs.includes('objects'))?.tabs).toEqual(['objects','object']);
+});

@@ -36,8 +36,21 @@ export const panelHost=(panel:PanelInstance)=>panel.host??panel.id;
 export function windowDockRoot(workspace:Workspace,host:string,includeHidden=false){
  return filterDock(workspace.detached[host]??null,id=>workspace.panels.some(p=>p.id===id&&panelHost(p)===host&&(p.window==='open'||includeHidden&&p.window==='hidden')));
 }
-function rootOf(workspace:Workspace,host:string|null){return host===null?workspace.root:windowDockRoot(workspace,host);}
+export function rootOf(workspace:Workspace,host:string|null){return host===null?workspace.root:windowDockRoot(workspace,host);}
 function setRoot(workspace:Workspace,host:string|null,root:DockNode|null):Workspace {return host===null?{...workspace,root}:{...workspace,detached:{...workspace.detached,[host]:root}};}
+/** Keep a collapsed ancestor target inside its original surviving subtree. */
+function survivingTarget(before:DockNode|null,after:DockNode|null,target:string|null):string|null{
+ if(!target||findDock(after,target))return target;
+ const original=findDock(before,target);if(!original)return null;
+ const survivors=new Set(dockLeaves(original).flatMap(l=>l.tabs).filter(id=>dockLeaves(after).some(l=>l.tabs.includes(id))));
+ if(!survivors.size)return null;
+ const smallest=(node:DockNode|null):DockNode|null=>{
+  if(!node)return null;
+  if(![...survivors].every(id=>dockLeaves(node).some(l=>l.tabs.includes(id))))return null;
+  return node.type==='split'?(smallest(node.first)??smallest(node.second)??node):node;
+ };
+ return smallest(after)?.id??null;
+}
 /** Remove first, then resolve target. Invalid/self targets are a no-op. */
 export function moveWorkspaceNode(workspace:Workspace,source:string|null,nodeId:string,destination:string|null,target:string|null,edge:DockEdge):Workspace {
  const sourceRoot=rootOf(workspace,source),incoming=findDock(sourceRoot,nodeId);if(!incoming)return workspace;
@@ -47,7 +60,7 @@ export function moveWorkspaceNode(workspace:Workspace,source:string|null,nodeId:
  let next=setRoot(workspace,source,filterDock(sourceRoot,id=>!ids.has(id)));
  let dest=rootOf(next,destination);
  // Removing a sibling may collapse its parent target. Attach to the surviving root.
- const resolved=target&&findDock(dest,target)?target:null;
+ const resolved=survivingTarget(rootOf(workspace,destination),dest,target);
  dest=placeDockNode(dest,incoming,resolved,edge);next=setRoot(next,destination,dest);
  return {...next,panels:next.panels.map(p=>{if(!ids.has(p.id))return p;const {host:_,window:__,...local}=p;return destination===null?local:{...local,host:destination,window:'open'};})};
 }
@@ -58,7 +71,7 @@ export function moveWorkspacePanel(workspace:Workspace,id:string,destination:str
  const leaf=dockLeaves(root).find(n=>n.tabs.includes(id));
  if(leaf?.id===target&&source===destination&&leaf.tabs.length===1)return workspace;
  let next=setRoot(workspace,source,removeDockTab(root,id));
- const dest=rootOf(next,destination),resolved=target&&findDock(dest,target)?target:null;
+ const dest=rootOf(next,destination),resolved=survivingTarget(rootOf(workspace,destination),dest,target);
  next=setRoot(next,destination,placeDockTab(dest,id,resolved,edge));
  return {...next,panels:next.panels.map(p=>{if(p.id!==id)return p;const {host:_,window:__,...local}=p;return destination===null?local:{...local,host:destination,window:'open'};})};
 }
