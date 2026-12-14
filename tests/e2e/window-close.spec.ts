@@ -19,7 +19,9 @@ test("закрытие главного окна не ждёт самого се
   expect(app).not.toContain("await main.close()");
   // Flush linked drafts before destroying the owner; never force-close at 400ms.
   expect(app).toContain("dockApi.current?.flush()");
-  expect(app).toContain(".then(()=>Promise.all([closeOverlayWindow(),closeCaptureWindow()])).then(finish)");
+  expect(app).toContain("closeRequest.current(finish)");
+  expect(app).toContain("closeFlow.current!.request(finish)");
+  expect(app).toContain("persistRecovery:");
   expect(app).not.toContain("window.setTimeout(finish, 400)");
 });
 

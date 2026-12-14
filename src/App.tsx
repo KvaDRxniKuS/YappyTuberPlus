@@ -1,3 +1,6 @@
+import {EditorCloseFlow,ExclusiveTask,saveEditorSnapshot} from "./engine/editorFileFlow";
+import {useEditorPreferences} from "./workspace/useEditorPreferences";
+import {EditorSettingsDialog} from "./components/EditorSettingsDialog";
 import {PreviewOwnership} from './workspace/previewOwnership';
 import {trackWorkspaceWindowPlacement} from './workspace/linkedWindow';
 import {useEditorMedia} from './workspace/useEditorMedia';
@@ -137,6 +140,13 @@ function loadGuides(): GuideSettings {
 
 export default function App() {
   useEffect(()=>{countAppCommit();});
+  const [preferences,setPreferences]=useEditorPreferences();
+  const [settingsOpen,setSettingsOpen]=useState(false);
+  const [closePrompt,setClosePrompt]=useState(false);
+  const [fileError,setFileError]=useState<string|null>(null);
+  const reportFileError=(reason:unknown)=>{const message=reason instanceof Error?reason.message:String(reason);if(message!=='Сохранение отменено')setFileError(old=>old===message?old:message);};
+  const closeRequest=useRef<(finish:()=>void)=>Promise<void>>(async()=>{});
+  const fileWrite=useRef(new ExclusiveTask<boolean>());
   const [preset, setPresetState] = useState<RigPreset>(loadPreset);
   const sceneMutationSource=useRef<string|null>(null);
   const setPreset=useCallback((next:RigPreset|((current:RigPreset)=>RigPreset))=>{const source=sceneMutationSource.current;setPresetState(current=>markSceneEdit(current,typeof next==='function'?next(current):next,source));},[]);
@@ -153,17 +163,8 @@ export default function App() {
       void import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
         if (disposed) return;
         const main = getCurrentWindow();
-        /**
-         * Крестик закрывает приложение всегда.
-         *
-         * Здесь нельзя ждать ни дочерние окна, ни `close()`: `close()` снова
-         * приходит в этот же обработчик, обработчик ждёт обещание, а обещание
-         * ждёт обработчик — окно не закрывается никогда, и программу остаётся
-         * только снимать через диспетчер задач. Поэтому окна закрываются
-         * «в фоне», а главное окно уничтожается `destroy()` — он не спрашивает
-         * разрешения и не ждёт ответа. Таймер — страховка на случай, если
-         * дочернее окно зависло и не ответило вовсе.
-         */
+        // Do not recursively close the owner: request a flushed dirty-file decision,
+        // then exit the process (destroy is only the fallback).
         const finish = () => {
           // Сначала команда выхода, потом уничтожение окна — и не наоборот:
           // `destroy()` снимает вебвью вместе с её JavaScript, и отправлять
@@ -179,7 +180,7 @@ export default function App() {
         };
         const stopListening = await main.onCloseRequested((event) => {
           event.preventDefault();
-          void (dockApi.current?.flush()??Promise.resolve()).then(()=>Promise.all([closeOverlayWindow(),closeCaptureWindow()])).then(finish).catch(error=>notify(String(error)));
+          void closeRequest.current(finish);
         });
         if (disposed) stopListening();
         else unlisten = stopListening;
@@ -650,26 +651,47 @@ export default function App() {
   }, []);
 
   /** Возвращает `true`, если файл действительно записан: это нужно обновлению. */
-  const saveCurrent = useCallback(async (): Promise<boolean> => {
+  const saveFile=useCallback((as=false,automatic=false):Promise<boolean>=>fileWrite.current.run(async()=>{
     try {
-      const result = await savePreset(presetRef.current, presetPath);
-      savedPresetRef.current = presetRef.current;
-      if (result.downloaded) {
-        notify(withMissing(
-          "Браузерный режим: файл скачан. В приложении «Сохранить» перезаписывает файл на диске",
-          result.missing,
-        ));
-        return true;
-      }
-      setPresetPath(result.path);
-      setSavedAt(new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }));
-      notify(withMissing(`Сохранено: ${fileNameOf(result.path) || "пресет"}`, result.missing));
+      // Never open Save As on a timer, or download repeated browser copies.
+      if(automatic&&(!isTauri()||!presetPath))return false;
+      const {snapshot,result}=await saveEditorSnapshot(
+        ()=>dockApi.current?.flush()??Promise.resolve(),
+        ()=>presetRef.current,
+        snapshot=>as?savePresetAs(snapshot):savePreset(snapshot,presetPath),
+      );
+      savedPresetRef.current=snapshot;
+      if(!result.downloaded){setPresetPath(result.path);setSavedAt(new Date().toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"}));}
+      if(!automatic)notify(withMissing(result.downloaded?"Браузерный режим: файл скачан":`Сохранено: ${fileNameOf(result.path)||"пресет"}`,result.missing));
       return true;
-    } catch (reason) {
-      notify(reason instanceof Error ? reason.message : "Не удалось сохранить пресет");
-      return false;
-    }
-  }, [notify, presetPath]);
+    }catch(reason){reportFileError(reason);return false;}
+  }),[notify,presetPath]);
+  const saveCurrent=useCallback(()=>saveFile(),[saveFile]);
+  const closeDependencies=useRef<import('./engine/editorFileFlow').EditorCloseDependencies>(null!);
+  closeDependencies.current={
+    flush:()=>dockApi.current?.flush()??Promise.resolve(),
+    dirty:()=>savedPresetRef.current!==presetRef.current,
+    warn:()=>preferences.warnUnsaved,
+    save:saveCurrent,
+    persistRecovery:()=>localStorage.setItem(PRESET_KEY,JSON.stringify(stripTrackerProfile(presetRef.current))),
+    closeOutputs:async()=>{await Promise.all([closeOverlayWindow(),closeCaptureWindow()]);},
+    prompt:setClosePrompt,error:reportFileError,
+  };
+  const closeFlow=useRef<EditorCloseFlow|null>(null);
+  if(!closeFlow.current)closeFlow.current=new EditorCloseFlow(()=>closeDependencies.current);
+  closeRequest.current=finish=>closeFlow.current!.request(finish);
+  useEffect(()=>{
+    const beforeUnload=(event:BeforeUnloadEvent)=>{
+      if(preferences.warnUnsaved&&savedPresetRef.current!==presetRef.current&&!isTauri()){event.preventDefault();event.returnValue='';}
+    };
+    window.addEventListener('beforeunload',beforeUnload);
+    return ()=>window.removeEventListener('beforeunload',beforeUnload);
+  },[preferences.warnUnsaved]);
+  useEffect(()=>{
+    if(!preferences.autosave||!isTauri()||!presetPath)return;
+    const timer=window.setInterval(()=>{void saveFile(false,true);},preferences.autosaveMinutes*60_000);
+    return ()=>window.clearInterval(timer);
+  },[preferences.autosave,preferences.autosaveMinutes,presetPath,saveFile]);
 
   /**
    * Файлы, на которые ссылается сцена: по этому набору панель файлов понимает,
@@ -691,16 +713,8 @@ export default function App() {
       notify("Выбор папки доступен в приложении. В браузере файл сохраняется кнопкой «Сохранить»");
       return;
     }
-    try {
-      const result = await savePresetAs(presetRef.current);
-      savedPresetRef.current = presetRef.current;
-      setPresetPath(result.path);
-      setSavedAt(new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }));
-      notify(withMissing(`Сохранено как: ${fileNameOf(result.path) || "пресет"}`, result.missing));
-    } catch (reason) {
-      notify(reason instanceof Error ? reason.message : "Не удалось сохранить пресет");
-    }
-  }, [notify]);
+    await saveFile(true);
+  }, [notify,saveFile]);
 
   /**
    * Открывает пресет. Если набор модулей отличается от текущего, сначала
@@ -1680,7 +1694,11 @@ export default function App() {
     <div className="app-shell">
       <header className="topbar">
         <div className="brand"><div className="brand-mark"><Box size={19} /></div><div><b>YappyTuber<span>Plus</span></b><small>RIG STUDIO · MVP</small></div></div>
+        {settingsOpen&&<EditorSettingsDialog value={preferences} onChange={setPreferences} onClose={()=>setSettingsOpen(false)}/>}
+        {closePrompt&&<div className="dialog-backdrop"><section className="module-dialog editor-settings-dialog" role="dialog" aria-modal="true" aria-label="Несохранённые изменения"><h2>Сохранить изменения перед выходом?</h2><p>В файле есть несохранённые изменения. Восстановление сессии сохраняется отдельно при любом варианте выхода.</p><div className="dialog-actions"><button onClick={()=>void closeFlow.current?.accept(true)}>Сохранить и выйти</button><button onClick={()=>void closeFlow.current?.accept(false)}>Выйти без сохранения файла</button><button onClick={()=>closeFlow.current?.cancel()}>Отмена</button></div></section></div>}
+        {fileError&&<div className="dialog-backdrop"><section className="module-dialog editor-settings-dialog" role="alertdialog" aria-modal="true" aria-label="Ошибка сохранения"><h2>Не удалось сохранить или закрыть проект</h2><p>{fileError}</p><button onClick={()=>setFileError(null)}>Закрыть</button></section></div>}
         <button className="button ghost" aria-label="Вид" onClick={()=>dockApi.current?.showView()}>Вид</button>
+        <button className="button ghost" aria-label="Параметры" onClick={()=>setSettingsOpen(true)}>Параметры</button>
         <div className="topbar-divider" />
         <div className="preset-identity">
           <input

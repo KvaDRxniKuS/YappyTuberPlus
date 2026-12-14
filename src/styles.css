@@ -2697,3 +2697,12 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 10px; heigh
 .workspace-panel-row button.active { color: #b9dfff; background: #29445b; }
 .workspace-family { display: flex; align-items: center; gap: 3px; }
 .workspace-family > button:not(.icon-button) { padding: 6px 8px; }
+
+.editor-settings-dialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; padding: 22px; display: flex; flex-direction: column; gap: 16px; white-space: normal; }
+.editor-settings-dialog h2 { margin: 0; font-size: 18px; }
+.editor-settings-dialog nav { display: flex; gap: 8px; }
+.editor-settings-dialog [role="tab"][aria-selected="true"] { color: var(--accent); background: #293840; }
+.editor-settings-fields { display: flex; flex-direction: column; gap: 16px; }
+.editor-settings-fields label { display: flex; align-items: center; gap: 10px; }
+.editor-settings-dialog p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; white-space: normal; }
+.editor-settings-dialog .dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; }
