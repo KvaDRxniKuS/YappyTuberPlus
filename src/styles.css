@@ -2669,3 +2669,8 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 10px; heigh
 .dock-bound-view .right-panel { flex:1; min-height:0; width:100%; }
 .linked-panel-title { display:flex; align-items:center; justify-content:space-between; padding:8px; background:#202630; }
 .linked-panel-window { min-width:340px; }.linked-panel-error { padding:8px; background:#6f302f; }
+
+.script-conflict { flex: 0 0 auto; padding: 8px; background: #493d23; color: #f2dfb4; max-height: 35%; overflow: auto; }
+.script-conflict p { margin: 0 0 6px; }
+.script-conflict button { margin: 6px 8px 0 0; }
+.script-conflict textarea { width: 100%; min-height: 80px; resize: vertical; }

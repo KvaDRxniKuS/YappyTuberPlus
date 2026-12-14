@@ -333,6 +333,7 @@ export function ScriptEditor({
   const externalUpdate=useRef(false);
   const valueRef=useRef(value);valueRef.current=value;
   const uiStoreKey=`script:${uiKey}:view`;
+  const [conflict,setConflict]=usePanelState<{text:string}|null>(`script:${uiKey}:conflict`,null);
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const applyRef = useRef(onApply);
@@ -664,6 +665,7 @@ export function ScriptEditor({
       return { from: word.from, options, validFor: /^[A-Za-z0-9_.]*$/ };
     };
     const saved=panelUi?.get<{text:string;base:string;anchor:number;head:number;top:number;left:number}|null>(uiStoreKey,null);
+    if(saved&&saved.base!==value&&saved.text!==saved.base&&saved.text!==value)setConflict({text:saved.text});
     const initial=saved&&saved.base===value? saved.text:value;
     const persist=(editor:EditorView)=>{const selection=editor.state.selection.main;panelUi?.set(uiStoreKey,{text:editor.state.doc.toString(),base:valueRef.current,anchor:selection.anchor,head:selection.head,top:editor.scrollDOM.scrollTop,left:editor.scrollDOM.scrollLeft});};
     const state = EditorState.create({
@@ -754,7 +756,7 @@ export function ScriptEditor({
   useEffect(() => {
     const editor = view.current;
     if (!editor || editor.state.doc.toString() === value) return;
-    if(timer.current){clearTimeout(timer.current);timer.current=null;panelUi?.set(`script:${checkData.current.scope??'global'}:conflict`,{text:editor.state.doc.toString()});setRenameNote('Внешнее изменение: локальный черновик сохранён в состоянии панели.');}
+    if(timer.current){clearTimeout(timer.current);timer.current=null;setConflict({text:editor.state.doc.toString()});}
     const saved=panelUi?.get<{text:string;anchor:number}|null>(uiStoreKey,null);
     const cursor = Math.min(saved?.text===value?saved.anchor:editor.state.selection.main.anchor,value.length);
     externalUpdate.current=true;
@@ -875,6 +877,12 @@ export function ScriptEditor({
 
   return (
     <>
+      {conflict&&<section className="script-conflict" aria-label="Сохранённый черновик">
+        <p>Скрипт изменён в другой панели. Ваш черновик сохранён; основной текст ниже — текущая версия проекта.</p>
+        <details><summary>Показать черновик</summary><textarea aria-label="Текст сохранённого черновика" readOnly value={conflict.text}/></details>
+        <button type="button" onClick={()=>{const editor=view.current;if(!editor)return;editor.dispatch({changes:{from:0,to:editor.state.doc.length,insert:conflict.text}});setConflict(null);editor.focus();}}>Восстановить черновик</button>
+        <button type="button" onClick={()=>setConflict(null)}>Удалить черновик</button>
+      </section>}
       <div className="code-editor" ref={host} />
       {issues.length > 0 && (
         <div className="script-error-line" title={describeIssues(issues)}>
