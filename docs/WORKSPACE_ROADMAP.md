@@ -85,3 +85,27 @@ context-menu redesign, artmesh UI/tool changes, Settings/autosave/dirty-file exi
 warning, animations and final full regression. No additional product agreement
 has been required so far. The above items are foundations, not completion of the
 entire roadmap.
+
+### Settings/file-flow and generator checkpoint
+- View/profile and tab-menu redesign integrated; last-hidden family batches include
+  linked windows. Standard remains immutable; named layouts track user edits.
+- Settings now rendered separately from View. File autosave is native-owner-only,
+  defaults to five minutes and skips pathless projects/browser downloads. Manual,
+  Save As and timed writes share a non-overlapping gate and flush linked drafts.
+  Only the snapshot actually written is acknowledged as saved.
+- Native close flushes before deciding, offers save/exit without file save/cancel,
+  retains recovery independently and keeps the owner open on errors. Late edits
+  from the final flush prevent Save-and-exit from discarding changes. Browser
+  unload uses the browser's generic warning (custom native flow requires Tauri).
+- Motion preferences drive tab/preview transitions and can disable presentation
+  animations without delaying model mutations. Smooth tab reordering is still
+  outstanding; this is not a full motion milestone.
+- Generator action renamed; object/descendant tabs share draft controls inside
+  the generator. Batch application and Undo retain existing semantics.
+- Verification: settings browser persistence 1 passed; file-flow/preferences,
+  window-close, visibility/profile and mesh routing regression 10 passed;
+  generator application/descendant browser checks 2 passed; TypeScript and Vite
+  build passed. No fresh full-suite or native Windows certification.
+- `npm run build` remains blocked at the existing WASM gate: cargo unavailable,
+  prebuilt core reports unknown versus required 36. The guard was not bypassed;
+  standalone Vite compilation does not certify the WASM/runtime artifact.
