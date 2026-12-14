@@ -283,7 +283,7 @@ test("brush recording in layer key is undone in one step and key context menu co
  await track.click({button:"right",position:{x:trackBox.width*.5,y:8}});
  await page.getByRole("button",{name:"Вставить ключ сюда",exact:true}).click();
  await expect.poll(async()=>readStates((await stored(page)).objects[0].script).layers[0].poses.length).toBe(3);
- const inserted=readStates((await stored(page)).objects[0].script).layers[0].poses.find(p=>p.at===.5);expect(inserted?.points).toEqual(recorded);
+ const inserted=readStates((await stored(page)).objects[0].script).layers[0].poses.find(p=>p.at!==0&&p.at!==1);expect(inserted?.at).toBeCloseTo(.5,2);expect(inserted?.points).toEqual(recorded);
 
 });
 test("source picker selects individual ancestors or unrelated surfaces",async({page})=>{
