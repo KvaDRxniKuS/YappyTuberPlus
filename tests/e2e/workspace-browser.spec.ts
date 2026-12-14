@@ -34,3 +34,12 @@ test('object context menu opens a pinned reference and hides it outside the gear
  await open(page);await page.locator('.tree-row').first().click({button:'right'});const opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Открыть отдельно: Скрипт объекта',exact:true}).click();const view=await opened;
  await expect(view.locator('.cm-content')).toBeVisible();await expect(view.getByLabel('Объект закреплённой панели')).toHaveValue('character');await page.bringToFront();await page.locator('.tree-row').filter({hasText:'Тело'}).click();await expect(view.getByLabel('Объект закреплённой панели')).toHaveValue('character');await view.getByRole('button',{name:'Вернуть в редактор',exact:true}).click();await page.bringToFront();await expect(page.getByRole('tab',{name:/Скрипт объекта.*📌/})).toHaveCount(1);
 });
+
+test('cross-window tab drop flushes source and destination before moving membership',async({page})=>{
+ await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const opened=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Скрипт объекта',exact:true}).click();const view=await opened;await expect(view.locator('.cm-content')).toBeVisible();
+ await page.bringToFront();const transfer=await page.evaluateHandle(()=>new DataTransfer());await page.getByRole('tab',{name:/Состояния/}).dispatchEvent('dragstart',{dataTransfer:transfer});
+ await view.bringToFront();const leaf=view.locator('.dock-leaf').first(),box=(await leaf.boundingBox())!;
+ await expect(async()=>{await leaf.dispatchEvent('dragover',{clientX:box.x+box.width/2,clientY:box.y+box.height/2});await expect(view.locator('.dock-preview')).toBeVisible();}).toPass({timeout:5000});
+ await leaf.dispatchEvent('drop',{clientX:box.x+box.width/2,clientY:box.y+box.height/2});await expect(view.getByRole('tab',{name:/Состояния/})).toHaveCount(1);await expect(page.getByRole('tab',{name:/Состояния/})).toHaveCount(0);
+ await view.getByRole('button',{name:'Вернуть в редактор',exact:true}).click();await page.bringToFront();await expect(page.getByRole('tab',{name:/Состояния/})).toHaveCount(1);
+});
