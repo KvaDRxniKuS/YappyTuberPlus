@@ -1,3 +1,4 @@
+import {writeMaskBlock} from "../../src/engine/maskScript";
 import { test, expect, type Page } from "@playwright/test";
 import { DEFAULT_BASE, type RigPreset } from "../../src/types";
 import {
@@ -199,7 +200,8 @@ test("паспорт без сети не ломает проверку", async 
 });
 
 test("диалог: три кнопки, сохранение пресета и пропуск версии", async ({ page }) => {
-  await serveManifest(page, manifest());
+  const nextVersion=versionString({...VERSION,core:VERSION.core+1});
+  await serveManifest(page, manifest({version:nextVersion,core:VERSION.core+1}));
   await openStudio(page);
 
   // Ручная проверка: кнопка рядом с паспортом версии.
@@ -209,7 +211,7 @@ test("диалог: три кнопки, сохранение пресета и 
   await expect(dialog.getByRole("button", { name: "Обновить" })).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Позже" })).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Пропустить версию" })).toBeVisible();
-  await expect(dialog).toContainText("1.0.22.3.1.1.1");
+  await expect(dialog).toContainText(nextVersion);
 
   // Пресета ещё нет на диске — сначала предлагается сохранить.
   await dialog.getByRole("button", { name: "Обновить" }).click();
@@ -229,7 +231,7 @@ test("диалог: три кнопки, сохранение пресета и 
   await dialog.getByRole("button", { name: "Пропустить версию" }).click();
   await expect(dialog).toBeHidden();
   expect(await page.evaluate(() => localStorage.getItem("yappytuberplus.update.skip")))
-    .toBe("1.0.22.3.1.1.1@abc1234");
+    .toBe(`${nextVersion}@abc1234`);
 
   // Ручная проверка пропуск игнорирует: попросили — показали.
   await page.locator(".status-check").click();
@@ -239,18 +241,10 @@ test("диалог: три кнопки, сохранение пресета и 
 });
 
 test("диалог: несовместимость перечисляется до кнопок", async ({ page }) => {
-  await serveManifest(page, manifest({ core: 16, version: "1.0.22.16.3.1.1.1", acceptsFrom: 16 }));
+  await serveManifest(page, manifest({core:VERSION.core+1,version:versionString({...VERSION,core:VERSION.core+1}),acceptsFrom:VERSION.core+1}));
+  const preset=scene(true);preset.objects[0].script=writeMaskBlock("",MASK).replace("mask = 1","");
+  await page.addInitScript(value=>localStorage.setItem("yappytuberplus.preset.v2",JSON.stringify(value)),preset);
   await openStudio(page);
-
-  // Маска на объекте требует ядра 19 — с ядром 16 это и есть пункт расхождения.
-  await page.evaluate((mask) => {
-    const raw = JSON.parse(localStorage.getItem("yappytuberplus.preset.v2")!);
-    raw.objects = raw.objects.map((object: { id: string }, index: number) =>
-      index === 0 ? { ...object, mask } : object);
-    localStorage.setItem("yappytuberplus.preset.v2", JSON.stringify(raw));
-  }, MASK);
-  await page.reload();
-  await expect(page.locator(".engine-status")).toHaveClass(/ready/, { timeout: 15_000 });
 
   await page.locator(".status-check").click();
   const dialog = page.getByRole("dialog", { name: "Доступно обновление" });
