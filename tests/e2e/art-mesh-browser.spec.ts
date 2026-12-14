@@ -715,3 +715,15 @@ test('cut uses the shared clipboard; right click ends repeated placement and und
  await undo(page);await expect.poll(async()=>(await stored(page)).objects[0].artMesh??null).toBeNull();
  await undo(page);await expect.poll(async()=>(await stored(page)).objects[0].artMesh).toEqual(preset.objects[0].artMesh);
 });
+
+test('States copies hand preview ownership over explicitly while Scene interaction retains the key context',async({page})=>{
+ const preset=project(),object=preset.objects[0],a=makeLayer(0,'test'),b=makeLayer(1,'test');a.poses=[{at:0,pose:{x:45}}];b.poses=[{at:0,pose:{x:-45}}];object.script=writeStates(object.script,{layers:[a,b]},object).script;
+ await open(page,preset);await page.getByRole('tab',{name:/^Состояния/}).click();
+ await page.getByRole('button',{name:'Копия: Состояния',exact:true}).click();const popup=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Состояния',exact:true}).last().click();const child=await popup;await expect(child.locator('.states-layer')).toHaveCount(2);
+ await page.bringToFront();await page.getByRole('tab',{name:/^Состояния/}).click();await page.locator('.states-layer').first().click();await page.mouse.move(0,0);
+ const canvas=page.locator('.scene-viewport canvas').first(),box=(await canvas.boundingBox())!,shot=()=>page.screenshot({clip:{...box,height:Math.min(box.height,450)}});const first=await shot();
+ await child.locator('.states-layer').nth(1).click();await expect.poll(async()=>(await shot()).equals(first)).toBe(false);await page.bringToFront();await page.locator('.scene-title').click({position:{x:5,y:5}});await page.mouse.move(0,0);const second=await shot();
+ await expect.poll(async()=>(await shot()).equals(second)).toBe(true);
+ await page.locator('.states-layer').first().click();await page.mouse.move(0,0);await expect.poll(async()=>(await shot()).equals(first)).toBe(true);
+ await child.getByRole('button',{name:'Вернуть в редактор',exact:true}).click();
+});
