@@ -7,6 +7,7 @@ async function openStudio(page: Page) {
   await expect(page.locator(".engine-status")).toHaveClass(/ready/, { timeout: 15_000 });
   await expect(page.locator(".tree-row")).toHaveCount(10);
   await expect(page.locator("canvas")).toBeVisible();
+  await page.getByRole("tab",{name:/^Параметры/}).click();
   return errors;
 }
 
@@ -43,9 +44,9 @@ test("explicit FPS limiter changes the real processed frame rate", async ({ page
 
 test("right script panel is resizable and layout persists", async ({ page }) => {
   await openStudio(page);
-  const panel = page.locator(".right-workspace");
+  const panel = page.locator('[data-dock-node="details"]');
   const before = (await panel.boundingBox())!.width;
-  const splitter = page.locator(".splitter-vertical").nth(1);
+  const splitter = page.getByRole("separator",{name:"Размер панелей"}).nth(1);
   const box = await splitter.boundingBox();
   await page.mouse.move(box!.x + 4, box!.y + 250);
   await page.mouse.down();
@@ -54,12 +55,14 @@ test("right script panel is resizable and layout persists", async ({ page }) => 
   const after = (await panel.boundingBox())!.width;
   expect(after).toBeGreaterThan(before + 60);
   await page.waitForTimeout(400);
-  const width = await page.evaluate(() => JSON.parse(localStorage.getItem("yappytuberplus.layout.v1")!).rightWidth);
-  expect(width).toBeGreaterThan(440);
+  const ratio = await page.evaluate(() => JSON.parse(localStorage.getItem("yappytuberplus.workspace.v1")!).root.second.ratio);
+  expect(ratio).toBeLessThan(.64);
+  await page.reload();await expect.poll(async()=>(await panel.boundingBox())!.width).toBeCloseTo(after,0);
 });
 
 test("dragging a sprite on the scene changes base and moves its subtree", async ({ page }) => {
   await openStudio(page);
+  await page.locator(".tree-row").filter({hasText:"Тело"}).click();
   const before = await readPreset(page);
   const canvas = page.locator("canvas");
   const box = await canvas.boundingBox();
@@ -103,7 +106,7 @@ test("reparenting preserves custom formulas", async ({ page }) => {
 
 test("inspector layer writes the object script", async ({ page }) => {
   await openStudio(page);
-  const layer = page.locator(".number-field").filter({ hasText: "Слой" }).first().locator('input[type="number"]');
+  const layer = page.locator(".number-field").filter({ hasText: "Слой" }).first().locator('input');
   await layer.fill("4");
   await layer.press("Enter");
   const preset = await readPreset(page);
@@ -134,11 +137,11 @@ test("pause freezes the runtime and stop returns it to the neutral pose", async 
 
 test("PNG import adds a usable sprite", async ({ page }) => {
   await openStudio(page);
-  await page.locator('input[type="file"][accept="image/png,image/webp"]').setInputFiles("public/assets/demo/eye.png");
+  await page.locator('input[type="file"][accept*="image/*"]').setInputFiles("public/assets/demo/eye.png");
   await expect(page.locator(".tree-row")).toHaveCount(11);
   await expect(page.locator(".inspector-title input")).toHaveValue("eye");
   const preset = await readPreset(page);
-  expect(preset.objects.at(-1).image).toMatch(/^data:image\/png;base64,/);
+  expect(preset.objects.at(-1).image).toMatch(/^asset:/);
 });
 
 test("Ctrl+клик и Shift+клик собирают мультивыделение", async ({ page }) => {
@@ -193,7 +196,7 @@ test("рамка выделяет объекты, включая скрытые"
 
 test("скрытие панели не растягивает канвас сцены", async ({ page }) => {
   await openStudio(page);
-  await page.locator(".status-collapse").first().click();
+  await page.getByRole("button",{name:"Скрыть: Объекты",exact:true}).click();
   await page.waitForTimeout(60);
   const mismatch = await page.evaluate(() => {
     const element = document.querySelector<HTMLCanvasElement>(".scene-viewport canvas")!;
@@ -270,6 +273,7 @@ test("Alt+↓ переставляет объект в структуре", asyn
 
 test("клик по пустому месту сцены снимает выделение, но не роняет окно", async ({ page }) => {
   const errors = await openStudio(page);
+  await page.locator(".tree-row").filter({hasText:"Тело"}).click();
   await expect(page.locator(".inspector-title input")).toHaveValue("Тело");
 
   // Нижний левый угол холста — заведомо пустое место: там нет ни спрайта, ни
@@ -282,7 +286,7 @@ test("клик по пустому месту сцены снимает выде
   await expect(page.locator(".inspector.empty-state")).toContainText("Выберите объект");
   await expect(page.locator(".tree-row.selected")).toHaveCount(0);
   await expect(page.locator(".scene-viewport canvas")).toBeVisible();
-  await expect(page.locator(".right-tabs")).toBeVisible();
+  await expect(page.getByRole("tablist").last()).toBeVisible();
   await expect(page.locator(".tree-footer")).toBeVisible();
   // Возврат выделения кликом по дереву тоже работает: интерфейс живой.
   await page.locator(".tree-row").filter({ hasText: "Тело" }).click();
