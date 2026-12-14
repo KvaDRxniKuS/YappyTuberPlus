@@ -86,3 +86,14 @@ test('module filter survives detaching and returning without leaking into a copy
  await expect(child.getByPlaceholder('Поиск по модулям и входам')).toHaveValue('mouse');await child.getByRole('button',{name:'Вернуть в редактор',exact:true}).click();await page.bringToFront();
  await expect(search).toHaveValue('mouse');await page.reload();await expect(search).toHaveValue('mouse');
 });
+
+test('a stale script draft offers explicit recovery after reopening',async({page})=>{
+ await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();
+ const editor=page.locator('.cm-content:visible');await editor.click();await page.keyboard.press('ArrowRight');
+ const draft='x = 17\n// recovered_explicitly';
+ await page.addInitScript(text=>{if(sessionStorage.getItem('conflict-seeded'))return;sessionStorage.setItem('conflict-seeded','1');const key='yappy.panel-ui.object';const ui=JSON.parse(localStorage.getItem(key)??'{}');const view=Object.keys(ui).find(k=>k.startsWith('script:')&&k.endsWith(':view'));if(!view)throw new Error('Missing persisted script view');ui[view]={...ui[view],base:'// stale_base',text};localStorage.setItem(key,JSON.stringify(ui));},draft);
+ await page.reload();const recovery=page.getByRole('region',{name:'Сохранённый черновик'});await expect(recovery).toBeVisible();await expect(editor).not.toContainText('recovered_explicitly');
+ await recovery.getByText('Показать черновик').click();await expect(page.getByLabel('Текст сохранённого черновика')).toHaveValue(draft);
+ await recovery.getByRole('button',{name:'Восстановить черновик',exact:true}).click();await expect(editor).toContainText('recovered_explicitly');await expect(recovery).toHaveCount(0);
+ await page.keyboard.press('Control+s');await expect.poll(()=>page.evaluate(()=>localStorage.getItem('yappytuberplus.preset.v2'))).toContain('recovered_explicitly');await page.reload();await expect(editor).toContainText('recovered_explicitly');await expect(recovery).toHaveCount(0);
+});
