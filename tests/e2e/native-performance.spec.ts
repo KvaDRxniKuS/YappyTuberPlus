@@ -28,3 +28,7 @@ test("absent memory remains unknown; no division by zero",()=>{
   const interval=processInterval(a,a);
   expect(interval.cpuPercent).toBeNull();expect(interval.residentBytes).toBeNull();expect(interval.privateBytes).toBeNull();
 });
+test('last sampled process memory stays distinct from peak and records partial coverage',()=>{
+ const report=summarizeNative([point(0,[proc(1,0)]),point(1000,[proc(1,1,{privateBytes:400})]),point(2000,[proc(1,2,{privateBytes:125}),proc(2,null,{privateBytes:null})])]);
+ expect(report.peakPrivateBytes).toBe(400);expect(report.currentPrivateBytes).toBe(125);expect(report.currentMemoryCoverage).toMatchObject({private:1,current:2});expect(summarizeNative([]).currentPrivateBytes).toBeNull();
+});

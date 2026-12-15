@@ -40,6 +40,9 @@ export function summarizeNative(points:NativePoint[]) {
     logicalCores:points[0]?.data.logicalCores??null,
     meanCpuPercent:time?measured.reduce((s,p)=>s+p.cpuPercent!*p.elapsedSeconds,0)/time:null,
     peakSampleCpuPercent:measured.length?Math.max(...measured.map(p=>p.cpuPercent!)):null,
+    currentPrivateBytes:timeline.at(-1)?.privateBytes??null,
+    currentResidentBytes:timeline.at(-1)?.residentBytes??null,
+    currentMemoryCoverage:timeline.at(-1)?.memoryCoverage??null,
     peakPrivateBytes:timeline.some(p=>p.privateBytes!==null)?Math.max(...timeline.map(p=>p.privateBytes??0)):null,
     peakResidentBytes:timeline.some(p=>p.residentBytes!==null)?Math.max(...timeline.map(p=>p.residentBytes??0)):null,
     timeline};
