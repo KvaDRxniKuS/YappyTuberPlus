@@ -56,3 +56,9 @@ test('enabling motion does not replay the entrance of already open settings',asy
  await dialog.getByLabel('Анимации редактора',{exact:true}).check();await expect(dialog).toHaveClass(/motion-no-enter/);
  expect(await dialog.evaluate(el=>el.getAnimations().filter(a=>a instanceof CSSAnimation).length)).toBe(0);
 });
+
+test('closing dialog removes live controls immediately and animates inert snapshot; reopen clears it',async({page})=>{
+ await setup(page);await page.getByRole('button',{name:'Параметры',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Параметры приложения'});await expect(dialog).toBeVisible();
+ await dialog.getByRole('button',{name:'Закрыть параметры'}).click();await expect(dialog).toHaveCount(0);const exit=page.locator('[data-exit-snapshot=true]');await expect(exit).toHaveAttribute('aria-hidden','true');await expect(exit).toHaveAttribute('inert','');
+ await page.getByRole('button',{name:'Параметры',exact:true}).click();await expect(page.getByRole('dialog',{name:'Параметры приложения'})).toBeVisible();await expect(exit).toHaveCount(0);
+});

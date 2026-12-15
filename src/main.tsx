@@ -5,6 +5,8 @@ import App from "./App";
 import {LinkedPanelWindow} from "./workspace/LinkedPanelWindow";
 const query=new URLSearchParams(location.search);const host=query.get("linkedPanel"),session=query.get("editorSession");
 import "./styles.css";
+import {installDialogExitMotion} from "./workspace/dialogExitMotion";
+installDialogExitMotion();
 
 const root=ReactDOM.createRoot(document.getElementById("root")!);
 const view=<React.StrictMode>{host&&session?<LinkedPanelWindow host={host} session={session}/>:<App />}</React.StrictMode>;
