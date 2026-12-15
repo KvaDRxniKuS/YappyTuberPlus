@@ -55,3 +55,5 @@ export const SHORTCUT_GROUPS = [
   ]},
   {title:"Поля и состояния",items:[["Enter в числовом поле","Применить число"],["Enter в диалоге нового ключа","Создать ключ"],["Esc в числовом поле","Сбросить ввод"],["↑ / ↓ в числовом поле","Изменить на установленный шаг"]]},
 ];
+
+export const toolKey=(tool:string)=>{const item=TOOL_SHORTCUTS.find(t=>t.tool===tool);return (readToolBindings()[tool]??item?.code??'').replace('Key','');};

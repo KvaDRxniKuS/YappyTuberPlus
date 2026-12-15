@@ -1,4 +1,4 @@
-import {toolForCode} from '../engine/shortcuts';
+import {toolForCode,toolKey} from '../engine/shortcuts';
 import {usePanelUi,usePanelState} from '../workspace/panelUi';
 import {artPointBounds,pointHandles,hitPointFrame,transformArtPoint,type PointBounds,type PointHandle} from "../engine/artPointTransform";
 import {resolveObjectData} from "../engine/objectData";
@@ -891,7 +891,7 @@ export function Scene(props: SceneProps) {
       <div className="scene-toolbar">
         <div className="scene-title"><div><span className="eyebrow">ПРЕВЬЮ</span><h2>Сцена</h2></div><ShortcutGuide /></div>
         <div className="scene-tools">
-          <button className={(props.tool === "move" || ((props.tool==="deform"||props.tool==="warp"||(props.tool==='transform'&&artPointTarget)) && !artBrush && (chosenPointTool??"move")==="move")) ? "active" : ""} title="Выделение и перемещение (V) · Ctrl+клик — добавить, Shift+клик — тоже добавить" onClick={() => {chooseSceneTool("move");}}><MousePointer2 size={15} /></button>
+          <button className={(props.tool === "move" || ((props.tool==="deform"||props.tool==="warp"||(props.tool==='transform'&&artPointTarget)) && !artBrush && (chosenPointTool??"move")==="move")) ? "active" : ""} title={`Выделение и перемещение (${toolKey("move")}) · Ctrl+клик — добавить, Shift+клик — тоже добавить`} onClick={() => {chooseSceneTool("move");}}><MousePointer2 size={15} /></button>
 {props.tool==='deform'&&<button aria-label="Ручные рёбра" aria-pressed={edgeTool} title="Соединять вершины по порядку без изменения выделения. Клик мимо вершины завершает цепочку." onClick={()=>{artEdgeAnchor.current=null;setArtEdgeTool(old=>!old);markDirty();}}><span aria-hidden="true">⌁</span></button>}
            <SceneToolOptions label="Кисть артмеша" active={artBrush} icon={<Brush size={15}/>} onClick={()=>chooseSceneTool("brush")}>
             <label>Радиус<input aria-label="Радиус кисти артмеша" type="number" min={1} max={1000} value={artRadius} onChange={e=>setArtRadius(Math.max(1,Math.min(1000,Number(e.target.value)||1)))}/></label>
@@ -905,12 +905,12 @@ export function Scene(props: SceneProps) {
             <small>Центральная ручка — положение, крайняя — поворот. ПКМ по оси — зеркальная копия выделения.</small>
             <label>Угол оси, °<input aria-label="Угол симметрии артмеша" type="number" value={artSymmetryAngle} onChange={e=>setArtSymmetryAngle(Number(e.target.value)||0)}/></label>
            </SceneToolOptions>
-          <button className={(props.tool === "marquee" || ((props.tool==="deform"||props.tool==="warp"||(props.tool==='transform'&&artPointTarget)) && !artBrush && (chosenPointTool??"move")==="marquee")) ? "active" : ""} title="Выделение рамкой (M) · Shift — добавить к выборке" onClick={() => {chooseSceneTool("marquee");}}><BoxSelect size={15} /></button>
-          <button className={(props.tool === "lasso" || ((props.tool==="deform"||props.tool==="warp"||(props.tool==='transform'&&artPointTarget)) && !artBrush && (chosenPointTool??"move")==="lasso")) ? "active" : ""} title="Выделение лассо (L) · Shift — добавить к выборке" onClick={() => {chooseSceneTool("lasso");}}><LassoSelect size={15} /></button>
-          <button className={props.tool === "pivot" ? "active" : ""} title="Пивот (P)" onClick={() => chooseSceneTool("pivot")}><Crosshair size={15} /></button>
+          <button className={(props.tool === "marquee" || ((props.tool==="deform"||props.tool==="warp"||(props.tool==='transform'&&artPointTarget)) && !artBrush && (chosenPointTool??"move")==="marquee")) ? "active" : ""} title={`Выделение рамкой (${toolKey("marquee")}) · Shift — добавить к выборке`} onClick={() => {chooseSceneTool("marquee");}}><BoxSelect size={15} /></button>
+          <button className={(props.tool === "lasso" || ((props.tool==="deform"||props.tool==="warp"||(props.tool==='transform'&&artPointTarget)) && !artBrush && (chosenPointTool??"move")==="lasso")) ? "active" : ""} title={`Выделение лассо (${toolKey("lasso")}) · Shift — добавить к выборке`} onClick={() => {chooseSceneTool("lasso");}}><LassoSelect size={15} /></button>
+          <button className={props.tool === "pivot" ? "active" : ""} title={`Пивот (${toolKey("pivot")})`} onClick={() => chooseSceneTool("pivot")}><Crosshair size={15} /></button>
           {props.preset.objects.find((item) => item.id === props.primaryId)?.kind === "shape" && <button
             className={props.tool === "pen" ? "active" : ""}
-            title="Перо (N) · клик ставит точку между ближайшими, Alt+клик меняет сглаживание точки"
+            title={`Перо (${toolKey("pen")}) · клик ставит точку между ближайшими, Alt+клик меняет сглаживание точки`}
             onClick={() => chooseSceneTool("pen")}
           ><PenTool size={15} /></button>}
           <button className={props.tool === "pan" ? "active" : ""} title="Панорамирование (Space)" onClick={() => chooseSceneTool("pan")}><Hand size={15} /></button>
@@ -918,16 +918,16 @@ export function Scene(props: SceneProps) {
               и в работе они не должны пересекаться. */}
           <span className="tool-separator" />
           {props.tool==='transform'&&<button aria-label="Цель трансформации" title="Переключить объект / точки артмеша" onClick={()=>setArtPointTarget(v=>!v)}>{artPointTarget?'Точки':'Объект'}</button>}
-          <button className={props.tool==="transform"?"active":""} title="Базовый трансформ (G) · Ctrl — рамка · Alt — пивот · Shift — пропорции / центр" onClick={()=>chooseSceneTool("transform")}><Scan size={15}/></button>
+          <button className={props.tool==="transform"?"active":""} title={`Базовый трансформ (${toolKey("transform")}) · Ctrl — рамка · Alt — пивот · Shift — пропорции / центр`} onClick={()=>chooseSceneTool("transform")}><Scan size={15}/></button>
           <button
             className={props.tool === "warp" ? "active" : ""}
-            title="Деформация артмеша (T)"
+            title={`Деформация артмеша (${toolKey("warp")})`}
             disabled={!props.primaryId}
             onClick={() => chooseSceneTool("warp")}
           ><Frame size={15} /></button>
           <button
             className={props.tool === "deform" ? "active" : ""}
-            title="Правка базы и топологии артмеша (R)"
+            title={`Правка базы и топологии артмеша (${toolKey("deform")})`}
             disabled={!props.primaryId}
             onClick={() => chooseSceneTool("deform")}
           ><Move3D size={15} /></button>

@@ -1,3 +1,4 @@
+import {commandMatches} from '../engine/commandBindings';
 import {useScrollMotion} from './useScrollMotion';
 import {useEditorPreferences} from "./useEditorPreferences";
 import {frameProduced} from '../engine/frameSignal';
@@ -33,10 +34,9 @@ export function LinkedPanelWindow({session,host}:{session:string;host:string}){
  };
  useEffect(()=>{
   const key=(event:KeyboardEvent)=>{
-   if(!(event.ctrlKey||event.metaKey)||event.altKey)return;
    if((event.target as HTMLElement)?.closest('input,textarea,select,[contenteditable="true"]'))return;
-   const redo=event.code==='KeyY'||event.code==='KeyZ'&&event.shiftKey;
-   if(event.code!=='KeyZ'&&!redo)return;
+   const redo=commandMatches('redo',event);
+   if(!commandMatches('undo',event)&&!redo)return;
    event.preventDefault();action(redo?'redo':'undo');
   };
   window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);
