@@ -2758,3 +2758,8 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 .zone-left { left:10px; top:calc(50% - 14px); }.zone-right { right:10px; top:calc(50% - 14px); }
 .zone-top { top:10px; left:calc(50% - 14px); }.zone-bottom { bottom:10px; left:calc(50% - 14px); }
 .zone-center { top:calc(50% - 14px); left:calc(50% - 14px); }
+/* Dialog/menu motion uses the same per-type switch; no delayed command dispatch. */
+.overlay-dialog,.module-dialog,.context-menu,.object-picker-popup,.artmesh-dropdown[open]>div { animation:dialog-in var(--editor-motion-dialog-duration,180ms) ease-out; }
+@media (prefers-reduced-motion:reduce) {
+ *,*::before,*::after { animation:none !important; transition:none !important; scroll-behavior:auto !important; }
+}
