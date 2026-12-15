@@ -6,7 +6,7 @@ import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {DockWorkspace,type DockApi} from '../components/DockWorkspace';
 import {defaultWorkspace,readWorkspace,type Workspace} from '../engine/workspace';
 import {createLinkBus,flushEditors,type LinkBus} from './linkBus';
-import {decodePanel,encodePanel} from './linkWire';
+import {decodePanel,encodePanel,type WireCallbacks} from './linkWire';
 import {panelUiStore} from './panelUi';
 import {trackWorkspaceWindowPlacement} from './linkedWindow';
 import {isTauri} from '../overlay/window';
@@ -18,6 +18,7 @@ export function LinkedPanelWindow({session,host}:{session:string;host:string}){
  const recoveryKey=`yappy.recovery.${host}`,readRecovery=()=>{try{return JSON.parse(localStorage.getItem(recoveryKey)??'[]') as unknown[];}catch{return [];}};
  const [recovery,setRecovery]=useState<unknown[]>(readRecovery);const recoveryRef=useRef(recovery);recoveryRef.current=recovery;
  const layout=useRef<{request:string;resolve:()=>void;reject:(e:Error)=>void;promise:Promise<void>;timer:ReturnType<typeof setTimeout>}|null>(null);
+ const wireCallbacks=useRef(new Map<string,WireCallbacks>());
  const frameRefs=useRef(new Map<string,Map<string,{current:any}>>());
  const pending=useRef(new Map<string,{resolve:(value:unknown)=>void;reject:(e:Error)=>void;timer:ReturnType<typeof setTimeout>}>());
  const flush=async()=>{flushEditors();const results=await Promise.allSettled([...inFlight.current]);if(layout.current)await layout.current.promise;if(results.some(r=>r.status==='rejected')||recoveryRef.current.length)throw new Error('Есть неподтверждённые правки. Скопируйте сохранённый черновик перед переносом.');};
@@ -41,11 +42,11 @@ export function LinkedPanelWindow({session,host}:{session:string;host:string}){
   void createLinkBus(session,message=>{if(message.host!==host)return;
    if(['snapshot','frame','layout','result','heartbeat'].includes(message.type)){lastOwnerMessage.current=Date.now();setConnected(true);}
    if(message.type==='layout'&&(!layout.current||message.ack===layout.current.request)){if(layout.current){clearTimeout(layout.current.timer);layout.current.resolve();layout.current=null;}const next=readWorkspace(message.workspace),ids=new Set(next.panels.map(p=>p.id));setWorkspace(next);
-    setViews(old=>Object.fromEntries(Object.entries(old).filter(([id])=>ids.has(id))));for(const id of frameRefs.current.keys())if(!ids.has(id))frameRefs.current.delete(id);}
+    setViews(old=>Object.fromEntries(Object.entries(old).filter(([id])=>ids.has(id))));for(const id of frameRefs.current.keys())if(!ids.has(id))frameRefs.current.delete(id);for(const id of wireCallbacks.current.keys())if(!ids.has(id))wireCallbacks.current.delete(id);}
    if(message.type==='frame'){if(message.frame)readPhysicsFrame(message.frame);for(const refs of frameRefs.current.values())for(const ref of refs.values())ref.current=message.frame;frameProduced();if(typeof message.sequence==='number')bus.current?.send({session,host,type:'frame-ack',sequence:message.sequence});}
    if(message.type==='drag-state')setDrag(message.drag??null);
    if(message.type==='flush')void flush().then(()=>bus.current?.send({session,host,type:'flush-result',request:message.request})).catch(e=>bus.current?.send({session,host,type:'flush-result',request:message.request,error:String(e)}));
-   if(message.type==='snapshot')try{panelUiStore(message.panel).replace(message.ui??{});if(Array.isArray(message.physicsTests))replacePhysicsTests(message.physicsTests);let refs=frameRefs.current.get(message.panel);if(!refs){refs=new Map();frameRefs.current.set(message.panel,refs);}const view=decodePanel(message.tree,(path,args)=>call(message.panel,message.epoch,path,args),0,refs);setViews(old=>({...old,[message.panel]:view}));}catch(e){setError(String(e));}
+   if(message.type==='snapshot')try{panelUiStore(message.panel).replace(message.ui??{});if(Array.isArray(message.physicsTests))replacePhysicsTests(message.physicsTests);let refs=frameRefs.current.get(message.panel);if(!refs){refs=new Map();frameRefs.current.set(message.panel,refs);}const panelId=message.panel as string,revision=message.epoch as number;let registry=wireCallbacks.current.get(panelId);if(!registry){registry={current:()=>{},values:new Map()};wireCallbacks.current.set(panelId,registry);}registry.current=(path,args)=>call(panelId,revision,path,args);const view=decodePanel(message.tree,registry.current,0,refs,registry);setViews(old=>({...old,[message.panel]:view}));}catch(e){setError(String(e));}
    if(message.type==='result'){const item=pending.current.get(message.request);if(item){clearTimeout(item.timer);pending.current.delete(message.request);if(message.error)item.reject(new Error(message.error));else item.resolve(decodePanel(message.value,()=>{}));}}
    if(message.type==='owner-closed'){lastOwnerMessage.current=0;setConnected(false);setError('Основной редактор закрыт. Сохраните локальные черновики.');}
   }).then(transport=>{if(disposed)transport.close();else{bus.current=transport;transport.send({session,host,type:'hello'});}}).catch(e=>setError(String(e)));

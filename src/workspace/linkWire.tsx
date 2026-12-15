@@ -22,18 +22,19 @@ export function encodePanel(value:unknown,callbacks:Callbacks,path='root',depth=
  if(typeof value==='object')return {tag:'object',entries:Object.entries(value).map(([key,v])=>[key,encodePanel(v,callbacks,`${path}.${key}`,depth+1)])};
  throw new Error('Unsupported linked value');
 }
-export function decodePanel(value:WireValue,call:(path:string,args:unknown[])=>unknown,depth=0,refs?:Map<string,{current:any}>):any {
+export interface WireCallbacks {current:(path:string,args:unknown[])=>unknown;values:Map<string,(...args:unknown[])=>unknown>}
+export function decodePanel(value:WireValue,call:(path:string,args:unknown[])=>unknown,depth=0,refs?:Map<string,{current:any}>,callbacks?:WireCallbacks):any {
  if(depth>100)throw new Error('Panel data exceeds nesting limit');
  if(value===null||typeof value!=='object')return value;
- if(value.tag==='ref'){let ref=refs?.get(value.path);if(!ref){ref={current:null};refs?.set(value.path,ref);}if(value.value!==null)ref.current=decodePanel(value.value,call,depth+1,refs);return ref;}
+ if(value.tag==='ref'){let ref=refs?.get(value.path);if(!ref){ref={current:null};refs?.set(value.path,ref);}if(value.value!==null)ref.current=decodePanel(value.value,call,depth+1,refs,callbacks);return ref;}
  if(value.tag==='undefined')return undefined;
- if(value.tag==='callback')return (...args:unknown[])=>call(value.path,args);
- if(value.tag==='array')return value.items.map(v=>decodePanel(v,call,depth+1,refs));
- if(value.tag==='object')return Object.fromEntries(value.entries.filter(([key])=>!['__proto__','constructor','prototype'].includes(key)).map(([key,v])=>[key,decodePanel(v,call,depth+1,refs)]));
+ if(value.tag==='callback'){const path=value.path;if(!callbacks)return (...args:unknown[])=>call(path,args);let handler=callbacks.values.get(path);if(!handler){const registry=callbacks;handler=(...args:unknown[])=>registry.current(path,args);registry.values.set(path,handler);}return handler;}
+ if(value.tag==='array')return value.items.map(v=>decodePanel(v,call,depth+1,refs,callbacks));
+ if(value.tag==='object')return Object.fromEntries(value.entries.filter(([key])=>!['__proto__','constructor','prototype'].includes(key)).map(([key,v])=>[key,decodePanel(v,call,depth+1,refs,callbacks)]));
  if(value.tag==='element'){
   const type=value.type==='fragment'?React.Fragment:value.type.startsWith('html:')?value.type.slice(5):Object.hasOwn(components,value.type)?components[value.type as keyof typeof components]:null;
   if(!type||typeof type==='string'&&!/^[a-z][a-z0-9-]*$/.test(type))throw new Error('Unsupported linked component');
-  return React.createElement(type as React.ElementType,{...decodePanel(value.props,call,depth+1,refs),key:value.key});
+  return React.createElement(type as React.ElementType,{...decodePanel(value.props,call,depth+1,refs,callbacks),key:value.key});
  }
  throw new Error('Unsupported wire value');
 }
