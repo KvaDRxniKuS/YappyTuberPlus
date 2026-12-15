@@ -25,3 +25,24 @@ export function projectDockDrop(workspace:Workspace,drag:SharedDockDrag,host:str
  const left=Math.min(...areas.map(r=>r.left)),top=Math.min(...areas.map(r=>r.top));
  return {left,top,width:Math.max(...areas.map(r=>r.left+r.width))-left,height:Math.max(...areas.map(r=>r.top+r.height))-top};
 }
+
+export type DockSplitEdge=Exclude<DockEdge,'center'>;
+/** Normalized Voronoi regions are shared by the hit test and SVG preview.
+ * They do not overlap except on boundaries; ties follow the listed edge order. */
+export const DOCK_SPLIT_FRACTION=.36;
+export function dockSplitRegions(){
+ const t=DOCK_SPLIT_FRACTION,u=1-t;
+ return [
+  {edge:'left' as const,points:[[0,0],[t,t],[t,u],[0,1]]},
+  {edge:'right' as const,points:[[1,0],[u,t],[u,u],[1,1]]},
+  {edge:'top' as const,points:[[0,0],[1,0],[u,t],[t,t]]},
+  {edge:'bottom' as const,points:[[0,1],[1,1],[u,u],[t,u]]},
+ ];
+}
+export function dockSplitTarget(rect:DockRect,x:number,y:number):DockSplitEdge|null{
+ if(rect.width<=0||rect.height<=0)return null;
+ const dx=(x-rect.left)/rect.width,dy=(y-rect.top)/rect.height;
+ if(dx<0||dy<0||dx>1||dy>1)return null;
+ const distances:[DockSplitEdge,number][]=[['left',dx],['right',1-dx],['top',dy],['bottom',1-dy]];
+ distances.sort((a,b)=>a[1]-b[1]);return distances[0][1]<DOCK_SPLIT_FRACTION?distances[0][0]:null;
+}

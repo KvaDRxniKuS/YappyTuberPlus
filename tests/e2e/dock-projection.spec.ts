@@ -11,3 +11,12 @@ test('incoming linked tab preview matches insertion and self-drops produce no pr
  expect(projectDockDrop(w,{source:null,panel:'scene'},null,'view','center',rect)).toBeNull();
  const incoming=projectDockDrop(w,{source:'other',panel:'outside'},'local','details','left',rect);expect(incoming!.width).toBeGreaterThan(0);expect(incoming!.width).toBeLessThan(200);
 });
+test('split hit areas and rendered polygons agree across corners and sizes',async()=>{
+ const {dockSplitRegions,dockSplitTarget}=await import('../../src/engine/dockProjection');
+ const inside=(points:number[][],x:number,y:number)=>{let result=false;for(let i=0,j=points.length-1;i<points.length;j=i++){const [xi,yi]=points[i],[xj,yj]=points[j];if((yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/(yj-yi)+xi)result=!result;}return result;};
+ for(const [width,height] of [[1000,400],[50,700],[10,10]])for(let i=1;i<40;i++)for(let j=1;j<40;j++){
+  const x=(i+.137)/41,y=(j+.293)/41,rect={left:10,top:20,width,height};const hit=dockSplitTarget(rect,10+x*width,20+y*height);const drawn=dockSplitRegions().filter(r=>inside(r.points,x,y)).map(r=>r.edge);
+  expect(drawn).toEqual(hit?[hit]:[]);
+ }
+ expect(dockSplitTarget({left:0,top:0,width:0,height:10},0,1)).toBeNull();
+});

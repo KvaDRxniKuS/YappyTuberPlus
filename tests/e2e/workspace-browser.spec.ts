@@ -45,9 +45,10 @@ test('object context menu opens a pinned reference and hides it outside the gear
 test('cross-window tab drop flushes source and destination before moving membership',async({page})=>{
  await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const opened=page.waitForEvent('popup');await tabAction(page,'Отделить: Скрипт объекта');const view=await opened;await expect(view.locator('.cm-content')).toBeVisible();
  await page.bringToFront();const transfer=await page.evaluateHandle(()=>new DataTransfer());await page.getByRole('tab',{name:/Состояния/}).dispatchEvent('dragstart',{dataTransfer:transfer});
- await view.bringToFront();const leaf=view.locator('.dock-leaf').first(),box=(await leaf.boundingBox())!;
- await expect(async()=>{await leaf.dispatchEvent('dragover',{clientX:box.x+box.width/2,clientY:box.y+box.height/2});await expect(view.locator('.dock-preview')).toBeVisible();}).toPass({timeout:5000});
- await leaf.dispatchEvent('drop',{clientX:box.x+box.width/2,clientY:box.y+box.height/2});await expect(view.getByRole('tab',{name:/Состояния/})).toHaveCount(1);await expect(page.getByRole('tab',{name:/Состояния/})).toHaveCount(0);
+ await view.bringToFront();const leaf=view.locator('.dock-leaf').first();
+ const header=leaf.locator('.dock-tabs'),head=(await header.boundingBox())!;
+ await expect(async()=>{await header.dispatchEvent('dragover',{clientX:head.x+head.width-20,clientY:head.y+head.height/2});await expect(view.locator('.dock-tabs-drop-target')).toBeVisible();}).toPass({timeout:5000});
+ await header.dispatchEvent('drop',{clientX:head.x+head.width-20,clientY:head.y+head.height/2});await expect(view.getByRole('tab',{name:/Состояния/})).toHaveCount(1);await expect(page.getByRole('tab',{name:/Состояния/})).toHaveCount(0);
  await view.getByRole('button',{name:'Вернуть в редактор',exact:true}).click();await page.bringToFront();await expect(page.getByRole('tab',{name:/Состояния/})).toHaveCount(1);
 });
 
@@ -158,9 +159,9 @@ test('dragging within a tab header inserts before the hovered tab instead of app
 test('a completed drag cannot clear a new drag and preview leaves a non-hovered window',async({page})=>{
  await page.clock.install();await open(page);const transfer=await page.evaluateHandle(()=>new DataTransfer()),tab=page.getByRole('tab',{name:'Глобальные',exact:true}).locator('..'),leaf=page.locator('[data-dock-node="view"]'),box=(await leaf.boundingBox())!;
  await tab.dispatchEvent('dragstart',{dataTransfer:transfer});await tab.dispatchEvent('dragend',{dataTransfer:transfer});await tab.dispatchEvent('dragstart',{dataTransfer:transfer});await page.clock.fastForward(1200);
- await leaf.dispatchEvent('dragover',{dataTransfer:transfer,clientX:box.x+box.width/2,clientY:box.y+box.height/2});await expect(page.locator('.dock-preview')).toBeVisible();
+ await leaf.dispatchEvent('dragover',{dataTransfer:transfer,clientX:box.x+box.width/2,clientY:box.y+box.height*.25});await expect(page.locator('.dock-preview')).toBeVisible();
  await page.locator('.dock-workspace').dispatchEvent('dragleave',{relatedTarget:null});await expect(page.locator('.dock-preview')).toHaveCount(0);
- await leaf.dispatchEvent('dragover',{dataTransfer:transfer,clientX:box.x+box.width/2,clientY:box.y+box.height/2});await leaf.dispatchEvent('drop',{dataTransfer:transfer});await expect(page.locator('.dock-preview')).toHaveCount(0);
+ await leaf.dispatchEvent('dragover',{dataTransfer:transfer,clientX:box.x+box.width/2,clientY:box.y+box.height*.25});await leaf.dispatchEvent('drop',{dataTransfer:transfer});await expect(page.locator('.dock-preview')).toHaveCount(0);
 });
 
 test('View family toggles distinguish pinned copies and restore only the last whole-block batch',async({page})=>{
@@ -174,4 +175,12 @@ test('View sees an automatic panel in a linked host and can hide and reopen it',
  await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const popup=page.waitForEvent('popup');await tabAction(page,'Отделить: Скрипт объекта');const child=await popup;await expect(child.locator('.cm-content')).toBeVisible();
  await page.bringToFront();await page.getByRole('button',{name:'Вид',exact:true}).click();const toggle=page.getByRole('button',{name:'Скрипт объекта: авто',exact:true});await expect(toggle).toHaveAttribute('aria-pressed','true');await toggle.click();await expect(toggle).toHaveAttribute('aria-pressed','false');
  const reopened=page.waitForEvent('popup');await toggle.click();const other=await reopened;await expect(other.locator('.cm-content')).toBeVisible();await expect(toggle).toHaveAttribute('aria-pressed','true');
+});
+
+ test('content center is not a group target while split zones match the hovered edge',async({page})=>{
+ await open(page);const transfer=await page.evaluateHandle(()=>new DataTransfer()),tab=page.getByRole('tab',{name:'Глобальные',exact:true}).locator('..'),leaf=page.locator('[data-dock-node="view"]'),box=(await leaf.boundingBox())!;
+ const tabs=await page.locator('[role=tab]').allTextContents();await tab.dispatchEvent('dragstart',{dataTransfer:transfer});
+ await leaf.dispatchEvent('dragover',{dataTransfer:transfer,clientX:box.x+box.width/2,clientY:box.y+box.height/2});await expect(page.locator('.dock-drop-region')).toHaveCount(4);await expect(page.locator('.dock-drop-region.zone-active')).toHaveCount(0);await expect(page.locator('.dock-preview')).toHaveCount(0);
+ await leaf.dispatchEvent('drop',{dataTransfer:transfer,clientX:box.x+box.width/2,clientY:box.y+box.height/2});await expect(page.locator('[role=tab]')).toHaveText(tabs);
+ await tab.dispatchEvent('dragstart',{dataTransfer:transfer});await leaf.dispatchEvent('dragover',{dataTransfer:transfer,clientX:box.x+box.width/2,clientY:box.y+box.height*.25});await expect(page.locator('.dock-drop-region.zone-active')).toHaveAttribute('data-dock-edge','top');await expect(page.locator('.dock-preview')).toBeVisible();
 });
