@@ -13,3 +13,9 @@ test('lost ack and reloaded endpoint recover without replaying old frames',()=>{
  let now=0;const sent:{frame:number;sequence:number}[]=[];const stream=new LatestFrameStream<number>((_,frame,sequence)=>sent.push({frame,sequence}),()=>now);
  stream.offer('a',1);now=3001;stream.offer('a',2);expect(sent.map(v=>v.frame)).toEqual([1,2]);stream.reset('a');stream.offer('a',3);stream.acknowledge('a',sent[1].sequence);expect(sent.map(v=>v.frame)).toEqual([1,2,3]);
 });
+test('identical immutable frames are suppressed but bootstrap force and lost ACK still work',()=>{
+ let now=0;const sent:{frame:object;sequence:number}[]=[];const stream=new LatestFrameStream<object>((_,frame,sequence)=>sent.push({frame,sequence}),()=>now),frame={id:1};
+ stream.offer('a',frame);stream.offer('a',frame);stream.acknowledge('a',sent[0].sequence);expect(sent).toHaveLength(1);
+ stream.offer('a',frame,true);stream.offer('a',frame,true);stream.offer('a',frame);expect(sent).toHaveLength(2);stream.acknowledge('a',sent[1].sequence);expect(sent).toHaveLength(3);
+ now=3001;stream.offer('a',frame);expect(sent).toHaveLength(4);stream.reset('a');stream.offer('a',frame);expect(sent).toHaveLength(5);
+});

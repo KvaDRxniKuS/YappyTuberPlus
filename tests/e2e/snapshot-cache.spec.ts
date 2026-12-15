@@ -12,3 +12,8 @@ test('panel snapshots do not serialize live frames or rewind a streamed stable f
  const refs=new Map(),first=decodePanel(wire,()=>{},0,refs);first.frameRef.current={seq:101};
  const second=decodePanel(wire,()=>{},0,refs);expect(second.frameRef).toBe(first.frameRef);expect(second.frameRef.current.seq).toBe(101);
 });
+test('identical panel payload bootstraps separately after moving to another host',async()=>{
+ const {panelSnapshotKey}=await import('../../src/workspace/panelSnapshotKey');const cache=new SnapshotCache(),payload={panel:'a',view:'unchanged'};
+ expect(cache.changed(panelSnapshotKey('first','a'),payload)).toBe(true);expect(cache.changed(panelSnapshotKey('first','a'),payload)).toBe(false);expect(cache.changed(panelSnapshotKey('second','a'),payload)).toBe(true);
+ expect(panelSnapshotKey('a:b','c')).not.toBe(panelSnapshotKey('a','b:c'));
+});
