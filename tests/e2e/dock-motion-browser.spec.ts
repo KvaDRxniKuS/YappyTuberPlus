@@ -95,3 +95,18 @@ test('swipe preference uses opaque full-distance vertical and horizontal transit
  const horizontal=await leaf.locator('.dock-slot:not([aria-hidden=true])').evaluate(el=>({width:el.getBoundingClientRect().width,frames:(el.getAnimations()[0]?.effect as KeyframeEffect)?.getKeyframes()}));expect(horizontal.frames[0].opacity).toBeUndefined();expect(horizontal.frames[0].transform).toContain('translateX');expect(Math.abs(parseFloat(horizontal.frames[0].transform!.match(/[-\d.]+/)![0]))).toBeCloseTo(horizontal.width,0);
  await expect(leaf.locator('.dock-slot[aria-hidden=true]')).toHaveCount(0);await expect(leaf.locator('.dock-slot:not([aria-hidden=true]) .dock-panel-content')).toHaveCount(1);
 });
+
+test('rapid reversal resumes incoming and outgoing tabs from their displayed positions',async({page})=>{
+ await setup(page);await page.getByRole('button',{name:'Параметры',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Параметры приложения'});await dialog.getByRole('tab',{name:'Анимации',exact:true}).click();
+ const before=await dialog.evaluate(el=>{const live=el.querySelector<HTMLElement>('.editor-settings-content:not([aria-hidden])')!,copy=el.querySelector<HTMLElement>('.editor-settings-content[aria-hidden]')!;for(const item of [live,copy])for(const a of item.getAnimations()){a.pause();a.currentTime=200;}return {live:getComputedStyle(live).transform,copy:getComputedStyle(copy).transform,liveOpacity:getComputedStyle(live).opacity,copyOpacity:getComputedStyle(copy).opacity};});
+ await dialog.getByRole('tab',{name:'Автосохранение',exact:true}).dispatchEvent('click');
+ const after=await dialog.evaluate(el=>{const live=el.querySelector<HTMLElement>('.editor-settings-content:not([aria-hidden])')!,copy=el.querySelector<HTMLElement>('.editor-settings-content[aria-hidden]')!;return {live:(live.getAnimations()[0].effect as KeyframeEffect).getKeyframes()[0],copy:(copy.getAnimations()[0].effect as KeyframeEffect).getKeyframes()[0]};});
+ expect(after.live.transform).toBe(before.copy);expect(after.copy.transform).toBe(before.live);expect(Number(after.live.opacity)).toBeCloseTo(Number(before.copyOpacity),4);expect(Number(after.copy.opacity)).toBeCloseTo(Number(before.liveOpacity),4);
+});
+
+test('swipe reversal resumes from the visible opaque positions',async({page})=>{
+ await setup(page);await page.getByRole('button',{name:'Параметры',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Параметры приложения'});await dialog.getByRole('tab',{name:'Анимации',exact:true}).click();await dialog.getByLabel('Режим переключения вкладок').selectOption('swipe');await dialog.getByRole('tab',{name:'Автосохранение',exact:true}).click();
+ const before=await dialog.evaluate(el=>{const live=el.querySelector<HTMLElement>('.editor-settings-content:not([aria-hidden])')!,copy=el.querySelector<HTMLElement>('.editor-settings-content[aria-hidden]')!;for(const item of [live,copy])for(const a of item.getAnimations()){a.pause();a.currentTime=200;}return {live:getComputedStyle(live).transform,copy:getComputedStyle(copy).transform};});
+ await dialog.getByRole('tab',{name:'Анимации',exact:true}).dispatchEvent('click');const after=await dialog.evaluate(el=>{const live=el.querySelector<HTMLElement>('.editor-settings-content:not([aria-hidden])')!,copy=el.querySelector<HTMLElement>('.editor-settings-content[aria-hidden]')!;return {live:(live.getAnimations()[0].effect as KeyframeEffect).getKeyframes()[0],copy:(copy.getAnimations()[0].effect as KeyframeEffect).getKeyframes()[0]};});
+ expect(after.live.transform).toBe(before.copy);expect(after.copy.transform).toBe(before.live);expect(after.live.opacity).toBeUndefined();expect(after.copy.opacity).toBeUndefined();
+});
