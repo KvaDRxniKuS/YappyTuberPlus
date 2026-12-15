@@ -2788,3 +2788,4 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 /* A still-mounted dialog must not replay its entrance when motion is enabled. */
 .motion-no-enter { animation:none !important; }
 .editor-settings-layout { position:relative; overflow:hidden; }
+.artmesh-generator { position:relative; }

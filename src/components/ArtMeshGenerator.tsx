@@ -1,4 +1,4 @@
-import {useTabContentMotion} from '../workspace/useTabContentMotion';
+import {MotionTabContent} from './MotionTabContent';
 import {ObjectTreePicker} from './ObjectTreePicker';
 import {TabStrip} from './TabStrip';
 import {DeferredNumberInput} from "./DeferredNumberInput";
@@ -13,7 +13,6 @@ import {generateRegularArt,type ArtDeformation} from "../engine/artDeformation";
 /** Draft-only preview. Project is updated once, on explicit Apply. */
 export function ArtMeshGenerator({width:sourceWidth,height:sourceHeight,nextId,onApply,onClose,batch:batchOptions,object,captureAlpha}:{width:number;height:number;nextId:number;onApply:(mesh:ArtDeformation,dimensions?:{width:number;height:number})=>void;onClose:()=>void;object?:RigObject;captureAlpha?:(object:RigObject)=>AlphaRaster;batch?:{root:string;objects:RigObject[];onApply:(meshes:ArtMeshReplacement[],inherit:boolean)=>void}}){
  const [targetTab,setTargetTab]=useState<"object"|"descendants">("object");
- const body=useRef<HTMLDivElement>(null);useTabContentMotion(body,targetTab,targetTab==='object'?0:1);
  const batch=targetTab==="descendants"?batchOptions:undefined;
  const explicitGroup=!batch&&object?.kind==="group";
  const [groupCols,setGroupCols]=useState(4),[groupRows,setGroupRows]=useState(4),[groupInset,setGroupInset]=useState(0);
@@ -83,7 +82,7 @@ export function ArtMeshGenerator({width:sourceWidth,height:sourceHeight,nextId,o
    <header className="dialog-head"><div className="artmesh-generator-title"><Grid3X3 size={22}/><div><span className="eyebrow">АРТМЕШ / ГЕНЕРАЦИЯ</span><h3>{batch?"Подготовка потомков":"Новая сетка"}</h3></div></div><button className="icon-button" aria-label="Закрыть генератор" onClick={onClose}><X size={18}/></button></header>
    {batchOptions&&<TabStrip label="Объекты генерации" value={targetTab} onChange={id=>setTargetTab(id as typeof targetTab)} items={[{id:'object',label:'Объект'},{id:'descendants',label:'Потомки'}]}/>}
 
-   <div ref={body} className="dialog-body artmesh-generator-layout">
+   <MotionTabContent value={targetTab} index={targetTab==='object'?0:1} orientation="horizontal" className="dialog-body artmesh-generator-layout">
    <div className="artmesh-generator-settings">
     <h4>Параметры</h4>{batch&&<><fieldset><legend>Регулярная сетка групп</legend><label>Столбцов групп<DeferredNumberInput min={2} max={32} value={groupCols} onCommit={setGroupCols}/></label><label>Строк групп<DeferredNumberInput min={2} max={32} value={groupRows} onCommit={setGroupRows}/></label><label>Отступ групп<DeferredNumberInput min={0} value={groupInset} onCommit={setGroupInset}/></label></fieldset><p>Группы: регулярная сетка по размерам каждой группы. Alpha применяется к текстурированным объектам.</p></>}
     <p>Числа применяются по Enter, при выходе из поля или через 5 секунд без ввода.</p>
@@ -138,7 +137,7 @@ export function ArtMeshGenerator({width:sourceWidth,height:sourceHeight,nextId,o
     {batch&&<p>Всего в пачке: {result.meshes.reduce((n,m)=>n+m.mesh.vertices.length,0)} вершин · {result.meshes.reduce((n,m)=>n+m.mesh.triangles.length,0)} треугольников</p>}
     {result.error&&<p role="alert" className="artmesh-alert">{result.error}</p>}
    </div>
-   </div>
+   </MotionTabContent>
    <footer className="artmesh-generator-footer">
     <p>Заменит меш и очистит только смещения вершин в состояниях. Остальные параметры сохранятся. Отмена операции — Ctrl+Z.</p>
     <div><button className="button" onClick={onClose} autoFocus>Отмена</button><button className="button primary" disabled={!mesh} onClick={()=>{if(mesh){if(batch)batch.onApply(result.meshes,inherit);else if(explicitGroup)onApply(mesh,{width,height});else onApply(mesh);}}}>Заменить сетку</button></div>
