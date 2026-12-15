@@ -1,5 +1,9 @@
 # Workspace follow-up roadmap
 
+> Следующий этап по результатам нативной проверки и уточнениям пользователя:
+> [Роадмап непрерывной работы](NATIVE_FEEDBACK_ROADMAP.md).
+> История завершённых шагов и проверок этого этапа сохранена ниже.
+
 Agreed Windows feedback and subsequent discussion; implementation proceeds in
 this order. Each successfully tested step is committed and pushed on the session
 branch. Browser tests do not certify native Windows behavior.
