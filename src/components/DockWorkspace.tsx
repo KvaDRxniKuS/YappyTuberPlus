@@ -10,7 +10,7 @@ import {PanelUiProvider} from '../workspace/panelUi';
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {Settings,X,Copy} from 'lucide-react';
-import {defaultWorkspace,dockId,dockLeaves,dockTarget,filterDock,mapDock,moveWorkspaceNode,moveWorkspacePanel,placeDockTab,readWorkspace,PANEL_TITLES,type DockEdge,type DockNode,type PanelInstance,type PanelKind,type Workspace} from '../engine/workspace';
+import {defaultWorkspace,activateDockTab,dockId,dockLeaves,dockTarget,filterDock,mapDock,moveWorkspaceNode,moveWorkspacePanel,placeDockTab,readWorkspace,PANEL_TITLES,type DockEdge,type DockNode,type PanelInstance,type PanelKind,type Workspace} from '../engine/workspace';
 export interface DockApi {showView:()=>void;flush:()=>Promise<void>;openReference:(kind:PanelKind,binding:string)=>void;open:(kind:PanelKind,binding?:string,copy?:boolean)=>void}
 export interface RemoteDockActions {host:string;drag:SharedDockDrag|null;broadcastDrag:(drag:SharedDockDrag|null)=>void;move:(drag:SharedDockDrag,target:string|null,edge:DockEdge,before?:string)=>void;detach:(drag:SharedDockDrag,point?:DesktopPoint)=>void}
 interface Props {historyActions?:{undo:()=>void;redo:()=>void};frameRef?:React.RefObject<import("../types").RigFrame|null>;remote?:RemoteDockActions;commandContext?:unknown;value:Workspace;onChange:(value:Workspace)=>void;render:(panel:PanelInstance,active:boolean)=>ReactNode;apiRef:React.MutableRefObject<DockApi|null>}
@@ -42,7 +42,7 @@ export function DockWorkspace({value,onChange,render,apiRef,remote,commandContex
   const existing=!copy&&value.panels.find(p=>p.kind===kind&&p.binding===binding);
   if(existing&&existing.window){linked.show(existing);return;}
   const panel=existing||{id:dockId(),kind,binding};const leaf=dockLeaves(value.root).find(l=>l.tabs.includes(panel.id));
-  onChange({...value,panels:existing?value.panels:[...value.panels,panel],root:leaf?mapDock(value.root,leaf.id,n=>n.type==='tabs'?{...n,active:panel.id}:n):placeDockTab(value.root,panel.id,dockLeaves(value.root).at(-1)?.id??null,'center')});
+  onChange({...value,panels:existing?value.panels:[...value.panels,panel],root:leaf?mapDock(value.root,leaf.id,n=>n.type==='tabs'?activateDockTab(n,panel.id):n):placeDockTab(value.root,panel.id,dockLeaves(value.root).at(-1)?.id??null,'center')});
  };
  apiRef.current={showView:()=>setSettings(true),open,flush:linked.flushAll,openReference:(kind,binding)=>{const old=value.panels.find(p=>p.kind===kind&&p.binding===binding&&(p.window==='hidden'||!p.window&&!dockLeaves(value.root).some(l=>l.tabs.includes(p.id))));if(old){if(old.window)linked.show(old);else linked.detach(old);return;}const id=dockId();onChange({...value,panels:[...value.panels,{id,kind,binding,host:id,window:'open'}],detached:{...value.detached,[id]:{id:dockId(),type:'tabs',tabs:[id],active:id}}});}};
  const close=(id:string)=>{window.dispatchEvent(new Event('yappy-flush-editors'));onChange({...value,root:filterDock(value.root,tab=>tab!==id)});};
@@ -62,7 +62,7 @@ export function DockWorkspace({value,onChange,render,apiRef,remote,commandContex
   </div>;
   return <section key={node.id} data-dock-node={node.id} className="dock-leaf"><div className="dock-tabs" role="tablist" draggable onDragStart={e=>{if((e.target as HTMLElement).closest('.dock-tab'))return;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('application/x-yappy-dock',node.id);startDrag({node:node.id});}}>
    {node.tabs.map(id=>{const panel=value.panels.find(p=>p.id===id);if(!panel)return null;return <div key={id} data-dock-tab={id} className="dock-tab" onContextMenu={e=>{e.preventDefault();e.stopPropagation();setTabMenu({id,x:e.clientX,y:e.clientY});}} draggable onDragStart={e=>{e.stopPropagation();e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('application/x-yappy-dock',id);startDrag({panel:id});}}>
-    {hover?.header&&hover.id===node.id&&hover.before===id&&<span className="dock-insert-marker"/>}<button role="tab" aria-selected={node.active===id} onClick={()=>onChange({...value,root:mapDock(value.root,node.id,n=>n.type==='tabs'?{...n,active:id}:n)})}>{PANEL_TITLES[panel.kind]}{panel.binding!=='auto'&&<small title="Закреплённая панель">📌</small>}</button>
+    {hover?.header&&hover.id===node.id&&hover.before===id&&<span className="dock-insert-marker"/>}<button role="tab" aria-selected={node.active===id} onClick={()=>onChange({...value,root:mapDock(value.root,node.id,n=>n.type==='tabs'?activateDockTab(n,id):n)})}>{PANEL_TITLES[panel.kind]}{panel.binding!=='auto'&&<small title="Закреплённая панель">📌</small>}</button>
     <button className="dock-tab-action" aria-label={`Скрыть: ${PANEL_TITLES[panel.kind]}`} onClick={()=>close(id)}><X size={12}/></button>
    </div>;})}
    {hover?.header&&hover.id===node.id&&!hover.before&&<span className="dock-insert-marker dock-insert-end"/>}<button aria-label="Отделить группу" onClick={()=>{const source={source:remote?.host??null,node:node.id};if(remote)remote.detach(source);else linked.detachDrag(source);}}>↗</button></div><div className="dock-slot" ref={el=>{if(el)slots.current.set(node.active,el);else slots.current.delete(node.active);}} key={node.active}/>

@@ -2,7 +2,7 @@
 export const PANEL_TITLES={objects:'Объекты',scene:'Сцена',behaviour:'Поведение',states:'Состояния',parameters:'Параметры',shape:'Фигура',inputs:'Входы',modules:'Модули',object:'Скрипт объекта',globals:'Глобальные'} as const;
 export type PanelKind=keyof typeof PANEL_TITLES;
 export interface PanelInstance {id:string;kind:PanelKind;binding:'auto'|string;host?:string;window?:'open'|'hidden'}
-export interface DockTabs {id:string;type:'tabs';tabs:string[];active:string}
+export interface DockTabs {id:string;type:'tabs';tabs:string[];active:string;history?:string[]}
 export interface DockSplit {id:string;type:'split';axis:'row'|'column';ratio:number;first:DockNode;second:DockNode}
 export type DockNode=DockTabs|DockSplit;
 export type DockEdge='center'|'left'|'right'|'top'|'bottom';
@@ -15,9 +15,10 @@ export function mapDock(node:DockNode|null,id:string,fn:(node:DockNode)=>DockNod
  if(!node)return null;if(node.id===id)return fn(node);if(node.type==='tabs')return node;
  const first=mapDock(node.first,id,fn)!,second=mapDock(node.second,id,fn)!;return first===node.first&&second===node.second?node:{...node,first,second};
 }
+export function activateDockTab(node:DockTabs,id:string):DockTabs{return {...node,active:id,history:[id,node.active,...node.history??[]].filter((value,index,all)=>node.tabs.includes(value)&&all.indexOf(value)===index)};}
 export function filterDock(node:DockNode|null,keep:(id:string)=>boolean):DockNode|null {
  if(!node)return null;
- if(node.type==='tabs'){const tabs=node.tabs.filter(keep);return tabs.length?{...node,tabs,active:tabs.includes(node.active)?node.active:tabs[0]}:null;}
+ if(node.type==='tabs'){const tabs=node.tabs.filter(keep);if(!tabs.length)return null;const history=(node.history??[]).filter(id=>tabs.includes(id));const nearest=tabs[Math.min(Math.max(0,node.tabs.indexOf(node.active)-1),tabs.length-1)];return {...node,tabs,history,active:tabs.includes(node.active)?node.active:history[0]??nearest};}
  const first=filterDock(node.first,keep),second=filterDock(node.second,keep);return first&&second?{...node,first,second}:first??second;
 }
 export const removeDockTab=(root:DockNode|null,id:string)=>filterDock(root,tab=>tab!==id);
@@ -104,7 +105,7 @@ export function readWorkspace(raw:unknown):Workspace {
   if(typeof n.id!=='string'||!n.id||nodeIds.has(n.id))return null;nodeIds.add(n.id);
   if(n.type==='tabs'&&Array.isArray(n.tabs)){
    const tabs=n.tabs.filter(id=>{const p=panels.find(p=>p.id===id);if(!p||used.has(id)||(host===null?!!p.window:!p.window||panelHost(p)!==host))return false;used.add(id);return true;});
-   return tabs.length?{id:n.id,type:'tabs',tabs,active:tabs.includes(n.active)?n.active:tabs[0]}:null;
+   return tabs.length?{id:n.id,type:'tabs',tabs,active:tabs.includes(n.active)?n.active:tabs[0],...(Array.isArray(n.history)?{history:n.history.filter((id,index,all)=>tabs.includes(id)&&all.indexOf(id)===index)}:{})}:null;
   }
   if(n.type!=='split'||!['row','column'].includes(n.axis))return null;
   const first=parse(n.first,host,depth+1),second=parse(n.second,host,depth+1);

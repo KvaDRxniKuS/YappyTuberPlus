@@ -8,7 +8,7 @@ import {useEditorSceneSample} from './workspace/useEditorSceneSample';
 import {markSceneEdit} from './engine/sceneEditLineage';
 import {cloneElement,type ReactElement} from 'react';
 import {DockWorkspace,type DockApi} from './components/DockWorkspace';
-import {defaultWorkspace,readWorkspace,type Workspace,type PanelInstance} from './engine/workspace';
+import {dockLeaves,defaultWorkspace,readWorkspace,type Workspace,type PanelInstance} from './engine/workspace';
 import {renameModuleConfigGlobal} from "./modules/configBindings";
 import {bakeBaseGesture,setBaseBinding,clearChangedBaseBindings,clearEditedBaseBindings,clearChangedBases,type BaseBindableField} from "./engine/baseBindings";
 import {synchronizePhysicsNames} from "./engine/physicsRename";
@@ -589,6 +589,14 @@ export default function App() {
   const primaryId = selection.at(-1) ?? null;
   // Предпросмотр принадлежит тому объекту, который был открыт во вкладке.
   useLayoutEffect(() => { statePreviews.current.clear();setStatePreview(null);setStatePreviewSource(null); }, [primaryId]);
+  useLayoutEffect(()=>{
+    if(!statePreviewSource)return;
+    const panel=workspace.panels.find(p=>p.id===statePreviewSource);
+    const root=panel?.window==='open'?workspace.detached[panel.host??panel.id]:panel?.window?null:workspace.root;
+    if(!panel||!dockLeaves(root??null).some(leaf=>leaf.active===panel.id)){
+      statePreviews.current.update(statePreviewSource,null);setStatePreview(null);setStatePreviewSource(null);
+    }
+  },[workspace,statePreviewSource]);
   const selected = preset.objects.find((object) => object.id === primaryId) || null;
   // Порядок важен: последний элемент — основной объект, его и показывает инспектор.
   const selectedObjects = selection
