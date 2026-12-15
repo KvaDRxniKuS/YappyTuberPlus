@@ -27,7 +27,10 @@ test('disabled motion commits the same tab order without creating animations',as
  await setup(page,false);await reorder(page);expect(await page.evaluate(()=>(window as any).dockMotions)).toEqual([]);
 });
 
-test('detached hosts follow owner motion changes without taking over preference writes',async({page})=>{
+test('detached hosts follow owner motion changes without taking over preference writes',async({page,context})=>{
+ await context.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+  if(new URLSearchParams(location.search).has('linkedPanel'))document.documentElement.dataset.linkedMountedAtReady=String(!!document.querySelector('.linked-panel-window'));
+ }));
  // Two editor boots plus native-popup emulation and a reload exceed the single-page
  // 35 s budget on software-rendered CI; readiness assertions remain unchanged.
  test.setTimeout(60000);
@@ -38,5 +41,5 @@ test('detached hosts follow owner motion changes without taking over preference 
  await dialog.getByLabel('Анимации редактора',{exact:true}).uncheck();await expect(child.locator('html')).toHaveAttribute('data-editor-motion','off');
  await dialog.getByLabel('Анимации редактора',{exact:true}).check();await dialog.getByLabel('Длительность: Перестановка вкладок',{exact:true}).fill('300');
  await expect(child.locator('html')).toHaveAttribute('data-editor-motion','on');await expect.poll(()=>child.locator('html').evaluate(el=>(el as HTMLElement).style.getPropertyValue('--editor-motion-tabMove-duration'))).toBe('300ms');
- await child.bringToFront();await child.reload({waitUntil:'domcontentloaded'});await expect(child.locator('.cm-content')).toBeVisible();await expect.poll(()=>child.locator('html').evaluate(el=>(el as HTMLElement).style.getPropertyValue('--editor-motion-tabMove-duration'))).toBe('300ms');
+ await child.bringToFront();await child.reload({waitUntil:'domcontentloaded'});await expect(child.locator('html')).toHaveAttribute('data-linked-mounted-at-ready','true');await expect(child.locator('.cm-content')).toBeVisible();await expect.poll(()=>child.locator('html').evaluate(el=>(el as HTMLElement).style.getPropertyValue('--editor-motion-tabMove-duration'))).toBe('300ms');
 });
