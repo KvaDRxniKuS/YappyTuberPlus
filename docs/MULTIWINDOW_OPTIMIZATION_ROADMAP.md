@@ -260,3 +260,8 @@ CPU / 2,00 GiB peak private commit; одно окно 16,55% / 2,55 GiB; два 
   смене frame; 13 wire/stream unit и отдельный browser test coalescing/hidden/
   catch-up прошли. Реальный многоконный browser и native регрессии ещё обязательны;
   процент экономии/причина роста RAM не установлены.
+- После перехода на live-frame stream прошли browser linked reconnect и полный
+  14-этапный popup diagnostic (2 passed, 3,6 мин); отдельный тест подтвердил,
+  что счётчик кадров в отделённом Script меняется, а CodeMirror DOM сохраняется
+  (1 passed). Нативные `emitTo`, CPU/private commit и визуальный результат
+  на Windows по-прежнему не измерены.
