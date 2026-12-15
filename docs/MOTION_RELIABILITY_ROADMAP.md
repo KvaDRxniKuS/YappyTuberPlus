@@ -42,3 +42,5 @@ commit 1.33 → 2.01 → 3.92 → 5.99 GiB (Modules, два окна); guard о�
 - Меню mesh Copy/Paste вынесены порталом за пределы scroll-контейнера, закрываются
   по Escape/внешнему нажатию/прокрутке. Clipboard: 5 passed; реальный browser
   copy/replace/undo: 1 passed; TypeScript passed. UI кисти ещё не завершён.
+- Значок выбора раскладки помещён внутрь области select; сохранена нативная
+  доступность выбора. TypeScript и workspace-view: 3 passed.

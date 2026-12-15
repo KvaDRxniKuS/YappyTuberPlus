@@ -2778,3 +2778,6 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 .version-check-note { white-space:pre-wrap; overflow-wrap:anywhere; max-width:440px; font:inherit; }
 .artmesh-popup { position:fixed; z-index:100; min-width:160px; display:flex; flex-direction:column; gap:4px; padding:6px; background:#20262e; border:1px solid #536171; border-radius:5px; box-shadow:0 6px 16px #0008; }
 .artmesh-popup button { text-align:left; padding:6px 9px; }
+.workspace-profile-select { position:relative; display:flex; align-items:center; flex:none; }
+.workspace-profile-select svg { position:absolute; left:10px; pointer-events:none; z-index:1; }
+.workspace-profile-field .workspace-profile-select select { width:36px; height:100%; cursor:pointer; appearance:none; }
