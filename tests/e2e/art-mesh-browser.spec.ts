@@ -776,7 +776,7 @@ test('brush settings remain visible over scene interaction and show pressure val
 test('stationary pen pressure updates the pinned brush readout without dragging vertices',async({page})=>{
  const preset=project();await open(page,preset);await page.getByRole('button',{name:'Кисть артмеша',exact:true}).click();const readout=page.getByLabel('Текущий нажим пера');await expect(readout).toBeVisible();
  const canvas=page.locator('.scene-viewport canvas').first(),box=(await canvas.boundingBox())!,event={pointerType:'pen',pointerId:77,clientX:box.x+20,clientY:box.y+20,buttons:1};
- await canvas.dispatchEvent('pointermove',{...event,pressure:.2});await expect(readout).toContainText('Нажим: 20%');await canvas.dispatchEvent('pointermove',{...event,pressure:.8});await expect(readout).toContainText('Нажим: 80%');expect((await stored(page)).objects[0].artMesh).toEqual(preset.objects[0].artMesh);
+ await canvas.dispatchEvent('pointermove',{...event,pressure:.2});await expect(readout).toContainText('Нажим: 20%');await canvas.evaluate((el,e)=>el.dispatchEvent(new PointerEvent('pointerrawupdate',{...e,pressure:.8,bubbles:true})),event);await expect(readout).toContainText('Нажим: 80%');expect((await stored(page)).objects[0].artMesh).toEqual(preset.objects[0].artMesh);
 });
 
 test('independent pen radius and hardness affect a static stroke without reversing prior movement',async({page})=>{
@@ -790,4 +790,9 @@ test('independent pen radius and hardness affect a static stroke without reversi
  await move(10,1);await move(20,0);await move(30,1);await page.mouse.up();
  await expect.poll(async()=>(await stored(page)).objects[0].shape.items[0].points[0].x).toBeCloseTo(20,1);
  await undo(page);await expect.poll(async()=>(await stored(page)).objects[0].shape.items[0].points).toEqual(before.items[0].points);
+});
+
+test('pressure test area displays pen input without editing the project',async({page})=>{
+ const preset=project();await open(page,preset);await page.getByRole('button',{name:'Кисть артмеша',exact:true}).click();const area=page.getByRole('region',{name:'Область проверки нажима пера'}),out=page.getByLabel('Нажим в тестовой области');await expect(out).toHaveText('Нет сигнала пера');
+ const before=(await stored(page)).objects;await area.dispatchEvent('pointerdown',{pointerType:'pen',pointerId:88,pressure:.2,buttons:1});await expect(out).toContainText('Нажим 20%');await area.evaluate(el=>el.dispatchEvent(new PointerEvent('pointerrawupdate',{pointerType:'pen',pointerId:88,pressure:.8,buttons:1,bubbles:true}))); await expect(out).toContainText('Нажим 80%');await area.dispatchEvent('pointerup',{pointerType:'pen',pointerId:88});await expect(out).toHaveText('Нет сигнала пера');expect((await stored(page)).objects).toEqual(before);
 });

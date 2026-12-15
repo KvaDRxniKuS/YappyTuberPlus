@@ -1,3 +1,4 @@
+import {PressureTester} from './PressureTester';
 import {ArtMeshDropdown} from './ArtMeshDropdown';
 import {toolForCode,toolKey} from '../engine/shortcuts';
 import {usePanelUi,usePanelState} from '../workspace/panelUi';
@@ -729,6 +730,10 @@ export function Scene(props: SceneProps) {
     };
   };
 
+  // Some pen stacks expose pressure-only updates as pointerrawupdate. This is
+  // visual feedback only; geometry still follows the normal pointer stream.
+  useEffect(()=>{const el=canvas.current;if(!el||!artBrush)return;const raw=(event:PointerEvent)=>{if(event.pointerType!=="pen")return;const value=brushPressure(event),point=scenePoint(event),response=pressureResponse(value,artPressureCurve);updatePressure(value,artPressure?response:1,point,response);hover.current=point;markDirty();};el.addEventListener('pointerrawupdate',raw as EventListener);return()=>el.removeEventListener('pointerrawupdate',raw as EventListener);},[artBrush,artPressure,artPressureCurve]);
+
   /**
    * Выделенная группа, внутри чьей рамки оказалась точка.
    *
@@ -906,7 +911,7 @@ export function Scene(props: SceneProps) {
             <label title="Нажим умножает выбранную жёсткость"><input type="checkbox" aria-label="Нажим пера — жёсткость кисти" checked={artPressureHardness} onChange={e=>setArtPressureHardness(e.target.checked)}/>Нажим пера → жёсткость</label>
             <small>Нажим виден во время движения пера по сцене. Нажмите кнопку кисти ещё раз, чтобы закрыть настройки.</small>
             <output aria-label="Текущий нажим пера">Нажим: {Math.round(livePressure*100)}% · сила: {Math.round((artPressure?pressureResponse(livePressure,artPressureCurve):1)*100)}% · радиус: {(artRadius*(artPressureRadius?pressureResponse(livePressure,artPressureCurve):1)).toFixed(1)} · жёсткость: {Math.round(100*artHardness*(artPressureHardness?pressureResponse(livePressure,artPressureCurve):1))}%</output>
-            <PressureCurveEditor pressure={livePressure} value={artPressureCurve} onChange={setArtPressureCurve} disabled={!artPressure&&!artPressureRadius&&!artPressureHardness}/>
+            <PressureTester curve={artPressureCurve}/><PressureCurveEditor pressure={livePressure} value={artPressureCurve} onChange={setArtPressureCurve} disabled={!artPressure&&!artPressureRadius&&!artPressureHardness}/>
             <label>Режим<select aria-label="Режим кисти артмеша" value={artDynamic?"dynamic":"static"} onChange={e=>setArtDynamic(e.target.value==="dynamic")}><option value="static">Статичная</option><option value="dynamic">Динамичная</option></select></label>
            </SceneToolOptions>
            <SceneToolOptions label="Симметрия артмеша" active={artSymmetry} icon={<FlipHorizontal2 size={15}/>} onClick={()=>setArtSymmetry(v=>!v)}>

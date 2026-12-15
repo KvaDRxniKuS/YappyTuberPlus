@@ -2811,3 +2811,7 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 .editor-motion-row input[type=number],.editor-motion-row select { width:100%; min-width:0; }
 @container (max-width: 360px) { .editor-motion-row { grid-template-columns:1fr; } }
 .editor-settings-content { container-type:inline-size; }
+.pressure-tester { display:flex; flex-direction:column; gap:6px; }
+.pressure-test-surface { display:flex; flex-direction:column; gap:6px; padding:10px; border:1px dashed #769d9a; border-radius:6px; background:#142326; touch-action:none; user-select:none; }
+.pressure-test-track { height:9px; overflow:hidden; border-radius:5px; background:#344549; }
+.pressure-test-track > div { height:100%; background:#82d5c1; }
