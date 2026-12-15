@@ -15,6 +15,8 @@ export function useDockTabMotion(root:RefObject<HTMLElement|null>,order:string,s
   const origins=new Map<string,{left:number;top:number}>();
   for(const [id,old] of previous.current){
    // The old element can have been reparented/replaced during docking.
+   const active=running.current.get(old.element),visual=(active?.effect as KeyframeEffect|null)?.target;
+   if(visual instanceof HTMLElement&&visual.dataset.dockFlight==='true'){const rect=visual.getBoundingClientRect();origins.set(id,{left:rect.left,top:rect.top});continue;}
    const transform=old.element.isConnected?getComputedStyle(old.element).transform:'none';
    const matrix=transform==='none'?null:new DOMMatrixReadOnly(transform);
    origins.set(id,{left:old.left+(matrix?.m41??0)-((old.header?.scrollLeft??0)-old.scrollLeft),top:old.top+(matrix?.m42??0)});
@@ -30,9 +32,14 @@ export function useDockTabMotion(root:RefObject<HTMLElement|null>,order:string,s
    const dx=from.left-rect.left,dy=from.top-rect.top;
    if(Math.abs(dx)<.5&&Math.abs(dy)<.5&&(motion!=='panelMove'||Math.abs((previous.current.get(id)?.width??rect.width)-rect.width)<.5&&Math.abs((previous.current.get(id)?.height??rect.height)-rect.height)<.5))continue;
    const old=previous.current.get(id),scale=motion==='panelMove'&&old?` scale(${old.width/Math.max(1,rect.width)}, ${old.height/Math.max(1,rect.height)})`:'';
-   const animation=element.animate([{transformOrigin:'top left',transform:`translate(${dx}px, ${dy}px)${scale}`},{transform:'translate(0px, 0px)'}],{duration,easing:style.getPropertyValue(`--editor-motion-${motion}-easing`).trim()||'ease-in-out'});
+   // Cross-group tabs would be clipped by the destination header. Present an
+   // inert snapshot above both headers while keeping the one live tab in place.
+   const crossGroup=motion==='tabMove'&&!!element.dataset.dockTab&&old?.header&&header&&old.header!==header;
+   let visual:HTMLElement=element,restore:(()=>void)|undefined;
+   if(crossGroup){visual=old!.element.cloneNode(true) as HTMLElement;visual.inert=true;visual.setAttribute('aria-hidden','true');visual.dataset.dockFlight='true';visual.querySelectorAll('[id]').forEach(n=>n.removeAttribute('id'));Object.assign(visual.style,{position:'fixed',left:`${rect.left}px`,top:`${rect.top}px`,width:`${rect.width}px`,height:`${rect.height}px`,margin:'0',pointerEvents:'none',zIndex:'9999'});document.body.appendChild(visual);const visibility=element.style.visibility;element.style.visibility='hidden';restore=()=>{visual.remove();element.style.visibility=visibility;};}
+   const animation=visual.animate([{transformOrigin:'top left',transform:`translate(${dx}px, ${dy}px)${scale}`},{transform:'translate(0px, 0px)'}],{duration,easing:style.getPropertyValue(`--editor-motion-${motion}-easing`).trim()||'ease-in-out'});
    running.current.set(element,animation);
-   const clear=()=>{if(running.current.get(element)===animation)running.current.delete(element);};
+   const clear=()=>{restore?.();if(running.current.get(element)===animation)running.current.delete(element);};
    animation.onfinish=clear;animation.oncancel=clear;
   }
   previous.current=next;
