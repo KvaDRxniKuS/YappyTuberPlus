@@ -2826,3 +2826,7 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 .dock-outer-zones { width:100%; height:100%; }
 .dock-outer-region { fill:#739dbd18; stroke:#739dbd; stroke-width:1px; stroke-dasharray:4 4; vector-effect:non-scaling-stroke; }
 .dock-outer-region.zone-active { fill:#448dc780; stroke:#a9d5ff; stroke-dasharray:none; }
+.scene-tool-options:has(.pressure-tester) .scene-tool-popover { width:min(300px,calc(100vw - 24px)); max-height:min(72vh,720px); overflow-y:auto; overscroll-behavior:contain; }
+.brush-options-section { display:flex; flex-direction:column; gap:8px; min-width:0; margin:0; padding:10px; border:1px solid #3d5264; border-radius:6px; }
+.brush-options-section legend { color:#d4e7ef; font-size:11px; padding:0 4px; }
+.scene-tool-popover output[aria-label="Текущий нажим пера"] { color:#b9dfd6; font-size:11px; line-height:1.4; }
