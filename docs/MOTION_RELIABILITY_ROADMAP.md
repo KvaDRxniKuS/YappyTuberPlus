@@ -106,3 +106,7 @@ commit 1.33 → 2.01 → 3.92 → 5.99 GiB (Modules, два окна); guard о�
   стилуса, ресурсов и ограничений guard. Последняя release-сборка блокирована:
   Cargo отсутствует, bundled WASM core unknown вместо требуемого 36. Frontend
   и docs проверены отдельно, этот guard не обходился.
+- Сводный browser motion suite: 5 passed, 4 flaky, 0 failed (повторы прошли;
+  первоначальные ошибки — context setup timeout). Linked reconnect, TypeScript,
+  frontend Vite build и целевые тесты прошли. Нативные gates и оставшиеся
+  незакрытые детали из плана не считаются завершёнными.
