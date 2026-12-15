@@ -150,7 +150,7 @@ test('dragging within a tab header inserts before the hovered tab instead of app
  await open(page);const transfer=await page.evaluateHandle(()=>new DataTransfer());
  await page.getByRole('tab',{name:'Глобальные',exact:true}).locator('..').dispatchEvent('dragstart',{dataTransfer:transfer});
  const target=page.getByRole('tab',{name:/^Состояния/}),box=(await target.boundingBox())!;
- await target.dispatchEvent('dragover',{dataTransfer:transfer,clientX:box.x+2,clientY:box.y+box.height/2});await expect(page.locator('.dock-insert-marker')).toHaveCount(1);
+ await target.dispatchEvent('dragover',{dataTransfer:transfer,clientX:box.x+2,clientY:box.y+box.height/2});await expect(page.locator('.dock-insert-marker')).toHaveCount(1);await expect(page.locator('.dock-tabs-drop-target')).toHaveCount(1);await expect(page.locator('.dock-drop-zones, .dock-outer-zones')).toHaveCount(0);
  await target.dispatchEvent('drop',{dataTransfer:transfer,clientX:box.x+2,clientY:box.y+box.height/2});
  const tabs=page.locator('[data-dock-node="details"] [role="tab"]');await expect(tabs.nth(1)).toHaveText('Глобальные');await expect(tabs.nth(2)).toContainText('Состояния');await expect(page.locator('.dock-insert-marker')).toHaveCount(0);
 });

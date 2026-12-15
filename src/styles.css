@@ -2791,3 +2791,6 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 .artmesh-generator { position:relative; }
 .preference-error { position:fixed; z-index:120; bottom:12px; right:12px; max-width:440px; padding:10px; background:#4b2727; color:#ffe6e6; border:1px solid #aa6464; border-radius:6px; }
 .editor-motion-row { flex-wrap:wrap; align-items:center; }
+
+/* Tab-group insertion is distinct from split placement. */
+.dock-tabs-drop-target { box-shadow:inset 0 0 0 2px #70b5ff; background:#1b3040; }
