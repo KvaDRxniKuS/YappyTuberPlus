@@ -58,10 +58,11 @@ export function LinkedPanelWindow({session,host}:{session:string;host:string}){
   }).then(transport=>{if(disposed)transport.close();else{bus.current=transport;transport.send({session,host,type:'hello'});}}).catch(e=>setError(String(e)));
   const hello=setInterval(()=>{if(Date.now()-lastOwnerMessage.current>6000)setConnected(false);bus.current?.send({session,host,type:'hello'});},1000);
   const ui=(event:Event)=>{const detail=(event as CustomEvent).detail;bus.current?.send({session,host,type:'ui',panel:detail.panel,values:detail.values});};window.addEventListener('yappy-panel-ui',ui);
+  const shortcuts=()=>bus.current?.send({session,host,type:'open-shortcuts'});window.addEventListener('yappy-open-shortcuts',shortcuts);
   const physics=(event:Event)=>{const detail=(event as CustomEvent).detail;bus.current?.send({session,host,type:'physics-test',...detail});};window.addEventListener('yappy-physics-test',physics);
   void trackWorkspaceWindowPlacement(e=>setError(String(e))).then(stop=>{if(disposed)stop();else stopPlacement=stop;});
   if(isTauri())void import('@tauri-apps/api/window').then(async({getCurrentWindow})=>{const win=getCurrentWindow();const stop=await win.onCloseRequested(e=>{e.preventDefault();void flush().then(()=>{bus.current?.send({session,host,type:'hide'});return win.destroy();}).catch(e=>setError(String(e)));});if(disposed)stop();else stopClose=stop;});
-  return()=>{disposed=true;clearInterval(hello);window.removeEventListener('yappy-panel-ui',ui);window.removeEventListener('yappy-physics-test',physics);bus.current?.close();bus.current=null;stopPlacement?.();stopClose?.();for(const item of pending.current.values()){clearTimeout(item.timer);item.reject(new Error('Окно закрыто'));}pending.current.clear();};
+  return()=>{disposed=true;window.removeEventListener('yappy-open-shortcuts',shortcuts);clearInterval(hello);window.removeEventListener('yappy-panel-ui',ui);window.removeEventListener('yappy-physics-test',physics);bus.current?.close();bus.current=null;stopPlacement?.();stopClose?.();for(const item of pending.current.values()){clearTimeout(item.timer);item.reject(new Error('Окно закрыто'));}pending.current.clear();};
  },[session,host]);
  const editLayout=(next:Workspace)=>{void flush().then(()=>{
   const request=`layout-${++sequence.current}`;let resolve!:()=>void,reject!:(e:Error)=>void;const promise=new Promise<void>((yes,no)=>{resolve=yes;reject=no;});void promise.catch(e=>setError(String(e)));

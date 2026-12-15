@@ -1,3 +1,4 @@
+import {readToolBindings} from './toolBindings';
 /** Shared command catalogue: keyboard dispatch and the scene guide read it. */
 export const TOOL_SHORTCUTS = [
   {code:"KeyV",key:"V",tool:"move",label:"Выделение и перемещение"},
@@ -10,7 +11,7 @@ export const TOOL_SHORTCUTS = [
   {code:"KeyR",key:"R",tool:"deform",label:"База и топология артмеша"},
   {code:"KeyN",key:"N",tool:"pen",label:"Перо (только фигуры)"},
 ] as const;
-export const toolForCode=(code:string)=>TOOL_SHORTCUTS.find(item=>item.code===code)?.tool;
+export const toolForCode=(code:string)=>{const bindings=readToolBindings();return TOOL_SHORTCUTS.find(item=>(bindings[item.tool]??item.code)===code)?.tool;};
 export const SHORTCUT_GROUPS = [
   {title:"Общее",items:[
     ["Ctrl/Cmd+S","Сохранить"],["Ctrl/Cmd+Shift+S","Сохранить как"],
@@ -45,7 +46,7 @@ export const SHORTCUT_GROUPS = [
     ["Alt + ЛКМ в правке сетки","Удалить вершину или вырезать ребро/грань без автозаполнения"],
     ["V / M / L в артмеше","Курсор / рамка / лассо без выхода из артмеша"],
     ["Esc / повтор T или R","Выйти из активного режима артмеша"],
-    ["Ctrl + клик по вершинам в R","Соединить последовательные точки ручными рёбрами; отпустить Ctrl — завершить цепочку"],
+    ["Ctrl + клик инструментом рёбер","Соединить последовательные точки ручными рёбрами; отпустить Ctrl — завершить цепочку"],
     ["Shift + клик по трём вершинам","Закрепить ручную грань вместо автоматической диагонали"],
     ["B","Кисть точек без смены режима; настройки — под её иконкой"],
   ]},

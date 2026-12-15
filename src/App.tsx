@@ -143,6 +143,8 @@ export default function App() {
   useEffect(()=>{countAppCommit();});
   const [preferences,setPreferences]=useEditorPreferences();
   const [settingsOpen,setSettingsOpen]=useState(false);
+  const [settingsTab,setSettingsTab]=useState<'save'|'motion'|'keys'>('save');
+  useEffect(()=>{const open=()=>{setSettingsTab('keys');setSettingsOpen(true);};window.addEventListener('yappy-open-shortcuts',open);return()=>window.removeEventListener('yappy-open-shortcuts',open);},[]);
   const [closePrompt,setClosePrompt]=useState(false);
   const [fileError,setFileError]=useState<string|null>(null);
   const reportFileError=(reason:unknown)=>{const message=reason instanceof Error?reason.message:String(reason);if(message!=='Сохранение отменено')setFileError(old=>old===message?old:message);};
@@ -906,6 +908,7 @@ export default function App() {
     const keyboard = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       const editing = target.tagName === "INPUT" || target.tagName === "TEXTAREA" || !!target.closest(".cm-editor");
+      if(target.closest('[role=dialog],[role=alertdialog]'))return;
       const command = event.ctrlKey || event.metaKey;
       if (command && event.code === "KeyS") {
         event.preventDefault();
@@ -1712,11 +1715,11 @@ export default function App() {
     <div className="app-shell">
       <header className="topbar">
         <div className="brand"><div className="brand-mark"><Box size={19} /></div><div><b>YappyTuber<span>Plus</span></b><small>RIG STUDIO · MVP</small></div></div>
-        {settingsOpen&&<EditorSettingsDialog value={preferences} onChange={setPreferences} onClose={()=>setSettingsOpen(false)}/>}
+        {settingsOpen&&<EditorSettingsDialog initialTab={settingsTab} value={preferences} onChange={setPreferences} onClose={()=>setSettingsOpen(false)}/>}
         {closePrompt&&<div className="dialog-backdrop"><section className="module-dialog editor-settings-dialog" role="dialog" aria-modal="true" aria-label="Несохранённые изменения"><h2>Сохранить изменения перед выходом?</h2><p>В файле есть несохранённые изменения. Восстановление сессии сохраняется отдельно при любом варианте выхода.</p><div className="dialog-actions"><button onClick={()=>void closeFlow.current?.accept(true)}>Сохранить и выйти</button><button onClick={()=>void closeFlow.current?.accept(false)}>Выйти без сохранения файла</button><button onClick={()=>closeFlow.current?.cancel()}>Отмена</button></div></section></div>}
         {fileError&&<div className="dialog-backdrop"><section className="module-dialog editor-settings-dialog" role="alertdialog" aria-modal="true" aria-label="Ошибка сохранения"><h2>Не удалось сохранить или закрыть проект</h2><p>{fileError}</p><button onClick={()=>setFileError(null)}>Закрыть</button></section></div>}
         <button className="button ghost" aria-label="Вид" onClick={()=>dockApi.current?.showView()}>Вид</button>
-        <button className="button ghost" aria-label="Параметры" onClick={()=>setSettingsOpen(true)}>Параметры</button>
+        <button className="button ghost" aria-label="Параметры" onClick={()=>{setSettingsTab('save');setSettingsOpen(true);}}>Параметры</button>
         <div className="topbar-divider" />
         <div className="preset-identity">
           <input

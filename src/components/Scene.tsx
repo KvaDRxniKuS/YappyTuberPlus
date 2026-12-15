@@ -1,3 +1,4 @@
+import {toolForCode} from '../engine/shortcuts';
 import {usePanelUi,usePanelState} from '../workspace/panelUi';
 import {artPointBounds,pointHandles,hitPointFrame,transformArtPoint,type PointBounds,type PointHandle} from "../engine/artPointTransform";
 import {resolveObjectData} from "../engine/objectData";
@@ -297,7 +298,7 @@ export function Scene(props: SceneProps) {
     const key=(event:KeyboardEvent)=>{
       const current=propsRef.current;
       if(edgeToolRef.current&&event.key==='Escape'&&!(event.target as HTMLElement)?.closest('input,textarea,select,[contenteditable=true]')){artEdgeAnchor.current=null;setArtEdgeTool(false);markDirty();event.preventDefault();event.stopImmediatePropagation();return;}
-      if(!event.ctrlKey&&!event.metaKey&&['KeyV','KeyM','KeyL','KeyB'].includes(event.code)&&!(event.target as HTMLElement)?.closest('input,textarea,select,[contenteditable=true]'))setArtEdgeTool(false);
+      if(!event.ctrlKey&&!event.metaKey&&['move','marquee','lasso','brush'].includes(toolForCode(event.code)??'')&&!(event.target as HTMLElement)?.closest('input,textarea,select,[contenteditable=true]'))setArtEdgeTool(false);
       if(event.key==='Escape'&&floatingPaste.current){floatingPaste.current=null;setArtContext(null);markDirty();event.preventDefault();event.stopImmediatePropagation();return;}
       if((event.ctrlKey||event.metaKey)&&event.code==='KeyA'&&(event.target as HTMLElement)?.closest('.scene-viewport')&&!['deform','warp','brush'].includes(current.tool)&&!(current.tool==='transform'&&artToolRef.current.pointTarget)){event.preventDefault();event.stopImmediatePropagation();current.onSelectMany(current.preset.objects.map(o=>o.id),'replace');return;}
       if(current.tool!=="deform"&&current.tool!=="warp"&&current.tool!=="brush"&&!(current.tool==="transform"&&artToolRef.current.pointTarget))return;

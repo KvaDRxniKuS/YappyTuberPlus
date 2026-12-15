@@ -75,6 +75,7 @@ export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,ren
     const next={...current,panels:[...existing,...localPanels.map(p=>({...p,host,window:ids.has(p.id)?'open' as const:'hidden' as const}))],detached:{...current.detached,[host]:local.root}};
     change(next);bus.current?.send({session,host,type:'layout',ack:message.request,workspace:local});
    }
+   if(message.type==='open-shortcuts')window.dispatchEvent(new Event('yappy-open-shortcuts'));
    if(message.type==='return')returnHost(host);
    if(message.type==='hide')change({...current,panels:current.panels.map(p=>panelHost(p)===host&&p.window==='open'?{...p,window:'hidden'}:p)});
    if(message.type==='ui'&&typeof message.panel==='string'&&current.panels.some(p=>p.id===message.panel&&panelHost(p)===host)&&message.values&&typeof message.values==='object')panelUiStore(message.panel).replace(message.values);
