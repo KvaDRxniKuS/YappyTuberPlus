@@ -28,3 +28,14 @@ test('three-knot response is linear by default and editable without crossing or 
  expect(pressureResponse(0,bounded)).toBe(0);expect(pressureResponse(1,bounded)).toBe(1);
  expect(linear[1]).toEqual({x:.5,y:.5});
 });
+
+test('pressure channels are independent, bounded, and ignored by mouse and touch',async()=>{
+ const {pressureBrushValues,defaultPressureCurve}=await import('../../src/engine/brushPressure');
+ const curve=defaultPressureCurve(),base={radius:100,hardness:.8},event={pointerType:'pen',pressure:.25};
+ const evaluate=(strength:boolean,radius:boolean,hardness:boolean)=>pressureBrushValues(event,curve,base,{strength,radius,hardness});
+ expect(evaluate(true,false,false)).toMatchObject({strength:.25,radius:100,hardness:.8});
+ expect(evaluate(false,true,false)).toMatchObject({strength:1,radius:25,hardness:.8});
+ expect(evaluate(false,false,true)).toMatchObject({strength:1,radius:100,hardness:.2});
+ expect(pressureBrushValues({...event,pressure:0},curve,base,{strength:true,radius:true,hardness:true})).toMatchObject({strength:0,radius:0,hardness:0});
+ for(const pointerType of ['mouse','touch'])expect(pressureBrushValues({pointerType,pressure:0},curve,base,{strength:true,radius:true,hardness:true})).toMatchObject({strength:1,radius:100,hardness:.8});
+});
