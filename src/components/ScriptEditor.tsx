@@ -1,5 +1,5 @@
 import {usePanelUi,usePanelState} from '../workspace/panelUi';
-import { useEffect, useRef, useState, type DragEvent, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { ChevronRight } from "lucide-react";
 import { basicSetup } from "codemirror";
 import { EditorState, Prec, StateEffect, StateField } from "@codemirror/state";
@@ -389,7 +389,7 @@ export function ScriptEditor({
   checkRef.current = onCheck;
   completionData.current = { objectIds, globals, moduleInputs, events, constants };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!host.current) return;
     const applyNow = () => {
       if (timer.current) clearTimeout(timer.current);

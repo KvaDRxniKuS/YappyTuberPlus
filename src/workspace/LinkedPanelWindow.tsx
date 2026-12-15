@@ -4,7 +4,7 @@ import {useEditorPreferences} from "./useEditorPreferences";
 import {frameProduced} from '../engine/frameSignal';
 import {readPhysicsFrame,replacePhysicsTests} from '../modules/physics';
 import type {SharedDockDrag} from '../engine/workspaceDrag';
-import {useEffect,useRef,useState,type ReactNode} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {DockWorkspace,type DockApi} from '../components/DockWorkspace';
 import {defaultWorkspace,readWorkspace,dockLeaves,type Workspace} from '../engine/workspace';
 import {createLinkBus,flushEditors,type LinkBus} from './linkBus';
@@ -42,7 +42,7 @@ export function LinkedPanelWindow({session,host}:{session:string;host:string}){
   };
   window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);
  });
- useEffect(()=>{let bootstrapLayout:Workspace|null=null;const bootstrapPanels=new Set<string>();
+ useLayoutEffect(()=>{let bootstrapLayout:Workspace|null=null;const bootstrapPanels=new Set<string>();
   const hello=()=>bus.current?.send({session,host,type:'hello',needsSnapshot:!bootstrapLayout||dockLeaves(bootstrapLayout.root).some(leaf=>!bootstrapPanels.has(leaf.active))||Date.now()-lastOwnerMessage.current>6000});
   let disposed=false,stopPlacement:(()=>void)|undefined,stopClose:(()=>void)|undefined;
   const call=(panel:string,epoch:number,callback:string,args:unknown[])=>{
