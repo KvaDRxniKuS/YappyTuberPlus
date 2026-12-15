@@ -1,3 +1,4 @@
+import {commandMatches} from './engine/commandBindings';
 import {useScrollMotion} from './workspace/useScrollMotion';
 import {ObjectTreePicker} from './components/ObjectTreePicker';
 import {EditorCloseFlow,ExclusiveTask,saveEditorSnapshot} from "./engine/editorFileFlow";
@@ -912,38 +913,35 @@ export default function App() {
       const editing = target.tagName === "INPUT" || target.tagName === "TEXTAREA" || !!target.closest(".cm-editor");
       if(target.closest('[role=dialog],[role=alertdialog]'))return;
       const command = event.ctrlKey || event.metaKey;
-      if (command && event.code === "KeyS") {
+      if (commandMatches("save",event)||commandMatches("saveAs",event)) {
         event.preventDefault();
-        if (event.shiftKey) void saveCurrentAs(); else void saveCurrent();
+        if (commandMatches("saveAs",event)) void saveCurrentAs(); else void saveCurrent();
         return;
       }
       if (editing) return;
       if(event.key==="Escape"&&(toolRef.current==="deform"||toolRef.current==="warp")){
         event.preventDefault();setTool("move");return;
       }
-      if (command && event.code === "KeyZ") {
-        event.preventDefault();
-        if (event.shiftKey) redo(); else undo();
-      } else if (command && event.code === "KeyY") {
+      if (commandMatches("undo",event)) {
+        event.preventDefault();undo();
+      } else if (commandMatches("redo",event)) {
         event.preventDefault(); redo();
-      } else if (event.key === "F2") {
+      } else if (commandMatches("rename",event)) {
         event.preventDefault();
         requestRename(selectionRef.current.at(-1) ?? null);
-      } else if (event.altKey && event.code === "ArrowUp") {
+      } else if (commandMatches("up",event)) {
         event.preventDefault();
         moveSelected(-1);
-      } else if (event.altKey && event.code === "ArrowDown") {
+      } else if (commandMatches("down",event)) {
         event.preventDefault();
         moveSelected(1);
       } else if (event.code === "Delete" || event.code === "Backspace") {
         // Delete и Backspace удаляют выделение; в полях ввода до этого места не доходит.
         event.preventDefault();
         deleteRef.current();
-      } else if (!command && toolForCode(event.code)) chooseTool(toolForCode(event.code)!);
-      else if (!command && event.code === "KeyK") {
-        event.preventDefault();
-        if (event.shiftKey) stopTimeline(); else togglePause();
-      }
+      } else if (commandMatches("stop",event)) {event.preventDefault();stopTimeline();}
+      else if (commandMatches("pause",event)) {event.preventDefault();togglePause();}
+      else if (!command && !event.altKey && toolForCode(event.code)) chooseTool(toolForCode(event.code)!);
     };
     window.addEventListener("keydown", keyboard);
     return () => window.removeEventListener("keydown", keyboard);
