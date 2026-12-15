@@ -62,3 +62,10 @@ test('closing dialog removes live controls immediately and animates inert snapsh
  await dialog.getByRole('button',{name:'Закрыть параметры'}).click();await expect(dialog).toHaveCount(0);const exit=page.locator('[data-exit-snapshot=true]');await expect(exit).toHaveAttribute('aria-hidden','true');await expect(exit).toHaveAttribute('inert','');
  await page.getByRole('button',{name:'Параметры',exact:true}).click();await expect(page.getByRole('dialog',{name:'Параметры приложения'})).toBeVisible();await expect(exit).toHaveCount(0);
 });
+
+test('settings tab switch animates outgoing inert content and incoming live content',async({page})=>{
+ await setup(page);await page.getByRole('button',{name:'Параметры',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Параметры приложения'});
+ await dialog.getByRole('tab',{name:'Анимации',exact:true}).click();const outgoing=dialog.locator('.editor-settings-content[aria-hidden=true]');await expect(outgoing).toHaveCount(1);await expect(outgoing).toHaveAttribute('inert','');
+ const live=dialog.getByRole('tabpanel');expect(await live.evaluate(el=>el.getAnimations().length)).toBeGreaterThan(0);expect(await outgoing.evaluate(el=>el.getAnimations().length)).toBeGreaterThan(0);
+ await expect(outgoing).toHaveCount(0);await expect(dialog.getByLabel('Анимации редактора')).toBeVisible();
+});

@@ -2787,3 +2787,4 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 .dialog-backdrop,.overlay-dialog,.module-dialog,.context-menu,.object-picker-popup,.artmesh-popup { animation-timing-function:var(--editor-motion-dialog-easing,ease-in-out); }
 /* A still-mounted dialog must not replay its entrance when motion is enabled. */
 .motion-no-enter { animation:none !important; }
+.editor-settings-layout { position:relative; overflow:hidden; }
