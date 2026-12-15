@@ -66,6 +66,7 @@ export type SceneTool =
 export type SelectMode = "replace" | "toggle" | "add";
 
 interface SceneProps {
+  projectGeneration?:number;
   preset: RigPreset;
   frameRef: RefObject<RigFrame | null>;
   selectedIds: string[];
@@ -209,6 +210,7 @@ export function Scene(props: SceneProps) {
   const edgeTool=artEdgeTool&&props.tool==='deform';
   const edgeToolRef=useRef(edgeTool);edgeToolRef.current=edgeTool;
   const [artTopologyError,setArtTopologyError]=useState("");
+  useEffect(()=>{setArtTopologyError("");},[props.primaryId,props.projectGeneration]);
   const [artPaste,setArtPaste]=usePanelState<ArtMeshClip|null>('scene.artPaste',null);
   const previousPasteObject=useRef(props.primaryId);
   useEffect(()=>{if(previousPasteObject.current!==props.primaryId)setArtPaste(null);previousPasteObject.current=props.primaryId;},[props.primaryId]);

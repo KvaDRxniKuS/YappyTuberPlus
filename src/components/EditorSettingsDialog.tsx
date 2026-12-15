@@ -1,7 +1,8 @@
-import {useState,type Dispatch,type SetStateAction} from 'react';
+import {useEffect,useState,type Dispatch,type SetStateAction} from 'react';
 import {X} from 'lucide-react';
 import {AUTOSAVE_MINUTES,type EditorPreferences} from '../engine/editorPreferences';
 export function EditorSettingsDialog({value,onChange,onClose}:{value:EditorPreferences;onChange:Dispatch<SetStateAction<EditorPreferences>>;onClose:()=>void}){
+ useEffect(()=>{const key=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();event.stopPropagation();onClose();}};window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);},[onClose]);
  const [tab,setTab]=useState<'save'|'motion'>('save');const patch=(next:Partial<EditorPreferences>)=>onChange(old=>({...old,...next}));
  return <div className="dialog-backdrop" onKeyDown={e=>{if(e.key==='Escape')onClose();}} onMouseDown={e=>{if(e.target===e.currentTarget)onClose();}}><section className="module-dialog editor-settings-dialog" role="dialog" aria-modal="true" aria-label="Параметры приложения">
   <header className="workspace-view-heading"><h2>Параметры</h2><button className="icon-button" aria-label="Закрыть параметры" onClick={onClose}><X size={18}/></button></header>

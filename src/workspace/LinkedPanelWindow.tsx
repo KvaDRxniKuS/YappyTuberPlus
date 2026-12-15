@@ -12,6 +12,8 @@ import {trackWorkspaceWindowPlacement} from './linkedWindow';
 import {isTauri} from '../overlay/window';
 export function LinkedPanelWindow({session,host}:{session:string;host:string}){
  useEditorPreferences(false);
+ const returning=useRef(false),content=useRef<HTMLDivElement|null>(null);
+ const [returningView,setReturningView]=useState(false);
  const [connected,setConnected]=useState(false);const lastOwnerMessage=useRef(0);
  const [drag,setDrag]=useState<SharedDockDrag|null>(null);
  const [workspace,setWorkspace]=useState<Workspace>({...defaultWorkspace(),panels:[],root:null}),[views,setViews]=useState<Record<string,ReactNode>>({}),[error,setError]=useState('');const api=useRef<DockApi|null>(null),bus=useRef<LinkBus|null>(null),sequence=useRef(0),inFlight=useRef(new Set<Promise<unknown>>());
@@ -22,7 +24,11 @@ export function LinkedPanelWindow({session,host}:{session:string;host:string}){
  const frameRefs=useRef(new Map<string,Map<string,{current:any}>>());
  const pending=useRef(new Map<string,{resolve:(value:unknown)=>void;reject:(e:Error)=>void;timer:ReturnType<typeof setTimeout>}>());
  const flush=async()=>{flushEditors();const results=await Promise.allSettled([...inFlight.current]);if(layout.current)await layout.current.promise;if(results.some(r=>r.status==='rejected')||recoveryRef.current.length)throw new Error('Есть неподтверждённые правки. Скопируйте сохранённый черновик перед переносом.');};
- const action=(type:string)=>void flush().then(()=>bus.current?.send({session,host,type})).catch(e=>setError(String(e)));
+ const action=(type:string)=>{
+  if(returning.current)return;
+  if(type==='return'){returning.current=true;if(content.current)content.current.inert=true;setReturningView(true);}
+  void flush().then(()=>bus.current?.send({session,host,type})).catch(e=>{returning.current=false;if(content.current)content.current.inert=false;setReturningView(false);setError(String(e));});
+ };
  useEffect(()=>{
   const key=(event:KeyboardEvent)=>{
    if(!(event.ctrlKey||event.metaKey)||event.altKey)return;
@@ -61,5 +67,5 @@ export function LinkedPanelWindow({session,host}:{session:string;host:string}){
   const request=`layout-${++sequence.current}`;let resolve!:()=>void,reject!:(e:Error)=>void;const promise=new Promise<void>((yes,no)=>{resolve=yes;reject=no;});void promise.catch(e=>setError(String(e)));
   const timer=setTimeout(()=>{if(layout.current?.request===request){layout.current=null;reject(new Error('Раскладка не подтверждена редактором.'));}},15000);layout.current={request,resolve,reject,promise,timer};setWorkspace(next);bus.current?.send({session,host,type:'layout-edit',request,workspace:next});
  }).catch(e=>setError(String(e)));};
- return <div className="app-shell linked-panel-window"><header className="linked-panel-title"><b>Панели — YappyTuberPlus</b><button onClick={()=>action('return')}>Вернуть в редактор</button></header>{!connected&&<div role="status" aria-label="Связь с редактором">Нет связи с основным редактором. Ожидаем подключение; локальные черновики не удаляются.</div>}{error&&<div role="alert" className="linked-panel-error">{error}</div>}{recovery.length>0&&<details open><summary>Неподтверждённые правки</summary><textarea readOnly value={JSON.stringify(recovery,null,2)}/><button onClick={()=>{if(confirm('Черновик скопирован? Удалить запись, не применяя правки?')){localStorage.removeItem(recoveryKey);recoveryRef.current=[];setRecovery([]);}}}>Очистить после копирования</button></details>}<DockWorkspace value={workspace} onChange={editLayout} apiRef={api} remote={{host,drag,broadcastDrag:next=>bus.current?.send({session,host,type:'drag-state',drag:next}),move:(source,target,edge,before)=>{void flush().then(()=>bus.current?.send({session,host,type:'drop',drag:source,target,edge,before})).catch(e=>setError(String(e)));},detach:(source,point)=>{void flush().then(()=>bus.current?.send({session,host,type:'detach-drag',drag:source,point})).catch(e=>setError(String(e)));}}} render={panel=>views[panel.id]??<p>Подключение…</p>}/></div>;
+ return <div className="app-shell linked-panel-window"><header className="linked-panel-title"><b>Панели — YappyTuberPlus</b><button disabled={returningView} onClick={()=>action('return')}>{returningView?'Возвращение…':'Вернуть в редактор'}</button></header>{!connected&&<div role="status" aria-label="Связь с редактором">Нет связи с основным редактором. Ожидаем подключение; локальные черновики не удаляются.</div>}{error&&<div role="alert" className="linked-panel-error">{error}</div>}{recovery.length>0&&<details open><summary>Неподтверждённые правки</summary><textarea readOnly value={JSON.stringify(recovery,null,2)}/><button onClick={()=>{if(confirm('Черновик скопирован? Удалить запись, не применяя правки?')){localStorage.removeItem(recoveryKey);recoveryRef.current=[];setRecovery([]);}}}>Очистить после копирования</button></details>}<div ref={content} inert={returningView} style={{display:"contents"}}><DockWorkspace value={workspace} onChange={editLayout} apiRef={api} remote={{host,drag,broadcastDrag:next=>bus.current?.send({session,host,type:'drag-state',drag:next}),move:(source,target,edge,before)=>{void flush().then(()=>bus.current?.send({session,host,type:'drop',drag:source,target,edge,before})).catch(e=>setError(String(e)));},detach:(source,point)=>{void flush().then(()=>bus.current?.send({session,host,type:'detach-drag',drag:source,point})).catch(e=>setError(String(e)));}}} render={panel=>views[panel.id]??<p>Подключение…</p>}/></div></div>;
 }

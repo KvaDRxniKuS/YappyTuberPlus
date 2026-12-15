@@ -203,6 +203,7 @@ export default function App() {
   // Persist before paint: an immediately reloaded/redocked view must not load an older tree.
   useLayoutEffect(()=>{try{localStorage.setItem('yappytuberplus.workspace.v1',JSON.stringify(workspace));}catch{}},[workspace]);
   const [paused, setPaused] = useState(false);
+  const [projectGeneration,setProjectGeneration]=useState(0);
   const [tool, setTool] = useState<SceneTool>("move");
   const [artSelectionTool,setArtSelectionTool]=useState<"move"|"marquee"|"lasso"|"brush">("move");
   /**
@@ -741,6 +742,7 @@ export default function App() {
       setPending({ preset: opened, path });
       return;
     }
+    setProjectGeneration(v=>v+1);
     commit(opened, { label: "Открытие пресета" });
     savedPresetRef.current = opened;
     setPresetPath(path);
@@ -758,6 +760,7 @@ export default function App() {
     const result: RigPreset = { ...pending.preset, modules };
     savedPresetRef.current = result;
     setPending(null);
+    setProjectGeneration(v=>v+1);
     commit(result, {
       label: choice === "apply" ? "Модули пресета" : choice === "disable" ? "Модули отключены" : "Пресет с текущими модулями",
     });
@@ -816,6 +819,7 @@ export default function App() {
   }, [moduleInputs]);
 
   const newPreset = useCallback(() => {
+    setProjectGeneration(v=>v+1);
     const empty = createEmptyPreset();
     commit(empty, { label: "Новый пресет" });
     setPresetPath(null);
@@ -1519,7 +1523,7 @@ export default function App() {
           onReparent={reparent}
           onReorder={reorderSelected}
         />);
-  const renderScene=(source:string)=>withSceneSource(<Scene
+  const renderScene=(source:string)=>withSceneSource(<Scene projectGeneration={projectGeneration}
             preset={preset}
             frameRef={engine.frameRef}
             selectedIds={selection}
