@@ -17,7 +17,7 @@ async function reorder(page:Page){
 }
 test('tab motion follows committed order and duration; preference change cancels all active presentation',async({page})=>{
  await setup(page);await reorder(page);
- const motions=await page.evaluate(()=>(window as any).dockMotions);expect(motions.length).toBeGreaterThan(0);expect(motions.every((m:any)=>m.duration===500)).toBe(true);
+ const motions=await page.evaluate(()=>(window as any).dockMotions);expect(motions.length).toBeGreaterThan(0);expect(motions.some((m:any)=>m.id==='globals')).toBe(true);expect(motions.every((m:any)=>m.duration===500)).toBe(true);
  expect(motions.some((m:any)=>m.frames[0].transform!=='translate(0px, 0px)')).toBe(true);
  await page.evaluate(()=>{document.documentElement.dataset.editorMotion='off';});
  await expect.poll(()=>page.locator('[data-dock-tab]').evaluateAll(elements=>elements.flatMap(el=>el.getAnimations()).length)).toBe(0);
