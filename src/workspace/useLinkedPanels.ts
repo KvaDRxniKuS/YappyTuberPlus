@@ -1,3 +1,4 @@
+import {LatestFrameStream} from './latestFrameStream';
 import {SnapshotCache} from './snapshotCache';
 import {onFrameProduced} from '../engine/frameSignal';
 import {physicsTest,physicsConfig} from '../modules/physics';
@@ -37,6 +38,8 @@ export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,ren
  };
  useEffect(()=>{
   if(!enabled)return;let disposed=false;const results=new Map<string,Promise<LinkMessage>>(),snapshots=new SnapshotCache(),peers=new Map<string,unknown>();
+  const frames=new LatestFrameStream<RigFrame>((host,frame,sequence)=>bus.current?.send({session,host,type:'frame',frame,sequence}));
+  const sendFrame=(host:string)=>{if(frameRef?.current)frames.offer(host,frameRef.current);};
   const snapshot=(host:string)=>{
    const current=latest.current,root=windowDockRoot(current.value,host);
    const workspace={...current.value,root,panels:current.value.panels.filter(p=>panelHost(p)===host&&p.window==='open').map(({host:_,window:__,...p})=>p),detached:{}};
@@ -47,10 +50,11 @@ export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,ren
     const payload={panel:panel.id,tree,physicsTests:[...physicsTest],epoch:epoch.current.revision,ui:panelUiStore(panel.id).snapshot()};
     if(snapshots.changed(`panel:${panel.id}`,payload)){changed=true;bus.current?.send({session,host,type:'snapshot',...payload});}
    }catch(e){setError(String(e));}
-   if(changed&&frameRef)bus.current?.send({session,host,type:'frame',frame:frameRef.current});
+   if(changed)sendFrame(host);
   };
   void createLinkBus(session,message=>{
    const current=latest.current.value,host=message.host;if(!current.panels.some(p=>p.window==='open'&&panelHost(p)===host))return;
+   if(message.type==='frame-ack'&&typeof message.sequence==='number')frames.acknowledge(host,message.sequence);
    if(message.type==='physics-test'&&typeof message.key==='string'){
     const preset=(latest.current.context as {preset?:RigPreset}|undefined)?.preset;
     if(preset&&physicsConfig(preset.modules).some(chain=>chain.name===message.key)){
@@ -62,7 +66,7 @@ export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,ren
    if(message.type==='drop'&&message.drag)move(message.drag,host,message.target??null,message.edge,message.before);
    if(message.type==='detach-drag'&&message.drag)detachDrag(message.drag,message.point);
    if(message.type==='undo'||message.type==='redo')latest.current.historyActions?.[message.type]();
-   if(message.type==='hello'){if(peers.get(host)!==message.endpoint){peers.set(host,message.endpoint);snapshots.forget(`layout:${host}`);for(const panel of current.panels.filter(p=>panelHost(p)===host))snapshots.forget(`panel:${panel.id}`);}setStarting(list=>list.includes(host)?list.filter(id=>id!==host):list);ready.current.add(host);clearTimeout(startup.current.get(host));startup.current.delete(host);bus.current?.send({session,host,type:'heartbeat'});snapshot(host);}
+   if(message.type==='hello'){if(peers.get(host)!==message.endpoint){frames.reset(host);peers.set(host,message.endpoint);snapshots.forget(`layout:${host}`);for(const panel of current.panels.filter(p=>panelHost(p)===host))snapshots.forget(`panel:${panel.id}`);}setStarting(list=>list.includes(host)?list.filter(id=>id!==host):list);ready.current.add(host);clearTimeout(startup.current.get(host));startup.current.delete(host);bus.current?.send({session,host,type:'heartbeat'});snapshot(host);}
    if(message.type==='layout-edit'){
     const local=readWorkspace(message.workspace);const ids=new Set(dockLeaves(local.root).flatMap(l=>l.tabs));
     const existing=current.panels.filter(p=>panelHost(p)!==host||!p.window);
@@ -83,10 +87,10 @@ export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,ren
     }const callback=callbacks.current.get(p.id)?.get(message.callback);if(!callback)throw new Error('Действие недоступно.');return callback(...decodePanel(message.args,()=>{throw new Error('Callback arguments are not executable');}));}).then(result=>({session,host,type:'result',request:message.request,value:encodePanel(result,new Map())})).catch(e=>({session,host,type:'result',request:message.request,error:String(e)}));results.set(key,result);while(results.size>256)results.delete(results.keys().next().value!);}void result.then(reply=>bus.current?.send(reply));
    }
   }).then(transport=>{if(disposed)transport.close();else bus.current=transport;}).catch(e=>setError(String(e)));
-  let lastFrame=-Infinity;const stopFrames=onFrameProduced(()=>{if(!frameRef||performance.now()-lastFrame<33)return;lastFrame=performance.now();for(const host of new Set(latest.current.value.panels.filter(p=>p.window==='open').map(panelHost)))bus.current?.send({session,host,type:'frame',frame:frameRef.current});});
-  const timer=setInterval(()=>{const panels=latest.current.value.panels.filter(p=>p.window==='open'),hosts=new Set(panels.map(panelHost));snapshots.retain(new Set([...panels.map(p=>`panel:${p.id}`),...[...hosts].map(h=>`layout:${h}`)]));for(const id of callbacks.current.keys())if(!panels.some(p=>p.id===id))callbacks.current.delete(id);for(const host of hosts)snapshot(host);},150);
+  let lastFrame=-Infinity;const stopFrames=onFrameProduced(()=>{if(!frameRef||performance.now()-lastFrame<33)return;lastFrame=performance.now();for(const host of new Set(latest.current.value.panels.filter(p=>p.window==='open').map(panelHost)))sendFrame(host);});
+  const timer=setInterval(()=>{const panels=latest.current.value.panels.filter(p=>p.window==='open'),hosts=new Set(panels.map(panelHost));frames.retain(hosts);for(const host of peers.keys())if(!hosts.has(host))peers.delete(host);snapshots.retain(new Set([...panels.map(p=>`panel:${p.id}`),...[...hosts].map(h=>`layout:${h}`)]));for(const id of callbacks.current.keys())if(!panels.some(p=>p.id===id))callbacks.current.delete(id);for(const host of hosts)snapshot(host);},150);
   const unload=()=>{for(const [host,handle] of windows.current){bus.current?.send({session,host,type:'owner-closed'});void handle.close().catch(()=>{});}windows.current.clear();};window.addEventListener('beforeunload',unload);
-  return()=>{disposed=true;window.removeEventListener('beforeunload',unload);unload();stopFrames();clearInterval(timer);for(const timeout of startup.current.values())clearTimeout(timeout);startup.current.clear();bus.current?.close();bus.current=null;};
+  return()=>{disposed=true;window.removeEventListener('beforeunload',unload);unload();frames.clear();stopFrames();clearInterval(timer);for(const timeout of startup.current.values())clearTimeout(timeout);startup.current.clear();bus.current?.close();bus.current=null;};
  },[enabled,session]);
  useEffect(()=>{if(!enabled)return;const hosts=new Set(value.panels.filter(p=>p.window==='open').map(panelHost));for(const [host,handle] of windows.current)if(!hosts.has(host)){windows.current.delete(host);ready.current.delete(host);clearTimeout(startup.current.get(host));startup.current.delete(host);void handle.close().catch(e=>setError(String(e)));}for(const host of hosts){const panel=value.panels.find(p=>p.window==='open'&&panelHost(p)===host)!;launch(panel);}},[value,enabled]);
  return {error,starting,flushAll,drag,broadcastDrag,move,detachDrag,detach:(panel:PanelInstance)=>{flushEditors();const host=panel.window?crypto.randomUUID():panel.id;change(moveWorkspacePanel(latest.current.value,panel.id,host,null,'center'));},show:(panel:PanelInstance)=>{const current=latest.current.value;const host=panelHost(panel);const root=current.detached[host];change({...current,panels:current.panels.map(p=>p.id===panel.id?{...p,window:'open'}:p),detached:{...current.detached,[host]:dockLeaves(root??null).some(l=>l.tabs.includes(panel.id))?root:placeDockTab(root??null,panel.id,null,'center')}});},restore:(next:Workspace)=>{flushEditors();change(readWorkspace(next));}};
