@@ -28,6 +28,9 @@ test('disabled motion commits the same tab order without creating animations',as
 });
 
 test('detached hosts follow owner motion changes without taking over preference writes',async({page})=>{
+ // Two editor boots plus native-popup emulation and a reload exceed the single-page
+ // 35 s budget on software-rendered CI; readiness assertions remain unchanged.
+ test.setTimeout(60000);
  await page.goto('/');await expect(page.locator('.tree-row')).toHaveCount(10);
  await page.getByRole('tab',{name:/Скрипт объекта/}).click();const popup=page.waitForEvent('popup');await page.getByRole('tab',{name:/Скрипт объекта/}).click({button:'right'});await page.getByRole('button',{name:'Отделить: Скрипт объекта',exact:true}).click();const child=await popup;
  await expect(child.locator('.cm-content')).toBeVisible();await page.bringToFront();await page.getByRole('button',{name:'Параметры',exact:true}).click();
@@ -35,5 +38,5 @@ test('detached hosts follow owner motion changes without taking over preference 
  await dialog.getByLabel('Анимации редактора',{exact:true}).uncheck();await expect(child.locator('html')).toHaveAttribute('data-editor-motion','off');
  await dialog.getByLabel('Анимации редактора',{exact:true}).check();await dialog.getByLabel('Длительность: Перестановка вкладок',{exact:true}).fill('300');
  await expect(child.locator('html')).toHaveAttribute('data-editor-motion','on');await expect.poll(()=>child.locator('html').evaluate(el=>(el as HTMLElement).style.getPropertyValue('--editor-motion-tabMove-duration'))).toBe('300ms');
- await child.bringToFront();await child.reload();await expect(child.locator('.cm-content')).toBeVisible();await expect.poll(()=>child.locator('html').evaluate(el=>(el as HTMLElement).style.getPropertyValue('--editor-motion-tabMove-duration'))).toBe('300ms');
+ await child.bringToFront();await child.reload({waitUntil:'domcontentloaded'});await expect(child.locator('.cm-content')).toBeVisible();await expect.poll(()=>child.locator('html').evaluate(el=>(el as HTMLElement).style.getPropertyValue('--editor-motion-tabMove-duration'))).toBe('300ms');
 });
