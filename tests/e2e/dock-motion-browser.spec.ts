@@ -76,3 +76,11 @@ test('dock content slides both ways without duplicating live panels',async({page
  const clone=leaf.locator('.dock-slot[aria-hidden=true]');await expect(clone).toHaveCount(1);await expect(clone).toHaveAttribute('inert','');expect(await clone.evaluate(el=>el.getAnimations().length)).toBeGreaterThan(0);await expect(clone).toHaveCount(0);
  await expect(leaf.locator('.dock-slot:not([aria-hidden=true]) .dock-panel-content')).toHaveCount(1);
 });
+
+test('dragged tab starts settling from the released pointer position',async({page})=>{
+ await setup(page);const tab=page.getByRole('tab',{name:'Глобальные',exact:true}).locator('..'),target=page.getByRole('tab',{name:/^Состояния/});const start=(await tab.boundingBox())!,destination=(await target.boundingBox())!,x=destination.x+2,y=destination.y+destination.height/2;
+ const transfer=await page.evaluateHandle(()=>new DataTransfer());await tab.dispatchEvent('dragstart',{dataTransfer:transfer,clientX:start.x+10,clientY:start.y+10});await target.dispatchEvent('dragover',{dataTransfer:transfer,clientX:x,clientY:y});await target.dispatchEvent('drop',{dataTransfer:transfer,clientX:x,clientY:y});
+ await expect.poll(()=>page.evaluate(()=>(window as any).dockMotions.some((m:any)=>m.id==='globals'))).toBe(true);
+ const data=await tab.evaluate((el,drop)=>{const frame=(window as any).dockMotions.find((m:any)=>m.id==='globals').frames[0];const startTransform=new DOMMatrixReadOnly(frame.transform);const current=new DOMMatrixReadOnly(getComputedStyle(el).transform);return {startX:startTransform.m41,finalX:el.getBoundingClientRect().left-current.m41,drop};},{x,y});
+ expect(Math.abs(data.finalX+data.startX-(x-10))).toBeLessThan(2);
+});
