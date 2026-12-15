@@ -1,17 +1,18 @@
+import {useTabContentMotion} from '../workspace/useTabContentMotion';
 import {TabStrip} from './TabStrip';
 import {readToolBindings,writeToolBinding,resetToolBindings} from '../engine/toolBindings';
 import {SHORTCUT_GROUPS,TOOL_SHORTCUTS} from '../engine/shortcuts';
-import {useEffect,useState,type Dispatch,type SetStateAction} from 'react';
+import {useEffect,useRef,useState,type Dispatch,type SetStateAction} from 'react';
 import {X} from 'lucide-react';
 import {AUTOSAVE_MINUTES,MOTION_TYPES,type MotionType,type EditorPreferences} from '../engine/editorPreferences';
 export function EditorSettingsDialog({value,onChange,onClose,initialTab='save'}:{initialTab?:'save'|'motion'|'keys';value:EditorPreferences;onChange:Dispatch<SetStateAction<EditorPreferences>>;onClose:()=>void}){
  const [bindings,setBindings]=useState(readToolBindings),[bindingError,setBindingError]=useState('');
  useEffect(()=>{const sync=()=>setBindings(readToolBindings());window.addEventListener('storage',sync);return()=>window.removeEventListener('storage',sync);},[]);
  useEffect(()=>{const key=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();event.stopPropagation();onClose();}};window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);},[onClose]);
- const [tab,setTab]=useState<'save'|'motion'|'keys'>(initialTab);const patch=(next:Partial<EditorPreferences>)=>onChange(old=>({...old,...next}));
+ const [tab,setTab]=useState<'save'|'motion'|'keys'>(initialTab);const contentRef=useRef<HTMLDivElement>(null);useTabContentMotion(contentRef,tab,['save','motion','keys'].indexOf(tab),'vertical');const patch=(next:Partial<EditorPreferences>)=>onChange(old=>({...old,...next}));
  return <div className="dialog-backdrop" onKeyDown={e=>{if(e.key==='Escape')onClose();}} onMouseDown={e=>{if(e.target===e.currentTarget)onClose();}}><section className="module-dialog editor-settings-dialog" role="dialog" aria-modal="true" aria-label="Параметры приложения">
   <header className="workspace-view-heading"><h2>Параметры</h2><button className="icon-button" aria-label="Закрыть параметры" onClick={onClose}><X size={18}/></button></header>
-  <div className="editor-settings-layout"><TabStrip label="Настройки приложения" orientation="vertical" value={tab} onChange={id=>setTab(id as typeof tab)} items={[{id:'save',label:'Автосохранение'},{id:'motion',label:'Анимации'},{id:'keys',label:'Горячие клавиши'}]}/><div className="editor-settings-content" role="tabpanel">
+  <div className="editor-settings-layout"><TabStrip label="Настройки приложения" orientation="vertical" value={tab} onChange={id=>setTab(id as typeof tab)} items={[{id:'save',label:'Автосохранение'},{id:'motion',label:'Анимации'},{id:'keys',label:'Горячие клавиши'}]}/><div ref={contentRef} className="editor-settings-content" role="tabpanel">
 
   {tab==='save'?<div className="editor-settings-fields">
    <label><input type="checkbox" checked={value.autosave} onChange={e=>patch({autosave:e.target.checked})}/>Автоматически сохранять файл</label>

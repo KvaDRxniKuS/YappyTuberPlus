@@ -1,3 +1,4 @@
+import {useTabContentMotion} from '../workspace/useTabContentMotion';
 import {runWorkspaceStress} from '../workspace/workspaceStress';
 import {resizeDockDivider} from '../engine/dockResize';
 import {useDockTabMotion} from "../workspace/useDockTabMotion";
@@ -16,13 +17,14 @@ import {defaultWorkspace,activateDockTab,dockId,dockLeaves,dockTarget,filterDock
 export interface DockApi {stress:(signal:AbortSignal,measure:(stage:string)=>Promise<string>,progress:(stage:string)=>void)=>Promise<unknown>;showView:()=>void;flush:()=>Promise<void>;openReference:(kind:PanelKind,binding:string)=>void;open:(kind:PanelKind,binding?:string,copy?:boolean)=>void}
 export interface RemoteDockActions {host:string;drag:SharedDockDrag|null;broadcastDrag:(drag:SharedDockDrag|null)=>void;move:(drag:SharedDockDrag,target:string|null,edge:DockEdge,before?:string)=>void;detach:(drag:SharedDockDrag,point?:DesktopPoint)=>void}
 interface Props {historyActions?:{undo:()=>void;redo:()=>void};frameRef?:React.RefObject<import("../types").RigFrame|null>;remote?:RemoteDockActions;commandContext?:unknown;value:Workspace;onChange:(value:Workspace)=>void;render:(panel:PanelInstance,active:boolean)=>ReactNode;apiRef:React.MutableRefObject<DockApi|null>}
+function DockSlot({active,tabs,slots}:{active:string;tabs:string[];slots:React.MutableRefObject<Map<string,HTMLDivElement>>}){const element=useRef<HTMLDivElement>(null);useTabContentMotion(element,active,tabs.indexOf(active));useLayoutEffect(()=>{if(element.current)slots.current.set(active,element.current);return()=>{slots.current.delete(active);};},[active,slots]);return <div className="dock-slot" ref={element}/>;}
 /** Each panel has one stable portal container. Reparent containers, never remount editors. */
 export function DockWorkspace({value,onChange,render,apiRef,remote,commandContext,frameRef,historyActions}:Props){
  const linked=useLinkedPanels(value,onChange,render,commandContext,!remote,frameRef,historyActions);
  const [stressActive,setStressActive]=useState(false);
  const [settings,setSettings]=useState(false);
  const [tabMenu,setTabMenu]=useState<{id:string;x:number;y:number}|null>(null);
- const [book,setBook]=useWorkspaceProfiles(value,!remote);
+ const [book,setBook]=useWorkspaceProfiles(value,!remote&&!stressActive);
  const [localDrag,setDrag]=useState<SharedDockDrag|null>(null),[hover,setHover]=useState<{id:string;edge:DockEdge;before?:string;header?:boolean}|null>(null);
  const drag=localDrag??remote?.drag??linked.drag;
  useEffect(()=>{if(!drag)setHover(null);},[drag]);
@@ -36,6 +38,7 @@ export function DockWorkspace({value,onChange,render,apiRef,remote,commandContex
  useEffect(()=>{const wheel=(event:WheelEvent)=>{const header=(event.target as HTMLElement)?.closest<HTMLElement>('.dock-tabs');if(!header||header.scrollWidth<=header.clientWidth)return;event.preventDefault();header.scrollLeft+=event.deltaY||event.deltaX;};document.addEventListener('wheel',wheel,{passive:false});return()=>document.removeEventListener('wheel',wheel);},[]);
  const surface=useRef<HTMLDivElement|null>(null);
  useDockTabMotion(surface,JSON.stringify(dockLeaves(value.root).map(leaf=>[leaf.id,leaf.tabs])));
+ useDockTabMotion(surface,JSON.stringify(dockLeaves(value.root).map(leaf=>[leaf.id,leaf.tabs])),'.dock-leaf','panelMove');
  const projection=drag&&hover&&!hover.header&&surface.current?projectDockDrop(value,drag,remote?.host??null,hover.id,hover.edge,{left:0,top:0,width:surface.current.clientWidth,height:surface.current.clientHeight},hover.before):null;
  const containers=useRef(new Map<string,HTMLDivElement>()),slots=useRef(new Map<string,HTMLDivElement>()),parking=useRef<HTMLDivElement|null>(null),visited=useRef(new Set<string>());
  for(const leaf of dockLeaves(value.root))visited.current.add(leaf.active);
@@ -68,7 +71,7 @@ export function DockWorkspace({value,onChange,render,apiRef,remote,commandContex
     {hover?.header&&hover.id===node.id&&hover.before===id&&<span className="dock-insert-marker"/>}<button role="tab" aria-selected={node.active===id} onClick={()=>onChange({...value,root:mapDock(value.root,node.id,n=>n.type==='tabs'?activateDockTab(n,id):n)})}>{PANEL_TITLES[panel.kind]}{panel.binding!=='auto'&&<small title="Закреплённая панель">📌</small>}</button>
     <button className="dock-tab-action" aria-label={`Скрыть: ${PANEL_TITLES[panel.kind]}`} onClick={()=>close(id)}><X size={12}/></button>
    </div>;})}
-   {hover?.header&&hover.id===node.id&&!hover.before&&<span className="dock-insert-marker dock-insert-end"/>}<button aria-label="Отделить группу" onClick={()=>{const source={source:remote?.host??null,node:node.id};if(remote)remote.detach(source);else linked.detachDrag(source);}}>↗</button></div><div className="dock-slot" ref={el=>{if(el)slots.current.set(node.active,el);else slots.current.delete(node.active);}} key={node.active}/>
+   {hover?.header&&hover.id===node.id&&!hover.before&&<span className="dock-insert-marker dock-insert-end"/>}<button aria-label="Отделить группу" onClick={()=>{const source={source:remote?.host??null,node:node.id};if(remote)remote.detach(source);else linked.detachDrag(source);}}>↗</button></div><DockSlot active={node.active} tabs={node.tabs} slots={slots}/>
 
   </section>;
  };

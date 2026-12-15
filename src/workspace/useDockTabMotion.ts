@@ -1,16 +1,16 @@
 import {useLayoutEffect,useRef,type RefObject} from 'react';
 
-type Position={element:HTMLElement;left:number;top:number;header:HTMLElement|null;scrollLeft:number};
+type Position={element:HTMLElement;left:number;top:number;header:HTMLElement|null;scrollLeft:number;width:number;height:number};
 /** FLIP is presentation only: React commits order and panel ownership first.
  * Keep just one animation per tab; interrupted moves start at the visual position.
  */
-export function useDockTabMotion(root:RefObject<HTMLElement|null>,order:string){
+export function useDockTabMotion(root:RefObject<HTMLElement|null>,order:string,selector='[data-dock-tab]',motion='tabMove'){
  const previous=useRef(new Map<string,Position>());
  const running=useRef(new Map<HTMLElement,Animation>());
  useLayoutEffect(()=>{
   const host=root.current;if(!host)return;
   const style=getComputedStyle(document.documentElement);
-  const duration=Number.parseFloat(style.getPropertyValue('--editor-motion-tabMove-duration')||style.getPropertyValue('--editor-motion-duration'));
+  const duration=Number.parseFloat(style.getPropertyValue(`--editor-motion-${motion}-duration`)||style.getPropertyValue('--editor-motion-duration'));
   const enabled=duration>0&&document.documentElement.dataset.editorMotion!=='off'&&!matchMedia('(prefers-reduced-motion: reduce)').matches;
   const origins=new Map<string,{left:number;top:number}>();
   for(const [id,old] of previous.current){
@@ -22,20 +22,21 @@ export function useDockTabMotion(root:RefObject<HTMLElement|null>,order:string){
   for(const animation of running.current.values())animation.cancel();
   running.current.clear();
   const next=new Map<string,Position>();
-  for(const element of host.querySelectorAll<HTMLElement>('[data-dock-tab]')){
-   const id=element.dataset.dockTab!,rect=element.getBoundingClientRect();
+  for(const element of host.querySelectorAll<HTMLElement>(selector)){
+   const id=(element.dataset.dockTab??element.dataset.dockNode)!,rect=element.getBoundingClientRect();
    const header=element.closest<HTMLElement>('.dock-tabs');
-   next.set(id,{element,left:rect.left,top:rect.top,header,scrollLeft:header?.scrollLeft??0});
+   next.set(id,{element,left:rect.left,top:rect.top,header,scrollLeft:header?.scrollLeft??0,width:rect.width,height:rect.height});
    const from=origins.get(id);if(!enabled||!from||typeof element.animate!=='function')continue;
    const dx=from.left-rect.left,dy=from.top-rect.top;
-   if(Math.abs(dx)<.5&&Math.abs(dy)<.5)continue;
-   const animation=element.animate([{transform:`translate(${dx}px, ${dy}px)`},{transform:'translate(0px, 0px)'}],{duration,easing:'cubic-bezier(.2,.7,.2,1)'});
+   if(Math.abs(dx)<.5&&Math.abs(dy)<.5&&(motion!=='panelMove'||Math.abs((previous.current.get(id)?.width??rect.width)-rect.width)<.5&&Math.abs((previous.current.get(id)?.height??rect.height)-rect.height)<.5))continue;
+   const old=previous.current.get(id),scale=motion==='panelMove'&&old?` scale(${old.width/Math.max(1,rect.width)}, ${old.height/Math.max(1,rect.height)})`:'';
+   const animation=element.animate([{transformOrigin:'top left',transform:`translate(${dx}px, ${dy}px)${scale}`},{transform:'translate(0px, 0px)'}],{duration,easing:'cubic-bezier(.2,.7,.2,1)'});
    running.current.set(element,animation);
    const clear=()=>{if(running.current.get(element)===animation)running.current.delete(element);};
    animation.onfinish=clear;animation.oncancel=clear;
   }
   previous.current=next;
- },[root,order]);
+ },[root,order,selector,motion]);
  useLayoutEffect(()=>{
   const cancel=()=>{for(const animation of running.current.values())animation.cancel();running.current.clear();};
   // A preference change interrupts ongoing motion immediately, not on next drop.
