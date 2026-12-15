@@ -345,7 +345,7 @@ Checked items record implementation + sandbox checks, not native completion.
 Unchecked measurement/acceptance items still require recorded evidence.
 Native-dependent items remain open until the repeatable checklist has real results.
 
-### Контрольная регрессия и остаточные риски
+### Контрольная регрессия до доработки переподключения
 
 - Полный набор на 1832735, 917 тестов: **907 passed / 9 flaky / 1 skipped /
   0 failed**, 23,8 минуты, один разрешённый retry. Это не чистые 916 первых успехов.
@@ -375,3 +375,40 @@ Native-dependent items remain open until the repeatable checklist has real resul
   UI echo не доказывают устранения всей причины. Ресурсный этап приёмки открыт.
 - Нативный порядок действий: `NATIVE_FEEDBACK_ACCEPTANCE.md`. Не снимать открытые
   measurement/Windows/WASM пункты без реального отчёта.
+
+### Закрытие браузерного переподключения
+
+- Воспроизведены два независимых недостатка запуска linked view. Первый:
+  дедупликация отправленной раскладки не означает её получение. Потеря bootstrap
+  layout оставляла пустой workspace, а обычный hello того же endpoint не заставлял
+  владельца повторить снимок. Новая fault-injection проверка до исправления падает.
+- Child передаёт `needsSnapshot`, пока не получил layout и decoded-снимки активных
+  панелей. Owner повторяет bootstrap по этому запросу. После восстановления
+  тяжёлые повторные снимки прекращаются; команды правок не переигрываются.
+  При повторе того же endpoint frame ACK/backpressure не сбрасываются.
+- Второй: асинхронный первый React commit мог происходить после DOMContentLoaded;
+  до него не существовали ни root linked view, ни слушатель транспорта. Одного
+  переноса эффектов в layout phase оказалось недостаточно, что подтверждено
+  неудачными повторными прогонами, а не скрыто увеличением таймаута.
+- Только начальный mount linked root теперь выполняется через flushSync, транспорт
+  и CodeMirror устанавливаются layout-эффектами. Следующие снимки не принуждаются
+  к синхронному render. Новый invariant проверяет наличие linked root именно в
+  DOMContentLoaded: старый entry получает false, новый true. Никакого polling GC,
+  автоматического reload или искусственного закрытия окон не добавлено.
+- Коммиты: 31e3e52 (bootstrap retry), 0a1fa51 (отсутствие вечного resend),
+  1a5773e (layout effects), d4c8a6a (frame bound), 540ed48 (начальный sync commit).
+- Целевые проверки: fault-injection reload + сохранённый текст + возврат + остановка
+  resend — 3 последовательных успеха без retry; исходный motion/reload после sync
+  entry — 3 последовательных успеха, затем invariant 1 и ещё 2 успеха без retry.
+- Итоговый затронутый набор на 540ed48: **53 теста, 48 passed / 5 flaky /
+  0 failed**, 13,1 минуты. Все 5 flaky — timeout при создании browser context
+  ДО выполнения тела теста; retry прошёл. Reload/motion и lost-bootstrap прошли
+  с первого раза. Сохранение linked текста, return, cross-window drop, камера/
+  курсор, фиксированные цели, локальные состояния и скриптовые проверки покрыты.
+- Дополнительно frame stream/callback unit checks 3 passed; TypeScript passed;
+  frontend build в `.cache/reconnect-frontend-build` passed. Полный набор 917 после
+  этих узких изменений заново не запускался; его предыдущий результат выше
+  сохранён как исторический, а не выдан за новую сертификацию.
+- Релизный gate перепроверен: Cargo отсутствует, bundled WASM unknown, требуется
+  core 36. Нативные замеры CPU/private bytes, Windows/DPI/планшет/файловые ошибки
+  всё ещё требуют проверки на целевой машине. Их результаты не выдумываются.
