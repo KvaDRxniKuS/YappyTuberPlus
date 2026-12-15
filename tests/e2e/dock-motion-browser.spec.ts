@@ -49,3 +49,10 @@ test('active capsule covers close button and targets active tab layout after reo
  const header=page.locator('[data-dock-node="details"] .dock-tabs');
  await expect.poll(()=>header.evaluate(el=>{const shape=el.querySelector<HTMLElement>('.dock-active-shape')!,tab=el.querySelector<HTMLElement>('[role=tab][aria-selected=true]')!.closest<HTMLElement>('[data-dock-tab]')!;return [shape.style.left,shape.style.top,shape.style.width,shape.style.height].join(',')===[`${tab.offsetLeft}px`,`${tab.offsetTop}px`,`${tab.offsetWidth}px`,`${tab.offsetHeight}px`].join(',');})).toBe(true);
 });
+
+test('enabling motion does not replay the entrance of already open settings',async({page})=>{
+ await setup(page,false);await page.getByRole('button',{name:'Параметры',exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:'Параметры приложения'});await dialog.getByRole('tab',{name:'Анимации',exact:true}).click();
+ await dialog.getByLabel('Анимации редактора',{exact:true}).check();await expect(dialog).toHaveClass(/motion-no-enter/);
+ expect(await dialog.evaluate(el=>el.getAnimations().filter(a=>a instanceof CSSAnimation).length)).toBe(0);
+});
