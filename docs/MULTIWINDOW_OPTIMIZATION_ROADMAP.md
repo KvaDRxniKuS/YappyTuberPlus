@@ -229,3 +229,9 @@ CPU / 2,00 GiB peak private commit; одно окно 16,55% / 2,55 GiB; два 
   один экземпляр payload и identity на decode; циклы по-прежнему ограничены.
   TypeScript и 11+8 wire/stream unit тестов прошли. Эффект и многоконная
   совместимость в настоящем WebView2 не измерены, browser gate ещё открыт.
+- Browser регрессия linked reconnect и version-check UI: 1 passed / 3 flaky / 0
+  failed с повторами. Два первоначальных сбоя — context setup, один — .tree-row
+  не появился в течение 10 секунд после reload; на повторе прошёл. Это не
+  свидетельство нативной надёжности; причина reload timeout не установлена.
+  Полный real-window сценарий запускается отдельно. Chromium/библиотеки временно
+  собраны в .cache, не включены в Git.
