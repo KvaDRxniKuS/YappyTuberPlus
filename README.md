@@ -1050,6 +1050,7 @@ npm run build:wasm
 - [Повторная нативная приёмка](docs/NATIVE_FEEDBACK_ACCEPTANCE.md)
 - [Надёжность окон и анимации](docs/MOTION_RELIABILITY_ROADMAP.md)
 - [Оптимизация нескольких окон и встраивание](docs/MULTIWINDOW_OPTIMIZATION_ROADMAP.md)
+- [Исправления по нативному отчёту c2219d4a](docs/NATIVE_FEEDBACK_C2219D4A_ROADMAP.md)
 
 ## Структура
 
