@@ -33,3 +33,7 @@ test('visual observations are saved while typing and included in downloadable JS
  await page.reload();await expect(page.locator('.tree-row')).toHaveCount(10);await page.getByRole('button',{name:'Диагностика',exact:true}).click();await page.getByRole('button',{name:'Открыть отчёт проверки',exact:true}).click();
  const recovered=page.getByRole('dialog',{name:'Отчёт проверки версии',exact:true});await expect(recovered).toContainText('Прервано перезапуском');await expect(recovered).toContainText('Черновик до отмены');
 });
+test('owner restart restores the layout backup before opening synthetic windows',async({page})=>{
+ await page.addInitScript(()=>{const normal=localStorage.getItem('yappytuberplus.workspace.v1');if(normal&&!sessionStorage.getItem('seeded-recovery')){localStorage.setItem('yappy.workspace-test.backup.v1',JSON.stringify({schema:1,workspace:JSON.parse(normal)}));localStorage.setItem('yappytuberplus.workspace.v1',JSON.stringify({version:1,root:null,panels:[],detached:{}}));sessionStorage.setItem('seeded-recovery','yes');}});
+ await page.goto('/');await expect(page.locator('.tree-row')).toHaveCount(10);await page.reload();await expect(page.locator('.tree-row')).toHaveCount(10);expect(await page.evaluate(()=>localStorage.getItem('yappy.workspace-test.backup.v1'))).toBeNull();
+});

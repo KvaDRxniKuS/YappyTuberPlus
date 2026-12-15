@@ -1,3 +1,4 @@
+import {readWorkspaceBeforeTest,completeWorkspaceTest} from './workspace/workspaceStressRecovery';
 import {commandMatches,commandLabel} from './engine/commandBindings';
 import {useScrollMotion} from './workspace/useScrollMotion';
 import {ObjectTreePicker} from './components/ObjectTreePicker';
@@ -202,7 +203,9 @@ export default function App() {
   const [renameId, setRenameId] = useState<string | null>(null);
   const [historyVersion, setHistoryVersion] = useState(0);
   const [layout, setLayout] = useState<GuideSettings>(loadGuides);
-  const [workspace,setWorkspace]=useState<Workspace>(()=>{try{return readWorkspace(JSON.parse(localStorage.getItem('yappytuberplus.workspace.v1')??'null'));}catch{return defaultWorkspace();}});
+  const [workspace,setWorkspace]=useState<Workspace>(()=>{try{return readWorkspaceBeforeTest()??readWorkspace(JSON.parse(localStorage.getItem('yappytuberplus.workspace.v1')??'null'));}catch{return defaultWorkspace();}});
+  // Consume restart recovery only at owner startup, never while a test is active.
+  useLayoutEffect(()=>{try{if(readWorkspaceBeforeTest())completeWorkspaceTest(workspace);}catch{}},[]);
   const dockApi=useRef<DockApi|null>(null);
   useEffect(()=>{let disposed=false,stop:(()=>void)|undefined;void trackWorkspaceWindowPlacement(e=>console.error('Window placement:',e)).then(cleanup=>{if(disposed)cleanup();else stop=cleanup;});return()=>{disposed=true;stop?.();};},[]);
   const pinnedObjects=useRef(new Map<string,RigObject>());
