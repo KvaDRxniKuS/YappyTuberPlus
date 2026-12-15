@@ -1,3 +1,4 @@
+import {resizeDockDivider} from '../engine/dockResize';
 import {useDockTabMotion} from "../workspace/useDockTabMotion";
 import {ContextMenu} from './ContextMenu';
 import {WorkspaceViewDialog} from './WorkspaceViewDialog';
@@ -55,7 +56,7 @@ export function DockWorkspace({value,onChange,render,apiRef,remote,commandContex
    <div role="separator" aria-label="Размер панелей" aria-orientation={node.axis==='row'?'vertical':'horizontal'} className="dock-divider" onDoubleClick={()=>onChange({...value,root:mapDock(value.root,node.id,n=>n.type==='split'?{...n,ratio:.5}:n)})} onPointerDown={event=>{
     event.preventDefault();const parent=event.currentTarget.parentElement!,box=parent.getBoundingClientRect(),start=event.clientX,startY=event.clientY,ratio=node.ratio;event.currentTarget.setPointerCapture(event.pointerId);
     const target=event.currentTarget;
-    const move=(e:PointerEvent)=>{const delta=node.axis==='row'?(e.clientX-start)/box.width:(e.clientY-startY)/box.height;onChange({...value,root:mapDock(value.root,node.id,n=>n.type==='split'?{...n,ratio:Math.max(.05,Math.min(.95,ratio+delta))}:n)});};
+    const move=(e:PointerEvent)=>{const span=node.axis==='row'?box.width:box.height,delta=(node.axis==='row'?e.clientX-start:e.clientY-startY)/Math.max(1,span-8);onChange({...value,root:resizeDockDivider(value.root,node.id,ratio+delta,span)});};
     const end=()=>{target.removeEventListener('pointermove',move);target.removeEventListener('pointerup',end);target.removeEventListener('pointercancel',end);};target.addEventListener('pointermove',move);target.addEventListener('pointerup',end);target.addEventListener('pointercancel',end);
    }}/><div className="dock-branch" style={{flex:`${1-node.ratio} 1 0`}}>{tree(node.second)}</div>
 
