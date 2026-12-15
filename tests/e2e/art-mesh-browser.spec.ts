@@ -749,7 +749,7 @@ test('dedicated edge tool chains vertices without modifying point selection and 
  const box=(await page.locator('.scene-viewport canvas').first().boundingBox())!;
  const z=Math.max(.05,Math.min((box.width-70)/400,(box.height-70)/300,2));
  const click=async(x:number,y:number)=>page.mouse.click(box.x+(box.width-400*z)/2+(100+x)*z,box.y+(box.height-300*z)/2+(80+y)*z);
- await click(160,120);const tool=page.getByRole('button',{name:'Ручные рёбра',exact:true});await tool.click();await expect(tool).toHaveAttribute('aria-pressed','true');
+ await click(160,120);const tool=page.getByRole('button',{name:'Ручные рёбра',exact:true});await expect(tool.locator('svg circle')).toHaveCount(2);await tool.click();await expect(tool).toHaveAttribute('aria-pressed','true');
  await page.keyboard.down("Control");await click(160,0);await click(0,120);await click(0,0);await page.keyboard.up("Control");
  const mesh=async()=>(await stored(page)).objects[0].artMesh;
  await expect.poll(async()=>(await mesh()).manualEdges).toEqual([['v1','v2'],['v2','v0']]);
