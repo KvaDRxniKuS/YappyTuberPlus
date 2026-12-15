@@ -145,7 +145,7 @@ function loadGuides(): GuideSettings {
 export default function App() {
   useEffect(()=>{countAppCommit();});
  useScrollMotion();
-  const [preferences,setPreferences]=useEditorPreferences();
+  const [preferences,setPreferences,preferencesError]=useEditorPreferences();
   const [settingsOpen,setSettingsOpen]=useState(false);
   const [settingsTab,setSettingsTab]=useState<'save'|'motion'|'keys'>('save');
   useEffect(()=>{const open=()=>{setSettingsTab('keys');setSettingsOpen(true);};window.addEventListener('yappy-open-shortcuts',open);return()=>window.removeEventListener('yappy-open-shortcuts',open);},[]);
@@ -1718,6 +1718,7 @@ export default function App() {
     <div className="app-shell">
       <header className="topbar">
         <div className="brand"><div className="brand-mark"><Box size={19} /></div><div><b>YappyTuber<span>Plus</span></b><small>RIG STUDIO · MVP</small></div></div>
+        {preferencesError&&<div role="alert" className="preference-error">{preferencesError}</div>}
         {settingsOpen&&<EditorSettingsDialog initialTab={settingsTab} value={preferences} onChange={setPreferences} onClose={()=>setSettingsOpen(false)}/>}
         {closePrompt&&<div className="dialog-backdrop"><section className="module-dialog editor-settings-dialog" role="dialog" aria-modal="true" aria-label="Несохранённые изменения"><h2>Сохранить изменения перед выходом?</h2><p>В файле есть несохранённые изменения. Восстановление сессии сохраняется отдельно при любом варианте выхода.</p><div className="dialog-actions"><button onClick={()=>void closeFlow.current?.accept(true)}>Сохранить и выйти</button><button onClick={()=>void closeFlow.current?.accept(false)}>Выйти без сохранения файла</button><button onClick={()=>closeFlow.current?.cancel()}>Отмена</button></div></section></div>}
         {fileError&&<div className="dialog-backdrop"><section className="module-dialog editor-settings-dialog" role="alertdialog" aria-modal="true" aria-label="Ошибка сохранения"><h2>Не удалось сохранить или закрыть проект</h2><p>{fileError}</p><button onClick={()=>setFileError(null)}>Закрыть</button></section></div>}

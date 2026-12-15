@@ -60,6 +60,47 @@ fn open_external(url: String) -> Result<(), String> {
     spawned.map(|_| ()).map_err(|error| error.to_string())
 }
 
+/// Stable user-level preferences; the owner is the only reader/writer.
+fn preferences_path(app: &tauri::AppHandle, window: &tauri::WebviewWindow) -> Result<PathBuf, String> {
+    if window.label() != "main" { return Err("Only the editor may access preferences".into()); }
+    Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("editor-preferences.json"))
+}
+
+#[tauri::command]
+fn editor_preferences_read(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+    let path = preferences_path(&app, &window)?;
+    match std::fs::read(&path) {
+        Ok(bytes) => {
+            if bytes.len() > 1_048_576 { return Err("Preferences file exceeds 1 MiB".into()); }
+            let text = String::from_utf8(bytes).map_err(|e| e.to_string())?;
+            let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+            if !value.is_object() { return Err("Preferences must be a JSON object".into()); }
+            Ok(Some(text))
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command]
+fn editor_preferences_write(app: tauri::AppHandle, window: tauri::WebviewWindow, contents: String) -> Result<(), String> {
+    use std::io::Write;
+    if contents.len() > 1_048_576 { return Err("Preferences exceed 1 MiB".into()); }
+    let value: serde_json::Value = serde_json::from_str(&contents).map_err(|e| e.to_string())?;
+    if !value.is_object() { return Err("Preferences must be a JSON object".into()); }
+    let path = preferences_path(&app, &window)?;
+    std::fs::create_dir_all(path.parent().ok_or("No preferences directory")?).map_err(|e| e.to_string())?;
+    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+    let result = (|| -> Result<(), String> {
+        let mut file = std::fs::File::create(&temp).map_err(|e| e.to_string())?;
+        file.write_all(contents.as_bytes()).and_then(|_| file.sync_all()).map_err(|e| e.to_string())?;
+        std::fs::rename(&temp, &path).map_err(|e| e.to_string())?;
+        Ok(())
+    })();
+    if result.is_err() { let _ = std::fs::remove_file(&temp); }
+    result
+}
+
 /// Папка пресетов по умолчанию: `%APPDATA%/com.yappytuberplus.studio/presets`.
 #[tauri::command]
 fn preset_default_dir(app: tauri::AppHandle) -> Result<String, String> {
@@ -535,6 +576,8 @@ pub fn run() {
             diagnostics::performance_snapshot,
             open_diagnostics_devtools,
             open_external,
+            editor_preferences_read,
+            editor_preferences_write,
             preset_default_dir,
             preset_write,
             preset_read,

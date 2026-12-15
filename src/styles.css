@@ -2789,3 +2789,4 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 .motion-no-enter { animation:none !important; }
 .editor-settings-layout { position:relative; overflow:hidden; }
 .artmesh-generator { position:relative; }
+.preference-error { position:fixed; z-index:120; bottom:12px; right:12px; max-width:440px; padding:10px; background:#4b2727; color:#ffe6e6; border:1px solid #aa6464; border-radius:6px; }
