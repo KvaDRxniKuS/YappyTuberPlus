@@ -5,7 +5,7 @@ export interface CheckResult {id:string;title:string;kind:'automatic'|'measureme
 export interface ObservationRequest {id:string;title:string;instructions:string}
 export interface ObservationAnswer {status:'passed'|'failed'|'not-checked';text:string}
 export type StressRunner=(signal:AbortSignal,measure:(stage:string)=>Promise<string>,progress:(stage:string)=>void,inspect?:(stage:string)=>Promise<void>)=>Promise<unknown>;
-export interface VersionCheckReport {schema:1;suite:'native-feedback-v1';runId:string;version:string;required:typeof VERSION;startedAt:string;finishedAt?:string;status:'running'|'completed'|'incomplete'|'cancelled'|'failed'|'interrupted';context:object;environment:object;results:CheckResult[];workspace?:unknown;summary?:Record<string,number>;limitations:string[]}
+export interface VersionCheckReport {schema:1;suite:'native-feedback-v1';runId:string;version:string;required:typeof VERSION;startedAt:string;finishedAt?:string;status:'running'|'completed'|'incomplete'|'cancelled'|'failed'|'interrupted';context:object;environment:object;results:CheckResult[];workspace?:unknown;resourceComparison?:unknown;summary?:Record<string,number>;limitations:string[]}
 const errorText=(error:unknown)=>error instanceof Error?`${error.name}: ${error.message}`:String(error);
 export function newVersionReport(context:object):VersionCheckReport{return {schema:1,suite:'native-feedback-v1',runId:crypto.randomUUID(),version:versionString(),required:VERSION,startedAt:new Date().toISOString(),status:'running',context,environment:{userAgent:typeof navigator==='undefined'?null:navigator.userAgent,logicalCores:typeof navigator==='undefined'?null:navigator.hardwareConcurrency},results:[],limitations:[
  'Автоматические проверки используют отдельные фикстуры, а не изменяют рабочий проект. Это встроенный smoke/regression-набор текущего кода, не весь Playwright/Cargo CI.',
@@ -27,11 +27,12 @@ export async function runVersionCheck(options:{report:VersionCheckReport;signal:
   await step('runtime','Готовность запущенного движка','automatic',async item=>{const context=options.context() as {engineStatus?:string};item.evidence=context;if(context.engineStatus!=='ready'){item.status='unavailable';item.error=`Движок: ${context.engineStatus??'неизвестно'}`;}});
   for(const test of options.checks??versionSelfChecks())await step(test.id,test.title,'automatic',async item=>{item.evidence=await test.run();});
   await step('windows','Реальные окна, панели, переносы и восстановление','automatic',async item=>{
-   report.workspace=await options.stress(options.signal,async stage=>{
+   const workspaceResult=await options.stress(options.signal,async stage=>{
     let text='';await step(`measure-${report.results.length}`,stage,'measurement',async result=>{text=await options.measure(stage);const data=JSON.parse(text.slice(text.indexOf('{')));result.evidence=data;result.status='observed';if(data.native?.status!=='measured')result.error='Нативные счётчики недоступны или недостаточно отсчётов';});return text;
    },options.progress,async stage=>{
     if(stage.startsWith('Два окна:')||stage==='Перенос 2: первое окно')await observe({id:`visual-${report.results.length}`,title:`Визуальное наблюдение: ${stage}`,instructions:'Посмотрите на открытые окна: содержимое выбранных панелей, отрисовку, мерцание, зависания, неожиданное выделение или сброс состояния. Ничего не редактируйте во время измерений. Опишите увиденное. «Не проверено» не считается успехом.'});
    });
+   const {results:rawMeasurements,...workspaceDetails}=workspaceResult as {results?:{stage:string}[];[key:string]:unknown};report.workspace={...workspaceDetails,measurements:rawMeasurements?.map(result=>result.stage)};
    item.evidence=report.workspace;const result=report.workspace as {error?:string;cancelled?:boolean;restored?:boolean};if(result.error||!result.restored){item.status='failed';item.error=result.error??'Восстановление не подтверждено';}if(result.cancelled){item.status='cancelled';check();}
   });
   await observe({id:'visual-final',title:'Раскладка после проверки',instructions:'Раскладка тестовых окон уже восстановлена. Проверьте, что исходные панели, закреплённые цели и текст на месте. Укажите, остались ли лишние окна, зависание или заметная задержка. Не отмечайте сохранность текста, если вы её не смотрели.'});
@@ -39,6 +40,9 @@ export async function runVersionCheck(options:{report:VersionCheckReport;signal:
  }catch(error){if(!options.signal.aborted)report.results.push({id:'runner-error',title:'Ошибка выполнения набора',kind:'automatic',status:'failed',startedAt:new Date().toISOString(),error:errorText(error)});}
  finally{
   for(const item of report.results)if(item.status==='running')item.status=options.signal.aborted?'cancelled':'failed';
+  const measurements=report.results.filter(item=>item.kind==='measurement').map(item=>({stage:item.title,data:item.evidence as {native?:{meanCpuPercent?:number|null;peakPrivateBytes?:number|null};memoryEnd?:{heapUsed?:number;heapLimit?:number};work?:{framesPerSecond?:number}}}));
+  const compact=(sample:typeof measurements[number]|undefined)=>sample?{stage:sample.stage,cpuPercent:sample.data?.native?.meanCpuPercent??null,peakPrivateBytes:sample.data?.native?.peakPrivateBytes??null,heapUsed:sample.data?.memoryEnd?.heapLimit?sample.data.memoryEnd.heapUsed:null,framesPerSecond:sample.data?.work?.framesPerSecond??null}:null;
+  report.resourceComparison={baseline:compact(measurements[0]),afterRestore:compact(measurements.find(item=>item.stage==='После закрытия тестовых окон')),note:'Сравнивайте одинаковые режимы/видимость. Короткие замеры и пик памяти не доказывают утечку или её устранение; недоступные метрики — null.'};
   report.finishedAt=new Date().toISOString();report.summary=report.results.reduce<Record<string,number>>((counts,item)=>{counts[item.status]=(counts[item.status]??0)+1;return counts;},{});
   const missingNative=report.results.some(item=>item.kind==='measurement'&&!!item.error);
   report.status=options.signal.aborted?'cancelled':report.summary.failed?'failed':report.summary['not-checked']||report.summary.unavailable||missingNative?'incomplete':'completed';publish();

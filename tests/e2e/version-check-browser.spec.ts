@@ -29,4 +29,7 @@ test('visual observations are saved while typing and included in downloadable JS
  const result=page.getByRole('dialog',{name:'Отчёт проверки версии',exact:true});await expect(result).toBeVisible();
  const report=JSON.parse(await result.getByLabel('Полный отчёт проверки версии').inputValue());expect(report.results.some((r:any)=>r.status==='failed'&&r.observation.includes('мерцание'))).toBe(true);expect(report.results.some((r:any)=>r.observation==='Черновик до отмены')).toBe(true);
  const downloaded=page.waitForEvent('download');await result.getByRole('button',{name:'Скачать отчёт проверки',exact:true}).click();expect((await downloaded).suggestedFilename()).toContain('yappytuber-check-');
+ await page.evaluate(()=>{const key='yappy.version-check.last.v1',saved=JSON.parse(localStorage.getItem(key)!);saved.status='running';saved.results.at(-1).status='running';localStorage.setItem(key,JSON.stringify(saved));});
+ await page.reload();await expect(page.locator('.tree-row')).toHaveCount(10);await page.getByRole('button',{name:'Диагностика',exact:true}).click();await page.getByRole('button',{name:'Открыть отчёт проверки',exact:true}).click();
+ const recovered=page.getByRole('dialog',{name:'Отчёт проверки версии',exact:true});await expect(recovered).toContainText('Прервано перезапуском');await expect(recovered).toContainText('Черновик до отмены');
 });
