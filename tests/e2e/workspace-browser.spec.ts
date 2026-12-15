@@ -193,3 +193,8 @@ test('header insertion marker follows tab gaps and far empty header is not a tar
  const last=(await tabs.last().boundingBox())!;await header.dispatchEvent('dragover',{dataTransfer:transfer,clientX:last.x+last.width+5,clientY:h.y+h.height/2});await expect(page.locator('.dock-insert-end')).toHaveCount(1);
  if(h.x+h.width>last.x+last.width+40){await header.dispatchEvent('dragover',{dataTransfer:transfer,clientX:h.x+h.width-5,clientY:h.y+h.height/2});await expect(page.locator('.dock-tabs-drop-target')).toHaveCount(0);}
 });
+test('outer 22px target shows the actual edge and header keeps priority',async({page})=>{
+ await open(page);const source=page.getByRole('tab',{name:'Глобальные',exact:true}).locator('..'),transfer=await page.evaluateHandle(()=>new DataTransfer()),workspace=page.locator('.dock-workspace'),box=(await workspace.boundingBox())!;await source.dispatchEvent('dragstart',{dataTransfer:transfer});
+ const target=page.locator('[data-dock-node="view"]'),point={clientX:box.x+18,clientY:box.y+box.height*.65};await target.dispatchEvent('dragover',{dataTransfer:transfer,...point});await expect(page.locator('.dock-outer-region.zone-active')).toHaveAttribute('data-outer-edge','left');await expect(page.locator('.dock-preview')).toBeVisible();
+ const header=page.locator('[data-dock-node="details"] .dock-tabs'),h=(await header.boundingBox())!;await header.dispatchEvent('dragover',{dataTransfer:transfer,clientX:h.x+5,clientY:h.y+h.height/2});await expect(page.locator('.dock-outer-zones,.dock-drop-zones')).toHaveCount(0);
+});

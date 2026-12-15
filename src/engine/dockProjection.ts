@@ -54,3 +54,21 @@ export function dockTabInsertion(tabs:Array<{id:string;left:number;right:number}
  const next=tabs.find(tab=>x<(tab.left+tab.right)/2);
  return next?{before:next.id}:{};
 }
+
+/** Outer bands use CSS pixels, clipped on tiny rectangles, with nearest-edge
+ * corners. Both the SVG and hit-test consume this geometry. */
+export function dockOuterRegions(width:number,height:number,thickness=22){
+ const w=Math.max(0,width),h=Math.max(0,height),t=Math.max(0,Math.min(thickness,w/2,h/2));
+ return [
+  {edge:'left' as const,points:[[0,0],[t,t],[t,h-t],[0,h]]},
+  {edge:'right' as const,points:[[w,0],[w-t,t],[w-t,h-t],[w,h]]},
+  {edge:'top' as const,points:[[0,0],[w,0],[w-t,t],[t,t]]},
+  {edge:'bottom' as const,points:[[0,h],[w,h],[w-t,h-t],[t,h-t]]},
+ ];
+}
+export function dockOuterTarget(rect:DockRect,x:number,y:number,thickness=22):DockSplitEdge|null{
+ if(rect.width<=0||rect.height<=0)return null;
+ const dx=x-rect.left,dy=y-rect.top;if(dx<0||dy<0||dx>rect.width||dy>rect.height)return null;
+ const distances:[DockSplitEdge,number][]=[['left',dx],['right',rect.width-dx],['top',dy],['bottom',rect.height-dy]];
+ distances.sort((a,b)=>a[1]-b[1]);return distances[0][1]<Math.min(thickness,rect.width/2,rect.height/2)?distances[0][0]:null;
+}

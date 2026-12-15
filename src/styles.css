@@ -2822,3 +2822,7 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 .object-picker-row [aria-selected=true] { background:transparent; font-weight:600; }
 .object-picker-row > button:not([role=treeitem]) { padding:3px; background:transparent; border:0; color:#aeb6c0; }
 .object-picker-popup[aria-hidden=true] { pointer-events:none; }
+
+.dock-outer-zones { width:100%; height:100%; }
+.dock-outer-region { fill:#739dbd18; stroke:#739dbd; stroke-width:1px; stroke-dasharray:4 4; vector-effect:non-scaling-stroke; }
+.dock-outer-region.zone-active { fill:#448dc780; stroke:#a9d5ff; stroke-dasharray:none; }
