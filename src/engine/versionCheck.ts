@@ -1,12 +1,12 @@
 import {guardFailure} from './resourceGuard';
 import {versionString,VERSION} from '../version';
 import {versionSelfChecks,type SelfCheck} from './versionSelfChecks';
-export type CheckStatus='running'|'passed'|'failed'|'observed'|'unavailable'|'not-checked'|'cancelled';
+export type CheckStatus='running'|'passed'|'failed'|'observed'|'unavailable'|'not-checked'|'with-notes'|'cancelled';
 export interface CheckResult {id:string;title:string;kind:'automatic'|'measurement'|'observation';status:CheckStatus;startedAt:string;finishedAt?:string;durationMs?:number;evidence?:unknown;error?:string;observation?:string}
 export interface ObservationRequest {id:string;title:string;instructions:string}
-export interface ObservationAnswer {status:'passed'|'failed'|'not-checked';text:string}
+export interface ObservationAnswer {status:'passed'|'failed'|'not-checked'|'with-notes';text:string}
 export type StressRunner=(signal:AbortSignal,measure:(stage:string)=>Promise<string>,progress:(stage:string)=>void,inspect?:(stage:string)=>Promise<void>)=>Promise<unknown>;
-export interface VersionCheckReport {schema:1;suite:'native-feedback-v1';runId:string;version:string;required:typeof VERSION;startedAt:string;finishedAt?:string;status:'running'|'completed'|'incomplete'|'cancelled'|'failed'|'interrupted';context:object;environment:object;results:CheckResult[];workspace?:unknown;resourceComparison?:unknown;summary?:Record<string,number>;limitations:string[]}
+export interface VersionCheckReport {schema:1;suite:'native-feedback-v1';runId:string;version:string;required:typeof VERSION;startedAt:string;finishedAt?:string;status:'running'|'completed'|'incomplete'|'completed-with-notes'|'cancelled'|'failed'|'interrupted';context:object;environment:object;results:CheckResult[];workspace?:unknown;resourceComparison?:unknown;summary?:Record<string,number>;limitations:string[]}
 const errorText=(error:unknown)=>error instanceof Error?`${error.name}: ${error.message}`:String(error);
 export function newVersionReport(context:object):VersionCheckReport{return {schema:1,suite:'native-feedback-v1',runId:crypto.randomUUID(),version:versionString(),required:VERSION,startedAt:new Date().toISOString(),status:'running',context,environment:{userAgent:typeof navigator==='undefined'?null:navigator.userAgent,logicalCores:typeof navigator==='undefined'?null:navigator.hardwareConcurrency},results:[],limitations:[
  'Автоматические проверки используют отдельные фикстуры, а не изменяют рабочий проект. Это встроенный smoke/regression-набор текущего кода, не весь Playwright/Cargo CI.',
@@ -47,7 +47,7 @@ export async function runVersionCheck(options:{report:VersionCheckReport;signal:
   report.resourceComparison={baseline:compact(measurements[0]),afterRestore:compact(measurements.find(item=>item.stage==='После закрытия тестовых окон')),note:'Сравнивайте одинаковые режимы/видимость. Короткие замеры и пик памяти не доказывают утечку или её устранение; недоступные метрики — null.'};
   report.finishedAt=new Date().toISOString();report.summary=report.results.reduce<Record<string,number>>((counts,item)=>{counts[item.status]=(counts[item.status]??0)+1;return counts;},{});
   const missingNative=report.results.some(item=>item.kind==='measurement'&&!!item.error);
-  report.status=guard?'failed':options.signal.aborted?'cancelled':report.summary.failed?'failed':report.summary['not-checked']||report.summary.unavailable||missingNative?'incomplete':'completed';publish();
+  report.status=guard?'failed':options.signal.aborted?'cancelled':report.summary.failed?'failed':report.summary['not-checked']||report.summary.unavailable||missingNative?'incomplete':report.summary['with-notes']?'completed-with-notes':'completed';publish();
  }
  return report;
 }
