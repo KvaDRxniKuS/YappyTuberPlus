@@ -87,7 +87,7 @@ test('mesh and state-key clipboards are shared with linked windows without shari
 
 test('module filter survives detaching and returning without leaking into a copy',async({page})=>{
  await open(page);await page.getByRole('tab',{name:'Модули',exact:true}).click();
- const search=page.locator('input[placeholder="Поиск по модулям и входам"]:visible');await search.fill('mouse');
+ const search=page.getByRole('textbox',{name:'Поиск по модулям и входам',exact:true});await search.fill('mouse');
  await tabAction(page,'Копия: Модули');await expect(search).toHaveValue('');
  await page.getByRole('tab',{name:'Модули',exact:true}).first().click();await expect(search).toHaveValue('mouse');
  const opened=page.waitForEvent('popup');await tabAction(page,'Отделить: Модули','first');const child=await opened;
