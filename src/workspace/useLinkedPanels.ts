@@ -66,7 +66,7 @@ export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,ren
    if(message.type==='drop'&&message.drag)move(message.drag,host,message.target??null,message.edge,message.before);
    if(message.type==='detach-drag'&&message.drag)detachDrag(message.drag,message.point);
    if(message.type==='undo'||message.type==='redo'||message.type==='save'||message.type==='saveAs')latest.current.historyActions?.[message.type]?.();
-   if(message.type==='hello'){if(peers.get(host)!==message.endpoint||message.needsSnapshot===true){frames.reset(host);peers.set(host,message.endpoint);snapshots.forget(`layout:${host}`);for(const panel of current.panels.filter(p=>panelHost(p)===host))snapshots.forget(`panel:${panel.id}`);}setStarting(list=>list.includes(host)?list.filter(id=>id!==host):list);ready.current.add(host);clearTimeout(startup.current.get(host));startup.current.delete(host);bus.current?.send({session,host,type:'heartbeat'});snapshot(host);}
+   if(message.type==='hello'){const newPeer=peers.get(host)!==message.endpoint;if(newPeer)frames.reset(host);if(newPeer||message.needsSnapshot===true){peers.set(host,message.endpoint);snapshots.forget(`layout:${host}`);for(const panel of current.panels.filter(p=>panelHost(p)===host))snapshots.forget(`panel:${panel.id}`);}setStarting(list=>list.includes(host)?list.filter(id=>id!==host):list);ready.current.add(host);clearTimeout(startup.current.get(host));startup.current.delete(host);bus.current?.send({session,host,type:'heartbeat'});snapshot(host);}
    if(message.type==='layout-edit'){
     const local=readWorkspace(message.workspace);const ids=new Set(dockLeaves(local.root).flatMap(l=>l.tabs));
     const existing=current.panels.filter(p=>panelHost(p)!==host||!p.window);
