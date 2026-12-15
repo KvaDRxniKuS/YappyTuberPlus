@@ -110,3 +110,9 @@ test('swipe reversal resumes from the visible opaque positions',async({page})=>{
  await dialog.getByRole('tab',{name:'Анимации',exact:true}).dispatchEvent('click');const after=await dialog.evaluate(el=>{const live=el.querySelector<HTMLElement>('.editor-settings-content:not([aria-hidden])')!,copy=el.querySelector<HTMLElement>('.editor-settings-content[aria-hidden]')!;return {live:(live.getAnimations()[0].effect as KeyframeEffect).getKeyframes()[0],copy:(copy.getAnimations()[0].effect as KeyframeEffect).getKeyframes()[0]};});
  expect(after.live.transform).toBe(before.copy);expect(after.copy.transform).toBe(before.live);expect(after.live.opacity).toBeUndefined();expect(after.copy.opacity).toBeUndefined();
 });
+
+test('motion settings use separate readable blocks at ordinary and narrow widths',async({page})=>{
+ await setup(page);await page.getByRole('button',{name:'Параметры',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Параметры приложения'});await dialog.getByRole('tab',{name:'Анимации',exact:true}).click();const rows=dialog.locator('.editor-motion-row');await expect(rows).toHaveCount(7);
+ const fits=()=>rows.evaluateAll(items=>items.every(row=>[...row.querySelectorAll('input,select')].every(input=>{const r=row.getBoundingClientRect(),c=input.getBoundingClientRect();return c.left>=r.left-1&&c.right<=r.right+1;})));
+ expect(await fits()).toBe(true);await page.setViewportSize({width:500,height:800});await expect.poll(fits).toBe(true);await expect(dialog.getByLabel('Длительность: Переключение вкладок')).toBeVisible();
+});

@@ -2804,3 +2804,10 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 .dock-group-region.zone-active { fill:#a487dc70; stroke:#dfcaff; }
 .dock-outer-zones .outer-left,.dock-outer-zones .outer-right { width:21px; top:22px; bottom:22px; }
 .dock-outer-zones .outer-top,.dock-outer-zones .outer-bottom { height:21px; }
+/* Each motion type is a separate, readable settings block. */
+.editor-motion-row { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; padding:12px; border:1px solid #34414c; border-radius:7px; background:#192129; min-width:0; }
+.editor-settings-fields .editor-motion-row > label:first-child { grid-column:1/-1; color:#d8e4ed; font-weight:600; }
+.editor-settings-fields .editor-motion-row > label:not(:first-child) { display:flex; flex-direction:column; align-items:stretch; gap:5px; min-width:0; color:#aab8c4; }
+.editor-motion-row input[type=number],.editor-motion-row select { width:100%; min-width:0; }
+@container (max-width: 360px) { .editor-motion-row { grid-template-columns:1fr; } }
+.editor-settings-content { container-type:inline-size; }
