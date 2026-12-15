@@ -218,7 +218,7 @@ export function Scene(props: SceneProps) {
   const [artPointTarget,setArtPointTarget]=usePanelState('scene.artPointTarget',false);
   const [transformPick,setTransformPick]=usePanelState<'move'|'marquee'|'lasso'|'brush'>('scene.transformPick','move');
   const chosenPointTool=props.tool==='transform'&&artPointTarget?transformPick:props.artSelectionTool;
-  const chooseSceneTool=(next:Parameters<typeof props.onTool>[0])=>{if(props.tool==='transform'&&artPointTarget&&(next==='move'||next==='marquee'||next==='lasso'||next==='brush'))setTransformPick(next);else props.onTool(next);};
+  const chooseSceneTool=(next:Parameters<typeof props.onTool>[0])=>{setArtEdgeTool(false);if(props.tool==='transform'&&artPointTarget&&(next==='move'||next==='marquee'||next==='lasso'||next==='brush'))setTransformPick(next);else props.onTool(next);};
   const artBrush=!edgeTool&&(props.tool==="brush"||((props.tool==="warp"||props.tool==="deform"||props.tool==="pen"||(props.tool==='transform'&&artPointTarget))&&chosenPointTool==="brush"));
   const artPickMode=artBrush||chosenPointTool==="brush"?"move":chosenPointTool==="marquee"?"rect":chosenPointTool??"move";
   const artArea=useRef<{objectId:string;shape:"rect"|"lasso";path:Vec2[];points:ArtSelectionPoint[];previous:Set<string>;mode:"replace"|"add"|"subtract"}|null>(null);
@@ -235,6 +235,7 @@ export function Scene(props: SceneProps) {
   const axisDrag=useRef<{object:RigObject;matrix:Affine;rotate:boolean;center:Vec2}|null>(null);
   const artToolRef=useRef({brush:artBrush,radius:artRadius,symmetry:artSymmetry,angle:artSymmetryAngle,reference:artReference,axes:artAxes,pointTarget:artPointTarget});
   artToolRef.current={brush:artBrush,radius:artRadius,symmetry:artSymmetry,angle:artSymmetryAngle,reference:artReference,axes:artAxes,pointTarget:artPointTarget};
+  const edgeHighlights=useRef<string[]>([]);
   const artEdgeAnchor=useRef<{objectId:string;id:string}|null>(restored.current.edgeAnchor??null);
   const artSelection=useRef<{objectId:string;ids:Set<string>}>({objectId:restored.current.selection?.objectId??"",ids:new Set(restored.current.selection?.ids??[])});
   const transformDrag=useRef<{object:RigObject;values:ReturnType<typeof staticValues>;zone:Affine;handle:TransformHandle;start:Vec2;ctrl:boolean}|null>(null);
@@ -316,7 +317,7 @@ export function Scene(props: SceneProps) {
   const lastPivot=useRef([props.primaryId,props.tool,artPointTarget]);useEffect(()=>{const next=[props.primaryId,props.tool,artPointTarget];if(next.every((v,i)=>v===lastPivot.current[i]))return;lastPivot.current=next;pointPivot.current=null;markDirty();},[props.primaryId,props.tool,artPointTarget]);
   const lastEdge=useRef([props.primaryId,props.tool,artPickMode,edgeTool]);useEffect(()=>{const next=[props.primaryId,props.tool,artPickMode,edgeTool];if(next.every((v,i)=>v===lastEdge.current[i]))return;lastEdge.current=next;artEdgeAnchor.current=null;artArea.current=null;markDirty();},[props.primaryId,props.tool,artPickMode,edgeTool]);
   useEffect(()=>{
-    const release=(event:KeyboardEvent)=>{if(!edgeToolRef.current&&(event.key==="Control"||event.key==="Meta"))artEdgeAnchor.current=null;};
+    const release=(event:KeyboardEvent)=>{if(event.key==="Control"||event.key==="Meta"){artEdgeAnchor.current=null;edgeHighlights.current=[];markDirty();}};
     window.addEventListener("keyup",release);return()=>window.removeEventListener("keyup",release);
   },[]);
 
@@ -469,9 +470,9 @@ export function Scene(props: SceneProps) {
     const showPose = current.tool === "warp"||current.tool==="brush"||(current.tool==="transform"&&artToolRef.current.pointTarget);
     const showRest = current.tool === "deform";
     const artTarget=previewed.objects.find(o=>o.id===current.primaryId);
-    if(artTarget?.artMesh&&(showPose||showRest))drawArtEditor(ctx,{...artTarget,artPose:addArtOffsets(artTarget.artPose,meshPoints.get(artTarget.id))},frame?.objects[artTarget.id]??staticValues(artTarget),zoom,showRest,createParentMeshTransforms(previewed,frame,meshPoints)?.(artTarget),artSelection.current.objectId===artTarget.id?artSelection.current.ids:undefined);
+    if(artTarget?.artMesh&&(showPose||showRest))drawArtEditor(ctx,{...artTarget,artPose:addArtOffsets(artTarget.artPose,meshPoints.get(artTarget.id))},frame?.objects[artTarget.id]??staticValues(artTarget),zoom,showRest,createParentMeshTransforms(previewed,frame,meshPoints)?.(artTarget),edgeToolRef.current?new Set(edgeHighlights.current):artSelection.current.objectId===artTarget.id?artSelection.current.ids:undefined);
     pointFrame.current=null;
-    if(artTarget?.artMesh&&(showPose||showRest)&&!artToolRef.current.brush&&artSelection.current.objectId===artTarget.id&&artSelection.current.ids.size>=2){
+    if(!edgeToolRef.current&&artTarget?.artMesh&&(showPose||showRest)&&!artToolRef.current.brush&&artSelection.current.objectId===artTarget.id&&artSelection.current.ids.size>=2){
       const matrix=objectMatrix(artTarget,frame?.objects[artTarget.id]??staticValues(artTarget)),deform=createParentMeshTransforms(previewed,frame,meshPoints)?.(artTarget),pose=addArtOffsets(artTarget.artPose,meshPoints.get(artTarget.id));
       const selected=artTarget.artMesh.vertices.filter(v=>artSelection.current.ids.has(v.id));
       const world=selected.map(v=>{const p=showRest?v.rest:artPosition(v,pose),q=deform?deform(p):p;return transformPoint(matrix,q.x-artTarget.pivot.x*artTarget.width,q.y-artTarget.pivot.y*artTarget.height);});
@@ -878,6 +879,7 @@ export function Scene(props: SceneProps) {
         <div className="scene-title"><div><span className="eyebrow">ПРЕВЬЮ</span><h2>Сцена</h2></div><ShortcutGuide /></div>
         <div className="scene-tools">
           <button className={(props.tool === "move" || ((props.tool==="deform"||props.tool==="warp"||(props.tool==='transform'&&artPointTarget)) && !artBrush && (chosenPointTool??"move")==="move")) ? "active" : ""} title="Выделение и перемещение (V) · Ctrl+клик — добавить, Shift+клик — тоже добавить" onClick={() => {chooseSceneTool("move");}}><MousePointer2 size={15} /></button>
+{props.tool==='deform'&&<button aria-label="Ручные рёбра" aria-pressed={edgeTool} title="Соединять вершины по порядку без изменения выделения. Клик мимо вершины завершает цепочку." onClick={()=>{artEdgeAnchor.current=null;setArtEdgeTool(old=>!old);markDirty();}}><span aria-hidden="true">⌁</span></button>}
            <SceneToolOptions label="Кисть артмеша" active={artBrush} icon={<Brush size={15}/>} onClick={()=>chooseSceneTool("brush")}>
             <label>Радиус<input aria-label="Радиус кисти артмеша" type="number" min={1} max={1000} value={artRadius} onChange={e=>setArtRadius(Math.max(1,Math.min(1000,Number(e.target.value)||1)))}/></label>
             <label>Жёсткость<input aria-label="Жёсткость кисти артмеша" type="range" min={0} max={1} step={.01} value={artHardness} onChange={e=>setArtHardness(Number(e.target.value))}/></label>
@@ -947,11 +949,11 @@ export function Scene(props: SceneProps) {
           <button title="Вписать сцену" onClick={fit}><Focus size={15} /></button>
         </div>
       </div>
-      {artPanelOpen&&(props.tool==="warp"||props.tool==="deform")&&meshTarget&&["sprite","media","shape","group"].includes(meshTarget.kind??"sprite")&&<ArtMeshToolsPanel onClose={()=>setArtPanelOpen(false)} tools={<><button onClick={()=>chooseSceneTool(props.tool)}>Выйти из артмеша (Esc)</button>
+      {artPanelOpen&&(props.tool==="warp"||props.tool==="deform")&&meshTarget&&["sprite","media","shape","group"].includes(meshTarget.kind??"sprite")&&<ArtMeshToolsPanel onClose={()=>setArtPanelOpen(false)} tools={<>
 {props.tool==="deform"&&<label className="artmesh-check"><input type="checkbox" checked={artReference} onChange={e=>setArtReference(e.target.checked)}/>Показывать исходник для обводки</label>}
 
             {meshTarget.artMesh&&<>
-              {props.tool==='deform'&&<button aria-label="Ручные рёбра" aria-pressed={edgeTool} title="Соединять вершины по порядку без изменения выделения. Клик мимо вершины завершает цепочку." onClick={()=>{artEdgeAnchor.current=null;setArtEdgeTool(old=>!old);markDirty();}}>Ручные рёбра</button>}
+
               <button title="Выделить все вершины; Shift+клик — добавить/убрать вершину" onClick={()=>{artSelection.current={objectId:meshTarget.id,ids:new Set(meshTarget.artMesh!.vertices.map(v=>v.id))};markDirty();}}>Все вершины</button>
               {props.tool==="deform"&&<button title="Без выделения — восстановить автолинии всех точек. С выделением — соединить выбранные точки между собой и с окружением, восстанавливая затронутые вырезы. Ручные рёбра сохраняют приоритет." onClick={()=>{
                 const selection=artSelection.current;
@@ -1076,8 +1078,8 @@ export function Scene(props: SceneProps) {
               if(artSelection.current.objectId!==artObject.id)artSelection.current={objectId:artObject.id,ids:new Set()};
               const selected=artSelection.current.ids;
               if((!edgeTool&&!(event.ctrlKey||event.metaKey))||event.altKey)artEdgeAnchor.current=null;
-              if(rest&&!artBrush&&(edgeTool||(artPickMode==="move"&&(event.ctrlKey||event.metaKey)))&&!event.altKey){
-                if(!nearest){artEdgeAnchor.current=null;markDirty();return;}
+              if(rest&&!artBrush&&edgeTool&&!event.altKey){
+                if(!nearest){artEdgeAnchor.current=null;edgeHighlights.current=[];markDirty();return;}
                 const anchor=artEdgeAnchor.current;
                 try{
                   if(anchor?.objectId===artObject.id&&anchor.id!==nearest&&artObject.artMesh.vertices.some(v=>v.id===anchor.id)){
@@ -1085,7 +1087,7 @@ export function Scene(props: SceneProps) {
                     editArtTopology(artObject,command); // Validate before committing/history.
                     commitArtTopology(artObject.id,command);
                   }
-                  if(!edgeTool)selected.add(nearest);artEdgeAnchor.current={objectId:artObject.id,id:nearest};setArtTopologyError("");
+                  edgeHighlights.current=anchor?[anchor.id,nearest]:[nearest];artEdgeAnchor.current=anchor&&!(event.ctrlKey||event.metaKey)?null:{objectId:artObject.id,id:nearest};setArtTopologyError("");
                 }catch(error){setArtTopologyError(error instanceof Error?error.message:"Не удалось создать ручное ребро.");}
                 markDirty();return;
               }

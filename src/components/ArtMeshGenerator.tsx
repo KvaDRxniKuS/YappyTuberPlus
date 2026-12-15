@@ -1,3 +1,4 @@
+import {TabStrip} from './TabStrip';
 import {DeferredNumberInput} from "./DeferredNumberInput";
 import {X,Grid3X3} from "lucide-react";
 import {generateAlphaArt,type AlphaRaster} from "../engine/artMeshAlpha";
@@ -21,7 +22,7 @@ export function ArtMeshGenerator({width:sourceWidth,height:sourceHeight,nextId,o
  const [mode,setMode]=useState<"regular"|"alpha">("regular");
  const [alphaLayout,setAlphaLayout]=useState<"grid"|"radial">("grid");
  const [threshold,setThreshold]=useState(128),[padding,setPadding]=useState(0),[contourSpacing,setContourSpacing]=useState(20),[interiorSpacing,setInteriorSpacing]=useState(30),[simplification,setSimplification]=useState(4),[refresh,setRefresh]=useState(0);
- const sourceTargets=batch?targets:object?[object]:[];
+ const sourceTargets=(batch?targets:object?[object]:[]).filter(o=>o.kind!=='group');
  const sourceKey=JSON.stringify([refresh,sourceTargets.map(o=>[o.id,o.width,o.height,o.kind,o.image,o.media?.src,o.shape])]);
  const captureRef=useRef(captureAlpha);captureRef.current=captureAlpha;
  const sourcesRef=useRef(sourceTargets);sourcesRef.current=sourceTargets;
@@ -47,7 +48,7 @@ export function ArtMeshGenerator({width:sourceWidth,height:sourceHeight,nextId,o
  const result=useMemo(()=>{try{
   if(mode==="alpha"&&(snapshot.key!==sourceKey||snapshot.error))return {mesh:null,meshes:[],error:snapshot.error||"Чтение alpha-масок…"};
   const generate=(o?:RigObject)=>{
-   if(mode==="regular")return generateRegularArt(cols,rows,!batch?width:o?.width??width,!batch?height:o?.height??height,inset,o?(o.artMesh?.nextId??0):nextId);
+   if(mode==="regular"||o?.kind==='group')return generateRegularArt(cols,rows,!batch?width:o?.width??width,!batch?height:o?.height??height,inset,o?(o.artMesh?.nextId??0):nextId);
    const raster=o?snapshot.rasters.get(o.id):undefined;if(!raster)throw new Error("Нет alpha-маски объекта.");
    return generateAlphaArt(raster,{threshold,padding,contourSpacing,interiorSpacing,simplification,layout:alphaLayout,nextId:o?(o.artMesh?.nextId??0):nextId});
   };
@@ -75,10 +76,11 @@ export function ArtMeshGenerator({width:sourceWidth,height:sourceHeight,nextId,o
  return createPortal(<div className="dialog-backdrop" onKeyDown={e=>{e.stopPropagation();if(e.key==="Escape")onClose();}}>
   <section className="module-dialog artmesh-generator" role="dialog" aria-modal="true" aria-label="Генерация артмеша">
    <header className="dialog-head"><div className="artmesh-generator-title"><Grid3X3 size={22}/><div><span className="eyebrow">АРТМЕШ / ГЕНЕРАЦИЯ</span><h3>{batch?"Подготовка потомков":"Новая сетка"}</h3></div></div><button className="icon-button" aria-label="Закрыть генератор" onClick={onClose}><X size={18}/></button></header>
-   {batchOptions&&<nav className="artmesh-generator-tabs" role="tablist" aria-label="Объекты генерации"><button role="tab" aria-selected={targetTab==='object'} onClick={()=>setTargetTab('object')}>Объект</button><button role="tab" aria-selected={targetTab==='descendants'} onClick={()=>setTargetTab('descendants')}>Потомки</button></nav>}
+   {batchOptions&&<TabStrip label="Объекты генерации" value={targetTab} onChange={id=>setTargetTab(id as typeof targetTab)} items={[{id:'object',label:'Объект'},{id:'descendants',label:'Потомки'}]}/>}
+
    <div className="dialog-body artmesh-generator-layout">
    <div className="artmesh-generator-settings">
-    <h4>Параметры</h4>
+    <h4>Параметры</h4>{batch&&<p>Группы: регулярная сетка по размерам каждой группы. Alpha применяется к текстурированным объектам.</p>}
     <p>Числа применяются по Enter, при выходе из поля или через 5 секунд без ввода.</p>
     {batch&&<>
      <label>Область <select aria-label="Область подготовки" value={scope} onChange={e=>setScope(e.target.value as "direct"|"all")}><option value="direct">Прямые потомки</option><option value="all">Все вложенные потомки</option></select></label>

@@ -237,7 +237,7 @@ test("mesh panel preserves panned zoomed camera and mesh modes can be exited",as
  await page.keyboard.press("Escape");await expect(page.getByRole("complementary",{name:"Редактор артмеша"})).toHaveCount(0);
  await page.keyboard.press("KeyR");await page.getByTitle("Вписать сцену",{exact:true}).click();await expect(page.getByRole("complementary",{name:"Редактор артмеша"})).toBeVisible();
  await page.keyboard.press("KeyR");await page.getByTitle("Вписать сцену",{exact:true}).click();await expect(page.getByRole("complementary",{name:"Редактор артмеша"})).toHaveCount(0);
- await page.keyboard.press("KeyT");await page.getByRole("button",{name:"Выйти из артмеша (Esc)",exact:true}).click();
+ await page.keyboard.press("KeyT");await page.keyboard.press("Escape");
  await expect(page.getByRole("complementary",{name:"Редактор артмеша"})).toHaveCount(0);
 });
 test("brush has mirrored static strokes, dynamic pickup and one-step undo",async({page})=>{
@@ -340,7 +340,7 @@ test("Ctrl vertex series builds ordered priority edges, survives drag and suppor
  const z=Math.max(.05,Math.min((box.width-70)/400,(box.height-70)/300,2));
  const p=(x:number,y:number)=>({x:box.x+(box.width-400*z)/2+(100+x)*z,y:box.y+(box.height-300*z)/2+(80+y)*z});
  const click=async(x:number,y:number)=>{const q=p(x,y);await page.mouse.click(q.x,q.y);};
- await page.keyboard.down("Control");await click(160,0);await click(0,120);await click(0,0);await page.keyboard.up("Control");
+ await page.getByRole("button",{name:"Ручные рёбра",exact:true}).click();await page.keyboard.down("Control");await click(160,0);await click(0,120);await click(0,0);await page.keyboard.up("Control");
  const mesh=async()=>(await stored(page)).objects[0].artMesh;
  await expect.poll(async()=>(await mesh()).manualEdges).toEqual([["v1","v2"],["v2","v0"]]);
  expect((await mesh()).manualFaces).toBeUndefined();expect((await mesh()).triangles.some((f:string[])=>f.includes("v1")&&f.includes("v2"))).toBe(true);
@@ -350,7 +350,7 @@ test("Ctrl vertex series builds ordered priority edges, survives drag and suppor
  await page.keyboard.down("Control");await click(160,120);await click(160,0);await page.keyboard.up("Control");
  await expect.poll(async()=>(await mesh()).manualEdges.length).toBe(3);
  expect((await mesh()).manualEdges.some((e:string[])=>e.includes("v0")&&e.includes("v3"))).toBe(false);
- await page.getByRole("button",{name:"Снять",exact:true}).click();
+ await page.getByRole("button",{name:"Ручные рёбра",exact:true}).click();await page.getByRole("button",{name:"Снять",exact:true}).click();
  const start=p(160,0);await page.mouse.move(start.x,start.y);await page.mouse.down();await page.mouse.move(start.x-10*z,start.y+5*z,{steps:4});await page.mouse.up();
  await expect.poll(async()=>(await mesh()).vertices[1].rest.x).toBeLessThan(160);
  expect((await mesh()).triangles.some((f:string[])=>f.includes("v1")&&f.includes("v2"))).toBe(true);
@@ -749,7 +749,7 @@ test('dedicated edge tool chains vertices without modifying point selection and 
  const z=Math.max(.05,Math.min((box.width-70)/400,(box.height-70)/300,2));
  const click=async(x:number,y:number)=>page.mouse.click(box.x+(box.width-400*z)/2+(100+x)*z,box.y+(box.height-300*z)/2+(80+y)*z);
  await click(160,120);const tool=page.getByRole('button',{name:'Ручные рёбра',exact:true});await tool.click();await expect(tool).toHaveAttribute('aria-pressed','true');
- await click(160,0);await click(0,120);await click(0,0);
+ await page.keyboard.down("Control");await click(160,0);await click(0,120);await click(0,0);await page.keyboard.up("Control");
  const mesh=async()=>(await stored(page)).objects[0].artMesh;
  await expect.poll(async()=>(await mesh()).manualEdges).toEqual([['v1','v2'],['v2','v0']]);
  await click(70,60);await expect.poll(async()=>(await mesh()).vertices.length).toBe(4);
