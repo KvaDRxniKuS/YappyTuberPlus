@@ -7,22 +7,23 @@ type Position={element:HTMLElement;left:number;top:number;header:HTMLElement|nul
 export function useDockTabMotion(root:RefObject<HTMLElement|null>,order:string,selector='[data-dock-tab]',motion='tabMove'){
  const previous=useRef(new Map<string,Position>());
  const running=useRef(new Map<HTMLElement,Animation>());
+ const cleanups=useRef(new Map<Animation,()=>void>());
+ const cancelRunning=()=>{for(const animation of running.current.values()){cleanups.current.get(animation)?.();animation.cancel();}running.current.clear();};
  useLayoutEffect(()=>{
   const host=root.current;if(!host)return;
   const style=getComputedStyle(document.documentElement);
   const duration=Number.parseFloat(style.getPropertyValue(`--editor-motion-${motion}-duration`)||style.getPropertyValue('--editor-motion-duration'));
   const enabled=duration>0&&document.documentElement.dataset.editorMotion!=='off'&&!matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const origins=new Map<string,{left:number;top:number}>();
+  const origins=new Map<string,{left:number;top:number}>(),flying=new Set<string>();
   for(const [id,old] of previous.current){
    // The old element can have been reparented/replaced during docking.
    const active=running.current.get(old.element),visual=(active?.effect as KeyframeEffect|null)?.target;
-   if(visual instanceof HTMLElement&&visual.dataset.dockFlight==='true'){const rect=visual.getBoundingClientRect();origins.set(id,{left:rect.left,top:rect.top});continue;}
+   if(visual instanceof HTMLElement&&visual.dataset.dockFlight==='true'){const rect=visual.getBoundingClientRect();origins.set(id,{left:rect.left,top:rect.top});flying.add(id);continue;}
    const transform=old.element.isConnected?getComputedStyle(old.element).transform:'none';
    const matrix=transform==='none'?null:new DOMMatrixReadOnly(transform);
    origins.set(id,{left:old.left+(matrix?.m41??0)-((old.header?.scrollLeft??0)-old.scrollLeft),top:old.top+(matrix?.m42??0)});
   }
-  for(const animation of running.current.values())animation.cancel();
-  running.current.clear();
+  cancelRunning();
   const next=new Map<string,Position>();
   for(const element of host.querySelectorAll<HTMLElement>(selector)){
    const id=(element.dataset.dockAction?`action:${element.dataset.dockAction}`:element.dataset.dockTab??element.dataset.dockNode)!,rect=element.getBoundingClientRect();
@@ -34,18 +35,19 @@ export function useDockTabMotion(root:RefObject<HTMLElement|null>,order:string,s
    const old=previous.current.get(id),scale=motion==='panelMove'&&old?` scale(${old.width/Math.max(1,rect.width)}, ${old.height/Math.max(1,rect.height)})`:'';
    // Cross-group tabs would be clipped by the destination header. Present an
    // inert snapshot above both headers while keeping the one live tab in place.
-   const crossGroup=motion==='tabMove'&&!!element.dataset.dockTab&&old?.header&&header&&old.header!==header;
+   const crossGroup=motion==='tabMove'&&!!element.dataset.dockTab&&old?.header&&header&&(old.header!==header||flying.has(id));
    let visual:HTMLElement=element,restore:(()=>void)|undefined;
-   if(crossGroup){visual=old!.element.cloneNode(true) as HTMLElement;visual.inert=true;visual.setAttribute('aria-hidden','true');visual.dataset.dockFlight='true';visual.querySelectorAll('[id]').forEach(n=>n.removeAttribute('id'));Object.assign(visual.style,{position:'fixed',left:`${rect.left}px`,top:`${rect.top}px`,width:`${rect.width}px`,height:`${rect.height}px`,margin:'0',pointerEvents:'none',zIndex:'9999'});document.body.appendChild(visual);const visibility=element.style.visibility;element.style.visibility='hidden';restore=()=>{visual.remove();element.style.visibility=visibility;};}
+   if(crossGroup){visual=old!.element.cloneNode(true) as HTMLElement;visual.inert=true;visual.setAttribute('aria-hidden','true');visual.dataset.dockFlight='true';visual.querySelectorAll('[id]').forEach(n=>n.removeAttribute('id'));Object.assign(visual.style,{position:'fixed',left:`${rect.left}px`,top:`${rect.top}px`,width:`${rect.width}px`,height:`${rect.height}px`,margin:'0',pointerEvents:'none',visibility:'visible',zIndex:'9999'});document.body.appendChild(visual);const visibility=element.style.visibility;element.style.visibility='hidden';restore=()=>{visual.remove();element.style.visibility=visibility;};}
    const animation=visual.animate([{transformOrigin:'top left',transform:`translate(${dx}px, ${dy}px)${scale}`},{transform:'translate(0px, 0px)'}],{duration,easing:style.getPropertyValue(`--editor-motion-${motion}-easing`).trim()||'ease-in-out'});
    running.current.set(element,animation);
-   const clear=()=>{restore?.();if(running.current.get(element)===animation)running.current.delete(element);};
+   const clear=()=>{if(!cleanups.current.has(animation))return;cleanups.current.delete(animation);restore?.();if(running.current.get(element)===animation)running.current.delete(element);};
+   cleanups.current.set(animation,clear);
    animation.onfinish=clear;animation.oncancel=clear;
   }
   previous.current=next;
  },[root,order,selector,motion]);
  useLayoutEffect(()=>{
-  const cancel=()=>{for(const animation of running.current.values())animation.cancel();running.current.clear();};
+  const cancel=()=>cancelRunning();
   // A preference change interrupts ongoing motion immediately, not on next drop.
   const observer=new MutationObserver(cancel);observer.observe(document.documentElement,{attributes:true,attributeFilter:['data-editor-motion','style']});
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');reduced.addEventListener('change',cancel);
