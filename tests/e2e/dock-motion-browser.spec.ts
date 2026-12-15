@@ -69,3 +69,9 @@ test('settings tab switch animates outgoing inert content and incoming live cont
  const live=dialog.getByRole('tabpanel');expect(await live.evaluate(el=>el.getAnimations().length)).toBeGreaterThan(0);expect(await outgoing.evaluate(el=>el.getAnimations().length)).toBeGreaterThan(0);
  await expect(outgoing).toHaveCount(0);await expect(dialog.getByLabel('Анимации редактора')).toBeVisible();
 });
+
+test('dock content slides both ways without duplicating live panels',async({page})=>{
+ await setup(page);const leaf=page.locator('[data-dock-node="details"]');await leaf.getByRole('tab',{name:/^Состояния/}).click();
+ const clone=leaf.locator('.dock-slot[aria-hidden=true]');await expect(clone).toHaveCount(1);await expect(clone).toHaveAttribute('inert','');expect(await clone.evaluate(el=>el.getAnimations().length)).toBeGreaterThan(0);await expect(clone).toHaveCount(0);
+ await expect(leaf.locator('.dock-slot:not([aria-hidden=true]) .dock-panel-content')).toHaveCount(1);
+});

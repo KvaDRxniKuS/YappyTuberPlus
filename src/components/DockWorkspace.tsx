@@ -1,7 +1,7 @@
 import {rememberWorkspaceTest,completeWorkspaceTest} from '../workspace/workspaceStressRecovery';
 import {smoothScrollBy} from '../workspace/useScrollMotion';
 import {DockActiveShape} from './DockActiveShape';
-import {useTabContentMotion} from '../workspace/useTabContentMotion';
+import {MotionTabContent} from './MotionTabContent';
 import {runWorkspaceStress} from '../workspace/workspaceStress';
 import {resizeDockDivider} from '../engine/dockResize';
 import {useDockTabMotion} from "../workspace/useDockTabMotion";
@@ -20,7 +20,7 @@ import {defaultWorkspace,activateDockTab,dockId,dockLeaves,dockTarget,filterDock
 export interface DockApi {stress:(signal:AbortSignal,measure:(stage:string)=>Promise<string>,progress:(stage:string)=>void,inspect?:(stage:string)=>Promise<void>)=>Promise<unknown>;showView:()=>void;flush:()=>Promise<void>;openReference:(kind:PanelKind,binding:string)=>void;open:(kind:PanelKind,binding?:string,copy?:boolean)=>void}
 export interface RemoteDockActions {host:string;drag:SharedDockDrag|null;broadcastDrag:(drag:SharedDockDrag|null)=>void;move:(drag:SharedDockDrag,target:string|null,edge:DockEdge,before?:string)=>void;detach:(drag:SharedDockDrag,point?:DesktopPoint)=>void}
 interface Props {historyActions?:{undo:()=>void;redo:()=>void;save?:()=>void;saveAs?:()=>void};frameRef?:React.RefObject<import("../types").RigFrame|null>;remote?:RemoteDockActions;commandContext?:unknown;value:Workspace;onChange:(value:Workspace)=>void;render:(panel:PanelInstance,active:boolean)=>ReactNode;apiRef:React.MutableRefObject<DockApi|null>}
-function DockSlot({active,tabs,slots}:{active:string;tabs:string[];slots:React.MutableRefObject<Map<string,HTMLDivElement>>}){const element=useRef<HTMLDivElement>(null);useTabContentMotion(element,active,tabs.indexOf(active));useLayoutEffect(()=>{if(element.current)slots.current.set(active,element.current);return()=>{slots.current.delete(active);};},[active,slots]);return <div className="dock-slot" ref={element}/>;}
+function DockSlot({active,tabs,slots}:{active:string;tabs:string[];slots:React.MutableRefObject<Map<string,HTMLDivElement>>}){return <MotionTabContent value={active} index={tabs.indexOf(active)} orientation="horizontal" className="dock-slot" onElement={(element,id)=>{if(element)slots.current.set(id,element);else slots.current.delete(id);}}/>;}
 /** Each panel has one stable portal container. Reparent containers, never remount editors. */
 export function DockWorkspace({value,onChange,render,apiRef,remote,commandContext,frameRef,historyActions}:Props){
  const linked=useLinkedPanels(value,onChange,render,commandContext,!remote,frameRef,historyActions);

@@ -14,7 +14,7 @@ export function EditorSettingsDialog({value,onChange,onClose,initialTab='save'}:
  const [tab,setTab]=useState<'save'|'motion'|'keys'>(initialTab);const patch=(next:Partial<EditorPreferences>)=>onChange(old=>({...old,...next}));
  return <div className="dialog-backdrop" onKeyDown={e=>{if(e.key==='Escape')onClose();}} onMouseDown={e=>{if(e.target===e.currentTarget)onClose();}}><section className="module-dialog editor-settings-dialog" role="dialog" aria-modal="true" aria-label="Параметры приложения">
   <header className="workspace-view-heading"><h2>Параметры</h2><button className="icon-button" aria-label="Закрыть параметры" onClick={onClose}><X size={18}/></button></header>
-  <div className="editor-settings-layout"><TabStrip label="Настройки приложения" orientation="vertical" value={tab} onChange={id=>setTab(id as typeof tab)} items={[{id:'save',label:'Автосохранение'},{id:'motion',label:'Анимации'},{id:'keys',label:'Горячие клавиши'}]}/><MotionTabContent value={tab} index={['save','motion','keys'].indexOf(tab)} orientation="vertical" className="editor-settings-content">
+  <div className="editor-settings-layout"><TabStrip label="Настройки приложения" orientation="vertical" value={tab} onChange={id=>setTab(id as typeof tab)} items={[{id:'save',label:'Автосохранение'},{id:'motion',label:'Анимации'},{id:'keys',label:'Горячие клавиши'}]}/><MotionTabContent value={tab} index={['save','motion','keys'].indexOf(tab)} orientation="vertical" className="editor-settings-content" role="tabpanel">
 
   {tab==='save'?<div className="editor-settings-fields">
    <label><input type="checkbox" checked={value.autosave} onChange={e=>patch({autosave:e.target.checked})}/>Автоматически сохранять файл</label>
