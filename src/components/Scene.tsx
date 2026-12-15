@@ -237,6 +237,8 @@ export function Scene(props: SceneProps) {
   artToolRef.current={brush:artBrush,radius:artRadius,symmetry:artSymmetry,angle:artSymmetryAngle,reference:artReference,axes:artAxes,pointTarget:artPointTarget};
   const edgeHighlights=useRef<string[]>([]);
   const artEdgeAnchor=useRef<{objectId:string;id:string}|null>(restored.current.edgeAnchor??null);
+  const [selectionCount,setSelectionCount]=useState(0);
+  const selectionCountRef=useRef(0);
   const artSelection=useRef<{objectId:string;ids:Set<string>}>({objectId:restored.current.selection?.objectId??"",ids:new Set(restored.current.selection?.ids??[])});
   const transformDrag=useRef<{object:RigObject;values:ReturnType<typeof staticValues>;zone:Affine;handle:TransformHandle;start:Vec2;ctrl:boolean}|null>(null);
   const pointPivot=useRef<{signature:string;point:Vec2}|null>(restored.current.pointPivot??null);
@@ -293,6 +295,7 @@ export function Scene(props: SceneProps) {
       if(edgeToolRef.current&&event.key==='Escape'&&!(event.target as HTMLElement)?.closest('input,textarea,select,[contenteditable=true]')){artEdgeAnchor.current=null;setArtEdgeTool(false);markDirty();event.preventDefault();event.stopImmediatePropagation();return;}
       if(!event.ctrlKey&&!event.metaKey&&['KeyV','KeyM','KeyL','KeyB'].includes(event.code)&&!(event.target as HTMLElement)?.closest('input,textarea,select,[contenteditable=true]'))setArtEdgeTool(false);
       if(event.key==='Escape'&&floatingPaste.current){floatingPaste.current=null;setArtContext(null);markDirty();event.preventDefault();event.stopImmediatePropagation();return;}
+      if((event.ctrlKey||event.metaKey)&&event.code==='KeyA'&&(event.target as HTMLElement)?.closest('.scene-viewport')&&!['deform','warp','brush'].includes(current.tool)&&!(current.tool==='transform'&&artToolRef.current.pointTarget)){event.preventDefault();event.stopImmediatePropagation();current.onSelectMany(current.preset.objects.map(o=>o.id),'replace');return;}
       if(current.tool!=="deform"&&current.tool!=="warp"&&current.tool!=="brush"&&!(current.tool==="transform"&&artToolRef.current.pointTarget))return;
       if((event.target as HTMLElement)?.closest("input,textarea,select,[contenteditable=true]"))return;
       if((event.ctrlKey||event.metaKey)&&["KeyZ","KeyY"].includes(event.code))artEdgeAnchor.current=null;
@@ -327,6 +330,7 @@ export function Scene(props: SceneProps) {
   const loop = useRef<{ request: () => void; stop: () => void } | null>(null);
   const saveView=()=>{if(!panelUi)return;const view={camera:camera.current,selection:{objectId:artSelection.current.objectId,ids:[...artSelection.current.ids]},pointPivot:pointPivot.current,edgeAnchor:artEdgeAnchor.current,floatingPaste:floatingPaste.current};const stamp=JSON.stringify(view);if(stamp!==storedStamp.current){storedStamp.current=stamp;panelUi.set('scene.view',view);}};
   const markDirty = (reason="interaction") => {
+    const count=artSelection.current.objectId===propsRef.current.primaryId?artSelection.current.ids.size:0;if(count!==selectionCountRef.current){selectionCountRef.current=count;setSelectionCount(count);}
     saveView();
     countSceneWake(reason);
     dirty.current = true;
@@ -954,7 +958,7 @@ export function Scene(props: SceneProps) {
 
             {meshTarget.artMesh&&<>
 
-              <button title="Выделить все вершины; Shift+клик — добавить/убрать вершину" onClick={()=>{artSelection.current={objectId:meshTarget.id,ids:new Set(meshTarget.artMesh!.vertices.map(v=>v.id))};markDirty();}}>Все вершины</button>
+              <button onClick={()=>{artEdgeAnchor.current=null;artSelection.current={objectId:meshTarget.id,ids:selectionCount?new Set():new Set(meshTarget.artMesh!.vertices.map(v=>v.id))};markDirty();}}>{selectionCount?'Снять выделение':'Выделить всё'}</button>
               {props.tool==="deform"&&<button title="Без выделения — восстановить автолинии всех точек. С выделением — соединить выбранные точки между собой и с окружением, восстанавливая затронутые вырезы. Ручные рёбра сохраняют приоритет." onClick={()=>{
                 const selection=artSelection.current;
                 const ids=selection.objectId===meshTarget.id?meshTarget.artMesh!.vertices.filter(v=>selection.ids.has(v.id)).map(v=>v.id):[];
@@ -968,17 +972,18 @@ export function Scene(props: SceneProps) {
                 commitArtTopology(meshTarget.id,{type:"remove",rebuild:true,ids:[...selection.ids]});selection.ids.clear();markDirty();
               }}>Удалить вершины</button>}
               {artTopologyError&&<span role="status">{artTopologyError}</span>}
-              <button title="Снять выделение вершин" onClick={()=>{artEdgeAnchor.current=null;artSelection.current={objectId:meshTarget.id,ids:new Set()};markDirty();}}>Снять</button>
+
             </>}
 </>} mesh={<><button title="Сгенерировать артмеш" aria-label="Сгенерировать артмеш" onClick={()=>setArtGenerator("single")}><Grid3X3 size={15}/>Генератор…</button>
-            <button aria-label="Копировать артмеш" disabled={!meshTarget.artMesh} title="Копировать всю сетку и авторскую деформацию в общий буфер" onClick={()=>{
+            <details className="artmesh-dropdown" onClick={e=>{if((e.target as Element).closest("button"))e.currentTarget.open=false;}}><summary>Копировать</summary><div><button aria-label="Копировать артмеш" disabled={!meshTarget.artMesh} title="Копировать всю сетку и авторскую деформацию в общий буфер" onClick={()=>{
               try{holdArtMesh(meshTarget);setArtTopologyError("");}catch(error){setArtTopologyError(error instanceof Error?error.message:"Ошибка копирования.");}
-            }}>Всю сетку</button>
-            <button title="Вставлять точки из общего буфера: ЛКМ — копия, ПКМ/Esc — завершить" aria-label="Вставить точки" onClick={()=>{if(props.tool!=='deform')chooseSceneTool('deform');startFloatingPaste();}}>Вставить точки</button>
-            <button aria-label="Копировать точки" title="Копировать только выделенные точки, их внутренние связи и деформацию в общий буфер" onClick={()=>{if(artSelection.current.objectId===meshTarget.id&&artSelection.current.ids.size)holdArtSelection(meshTarget,artSelection.current.ids);}}>Выбранные точки</button>
+            }}>Все точки</button>
+
+            <button aria-label="Копировать точки" title="Копировать только выделенные точки, их внутренние связи и деформацию в общий буфер" onClick={()=>{if(artSelection.current.objectId===meshTarget.id&&artSelection.current.ids.size)holdArtSelection(meshTarget,artSelection.current.ids);}}>Выделенные точки</button></div></details>
+            <details className="artmesh-dropdown" onClick={e=>{if((e.target as Element).closest("button"))e.currentTarget.open=false;}}><summary>Вставить</summary><div>            <button title="Вставлять точки из общего буфера: ЛКМ — копия, ПКМ/Esc — завершить" aria-label="Вставить точки" onClick={()=>{if(props.tool!=='deform')chooseSceneTool('deform');startFloatingPaste();}}>Добавить</button>
             <button aria-label="Вставить артмеш…" title="Вставить новый артмеш с подтверждением замены" onClick={()=>{
               const clip=heldArtMesh();if(clip)setArtPaste(clip);else setArtTopologyError("Буфер артмеша пуст.");
-            }}>Заменить сетку…</button>
+            }}>Заменить</button></div></details>
             {!meshTarget.artMesh&&artTopologyError&&<span role="status">{artTopologyError}</span>}
 </>}/>}
       {artContext&&<div className="artmesh-context" role="menu" style={{position:'fixed',left:artContext.x,top:artContext.y}}><button role="menuitem" onClick={()=>{const object=propsRef.current.preset.objects.find(o=>o.id===propsRef.current.primaryId);if(object?.artMesh&&artSelection.current.ids.size){holdArtSelection(object,artSelection.current.ids);const clip=heldArtMesh()!;commitArtTopology(object.id,{type:'paste',clip,at:artClipCenter(clip),mirror:{angle:artToolRef.current.angle,center:axisCenter(object)}});}setArtContext(null);}}>Зеркально скопировать выделенное</button><button role="menuitem" onClick={()=>setArtContext(null)}>Закрыть</button></div>}

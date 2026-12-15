@@ -2744,3 +2744,7 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 .dock-tab button { border-radius:4px; }
 .dock-preview { transition-duration:var(--editor-motion-suggest-duration,180ms); }
 .dialog-backdrop { animation-duration:var(--editor-motion-dialog-duration,180ms); }
+.artmesh-dropdown { position:relative; }
+.artmesh-dropdown summary { cursor:pointer; list-style:none; border:1px solid #3b4653; border-radius:5px; padding:5px 9px; white-space:nowrap; }
+.artmesh-dropdown summary::after { content:' ▾'; }
+.artmesh-dropdown > div { position:absolute; z-index:45; top:100%; left:0; min-width:160px; display:flex; flex-direction:column; gap:4px; padding:6px; background:#20262e; border:1px solid #536171; border-radius:5px; box-shadow:0 6px 16px #0008; }

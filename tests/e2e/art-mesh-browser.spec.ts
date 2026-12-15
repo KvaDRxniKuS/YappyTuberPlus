@@ -23,6 +23,7 @@ async function open(page:Page,preset:RigPreset){
  await page.getByTitle("Деформация артмеша (T)",{exact:true}).click();
  await page.getByTitle("Вписать сцену",{exact:true}).click();
 }
+async function meshMenu(page:Page,name:string){const button=page.getByRole('button',{name,exact:true});const menu=page.getByLabel('Редактор артмеша',{exact:true}).locator('details').filter({has:page.locator(`button[aria-label="${name}"]`)});await menu.locator('summary').click();await button.click();}
 const stored=(page:Page)=>page.evaluate(()=>JSON.parse(localStorage.getItem("yappytuberplus.preset.v2")!));
 async function undo(page:Page){await page.locator(".scene-title").click();await page.keyboard.press("Control+z");}
 
@@ -61,12 +62,12 @@ test("App pose and rest drags use distinct data and each gesture is one undo",as
 
 test("App copy/paste requires confirmation and replacement is undoable",async({page})=>{
  const preset=project();await open(page,preset);
- await page.getByRole("button",{name:"Копировать артмеш",exact:true}).click();
- await page.getByRole("button",{name:"Вставить артмеш…",exact:true}).click();
+ await meshMenu(page,'Копировать артмеш');
+ await meshMenu(page,'Вставить артмеш…');
  const dialog=page.getByRole("dialog",{name:"Вставить артмеш",exact:true});
  await dialog.getByRole("button",{name:"Отмена",exact:true}).click();
  expect((await stored(page)).objects[0].artMesh).toEqual(preset.objects[0].artMesh);
- await page.getByRole("button",{name:"Вставить артмеш…",exact:true}).click();
+ await meshMenu(page,'Вставить артмеш…');
  await dialog.getByRole("button",{name:"Заменить артмеш",exact:true}).click();
  await expect.poll(async()=>(await stored(page)).objects[0].artMesh.nextId).toBe(8);
  await undo(page);await expect.poll(async()=>(await stored(page)).objects[0].artMesh).toEqual(preset.objects[0].artMesh);
@@ -311,7 +312,7 @@ test("manual face choice and deletion persist through a rest drag and undo",asyn
  await page.keyboard.down("Shift");for(const [x,y] of [[100,80],[260,80],[100,200]]){const q=p(x,y);await page.mouse.click(q.x,q.y);}await page.keyboard.up("Shift");
  await expect.poll(async()=>(await stored(page)).objects[0].artMesh.triangles.length).toBe(1);
  await expect.poll(async()=>(await stored(page)).objects[0].artMesh.manualFaces.length).toBe(1);
- await page.getByRole("button",{name:"Снять",exact:true}).click();const start=p(100,80);
+ await page.getByRole("button",{name:"Снять выделение",exact:true}).click();const start=p(100,80);
  await page.mouse.move(start.x,start.y);await page.mouse.down();await page.mouse.move(start.x+5*z,start.y+5*z,{steps:4});await page.mouse.up();
  await expect.poll(async()=>(await stored(page)).objects[0].artMesh.vertices[0].rest.x).toBeGreaterThan(0);
  expect((await stored(page)).objects[0].artMesh.triangles).toHaveLength(1);
@@ -350,7 +351,7 @@ test("Ctrl vertex series builds ordered priority edges, survives drag and suppor
  await page.keyboard.down("Control");await click(160,120);await click(160,0);await page.keyboard.up("Control");
  await expect.poll(async()=>(await mesh()).manualEdges.length).toBe(3);
  expect((await mesh()).manualEdges.some((e:string[])=>e.includes("v0")&&e.includes("v3"))).toBe(false);
- await page.getByRole("button",{name:"Ручные рёбра",exact:true}).click();await page.getByRole("button",{name:"Снять",exact:true}).click();
+ await page.getByRole("button",{name:"Ручные рёбра",exact:true}).click();await page.getByRole("button",{name:"Снять выделение",exact:true}).click();
  const start=p(160,0);await page.mouse.move(start.x,start.y);await page.mouse.down();await page.mouse.move(start.x-10*z,start.y+5*z,{steps:4});await page.mouse.up();
  await expect.poll(async()=>(await mesh()).vertices[1].rest.x).toBeLessThan(160);
  expect((await mesh()).triangles.some((f:string[])=>f.includes("v1")&&f.includes("v2"))).toBe(true);
@@ -380,7 +381,7 @@ test("auto-lines button uses marquee-selected points and then all points when de
  const button=page.getByRole("button",{name:"Создать автолинии",exact:true});await button.click();
  await expect.poll(async()=>(await stored(page)).objects[0].artMesh.excludedFaces.length).toBe(1);
  let mesh=(await stored(page)).objects[0].artMesh;expect(mesh.triangles.some((f:string[])=>f.includes("v4"))).toBe(true);
- await page.getByRole("button",{name:"Снять",exact:true}).click();await button.click();
+ await page.getByRole("button",{name:"Снять выделение",exact:true}).click();await button.click();
  await expect.poll(async()=>(await stored(page)).objects[0].artMesh.excludedFaces.length).toBe(0);
  mesh=(await stored(page)).objects[0].artMesh;expect(new Set(mesh.triangles.flat()).size).toBe(5);
  await undo(page);await expect.poll(async()=>(await stored(page)).objects[0].artMesh.excludedFaces.length).toBe(1);
@@ -606,7 +607,7 @@ test('deleting all vertices restores the full image, and mesh toolbar sits above
  await open(page,project());await page.keyboard.press('KeyR');
  const bar=page.getByRole('complementary',{name:'Редактор артмеша'}),canvas=page.locator('.scene-viewport canvas').first();
  const b=(await bar.boundingBox())!,c=(await canvas.boundingBox())!;expect(b.y+b.height).toBeLessThanOrEqual(c.y+1);
- await page.getByRole('button',{name:'Все вершины',exact:true}).click();
+ await page.getByRole('button',{name:'Выделить всё',exact:true}).click();
  await page.getByRole('button',{name:'Удалить вершины',exact:true}).click();
  await expect.poll(async()=>(await stored(page)).objects[0].artMesh??null).toBeNull();
  await expect.poll(()=>surfacePixel(page)).toEqual([255,255,255]);
@@ -668,7 +669,7 @@ test('symmetry axis works without a mesh, binds to pivot, drags and creates pair
 test('one clipboard places multiple floating point fragments and Escape leaves placed copies intact',async({page})=>{
  await open(page,project());await page.keyboard.press('KeyR');
  const {point,canvas}=await artToolScreen(page);
- await page.getByRole('button',{name:'Все вершины',exact:true}).click();await canvas.focus();
+ await page.getByRole('button',{name:'Выделить всё',exact:true}).click();await canvas.focus();
  await page.keyboard.press('Control+c');await page.keyboard.press('Control+v');
  for(const [x,y] of [[210,40],[210,150]]){const p=point(x,y);await page.mouse.move(p.x,p.y);await page.mouse.click(p.x,p.y);}
  await expect.poll(async()=>(await stored(page)).objects[0].artMesh.vertices.length).toBe(12);
@@ -680,7 +681,7 @@ test('one clipboard places multiple floating point fragments and Escape leaves p
 
 test('point frame in transform mode scales selected points without editing object base or topology',async({page})=>{
  const preset=project();await open(page,preset);
- await page.getByRole('button',{name:'Все вершины',exact:true}).click();
+ await page.getByRole('button',{name:'Выделить всё',exact:true}).click();
  await page.getByTitle('Базовый трансформ (G) · Ctrl — рамка · Alt — пивот · Shift — пропорции / центр',{exact:true}).click();
  await page.getByRole('button',{name:'Цель трансформации',exact:true}).click();
  const {point,canvas}=await artToolScreen(page);await canvas.focus();await page.keyboard.press('KeyM');
@@ -698,7 +699,7 @@ test('right click on symmetry axis mirrors the selected subgraph with one undo',
  const preset=project(false);let o=preset.objects[0];
  for(const p of [{x:80,y:0},{x:20,y:60},{x:80,y:120}])o=editArtTopology(o,{type:'create',point:p,connect:true});preset.objects[0]=o;
  await open(page,preset);await page.keyboard.press('KeyR');
- await page.getByRole('button',{name:'Все вершины',exact:true}).click();
+ await page.getByRole('button',{name:'Выделить всё',exact:true}).click();
  await page.getByRole('button',{name:'Симметрия артмеша',exact:true}).click();
  const {point}=await artToolScreen(page),axis=point(80,30);
  await page.mouse.click(axis.x,axis.y,{button:'right'});
@@ -711,7 +712,7 @@ test('right click on symmetry axis mirrors the selected subgraph with one undo',
 test('cut uses the shared clipboard; right click ends repeated placement and undo restores the source',async({page})=>{
  const preset=project();await open(page,preset);await page.keyboard.press('KeyR');
  const {point,canvas}=await artToolScreen(page);
- await page.getByRole('button',{name:'Все вершины',exact:true}).click();await canvas.focus();
+ await page.getByRole('button',{name:'Выделить всё',exact:true}).click();await canvas.focus();
  await page.keyboard.press('Control+x');await expect.poll(async()=>(await stored(page)).objects[0].artMesh??null).toBeNull();
  await page.keyboard.press('Control+v');const p=point(200,150);await page.mouse.move(p.x,p.y);await page.mouse.click(p.x,p.y);
  await expect.poll(async()=>(await stored(page)).objects[0].artMesh?.vertices.length).toBe(4);
@@ -735,12 +736,12 @@ test('States copies hand preview ownership over explicitly while Scene interacti
 test('selected object appears in Objects heading and whole mesh and selected fragment copying remain distinct',async({page})=>{
  await open(page,project());await expect(page.getByLabel('Выбранный объект',{exact:true})).toHaveText('Проверка артмеша');
  const toolbar=page.getByLabel('Редактор артмеша',{exact:true});await expect(toolbar.locator('.artmesh-toolbar-title')).toHaveText('Артмеш');
- await toolbar.getByRole('button',{name:'Копировать артмеш',exact:true}).click();
+ await meshMenu(page,'Копировать артмеш');
  const clip=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('yappytuberplus.artmesh.clip.v1')!));expect((await clip()).mesh.vertices).toHaveLength(4);
  await page.keyboard.press('KeyR');await page.getByTitle('Вписать сцену',{exact:true}).click();
  const box=(await page.locator('.scene-viewport canvas').first().boundingBox())!,z=Math.max(.05,Math.min((box.width-70)/400,(box.height-70)/300,2));
  await page.mouse.click(box.x+(box.width-400*z)/2+100*z,box.y+(box.height-300*z)/2+80*z);
- await toolbar.getByRole('button',{name:'Копировать точки',exact:true}).click();expect((await clip()).mesh.vertices).toHaveLength(1);expect((await clip()).mesh.triangles).toHaveLength(0);
+ await meshMenu(page,'Копировать точки');expect((await clip()).mesh.vertices).toHaveLength(1);expect((await clip()).mesh.triangles).toHaveLength(0);
 });
 
 test('dedicated edge tool chains vertices without modifying point selection and Escape returns to editing',async({page})=>{
