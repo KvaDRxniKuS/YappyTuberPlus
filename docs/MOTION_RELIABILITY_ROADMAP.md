@@ -102,3 +102,7 @@ commit 1.33 → 2.01 → 3.92 → 5.99 GiB (Modules, два окна); guard о�
   остаются в Windows checklist.
 - Двусторонние переходы прекращаются также при изменении системного
   prefers-reduced-motion. TypeScript и сводные 15 unit/docs проверок прошли.
+- Добавлен конкретный Windows checklist для обновления настроек, WebView2, DPI,
+  стилуса, ресурсов и ограничений guard. Последняя release-сборка блокирована:
+  Cargo отсутствует, bundled WASM core unknown вместо требуемого 36. Frontend
+  и docs проверены отдельно, этот guard не обходился.
