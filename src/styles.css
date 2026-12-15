@@ -2781,3 +2781,7 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 .workspace-profile-select { position:relative; display:flex; align-items:center; flex:none; }
 .workspace-profile-select svg { position:absolute; left:10px; pointer-events:none; z-index:1; }
 .workspace-profile-field .workspace-profile-select select { width:36px; height:100%; cursor:pointer; appearance:none; }
+.editor-tab-indicator,.dock-active-shape { transition-timing-function:var(--editor-motion-indicator-easing,ease-in-out); }
+.dock-preview { transition-timing-function:var(--editor-motion-suggest-easing,ease-in-out); }
+.dock-tab,.dock-tab [role=tab] { transition-timing-function:var(--editor-motion-tabMove-easing,ease-in-out); }
+.dialog-backdrop,.overlay-dialog,.module-dialog,.context-menu,.object-picker-popup,.artmesh-popup { animation-timing-function:var(--editor-motion-dialog-easing,ease-in-out); }

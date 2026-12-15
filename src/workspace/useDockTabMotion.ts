@@ -30,7 +30,7 @@ export function useDockTabMotion(root:RefObject<HTMLElement|null>,order:string,s
    const dx=from.left-rect.left,dy=from.top-rect.top;
    if(Math.abs(dx)<.5&&Math.abs(dy)<.5&&(motion!=='panelMove'||Math.abs((previous.current.get(id)?.width??rect.width)-rect.width)<.5&&Math.abs((previous.current.get(id)?.height??rect.height)-rect.height)<.5))continue;
    const old=previous.current.get(id),scale=motion==='panelMove'&&old?` scale(${old.width/Math.max(1,rect.width)}, ${old.height/Math.max(1,rect.height)})`:'';
-   const animation=element.animate([{transformOrigin:'top left',transform:`translate(${dx}px, ${dy}px)${scale}`},{transform:'translate(0px, 0px)'}],{duration,easing:'cubic-bezier(.2,.7,.2,1)'});
+   const animation=element.animate([{transformOrigin:'top left',transform:`translate(${dx}px, ${dy}px)${scale}`},{transform:'translate(0px, 0px)'}],{duration,easing:style.getPropertyValue(`--editor-motion-${motion}-easing`).trim()||'ease-in-out'});
    running.current.set(element,animation);
    const clear=()=>{if(running.current.get(element)===animation)running.current.delete(element);};
    animation.onfinish=clear;animation.oncancel=clear;

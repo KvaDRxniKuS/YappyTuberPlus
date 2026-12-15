@@ -10,7 +10,7 @@ export function useTabContentMotion(root:RefObject<HTMLElement|null>,value:strin
   const style=getComputedStyle(document.documentElement),duration=parseFloat(style.getPropertyValue('--editor-motion-tabSwitch-duration'));
   if(document.documentElement.dataset.editorMotion==='off'||!duration||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
   const sign=index>=old.index?1:-1,offset=orientation==='vertical'?`translateY(${sign*18}px)`:`translateX(${sign*24}px)`;
-  animation.current=element.animate([{transform:offset,opacity:.45},{transform:'translate(0px,0px)',opacity:1}],{duration,easing:'cubic-bezier(.2,.7,.2,1)'});
+  animation.current=element.animate([{transform:offset,opacity:.45},{transform:'translate(0px,0px)',opacity:1}],{duration,easing:style.getPropertyValue('--editor-motion-tabSwitch-easing').trim()||'ease-in-out'});
  },[root,value,index,orientation]);
  useLayoutEffect(()=>{const cancel=()=>animation.current?.cancel();const observer=new MutationObserver(cancel);observer.observe(document.documentElement,{attributes:true,attributeFilter:['data-editor-motion','style']});return()=>{observer.disconnect();cancel();};},[]);
 }

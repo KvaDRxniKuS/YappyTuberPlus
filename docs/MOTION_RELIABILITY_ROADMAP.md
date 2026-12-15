@@ -44,3 +44,7 @@ commit 1.33 → 2.01 → 3.92 → 5.99 GiB (Modules, два окна); guard о�
   copy/replace/undo: 1 passed; TypeScript passed. UI кисти ещё не завершён.
 - Значок выбора раскладки помещён внутрь области select; сохранена нативная
   доступность выбора. TypeScript и workspace-view: 3 passed.
+- Для каждого вида движения добавлены Linear/In/Out/In-Out и степень 2–5;
+  старые настройки мигрируют к In-Out 3. CSS и WAAPI используют ту же
+  аппроксимацию функции, прокрутка — точную функцию. TypeScript, 3 unit и
+  browser reorder passed. Остальные lifecycle и interrupt детали ещё открыты.

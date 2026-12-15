@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useState} from 'react';
-import {readEditorPreferences,MOTION_TYPES,type MotionType} from '../engine/editorPreferences';
+import {readEditorPreferences,motionEasing,MOTION_TYPES,type MotionType} from '../engine/editorPreferences';
 const KEY='yappy.editor-preferences.v1';
 function load(){try{return readEditorPreferences(JSON.parse(localStorage.getItem(KEY)??'null'));}catch{return readEditorPreferences(null);}}
 /** Child hosts observe preferences, but never become writers of owner settings. */
@@ -12,7 +12,7 @@ export function useEditorPreferences(persist=true){
  useLayoutEffect(()=>{
   document.documentElement.dataset.editorMotion=preferences.animations?'on':'off';
   document.documentElement.style.setProperty('--editor-motion-duration',`${preferences.animationMs}ms`);
-  for(const key of Object.keys(MOTION_TYPES) as MotionType[])document.documentElement.style.setProperty(`--editor-motion-${key}-duration`,`${preferences.animations&&preferences.motion[key].enabled?preferences.motion[key].ms:0}ms`);
+  for(const key of Object.keys(MOTION_TYPES) as MotionType[]){const motion=preferences.motion[key];document.documentElement.style.setProperty(`--editor-motion-${key}-duration`,`${preferences.animations&&motion.enabled?motion.ms:0}ms`);document.documentElement.style.setProperty(`--editor-motion-${key}-easing`,motionEasing(motion.curve,motion.power));document.documentElement.style.setProperty(`--editor-motion-${key}-curve`,motion.curve);document.documentElement.style.setProperty(`--editor-motion-${key}-power`,String(motion.power));}
   if(persist)try{localStorage.setItem(KEY,JSON.stringify(preferences));}catch{}
  },[preferences,persist]);
  return [preferences,setPreferences] as const;

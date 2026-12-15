@@ -1,3 +1,4 @@
+import {motionProgress,type MotionCurve} from '../engine/editorPreferences';
 import {useEffect} from 'react';
 type ScrollRun={left:number;top:number;frame:number};
 const running=new Map<HTMLElement,ScrollRun>();
@@ -7,7 +8,8 @@ export function smoothScrollBy(element:HTMLElement,x:number,y:number){
  if(document.documentElement.dataset.editorMotion==='off'||!duration||matchMedia('(prefers-reduced-motion: reduce)').matches){cancelScrollMotion(element);element.scrollLeft+=x;element.scrollTop+=y;return;}
  const old=running.get(element),left=Math.max(0,Math.min(element.scrollWidth-element.clientWidth,(old?.left??element.scrollLeft)+x)),top=Math.max(0,Math.min(element.scrollHeight-element.clientHeight,(old?.top??element.scrollTop)+y));
  cancelScrollMotion(element);const initialLeft=element.scrollLeft,initialTop=element.scrollTop,start=performance.now(),run:ScrollRun={left,top,frame:0};running.set(element,run);
- const step=(now:number)=>{if(!element.isConnected){running.delete(element);return;}const t=Math.min(1,(now-start)/duration),ease=1-(1-t)**3;element.scrollLeft=initialLeft+(left-initialLeft)*ease;element.scrollTop=initialTop+(top-initialTop)*ease;if(t<1)run.frame=requestAnimationFrame(step);else running.delete(element);};run.frame=requestAnimationFrame(step);
+ const style=getComputedStyle(document.documentElement),curve=(style.getPropertyValue('--editor-motion-scroll-curve').trim()||'in-out') as MotionCurve,power=Number(style.getPropertyValue('--editor-motion-scroll-power'))||3;
+ const step=(now:number)=>{if(!element.isConnected){running.delete(element);return;}const t=Math.min(1,(now-start)/duration),ease=motionProgress(t,curve,power);element.scrollLeft=initialLeft+(left-initialLeft)*ease;element.scrollTop=initialTop+(top-initialTop)*ease;if(t<1)run.frame=requestAnimationFrame(step);else running.delete(element);};run.frame=requestAnimationFrame(step);
 }
 export function useScrollMotion(){useEffect(()=>{
  const wheel=(event:WheelEvent)=>{
