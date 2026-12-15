@@ -8,5 +8,5 @@ for(const mode of ['success','cancel','guard','failure'] as const)test(`syntheti
   return JSON.stringify({native:{peakPrivateBytes:mode==='guard'?5*1024**3:1024}});
  }});
  expect(current).toEqual(original);expect(initial).toEqual(original);expect(result.restored).toBe(true);
- if(mode==='success'){expect(result.error).toBeNull();expect(result.results).toHaveLength(8);}else expect(result.cancelled||result.error!==null).toBe(true);
+ if(mode==='success'){expect(result.error).toBeNull();expect(result.results).toHaveLength(14);}else expect(result.cancelled||result.error!==null).toBe(true);
 });

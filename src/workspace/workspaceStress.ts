@@ -1,4 +1,4 @@
-import {dockId,dockLeaves,type Workspace,type PanelKind} from '../engine/workspace';
+import {dockId,dockLeaves,moveWorkspacePanel,rootOf,type Workspace,type PanelKind} from '../engine/workspace';
 export interface StressMeasurement {stage:string;report:string}
 /** Layout-only experiment: no project/history mutation. Finally always restores
  * the original layout, including on cancellation or resource guard failure.
@@ -22,6 +22,16 @@ export async function runWorkspaceStress(options:{initial:Workspace;apply:(w:Wor
   for(const kind of ['modules','object','states','scene'] as PanelKind[]){
    check();const detached={...second.workspace.detached};for(const host of [first.host,second.host]){const root=detached[host];if(root?.type==='tabs')detached[host]={...root,active:second.workspace.panels.find(p=>p.host===host&&p.kind===kind)!.id};}
    options.apply({...second.workspace,detached});await sample(`Два окна: ${kind}`);
+  }
+  let transferred=second.workspace;
+  const panel=transferred.panels.find(p=>p.host===first.host&&p.kind==='object')!;
+  for(let cycle=1;cycle<=2;cycle++){
+   for(const destination of [null,second.host,first.host]){
+    check();await options.flush();
+    transferred=moveWorkspacePanel(transferred,panel.id,destination,dockLeaves(rootOf(transferred,destination))[0]?.id??null,'center');
+    options.apply(transferred);await options.waitReady([first.host,second.host],signal);
+    await sample(`Перенос ${cycle}: ${destination===null?'редактор':destination===second.host?'второе окно':'первое окно'}`);
+   }
   }
  }catch(error){failure=error instanceof Error?error.message:String(error);}
  finally{options.progress('Восстановление раскладки');try{await options.flush();}catch(error){failure??=String(error);}options.apply(backup);}
