@@ -222,6 +222,9 @@ export function Scene(props: SceneProps) {
   const artBrush=!edgeTool&&(props.tool==="brush"||((props.tool==="warp"||props.tool==="deform"||props.tool==="pen"||(props.tool==='transform'&&artPointTarget))&&chosenPointTool==="brush"));
   const artPickMode=artBrush||chosenPointTool==="brush"?"move":chosenPointTool==="marquee"?"rect":chosenPointTool??"move";
   const artArea=useRef<{objectId:string;shape:"rect"|"lasso";path:Vec2[];points:ArtSelectionPoint[];previous:Set<string>;mode:"replace"|"add"|"subtract"}|null>(null);
+  const [livePressure,setLivePressure]=useState(0);
+  const pressureDisplay=useRef({raw:0,effective:0,shown:0,lastUpdate:0,point:null as Vec2|null});
+  const updatePressure=(raw:number,effective:number,point:Vec2|null)=>{const current=pressureDisplay.current;current.raw=raw;current.effective=effective;current.point=point;if(!raw||performance.now()-current.lastUpdate>40){current.lastUpdate=performance.now();setLivePressure(raw);}};
   const [artPressure,setArtPressure]=usePanelState('scene.artPressure',true);
   const [artPressureCurve,setArtPressureCurve]=usePanelState<PressureCurve>('scene.artPressureCurve',defaultPressureCurve);
   const [artHardness,setArtHardness]=usePanelState('scene.artHardness',.5);
@@ -268,6 +271,7 @@ export function Scene(props: SceneProps) {
   const commitArtTopology=(id:string,command:ArtTopologyCommand)=>{const object=propsRef.current.preset.objects.find(o=>o.id===id);propsRef.current.onArtTopology(id,{...command,...(object&&artToolRef.current.symmetry?{symmetry:{angle:artToolRef.current.angle,center:axisCenter(object)}}:{})});};
   const startFloatingPaste=()=>{const clip=heldArtMesh(),id=propsRef.current.primaryId;if(!clip||!id)return;floatingPaste.current={clip,objectId:id,at:artClipCenter(clip)};setArtContext(null);markDirty();};
   const finishArtDrag=()=>{
+    updatePressure(0,0,null);
     const drag=artDrag.current;if(!drag)return;artDrag.current=null;
     if(drag.shape)propsRef.current.onPenDragEnd?.();else propsRef.current.onDragEnd?.();
   };
@@ -512,7 +516,11 @@ export function Scene(props: SceneProps) {
       for(const p of [world,tip]){ctx.beginPath();ctx.arc(p.x,p.y,5/zoom,0,Math.PI*2);ctx.fillStyle="#d6a2ed";ctx.fill();}ctx.restore();
     }
     if(artToolRef.current.brush&&hover.current){
-      ctx.save();ctx.strokeStyle="#b3e5db";ctx.lineWidth=1/zoom;ctx.beginPath();ctx.arc(hover.current.x,hover.current.y,artToolRef.current.radius,0,Math.PI*2);ctx.stroke();
+      const pressure=pressureDisplay.current;pressure.shown+=(pressure.effective-pressure.shown)*.3;
+      if(Math.abs(pressure.effective-pressure.shown)>.005)loop.current?.request();
+      ctx.save();ctx.fillStyle=`rgba(130,213,193,${pressure.shown*.3})`;ctx.beginPath();ctx.moveTo(hover.current.x,hover.current.y);ctx.arc(hover.current.x,hover.current.y,artToolRef.current.radius,-Math.PI/2,-Math.PI/2+Math.PI*2*pressure.shown);ctx.closePath();ctx.fill();
+      if(pressure.point&&artDrag.current?.brush&&!artDrag.current.brush.dynamic){ctx.setLineDash([4/zoom,4/zoom]);ctx.strokeStyle='#82d5c180';ctx.beginPath();ctx.arc(pressure.point.x,pressure.point.y,artToolRef.current.radius,0,Math.PI*2);ctx.moveTo(hover.current.x,hover.current.y);ctx.lineTo(pressure.point.x,pressure.point.y);ctx.stroke();ctx.setLineDash([]);}
+      ctx.strokeStyle="#b3e5db";ctx.lineWidth=1/zoom;ctx.beginPath();ctx.arc(hover.current.x,hover.current.y,artToolRef.current.radius,0,Math.PI*2);ctx.stroke();
       if(artTarget&&artToolRef.current.symmetry){
         const matrix=objectMatrix(artTarget,frame?.objects[artTarget.id]??staticValues(artTarget)),p=artEditorPoint(artTarget,hover.current,matrix);
         const center=axisCenter(artTarget),reflected=reflectArtVector({x:p.x-center.x,y:p.y-center.y},artToolRef.current.angle);
@@ -888,7 +896,7 @@ export function Scene(props: SceneProps) {
             <label>Радиус<input aria-label="Радиус кисти артмеша" type="number" min={1} max={1000} value={artRadius} onChange={e=>setArtRadius(Math.max(1,Math.min(1000,Number(e.target.value)||1)))}/></label>
             <label>Жёсткость<input aria-label="Жёсткость кисти артмеша" type="range" min={0} max={1} step={.01} value={artHardness} onChange={e=>setArtHardness(Number(e.target.value))}/></label>
             <label title="Нажим стилуса управляет силой сдвига; мышь всегда использует полную силу"><input type="checkbox" aria-label="Нажим пера — сила кисти" checked={artPressure} onChange={e=>setArtPressure(e.target.checked)}/>Нажим пера → сила</label>
-            <PressureCurveEditor value={artPressureCurve} onChange={setArtPressureCurve} disabled={!artPressure}/>
+            <PressureCurveEditor pressure={livePressure} value={artPressureCurve} onChange={setArtPressureCurve} disabled={!artPressure}/>
             <label>Режим<select aria-label="Режим кисти артмеша" value={artDynamic?"dynamic":"static"} onChange={e=>setArtDynamic(e.target.value==="dynamic")}><option value="static">Статичная</option><option value="dynamic">Динамичная</option></select></label>
            </SceneToolOptions>
            <SceneToolOptions label="Симметрия артмеша" active={artSymmetry} icon={<FlipHorizontal2 size={15}/>} onClick={()=>setArtSymmetry(v=>!v)}>
@@ -1303,6 +1311,7 @@ export function Scene(props: SceneProps) {
               const brush=drag.brush;
               const rawPressure=brush?brushPressure(event,brush.pressure):1;
               const pressure=brush&&brush.pressure&&event.pointerType==="pen"?pressureResponse(rawPressure,brush.curve):rawPressure;
+              if(brush)updatePressure(rawPressure,pressure,scenePoint(event));
               if(brush?.dynamic){
                 const world=scenePoint(event),last=artEditorPoint(drag.object,brush.last,drag.matrix);
                 // Drag returns before the idle hover handler. Keep the displayed
