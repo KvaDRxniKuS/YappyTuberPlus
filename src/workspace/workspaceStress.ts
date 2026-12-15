@@ -3,7 +3,7 @@ export interface StressMeasurement {stage:string;report:string}
 /** Layout-only experiment: no project/history mutation. Finally always restores
  * the original layout, including on cancellation or resource guard failure.
  */
-export async function runWorkspaceStress(options:{initial:Workspace;apply:(w:Workspace)=>void;flush:()=>Promise<void>;waitReady:(hosts:string[],signal:AbortSignal)=>Promise<void>;measure:(stage:string)=>Promise<string>;signal:AbortSignal;progress:(stage:string)=>void;inspect?:(stage:string)=>Promise<void>}){
+export async function runWorkspaceStress(options:{initial:Workspace;apply:(w:Workspace)=>void;flush:()=>Promise<void>;waitReady:(hosts:string[],signal:AbortSignal)=>Promise<void>;waitClosed?:(hosts:string[])=>Promise<void>;measure:(stage:string)=>Promise<string>;signal:AbortSignal;progress:(stage:string)=>void;inspect?:(stage:string)=>Promise<void>}){
  const {initial,signal}=options;
  if(initial.panels.some(p=>p.window==='open'))throw new Error('Перед синтетическим тестом верните или закройте дочерние окна.');
  const backup=structuredClone(initial),results:StressMeasurement[]=[];
@@ -13,11 +13,11 @@ export async function runWorkspaceStress(options:{initial:Workspace;apply:(w:Wor
   const host=dockId(),kinds:PanelKind[]=['scene','modules','object','states'],panels=kinds.map(kind=>({id:dockId(),kind,binding:'auto',host,window:'open' as const}));
   return {host,workspace:{...w,panels:[...w.panels,...panels],detached:{...w.detached,[host]:{id:dockId(),type:'tabs' as const,tabs:panels.map(p=>p.id),active:panels[0].id}}}};
  };
- let failure:string|null=null;
+ let failure:string|null=null,closeError:string|null=null,closeConfirmed:boolean|null=null;const testHosts:string[]=[];
  try{
   await options.flush();await sample('Редактор: исходный уровень');
-  const first=addHost(backup);options.apply(first.workspace);await options.waitReady([first.host],signal);await sample('Одно дочернее окно');
-  const second=addHost(first.workspace);options.apply(second.workspace);await options.waitReady([first.host,second.host],signal);await sample('Два дочерних окна');
+  const first=addHost(backup);testHosts.push(first.host);options.apply(first.workspace);await options.waitReady([first.host],signal);await sample('Одно дочернее окно');
+  const second=addHost(first.workspace);testHosts.push(second.host);options.apply(second.workspace);await options.waitReady([first.host,second.host],signal);await sample('Два дочерних окна');
   // Exercise each panel family without mutating the model or running callbacks.
   for(const kind of ['modules','object','states','scene'] as PanelKind[]){
    check();const detached={...second.workspace.detached};for(const host of [first.host,second.host]){const root=detached[host];if(root?.type==='tabs')detached[host]={...root,active:second.workspace.panels.find(p=>p.host===host&&p.kind===kind)!.id};}
@@ -34,10 +34,10 @@ export async function runWorkspaceStress(options:{initial:Workspace;apply:(w:Wor
    }
   }
  }catch(error){failure=error instanceof Error?error.message:String(error);}
- finally{options.progress('Восстановление раскладки');try{await options.flush();}catch(error){failure??=String(error);}options.apply(backup);}
+ finally{options.progress('Восстановление раскладки');try{await options.flush();}catch(error){failure??=String(error);}options.apply(backup);if(options.waitClosed)try{await options.waitClosed(testHosts);closeConfirmed=true;}catch(error){closeConfirmed=false;closeError=error instanceof Error?error.message:String(error);failure??=closeError;}}
  // Even a guard stop needs an after-restore measurement: otherwise the report
  // cannot show whether closing synthetic hosts changed resource usage. Preserve
  // the original failure and never continue the experiment or ignore cancellation.
- if(!signal.aborted)try{await sample('После закрытия тестовых окон');}catch(error){failure??=error instanceof Error?error.message:String(error);}
- return {version:1,cancelled:signal.aborted,error:failure,results,restored:true,baselineLeaves:dockLeaves(backup.root).length};
+ if(!signal.aborted&&closeConfirmed!==false)try{await sample('После закрытия тестовых окон');}catch(error){failure??=error instanceof Error?error.message:String(error);}
+ return {version:1,cancelled:signal.aborted,error:failure,closeConfirmed,closeError,results,restored:true,baselineLeaves:dockLeaves(backup.root).length};
 }

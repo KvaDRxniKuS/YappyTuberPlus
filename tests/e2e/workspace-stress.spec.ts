@@ -16,3 +16,11 @@ test('guard stop restores first and retains an after-close sample without hiding
  const result=await runWorkspaceStress({initial,signal:controller.signal,apply:w=>{current=w;},flush:async()=>{},waitReady:async()=>{},progress:()=>{},measure:async stage=>{stages.push(stage);calls++;if(stage==='После закрытия тестовых окон')expect(current).toEqual(initial);return JSON.stringify({native:{peakPrivateBytes:calls===2?5*1024**3:1024}});}});
  expect(result.error).toContain('4 ГиБ');expect(stages).toEqual(['Редактор: исходный уровень','Одно дочернее окно','После закрытия тестовых окон']);expect(result.results.at(-1)?.stage).toBe('После закрытия тестовых окон');
 });
+
+test('post-close sample waits for window closure, timeout is reported and never mislabeled',async()=>{
+ const initial=defaultWorkspace(),controller=new AbortController();let released!:()=>void;const closed=new Promise<void>(r=>released=r),stages:string[]=[];let observedHosts:string[]=[];
+ const task=runWorkspaceStress({initial,signal:controller.signal,apply:()=>{},flush:async()=>{},waitReady:async()=>{},waitClosed:async hosts=>{observedHosts=hosts;await closed;},progress:()=>{},measure:async stage=>{stages.push(stage);return JSON.stringify({native:{peakPrivateBytes:stages.length===2?5*1024**3:1}});}});
+ await expect.poll(()=>observedHosts.length).toBe(1);expect(stages).not.toContain('После закрытия тестовых окон');released();const result=await task;expect(result.closeConfirmed).toBe(true);expect(stages.at(-1)).toBe('После закрытия тестовых окон');
+ const failed=await runWorkspaceStress({initial,signal:new AbortController().signal,apply:()=>{},flush:async()=>{},waitReady:async()=>{},waitClosed:async()=>{throw new Error('close timeout');},progress:()=>{},measure:async()=>JSON.stringify({native:{peakPrivateBytes:5*1024**3}})});
+ expect(failed.closeConfirmed).toBe(false);expect(failed.closeError).toBe('close timeout');expect(failed.error).toContain('4 ГиБ');expect(failed.results.some(r=>r.stage==='После закрытия тестовых окон')).toBe(false);
+});
