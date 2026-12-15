@@ -7,7 +7,7 @@ export class PanelUiStore {
  snapshot=()=>this.values;
  subscribe=(fn:()=>void)=>{this.listeners.add(fn);return()=>{this.listeners.delete(fn);};};
  set<T>(key:string,value:T){if(Object.is(this.values[key],value))return;this.values={...this.values,[key]:value};this.publish(true);}
- replace(value:PanelUiValues){this.values=value;this.publish(false);}
+ replace(value:PanelUiValues){if(this.values===value||JSON.stringify(this.values)===JSON.stringify(value))return;this.values=value;this.publish(false);}
  private publish(remote:boolean){try{localStorage.setItem(`yappy.panel-ui.${this.panel}`,JSON.stringify(this.values));}catch{}this.listeners.forEach(fn=>fn());if(remote&&typeof window!=='undefined')window.dispatchEvent(new CustomEvent('yappy-panel-ui',{detail:{panel:this.panel,values:this.values}}));}
 }
 const stores=new Map<string,PanelUiStore>();

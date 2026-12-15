@@ -1,3 +1,4 @@
+import {ObjectTreePicker} from './ObjectTreePicker';
 import {ObjectDataField} from "./ObjectDataField";
 import { useEffect, useRef, useState } from "react";
 import { ImageUp } from "lucide-react";
@@ -53,7 +54,7 @@ export function MaskSection({ object, mask, objects, onChange }: {
   const [error, setError] = useState<string | null>(null);
   // Поиск по именам: и по фигурам, и по файлам проекта. Списки бывают длинные,
   // и «пролистать глазами» — не способ найти нужный файл.
-  const [shapeQuery, setShapeQuery] = useState("");
+
   const [fileQuery, setFileQuery] = useState("");
   const [files, setFiles] = useState<AssetUsage[]>([]);
   // Пока поле в фокусе, текст не переписываем: иначе курсор прыгал бы на
@@ -113,7 +114,7 @@ export function MaskSection({ object, mask, objects, onChange }: {
 
   const pickedShape = shapes.find((item) => item.id === mask?.shapeId) ?? null;
   const visibleFiles = files.filter((entry) => matches(fileQuery, entry.name));
-  const visibleShapes = shapes.filter((entry) => matches(shapeQuery, entry.name));
+
 
   return (
     <div className="property-section compact-section">
@@ -127,20 +128,7 @@ export function MaskSection({ object, mask, objects, onChange }: {
 
       {source === "shape" && (
         <>
-          <input
-            className="mask-search"
-            type="search"
-            placeholder="Поиск фигуры по имени"
-            value={shapeQuery}
-            onChange={(event) => setShapeQuery(event.target.value)}
-          />
-          <label className="select-property">
-            <span>Фигура</span>
-            <select value={mask?.shapeId ?? ""} onChange={(event) => update({ shapeId: event.target.value })}>
-              <option value="">— выберите фигуру —</option>
-              {visibleShapes.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
-          </label>
+          <div className="select-property"><span>Фигура</span><ObjectTreePicker objects={objects} value={mask?.shapeId??''} onChange={shapeId=>update({shapeId})} label="Фигура маски" allowEmpty disabledIds={objects.filter(item=>item.kind!=='shape'||item.id===object.id).map(item=>item.id)}/></div>
           {pickedShape && (
             <p className="behaviour-hint">
               Берутся контуры фигуры с её текущей позой: если фигуру двигают или

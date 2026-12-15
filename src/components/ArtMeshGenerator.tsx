@@ -1,3 +1,4 @@
+import {ObjectTreePicker} from './ObjectTreePicker';
 import {TabStrip} from './TabStrip';
 import {DeferredNumberInput} from "./DeferredNumberInput";
 import {X,Grid3X3} from "lucide-react";
@@ -13,6 +14,7 @@ export function ArtMeshGenerator({width:sourceWidth,height:sourceHeight,nextId,o
  const [targetTab,setTargetTab]=useState<"object"|"descendants">("object");
  const batch=targetTab==="descendants"?batchOptions:undefined;
  const explicitGroup=!batch&&object?.kind==="group";
+ const [groupCols,setGroupCols]=useState(4),[groupRows,setGroupRows]=useState(4),[groupInset,setGroupInset]=useState(0);
  const [groupWidth,setGroupWidth]=useState(sourceWidth>0?sourceWidth:400),[groupHeight,setGroupHeight]=useState(sourceHeight>0?sourceHeight:400);
  const width=explicitGroup?groupWidth:sourceWidth,height=explicitGroup?groupHeight:sourceHeight;
  const [cols,setCols]=useState(4),[rows,setRows]=useState(4),[inset,setInset]=useState(0);
@@ -48,6 +50,7 @@ export function ArtMeshGenerator({width:sourceWidth,height:sourceHeight,nextId,o
  const result=useMemo(()=>{try{
   if(mode==="alpha"&&(snapshot.key!==sourceKey||snapshot.error))return {mesh:null,meshes:[],error:snapshot.error||"Чтение alpha-масок…"};
   const generate=(o?:RigObject)=>{
+   if(batch&&o?.kind==='group')return generateRegularArt(groupCols,groupRows,o.width,o.height,groupInset,o.artMesh?.nextId??0);
    if(mode==="regular"||o?.kind==='group')return generateRegularArt(cols,rows,!batch?width:o?.width??width,!batch?height:o?.height??height,inset,o?(o.artMesh?.nextId??0):nextId);
    const raster=o?snapshot.rasters.get(o.id):undefined;if(!raster)throw new Error("Нет alpha-маски объекта.");
    return generateAlphaArt(raster,{threshold,padding,contourSpacing,interiorSpacing,simplification,layout:alphaLayout,nextId:o?(o.artMesh?.nextId??0):nextId});
@@ -57,7 +60,7 @@ export function ArtMeshGenerator({width:sourceWidth,height:sourceHeight,nextId,o
    return {mesh:meshes.find(m=>m.id===previewId)?.mesh??meshes[0]?.mesh??null,meshes,error:meshes.length?"":"Нет подходящих потомков в выбранной области."};
   }
   return {mesh:generate(object),meshes:[],error:""};
- }catch(error){return {mesh:null,meshes:[],error:mode==="alpha"?(error instanceof Error?error.message:"Ошибка alpha-генерации."):"Проверьте размеры: 2–32 узла; отступ меньше половины меньшей стороны каждого объекта."};}},[cols,rows,width,height,inset,nextId,batch?.objects,batch?.root,scope,onlyMissing,previewId,mode,snapshot,sourceKey,threshold,padding,contourSpacing,interiorSpacing,simplification,alphaLayout,object]);
+ }catch(error){return {mesh:null,meshes:[],error:mode==="alpha"?(error instanceof Error?error.message:"Ошибка alpha-генерации."):"Проверьте размеры: 2–32 узла; отступ меньше половины меньшей стороны каждого объекта."};}},[groupCols,groupRows,groupInset,cols,rows,width,height,inset,nextId,batch?.objects,batch?.root,scope,onlyMissing,previewId,mode,snapshot,sourceKey,threshold,padding,contourSpacing,interiorSpacing,simplification,alphaLayout,object]);
  const mesh=result.mesh;
  const previewTarget=targets.find(o=>o.id===previewId)??targets[0];
  const previewWidth=batch?previewTarget?.width??width:width,previewHeight=batch?previewTarget?.height??height:height;
@@ -80,14 +83,15 @@ export function ArtMeshGenerator({width:sourceWidth,height:sourceHeight,nextId,o
 
    <div className="dialog-body artmesh-generator-layout">
    <div className="artmesh-generator-settings">
-    <h4>Параметры</h4>{batch&&<p>Группы: регулярная сетка по размерам каждой группы. Alpha применяется к текстурированным объектам.</p>}
+    <h4>Параметры</h4>{batch&&<><fieldset><legend>Регулярная сетка групп</legend><label>Столбцов групп<DeferredNumberInput min={2} max={32} value={groupCols} onCommit={setGroupCols}/></label><label>Строк групп<DeferredNumberInput min={2} max={32} value={groupRows} onCommit={setGroupRows}/></label><label>Отступ групп<DeferredNumberInput min={0} value={groupInset} onCommit={setGroupInset}/></label></fieldset><p>Группы: регулярная сетка по размерам каждой группы. Alpha применяется к текстурированным объектам.</p></>}
     <p>Числа применяются по Enter, при выходе из поля или через 5 секунд без ввода.</p>
     {batch&&<>
      <label>Область <select aria-label="Область подготовки" value={scope} onChange={e=>setScope(e.target.value as "direct"|"all")}><option value="direct">Прямые потомки</option><option value="all">Все вложенные потомки</option></select></label>
      <label className="check-line"><input type="checkbox" checked={onlyMissing} onChange={e=>setOnlyMissing(e.target.checked)}/>Только без нового артмеша</label>
      <label className="check-line"><input type="checkbox" checked={inherit} onChange={e=>setInherit(e.target.checked)}/>Включить наследование деформации у обрабатываемых объектов</label>
      <p>Будет обработано: {targets.length}. Существующие сетки будут заменены у {targets.filter(o=>o.artMesh).length} объектов. Неподдерживаемые типы и нулевые размеры: {descendants.filter(o=>!artGenerationSupported(o)).length}. Настройки наследования без галочки не меняются.</p>
-     <label>Предпросмотр объекта <select aria-label="Объект предпросмотра" value={previewTarget?.id??""} onChange={e=>setPreviewId(e.target.value)}>{targets.map(o=><option key={o.id} value={o.id}>{o.name||o.id}</option>)}</select></label>
+     <ObjectTreePicker label="Объект предпросмотра" objects={targets} value={previewTarget?.id??''} onChange={setPreviewId}/>
+
     </>}
     {explicitGroup&&<>
       <p>Явная нетекстурированная поверхность группы. Размеры сохранятся только при применении. Позиция, пивот и параметры потомков не меняются; сетка не подгоняется под них автоматически.</p>
