@@ -1,3 +1,4 @@
+import {StreamedLinkedFrame} from './linkedFrame';
 import {ObjectTreePicker} from '../components/ObjectTreePicker';
 import React from 'react';
 import {RightPanel} from '../components/RightPanel';
@@ -5,12 +6,13 @@ import {TreePanel} from '../components/TreePanel';
 import {Scene} from '../components/Scene';
 import {Inspector} from '../components/Inspector';
 const components={ObjectTreePicker,RightPanel,TreePanel,Scene,Inspector};
-export type WireValue=null|boolean|string|number|{tag:'alias';path:string}|{tag:'ref';path:string;value:WireValue}|{tag:'undefined'}|{tag:'callback';path:string}|{tag:'array';items:WireValue[]}|{tag:'object';entries:[string,WireValue][]}|{tag:'element';type:string;key:string|null;props:WireValue};
+const LIVE_FRAME=Symbol('linked-live-frame');
+export type WireValue=null|boolean|string|number|{tag:'live-frame'}|{tag:'alias';path:string}|{tag:'ref';path:string;value:WireValue}|{tag:'undefined'}|{tag:'callback';path:string}|{tag:'array';items:WireValue[]}|{tag:'object';entries:[string,WireValue][]}|{tag:'element';type:string;key:string|null;props:WireValue};
 export type Callbacks=Map<string,(...args:any[])=>unknown>;
 // Immutable project views often repeat these same large values in nested panels.
 const sharedSnapshotValue=(path:string)=>/\.props\.(?:frame|objects|modules|canvas)$/.test(path);
 /** No eval/module loading from the wire. Only explicit component and property types. */
-export function encodePanel(value:unknown,callbacks:Callbacks,path='root',depth=0,frames=new WeakMap<object,string>()):WireValue {
+export function encodePanel(value:unknown,callbacks:Callbacks,path='root',depth=0,frames=new WeakMap<object,string>(),streamFrames=false):WireValue {
  if(depth>100)throw new Error('Panel data exceeds nesting limit');
  if(value===null||typeof value==='string'||typeof value==='boolean'||typeof value==='number')return value;
  if(value===undefined)return {tag:'undefined'};
@@ -19,17 +21,24 @@ export function encodePanel(value:unknown,callbacks:Callbacks,path='root',depth=
  if(React.isValidElement(value)){
   const type=typeof value.type==='string'?`html:${value.type}`:value.type===React.Fragment?'fragment':Object.entries(components).find(([,component])=>component===value.type)?.[0];
   if(!type)throw new Error('Unsupported linked component');
-  return {tag:'element',type,key:value.key,props:encodePanel(value.props,callbacks,`${path}.props`,depth+1,frames)};
+  const stream=streamFrames&&(type==='RightPanel'||type==='Inspector');
+  const source=stream?{...(value.props as object),frame:null}:value.props;
+  const props=encodePanel(source,callbacks,`${path}.props`,depth+1,frames,streamFrames);
+  if(stream&&props&&typeof props==='object'&&props.tag==='object')props.entries=props.entries.map(([key,item])=>[key,key==='frame'?{tag:'live-frame'}:item]);
+  return {tag:'element',type,key:value.key,props};
  }
  if(path.endsWith('.frameRef')&&value&&typeof value==='object'&&'current' in value)return {tag:'ref',path,value:null};
- if(Array.isArray(value)){const result:WireValue={tag:'array',items:value.map((v,i)=>encodePanel(v,callbacks,`${path}.${i}`,depth+1,frames))};if(sharedSnapshotValue(path))frames.set(value,path);return result;}
- if(typeof value==='object'){const result:WireValue={tag:'object',entries:Object.entries(value).map(([key,v])=>[key,encodePanel(v,callbacks,`${path}.${key}`,depth+1,frames)])};if(sharedSnapshotValue(path))frames.set(value,path);return result;}
+ if(Array.isArray(value)){const result:WireValue={tag:'array',items:value.map((v,i)=>encodePanel(v,callbacks,`${path}.${i}`,depth+1,frames,streamFrames))};if(sharedSnapshotValue(path))frames.set(value,path);return result;}
+ if(typeof value==='object'){const result:WireValue={tag:'object',entries:Object.entries(value).map(([key,v])=>[key,encodePanel(v,callbacks,`${path}.${key}`,depth+1,frames,streamFrames)])};if(sharedSnapshotValue(path))frames.set(value,path);return result;}
  throw new Error('Unsupported linked value');
 }
+/** Only snapshots use streamed-frame markers; RPC values remain ordinary wire data. */
+export function encodeLinkedPanel(value:unknown,callbacks:Callbacks){return encodePanel(value,callbacks,'root',0,new WeakMap(),true);}
 export interface WireCallbacks {current:(path:string,args:unknown[])=>unknown;values:Map<string,(...args:unknown[])=>unknown>}
 export function decodePanel(value:WireValue,call:(path:string,args:unknown[])=>unknown,depth=0,refs?:Map<string,{current:any}>,callbacks?:WireCallbacks,aliases=new Map<string,unknown>(),path='root'):any {
  if(depth>100)throw new Error('Panel data exceeds nesting limit');
  if(value===null||typeof value!=='object')return value;
+ if(value.tag==='live-frame')return LIVE_FRAME;
  if(value.tag==='alias'){if(!aliases.has(value.path))throw new Error('Unknown linked snapshot alias');return aliases.get(value.path);}
  if(value.tag==='ref'){let ref=refs?.get(value.path);if(!ref){ref={current:null};refs?.set(value.path,ref);}if(value.value!==null)ref.current=decodePanel(value.value,call,depth+1,refs,callbacks);return ref;}
  if(value.tag==='undefined')return undefined;
@@ -39,7 +48,9 @@ export function decodePanel(value:WireValue,call:(path:string,args:unknown[])=>u
  if(value.tag==='element'){
   const type=value.type==='fragment'?React.Fragment:value.type.startsWith('html:')?value.type.slice(5):Object.hasOwn(components,value.type)?components[value.type as keyof typeof components]:null;
   if(!type||typeof type==='string'&&!/^[a-z][a-z0-9-]*$/.test(type))throw new Error('Unsupported linked component');
-  return React.createElement(type as React.ElementType,{...decodePanel(value.props,call,depth+1,refs,callbacks,aliases,`${path}.props`),key:value.key});
+  const props=decodePanel(value.props,call,depth+1,refs,callbacks,aliases,`${path}.props`);
+  if(props?.frame===LIVE_FRAME&&(value.type==='RightPanel'||value.type==='Inspector'))return React.createElement(StreamedLinkedFrame,{component:type as React.ElementType,componentProps:props,key:value.key});
+  return React.createElement(type as React.ElementType,{...props,key:value.key});
  }
  throw new Error('Unsupported wire value');
 }

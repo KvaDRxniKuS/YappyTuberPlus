@@ -13,7 +13,7 @@ import type {DockEdge} from '../engine/workspace';
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {dockLeaves,moveWorkspaceGroup,moveWorkspaceNode,moveWorkspacePanel,panelHost,placeDockTab,readWorkspace,windowDockRoot,type PanelInstance,type Workspace} from '../engine/workspace';
 import {createLinkBus,flushEditors,type LinkBus,type LinkMessage} from './linkBus';
-import {encodePanel,decodePanel,type Callbacks} from './linkWire';
+import {encodePanel,encodeLinkedPanel,decodePanel,type Callbacks} from './linkWire';
 import {openLinkedWindow,type LinkedWindowHandle} from './linkedWindow';
 import {panelUiStore} from './panelUi';
 /** The owner alone executes callbacks and holds project/history/simulation. */
@@ -51,7 +51,7 @@ export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,ren
    if(snapshots.changed(`layout:${host}`,workspace))bus.current?.send({session,host,type:'layout',workspace});
    let changed=false,forceFrame=false;
    for(const panel of current.value.panels.filter(p=>p.window==='open'&&panelHost(p)===host))try{
-    const handlers:Callbacks=new Map(),started=performance.now(),tree=encodePanel(current.render(panel,dockLeaves(root).some(l=>l.active===panel.id)),handlers);recordPanelEncode(performance.now()-started);callbacks.current.set(panel.id,handlers);
+    const handlers:Callbacks=new Map(),started=performance.now(),tree=encodeLinkedPanel(current.render(panel,dockLeaves(root).some(l=>l.active===panel.id)),handlers);recordPanelEncode(performance.now()-started);callbacks.current.set(panel.id,handlers);
     const payload={panel:panel.id,tree,physicsTests:[...physicsTest],epoch:epoch.current.revision,ui:panelUiStore(panel.id).snapshot()};
     const panelKey=panelSnapshotKey(host,panel.id);if(snapshots.changed(`panel:${panelKey}`,payload)){changed=true;if(!initializedPanels.has(panelKey)){initializedPanels.add(panelKey);forceFrame=true;}bus.current?.send({session,host,type:'snapshot',...payload});}
    }catch(e){setError(String(e));}

@@ -31,3 +31,9 @@ test('shared immutable object list is serialized once across nested inspector',a
  const objects=[{id:'a',script:'distinct-object-script'.repeat(100)}];const view=React.createElement(RightPanel as any,{objects,inspector:React.createElement(Inspector as any,{objects})});
  const wire=encodePanel(view,new Map());expect(JSON.stringify(wire).split('distinct-object-script').length-1).toBe(100);const decoded=decodePanel(wire,()=>{});expect(decoded.props.objects).toBe(decoded.props.inspector.props.objects);expect(decoded.props.objects).toEqual(objects);
 });
+test('linked panel structural snapshots exclude volatile frames while preserving ordinary RPC encoding',async()=>{
+ const React=(await import('react')).default,{RightPanel}=await import('../../src/components/RightPanel'),{Inspector}=await import('../../src/components/Inspector'),{encodeLinkedPanel}=await import('../../src/workspace/linkWire');
+ const make=(seq:number)=>{const frame={seq,objects:{example:{heavy:`secret-${seq}`}}};return React.createElement(RightPanel as any,{frame,inspector:React.createElement(Inspector as any,{frame})});};
+ const first=encodeLinkedPanel(make(1),new Map()),second=encodeLinkedPanel(make(2),new Map());expect(first).toEqual(second);expect(JSON.stringify(first)).not.toContain('secret-');expect(JSON.stringify(first).match(/live-frame/g)).toHaveLength(2);
+ expect(JSON.stringify(encodePanel(make(1),new Map()))).toContain('secret-1');
+});
