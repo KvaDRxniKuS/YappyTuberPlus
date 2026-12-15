@@ -225,8 +225,10 @@ export function Scene(props: SceneProps) {
   const artPickMode=artBrush||chosenPointTool==="brush"?"move":chosenPointTool==="marquee"?"rect":chosenPointTool??"move";
   const artArea=useRef<{objectId:string;shape:"rect"|"lasso";path:Vec2[];points:ArtSelectionPoint[];previous:Set<string>;mode:"replace"|"add"|"subtract"}|null>(null);
   const [livePressure,setLivePressure]=useState(0);
-  const pressureDisplay=useRef({raw:0,effective:0,shown:0,lastUpdate:0,point:null as Vec2|null});
-  const updatePressure=(raw:number,effective:number,point:Vec2|null)=>{const current=pressureDisplay.current;current.raw=raw;current.effective=effective;current.point=point;if(!raw||performance.now()-current.lastUpdate>40){current.lastUpdate=performance.now();setLivePressure(raw);}};
+  const pressureDisplay=useRef({raw:0,effective:0,shown:0,point:null as Vec2|null});
+  const pressureUiFrame=useRef(0);
+  useEffect(()=>()=>cancelAnimationFrame(pressureUiFrame.current),[]);
+  const updatePressure=(raw:number,effective:number,point:Vec2|null)=>{const current=pressureDisplay.current;current.raw=raw;current.effective=effective;current.point=point;if(!pressureUiFrame.current)pressureUiFrame.current=requestAnimationFrame(()=>{pressureUiFrame.current=0;setLivePressure(pressureDisplay.current.raw);});};
   const [artPressure,setArtPressure]=usePanelState('scene.artPressure',true);
   const [artPressureCurve,setArtPressureCurve]=usePanelState<PressureCurve>('scene.artPressureCurve',defaultPressureCurve);
   const [artHardness,setArtHardness]=usePanelState('scene.artHardness',.5);
@@ -238,8 +240,8 @@ export function Scene(props: SceneProps) {
   const [artContext,setArtContext]=useState<{x:number;y:number}|null>(null);
   const floatingPaste=useRef<{clip:ArtMeshClip;objectId:string;at:Vec2}|null>(restored.current.floatingPaste??null);
   const axisDrag=useRef<{object:RigObject;matrix:Affine;rotate:boolean;center:Vec2}|null>(null);
-  const artToolRef=useRef({brush:artBrush,radius:artRadius,symmetry:artSymmetry,angle:artSymmetryAngle,reference:artReference,axes:artAxes,pointTarget:artPointTarget});
-  artToolRef.current={brush:artBrush,radius:artRadius,symmetry:artSymmetry,angle:artSymmetryAngle,reference:artReference,axes:artAxes,pointTarget:artPointTarget};
+  const artToolRef=useRef({brush:artBrush,radius:artRadius,hardness:artHardness,symmetry:artSymmetry,angle:artSymmetryAngle,reference:artReference,axes:artAxes,pointTarget:artPointTarget});
+  artToolRef.current={brush:artBrush,radius:artRadius,hardness:artHardness,symmetry:artSymmetry,angle:artSymmetryAngle,reference:artReference,axes:artAxes,pointTarget:artPointTarget};
   const edgeHighlights=useRef<string[]>([]);
   const artEdgeAnchor=useRef<{objectId:string;id:string}|null>(restored.current.edgeAnchor??null);
   const [selectionCount,setSelectionCount]=useState(0);
@@ -520,7 +522,7 @@ export function Scene(props: SceneProps) {
     if(artToolRef.current.brush&&hover.current){
       const pressure=pressureDisplay.current;pressure.shown+=(pressure.effective-pressure.shown)*.3;
       if(Math.abs(pressure.effective-pressure.shown)>.005)loop.current?.request();
-      ctx.save();ctx.fillStyle=`rgba(130,213,193,${pressure.shown*.3})`;ctx.beginPath();ctx.moveTo(hover.current.x,hover.current.y);ctx.arc(hover.current.x,hover.current.y,artToolRef.current.radius,-Math.PI/2,-Math.PI/2+Math.PI*2*pressure.shown);ctx.closePath();ctx.fill();
+      ctx.save();const radius=artToolRef.current.radius,hardness=Math.max(0,Math.min(.999,artToolRef.current.hardness));const gradient=ctx.createRadialGradient(hover.current.x,hover.current.y,0,hover.current.x,hover.current.y,radius);gradient.addColorStop(0,`rgba(130,213,193,${pressure.shown*.3})`);gradient.addColorStop(hardness,`rgba(130,213,193,${pressure.shown*.3})`);gradient.addColorStop(1,'rgba(130,213,193,0)');ctx.fillStyle=gradient;ctx.beginPath();ctx.arc(hover.current.x,hover.current.y,radius,0,Math.PI*2);ctx.fill();
       if(pressure.point&&artDrag.current?.brush&&!artDrag.current.brush.dynamic){ctx.setLineDash([4/zoom,4/zoom]);ctx.strokeStyle='#82d5c180';ctx.beginPath();ctx.arc(pressure.point.x,pressure.point.y,artToolRef.current.radius,0,Math.PI*2);ctx.moveTo(hover.current.x,hover.current.y);ctx.lineTo(pressure.point.x,pressure.point.y);ctx.stroke();ctx.setLineDash([]);}
       ctx.strokeStyle="#b3e5db";ctx.lineWidth=1/zoom;ctx.beginPath();ctx.arc(hover.current.x,hover.current.y,artToolRef.current.radius,0,Math.PI*2);ctx.stroke();
       if(artTarget&&artToolRef.current.symmetry){
@@ -1041,6 +1043,7 @@ export function Scene(props: SceneProps) {
             // чужие объекты, иначе перо «переключает фокус» вместо рисования.
             if (current.tool === "pen" && !current.pen && !artBrush) return;
             const point = scenePoint(event);
+            if(artBrush&&event.pointerType==='pen'){const raw=brushPressure(event,true);updatePressure(raw,artPressure?pressureResponse(raw,artPressureCurve):1,point);hover.current=point;markDirty();}
             const selectedObject=current.preset.objects.find(o=>o.id===current.primaryId);
             if(floatingPaste.current&&selectedObject){const paste=floatingPaste.current;if(paste.objectId===selectedObject.id){const matrix=objectMatrix(selectedObject,liveFrame(current.preset)?.objects[selectedObject.id]??staticValues(selectedObject));paste.at=artEditorPoint(selectedObject,point,matrix);const before=new Set(selectedObject.artMesh?.vertices.map(v=>v.id)??[]),command:ArtTopologyCommand={type:'paste',clip:paste.clip,at:paste.at,...(artSymmetry?{symmetry:{angle:artSymmetryAngle,center:axisCenter(selectedObject)}}:{})};commitArtTopology(selectedObject.id,command);const next=editArtTopology(selectedObject,command);artSelection.current={objectId:selectedObject.id,ids:new Set(next.artMesh!.vertices.filter(v=>!before.has(v.id)).map(v=>v.id))};markDirty();return;}}
             if(selectedObject&&artToolRef.current.symmetry){const matrix=objectMatrix(selectedObject,liveFrame(current.preset)?.objects[selectedObject.id]??staticValues(selectedObject)),local=artEditorPoint(selectedObject,point,matrix),center=axisCenter(selectedObject),a=artToolRef.current.angle*Math.PI/180;
@@ -1291,6 +1294,7 @@ export function Scene(props: SceneProps) {
             interaction.current = { type: "drag", ids: [targetObject.id], start: point, initial, pending: null, moved: false };
           }}
           onPointerMove={(event) => {
+            if(artBrush&&event.pointerType==='pen'){const raw=brushPressure(event,true),point=scenePoint(event);updatePressure(raw,artPressure?pressureResponse(raw,artPressureCurve):1,point);hover.current=point;markDirty();}
             if(groupDrag.current){const d=groupDrag.current,end=scenePoint(event);
               if(d.handle==='pivot'){if(pointFrame.current)pointPivot.current={signature:pointFrame.current.signature,point:end};markDirty();return;}
               const deltas:ArtOffsets={};for(const v of d.vertices){const target=transformArtPoint(v.world,d.start,end,d.bounds,d.handle,d.pivot,event.shiftKey),shown=artEditorPoint(d.object,target,d.matrix),local=inverseArtEditorPoint(shown,v.local,d.deform);if(local)deltas[v.id]={x:local.x-v.local.x,y:local.y-v.local.y};}
@@ -1315,7 +1319,6 @@ export function Scene(props: SceneProps) {
               const brush=drag.brush;
               const rawPressure=brush?brushPressure(event,brush.pressure):1;
               const pressure=brush&&brush.pressure&&event.pointerType==="pen"?pressureResponse(rawPressure,brush.curve):rawPressure;
-              if(brush)updatePressure(rawPressure,pressure,scenePoint(event));
               if(brush?.dynamic){
                 const world=scenePoint(event),last=artEditorPoint(drag.object,brush.last,drag.matrix);
                 // Drag returns before the idle hover handler. Keep the displayed
@@ -1438,6 +1441,7 @@ export function Scene(props: SceneProps) {
             queueLive(() => propsRef.current.onDragObjects(ids, initial, delta));
           }}
           onPointerUp={(event) => {
+            if(event.pointerType==='pen'&&artBrush){updatePressure(0,0,null);markDirty();}
             if(groupDrag.current){const d=groupDrag.current;groupDrag.current=null;if(d.handle!=='pivot')propsRef.current.onDragEnd?.();markDirty();return;}
             if(axisDrag.current){axisDrag.current=null;markDirty();return;}
             if(transformDrag.current){transformDrag.current=null;propsRef.current.onDragEnd?.();markDirty();return;}
@@ -1471,6 +1475,7 @@ export function Scene(props: SceneProps) {
             if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
           }}
           onPointerCancel={() => {
+            updatePressure(0,0,null);
             axisDrag.current=null;
             if(groupDrag.current){const d=groupDrag.current;groupDrag.current=null;if(d.handle!=='pivot')propsRef.current.onDragEnd?.();}
             if(transformDrag.current){transformDrag.current=null;propsRef.current.onDragEnd?.();}

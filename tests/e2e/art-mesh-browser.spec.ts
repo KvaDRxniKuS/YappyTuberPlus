@@ -772,3 +772,9 @@ test('brush settings remain visible over scene interaction and show pressure val
  const settings=page.getByRole('group',{name:'Настройки: Кисть артмеша'});await expect(settings).toBeVisible();await expect(settings.getByLabel('Текущий нажим пера')).toContainText('Нажим:');
  const canvas=page.locator('.scene-viewport canvas').first(),box=(await canvas.boundingBox())!;await page.mouse.click(box.x+box.width/2,box.y+box.height/2);await expect(settings).toBeVisible();await brush.click();await expect(settings).toBeHidden();
 });
+
+test('stationary pen pressure updates the pinned brush readout without dragging vertices',async({page})=>{
+ const preset=project();await open(page,preset);await page.getByRole('button',{name:'Кисть артмеша',exact:true}).click();const readout=page.getByLabel('Текущий нажим пера');await expect(readout).toBeVisible();
+ const canvas=page.locator('.scene-viewport canvas').first(),box=(await canvas.boundingBox())!,event={pointerType:'pen',pointerId:77,clientX:box.x+20,clientY:box.y+20,buttons:1};
+ await canvas.dispatchEvent('pointermove',{...event,pressure:.2});await expect(readout).toContainText('Нажим: 20%');await canvas.dispatchEvent('pointermove',{...event,pressure:.8});await expect(readout).toContainText('Нажим: 80%');expect((await stored(page)).objects[0].artMesh).toEqual(preset.objects[0].artMesh);
+});
