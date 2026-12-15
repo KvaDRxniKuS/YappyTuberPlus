@@ -294,3 +294,15 @@ CPU: 100% = все логические ядра. Private commit — сумма 
 - Код приложения в рамках этого документа ещё не менялся.
 - Следующее действие: этап 1.1 — аудит транспорта/очередей/удержания ресурсов,
   минимальный воспроизводимый сценарий с дочерними окнами и исходные измерения.
+
+### Transport checkpoint 1
+- Added acknowledged per-host visual frame backpressure: at most one in flight
+  plus the latest pending frame. Editing commands are never coalesced. Lost ack,
+  stale ack, endpoint reload and removed hosts have bounded recovery/cleanup.
+- Linked callbacks now retain stable identities across snapshots and call the
+  current dispatcher. Callback closures no longer capture the entire incoming
+  snapshot message; this removes a concrete avoidable retention/churn mechanism.
+- Unit regressions 3 passed; TypeScript passed; linked draft-return and cross-window
+  drop browser regressions 2 passed. Changes pushed in 8f532af / 2baadf5.
+- These are preventative transport/retention fixes, not proof that the Windows
+  multi-GiB growth is resolved. Synthetic diagnostic and native comparison remain.
