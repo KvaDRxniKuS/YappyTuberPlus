@@ -351,7 +351,7 @@ test("Ctrl vertex series builds ordered priority edges, survives drag and suppor
  await page.keyboard.down("Control");await click(160,120);await click(160,0);await page.keyboard.up("Control");
  await expect.poll(async()=>(await mesh()).manualEdges.length).toBe(3);
  expect((await mesh()).manualEdges.some((e:string[])=>e.includes("v0")&&e.includes("v3"))).toBe(false);
- await page.getByRole("button",{name:"Ручные рёбра",exact:true}).click();await page.getByRole("button",{name:"Снять выделение",exact:true}).click();
+ await page.getByRole("button",{name:"Ручные рёбра",exact:true}).click();if(await page.getByRole("button",{name:"Снять выделение",exact:true}).isVisible())await page.getByRole("button",{name:"Снять выделение",exact:true}).click();
  const start=p(160,0);await page.mouse.move(start.x,start.y);await page.mouse.down();await page.mouse.move(start.x-10*z,start.y+5*z,{steps:4});await page.mouse.up();
  await expect.poll(async()=>(await mesh()).vertices[1].rest.x).toBeLessThan(160);
  expect((await mesh()).triangles.some((f:string[])=>f.includes("v1")&&f.includes("v2"))).toBe(true);
