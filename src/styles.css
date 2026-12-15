@@ -2748,3 +2748,13 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 .artmesh-dropdown summary { cursor:pointer; list-style:none; border:1px solid #3b4653; border-radius:5px; padding:5px 9px; white-space:nowrap; }
 .artmesh-dropdown summary::after { content:' ▾'; }
 .artmesh-dropdown > div { position:absolute; z-index:45; top:100%; left:0; min-width:160px; display:flex; flex-direction:column; gap:4px; padding:6px; background:#20262e; border:1px solid #536171; border-radius:5px; box-shadow:0 6px 16px #0008; }
+.dock-tabs { position:relative; isolation:isolate; }
+.dock-active-shape { position:absolute; pointer-events:none; z-index:0; border-radius:5px; background:#304353; border:1px solid #526b7e; transition:left var(--editor-motion-indicator-duration,180ms), top var(--editor-motion-indicator-duration,180ms), width var(--editor-motion-indicator-duration,180ms), height var(--editor-motion-indicator-duration,180ms); }
+.dock-tab { z-index:1; }
+.dock-tab [role=tab][aria-selected=true] { background:transparent; }
+.dock-drop-zones { position:absolute; pointer-events:none; z-index:21; }
+.dock-drop-zone { position:absolute; display:grid; place-items:center; background:#2438499c; border:1px dashed #739dbd; color:#a9c8df; border-radius:5px; width:28px; height:28px; }
+.dock-drop-zone.zone-active { background:#448dc7d9; color:white; border-style:solid; }
+.zone-left { left:10px; top:calc(50% - 14px); }.zone-right { right:10px; top:calc(50% - 14px); }
+.zone-top { top:10px; left:calc(50% - 14px); }.zone-bottom { bottom:10px; left:calc(50% - 14px); }
+.zone-center { top:calc(50% - 14px); left:calc(50% - 14px); }
