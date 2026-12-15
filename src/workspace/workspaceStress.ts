@@ -35,6 +35,9 @@ export async function runWorkspaceStress(options:{initial:Workspace;apply:(w:Wor
   }
  }catch(error){failure=error instanceof Error?error.message:String(error);}
  finally{options.progress('Восстановление раскладки');try{await options.flush();}catch(error){failure??=String(error);}options.apply(backup);}
- if(!signal.aborted&&!failure)try{await sample('После закрытия тестовых окон');}catch(error){failure=error instanceof Error?error.message:String(error);}
+ // Even a guard stop needs an after-restore measurement: otherwise the report
+ // cannot show whether closing synthetic hosts changed resource usage. Preserve
+ // the original failure and never continue the experiment or ignore cancellation.
+ if(!signal.aborted)try{await sample('После закрытия тестовых окон');}catch(error){failure??=error instanceof Error?error.message:String(error);}
  return {version:1,cancelled:signal.aborted,error:failure,results,restored:true,baselineLeaves:dockLeaves(backup.root).length};
 }
