@@ -1,6 +1,7 @@
 # Нативная обратная связь: роадмап непрерывной работы
 
-Статус: согласованный объём следующего этапа, реализация ещё не начата.
+Статус: реализация и целевые проверки выполняются; общая регрессия запущена.
+Нативная приёмка не закрыта: см. `NATIVE_FEEDBACK_ACCEPTANCE.md`.
 Этот документ продолжает `WORKSPACE_ROADMAP.md`, а не отменяет историю проверок.
 Последние уточнения пользователя имеют приоритет над ранними предложениями.
 
@@ -291,9 +292,7 @@ CPU: 100% = все логические ядра. Private commit — сумма 
 ## Журнал выполнения
 
 - План создан по нативной обратной связи и последним уточнениям пользователя.
-- Код приложения в рамках этого документа ещё не менялся.
-- Следующее действие: этап 1.1 — аудит транспорта/очередей/удержания ресурсов,
-  минимальный воспроизводимый сценарий с дочерними окнами и исходные измерения.
+- История реализации — в checkpoints ниже; старый исходный статус заменён.
 
 ### Transport checkpoint 1
 - Added acknowledged per-host visual frame backpressure: at most one in flight
@@ -306,3 +305,40 @@ CPU: 100% = все логические ядра. Private commit — сумма 
   drop browser regressions 2 passed. Changes pushed in 8f532af / 2baadf5.
 - These are preventative transport/retention fixes, not proof that the Windows
   multi-GiB growth is resolved. Synthetic diagnostic and native comparison remain.
+
+### Implementation checkpoints after transport
+
+- Data/layout: final synchronous editor snapshot + inert return; States ownership
+  cleanup; fixed-panel tree selection; per-group MRU; adjacent-only splitter
+  resizing; project/object error reset; Settings Escape. Targeted regressions passed.
+- Profiles/save: reserved Modified name, immutable Standard fallback, real-file
+  Saving/Saved status. Native file writes/errors/exit still require Windows.
+- Shared UI: oriented capsule TabStrip, vertical Settings, horizontal generator,
+  directional content entry, one indicator, cancellable FLIP and per-type motion.
+- Picker audit: fixed panel targets (App + wire registry), MaskSection shape source
+  (only other shapes eligible), generator preview target (batch candidates only).
+  DeformationSources is a multi-select ancestor-only persistent tree and remains
+  specialized. Parent assignment is direct tree drag/drop; physics node hierarchy,
+  variables, modules, light shape enum and asset selectors are not object references.
+- Mesh: compact copy/paste menus, dynamic selection action, dedicated pair/chain
+  edge cursor with independent endpoints, live pressure/strength/static ghost,
+  independent group regular-grid columns/rows/inset in mixed batches. Targeted
+  edge, clipboard, pressure, descendant Apply/Undo browser checks passed.
+- Keys: physical tool and app command bindings, conflict checks/persistence/reset,
+  Settings guide and tooltips using current bindings; child history/file commands
+  flush drafts before dispatch to owner. Contextual text/tree commands retain defaults.
+- Diagnostics: cancelable layout-isolated two-host test, per-kind samples, two
+  repeated owner/child/child transfer cycles, 4 GiB guard between samples, restore
+  finally; unchanged panel UI snapshots no longer echo back. Unit success/cancel/
+  guard/failure restore checks 4 passed. Native memory attribution/improvement NOT
+  certified; automatic scenario does not type synthetic text into the user project.
+- Commits pushed immediately after targeted checks: c12dbfd, 514fe12, a0bf222,
+  8a36acf, cedb04c, 7c4420d, e33dca5, 40d9e32, 185a842, e53f48e.
+- TypeScript passed. Frontend-only build passed in `.cache/frontend-roadmap-build`.
+  Release build correctly refused unknown bundled WASM (requires 36), Cargo absent.
+- Full suite is running with one retry; first-run timeouts and a stale dynamic
+  deselection locator are being tracked, not silently counted as clean passes.
+  Independent edge recheck after locator correction: 1 passed.
+
+Checkboxes above are acceptance criteria, not a claim of native completion.
+Native-dependent items remain open until the repeatable checklist has real results.
