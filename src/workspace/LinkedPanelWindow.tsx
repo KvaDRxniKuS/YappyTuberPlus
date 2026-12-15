@@ -34,6 +34,7 @@ export function LinkedPanelWindow({session,host}:{session:string;host:string}){
  };
  useEffect(()=>{
   const key=(event:KeyboardEvent)=>{
+   if(commandMatches('save',event)||commandMatches('saveAs',event)){event.preventDefault();action(commandMatches('saveAs',event)?'saveAs':'save');return;}
    if((event.target as HTMLElement)?.closest('input,textarea,select,[contenteditable="true"]'))return;
    const redo=commandMatches('redo',event);
    if(!commandMatches('undo',event)&&!redo)return;

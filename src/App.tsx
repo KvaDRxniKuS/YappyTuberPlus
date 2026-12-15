@@ -910,7 +910,7 @@ export default function App() {
   useEffect(() => {
     const keyboard = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
-      const editing = target.tagName === "INPUT" || target.tagName === "TEXTAREA" || !!target.closest(".cm-editor");
+      const editing = target.tagName === "INPUT" || target.tagName === "TEXTAREA" || !!target.closest(".cm-editor,[contenteditable=true],select");
       if(target.closest('[role=dialog],[role=alertdialog]'))return;
       const command = event.ctrlKey || event.metaKey;
       if (commandMatches("save",event)||commandMatches("saveAs",event)) {
@@ -1794,7 +1794,7 @@ export default function App() {
         </div>
       </header>
 
-      <DockWorkspace historyActions={{undo,redo}} frameRef={engine.frameRef} commandContext={linkedCommandContext} value={workspace} onChange={setWorkspace} apiRef={dockApi} render={(panel,active)=>panel.kind==='objects'?renderTree():panel.kind==='scene'?renderScene(panel.id):renderDetails(panel,active)}/>
+      <DockWorkspace historyActions={{undo,redo,save:()=>{void saveCurrent();},saveAs:()=>{void saveCurrentAs();}}} frameRef={engine.frameRef} commandContext={linkedCommandContext} value={workspace} onChange={setWorkspace} apiRef={dockApi} render={(panel,active)=>panel.kind==='objects'?renderTree():panel.kind==='scene'?renderScene(panel.id):renderDetails(panel,active)}/>
 
       <footer className="statusbar">
         <div className="status-left">

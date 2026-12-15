@@ -14,7 +14,7 @@ import {encodePanel,decodePanel,type Callbacks} from './linkWire';
 import {openLinkedWindow,type LinkedWindowHandle} from './linkedWindow';
 import {panelUiStore} from './panelUi';
 /** The owner alone executes callbacks and holds project/history/simulation. */
-export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,render:(p:PanelInstance,active:boolean)=>ReactNode,context:unknown,enabled:boolean,frameRef?:RefObject<RigFrame|null>,historyActions?:{undo:()=>void;redo:()=>void}){
+export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,render:(p:PanelInstance,active:boolean)=>ReactNode,context:unknown,enabled:boolean,frameRef?:RefObject<RigFrame|null>,historyActions?:{undo:()=>void;redo:()=>void;save?:()=>void;saveAs?:()=>void}){
  const session=useRef(crypto.randomUUID()).current,latest=useRef({value,onChange,render,context,historyActions});latest.current={value,onChange,render,context,historyActions};
  const [starting,setStarting]=useState<string[]>([]);
  const [drag,setDrag]=useState<SharedDockDrag|null>(null);
@@ -65,7 +65,7 @@ export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,ren
    if(message.type==='drag-state')broadcastDrag(message.drag??null);
    if(message.type==='drop'&&message.drag)move(message.drag,host,message.target??null,message.edge,message.before);
    if(message.type==='detach-drag'&&message.drag)detachDrag(message.drag,message.point);
-   if(message.type==='undo'||message.type==='redo')latest.current.historyActions?.[message.type]();
+   if(message.type==='undo'||message.type==='redo'||message.type==='save'||message.type==='saveAs')latest.current.historyActions?.[message.type]?.();
    if(message.type==='hello'){if(peers.get(host)!==message.endpoint){frames.reset(host);peers.set(host,message.endpoint);snapshots.forget(`layout:${host}`);for(const panel of current.panels.filter(p=>panelHost(p)===host))snapshots.forget(`panel:${panel.id}`);}setStarting(list=>list.includes(host)?list.filter(id=>id!==host):list);ready.current.add(host);clearTimeout(startup.current.get(host));startup.current.delete(host);bus.current?.send({session,host,type:'heartbeat'});snapshot(host);}
    if(message.type==='layout-edit'){
     const local=readWorkspace(message.workspace);const ids=new Set(dockLeaves(local.root).flatMap(l=>l.tabs));
