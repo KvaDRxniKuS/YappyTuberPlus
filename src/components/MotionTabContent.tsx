@@ -1,6 +1,6 @@
 import {Component,createRef,type ReactNode} from 'react';
 type Props={value:string;index:number;orientation:'horizontal'|'vertical';className:string;children?:ReactNode;onElement?:(element:HTMLDivElement|null,value:string)=>void;role?:string};
-type Snapshot={copy:HTMLElement;left:number;top:number;width:number;height:number;oldIndex:number}|null;
+type Snapshot={copy:HTMLElement;left:number;top:number;width:number;height:number;oldIndex:number;dialog?:{width:number;height:number}}|null;
 /** getSnapshotBeforeUpdate captures the outgoing DOM before React replaces it.
  * The inert clone is presentation only; no live components are duplicated. */
 export class MotionTabContent extends Component<Props>{
@@ -14,7 +14,8 @@ export class MotionTabContent extends Component<Props>{
   const parent=root.parentElement;if(!parent)return null;const box=root.getBoundingClientRect(),origin=parent.getBoundingClientRect(),copy=root.cloneNode(true) as HTMLElement;
   const canvases=root.querySelectorAll('canvas'),copies=copy.querySelectorAll('canvas');canvases.forEach((canvas,index)=>{try{copies[index]?.getContext('2d')?.drawImage(canvas,0,0);}catch{/* Tainted canvases cannot be captured. */}});
   copy.setAttribute('aria-hidden','true');copy.inert=true;copy.removeAttribute('role');copy.querySelectorAll('[id]').forEach(el=>el.removeAttribute('id'));
-  return {copy,left:box.left-origin.left+parent.scrollLeft,top:box.top-origin.top+parent.scrollTop,width:box.width,height:box.height,oldIndex:previous.index};
+  const dialog=root.closest<HTMLElement>('.editor-settings-dialog'),dialogBox=dialog?.getBoundingClientRect();
+  return {copy,left:box.left-origin.left+parent.scrollLeft,top:box.top-origin.top+parent.scrollTop,width:box.width,height:box.height,oldIndex:previous.index,dialog:dialogBox?{width:dialogBox.width,height:dialogBox.height}:undefined};
  }
  componentDidUpdate(_previous:Props,_state:unknown,snapshot:Snapshot){
   if(_previous.value!==this.props.value){_previous.onElement?.(null,_previous.value);this.props.onElement?.(this.root.current,this.props.value);}
@@ -22,7 +23,9 @@ export class MotionTabContent extends Component<Props>{
   const {copy,left,top,width,height,oldIndex}=snapshot;Object.assign(copy.style,{position:'absolute',left:`${left}px`,top:`${top}px`,width:`${width}px`,height:`${height}px`,margin:'0',pointerEvents:'none',zIndex:'1'});parent.appendChild(copy);this.outgoing=copy;
   const style=getComputedStyle(document.documentElement),duration=parseFloat(style.getPropertyValue('--editor-motion-tabSwitch-duration')),easing=style.getPropertyValue('--editor-motion-tabSwitch-easing').trim()||'ease-in-out',direction=this.props.index>=oldIndex?1:-1,axis=this.props.orientation==='vertical'?'Y':'X',offset=this.props.orientation==='vertical'?18:24;
   const incoming=root.animate([{transform:`translate${axis}(${direction*offset}px)`,opacity:.45},{transform:`translate${axis}(0px)`,opacity:1}],{duration,easing});
-  const outgoing=copy.animate([{transform:`translate${axis}(0px)`,opacity:1},{transform:`translate${axis}(${-direction*offset}px)`,opacity:0}],{duration,easing});this.animations=[incoming,outgoing];outgoing.onfinish=()=>this.cancel();
+  const outgoing=copy.animate([{transform:`translate${axis}(0px)`,opacity:1},{transform:`translate${axis}(${-direction*offset}px)`,opacity:0}],{duration,easing});this.animations=[incoming,outgoing];
+  const dialog=root.closest<HTMLElement>('.editor-settings-dialog'),target=dialog?.getBoundingClientRect();if(dialog&&target&&snapshot.dialog&&(Math.abs(snapshot.dialog.width-target.width)>.5||Math.abs(snapshot.dialog.height-target.height)>.5)){this.animations.push(dialog.animate([{width:`${snapshot.dialog.width}px`,height:`${snapshot.dialog.height}px`},{width:`${target.width}px`,height:`${target.height}px`}],{duration,easing}));}
+  outgoing.onfinish=()=>this.cancel();
  }
  render(){return <div ref={this.root} className={this.props.className} role={this.props.role}>{this.props.children}</div>;}
 }

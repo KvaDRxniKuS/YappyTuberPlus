@@ -67,6 +67,7 @@ test('settings tab switch animates outgoing inert content and incoming live cont
  await setup(page);await page.getByRole('button',{name:'Параметры',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Параметры приложения'});
  await dialog.getByRole('tab',{name:'Анимации',exact:true}).click();const outgoing=dialog.locator('.editor-settings-content[aria-hidden=true]');await expect(outgoing).toHaveCount(1);await expect(outgoing).toHaveAttribute('inert','');
  const live=dialog.getByRole('tabpanel');expect(await live.evaluate(el=>el.getAnimations().length)).toBeGreaterThan(0);expect(await outgoing.evaluate(el=>el.getAnimations().length)).toBeGreaterThan(0);
+ expect(await dialog.evaluate(el=>el.getAnimations().some(animation=>(animation.effect as KeyframeEffect).getKeyframes().some(frame=>frame.height!==undefined)))).toBe(true);
  await expect(outgoing).toHaveCount(0);await expect(dialog.getByLabel('Анимации редактора')).toBeVisible();
 });
 
