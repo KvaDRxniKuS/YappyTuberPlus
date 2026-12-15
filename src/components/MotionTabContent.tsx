@@ -4,10 +4,10 @@ type Snapshot={copy:HTMLElement;left:number;top:number;width:number;height:numbe
 /** getSnapshotBeforeUpdate captures the outgoing DOM before React replaces it.
  * The inert clone is presentation only; no live components are duplicated. */
 export class MotionTabContent extends Component<Props>{
- private root=createRef<HTMLDivElement>();private outgoing:HTMLElement|null=null;private animations:Animation[]=[];private observer:MutationObserver|null=null;
+ private root=createRef<HTMLDivElement>();private outgoing:HTMLElement|null=null;private animations:Animation[]=[];private observer:MutationObserver|null=null;private media:MediaQueryList|null=null;
  private cancel=()=>{for(const animation of this.animations)animation.cancel();this.animations=[];this.outgoing?.remove();this.outgoing=null;};
- componentDidMount(){this.props.onElement?.(this.root.current,this.props.value);this.observer=new MutationObserver(this.cancel);this.observer.observe(document.documentElement,{attributes:true,attributeFilter:['style','data-editor-motion']});}
- componentWillUnmount(){this.props.onElement?.(null,this.props.value);this.observer?.disconnect();this.cancel();}
+ componentDidMount(){this.props.onElement?.(this.root.current,this.props.value);this.observer=new MutationObserver(this.cancel);this.observer.observe(document.documentElement,{attributes:true,attributeFilter:['style','data-editor-motion']});this.media=matchMedia('(prefers-reduced-motion: reduce)');this.media.addEventListener('change',this.cancel);}
+ componentWillUnmount(){this.props.onElement?.(null,this.props.value);this.observer?.disconnect();this.media?.removeEventListener('change',this.cancel);this.cancel();}
  getSnapshotBeforeUpdate(previous:Props):Snapshot{
   const root=this.root.current;if(!root||previous.value===this.props.value||document.documentElement.dataset.editorMotion==='off'||matchMedia('(prefers-reduced-motion: reduce)').matches)return null;
   const duration=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--editor-motion-tabSwitch-duration'));if(!duration)return null;
