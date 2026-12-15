@@ -10,8 +10,8 @@ export function useDockTabMotion(root:RefObject<HTMLElement|null>,order:string){
  useLayoutEffect(()=>{
   const host=root.current;if(!host)return;
   const style=getComputedStyle(document.documentElement);
-  const duration=Number.parseFloat(style.getPropertyValue('--editor-motion-duration'))||180;
-  const enabled=document.documentElement.dataset.editorMotion!=='off'&&!matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const duration=Number.parseFloat(style.getPropertyValue('--editor-motion-tabMove-duration')||style.getPropertyValue('--editor-motion-duration'));
+  const enabled=duration>0&&document.documentElement.dataset.editorMotion!=='off'&&!matchMedia('(prefers-reduced-motion: reduce)').matches;
   const origins=new Map<string,{left:number;top:number}>();
   for(const [id,old] of previous.current){
    // The old element can have been reparented/replaced during docking.

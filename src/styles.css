@@ -2729,3 +2729,18 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 .object-picker-indent { width:24px; flex:none; }
 /* Dock projection coordinates are local to the workspace, not the viewport. */
 .dock-workspace { position:relative; }
+.editor-tabstrip { position:relative; display:flex; isolation:isolate; gap:4px; padding:3px; align-items:stretch; }
+.editor-tabstrip-vertical { flex-direction:column; align-self:flex-start; min-width:155px; }
+.editor-tabstrip button { position:relative; z-index:1; border:1px solid transparent; border-radius:5px; background:transparent; padding:8px 12px; text-align:left; white-space:nowrap; }
+.editor-tabstrip [role=tab][aria-selected=true] { background:transparent; color:#d9edff; }
+.editor-tab-indicator { position:absolute; z-index:0; pointer-events:none; border-radius:5px; background:#304353; border:1px solid #526b7e; transition:all var(--editor-motion-indicator-duration,180ms) cubic-bezier(.2,.7,.2,1); }
+.editor-settings-dialog { width:min(780px,calc(100vw - 32px)); }
+.editor-settings-layout { display:flex; gap:20px; min-height:240px; min-width:0; }
+.editor-settings-dialog nav { display:flex; }
+.editor-settings-content { flex:1; min-width:0; overflow:auto; max-height:65vh; }
+.editor-motion-row { display:flex; justify-content:space-between; gap:10px; }
+.editor-motion-row input[type=number] { width:75px; }
+.dock-tab { border-radius:5px; margin:2px; border:1px solid #303741; }
+.dock-tab button { border-radius:4px; }
+.dock-preview { transition-duration:var(--editor-motion-suggest-duration,180ms); }
+.dialog-backdrop { animation-duration:var(--editor-motion-dialog-duration,180ms); }

@@ -33,7 +33,7 @@ test('detached hosts follow owner motion changes without taking over preference 
  await expect(child.locator('.cm-content')).toBeVisible();await page.bringToFront();await page.getByRole('button',{name:'Параметры',exact:true}).click();
  const dialog=page.getByRole('dialog',{name:'Параметры приложения'});await dialog.getByRole('tab',{name:'Анимации',exact:true}).click();
  await dialog.getByLabel('Анимации редактора',{exact:true}).uncheck();await expect(child.locator('html')).toHaveAttribute('data-editor-motion','off');
- await dialog.getByLabel('Анимации редактора',{exact:true}).check();await dialog.getByLabel('Длительность анимаций',{exact:true}).fill('300');
- await expect(child.locator('html')).toHaveAttribute('data-editor-motion','on');await expect.poll(()=>child.locator('html').evaluate(el=>(el as HTMLElement).style.getPropertyValue('--editor-motion-duration'))).toBe('300ms');
- await child.bringToFront();await child.reload();await expect(child.locator('.cm-content')).toBeVisible();await expect.poll(()=>child.locator('html').evaluate(el=>(el as HTMLElement).style.getPropertyValue('--editor-motion-duration'))).toBe('300ms');
+ await dialog.getByLabel('Анимации редактора',{exact:true}).check();await dialog.getByLabel('Длительность: Перестановка вкладок',{exact:true}).fill('300');
+ await expect(child.locator('html')).toHaveAttribute('data-editor-motion','on');await expect.poll(()=>child.locator('html').evaluate(el=>(el as HTMLElement).style.getPropertyValue('--editor-motion-tabMove-duration'))).toBe('300ms');
+ await child.bringToFront();await child.reload();await expect(child.locator('.cm-content')).toBeVisible();await expect.poll(()=>child.locator('html').evaluate(el=>(el as HTMLElement).style.getPropertyValue('--editor-motion-tabMove-duration'))).toBe('300ms');
 });
