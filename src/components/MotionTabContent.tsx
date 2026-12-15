@@ -4,8 +4,8 @@ type Snapshot={copy:HTMLElement;left:number;top:number;width:number;height:numbe
 /** getSnapshotBeforeUpdate captures the outgoing DOM before React replaces it.
  * The inert clone is presentation only; no live components are duplicated. */
 export class MotionTabContent extends Component<Props>{
- private root=createRef<HTMLDivElement>();private outgoing:HTMLElement|null=null;private animations:Animation[]=[];private observer:MutationObserver|null=null;private media:MediaQueryList|null=null;
- private cancel=()=>{for(const animation of this.animations)animation.cancel();this.animations=[];this.outgoing?.remove();this.outgoing=null;};
+ private root=createRef<HTMLDivElement>();private outgoing:HTMLElement|null=null;private animations:Animation[]=[];private observer:MutationObserver|null=null;private media:MediaQueryList|null=null;private clipped:{element:HTMLElement;overflow:string}|null=null;
+ private cancel=()=>{for(const animation of this.animations)animation.cancel();this.animations=[];this.outgoing?.remove();this.outgoing=null;if(this.clipped){this.clipped.element.style.overflow=this.clipped.overflow;this.clipped=null;}};
  componentDidMount(){this.props.onElement?.(this.root.current,this.props.value);this.observer=new MutationObserver(this.cancel);this.observer.observe(document.documentElement,{attributes:true,attributeFilter:['style','data-editor-motion']});this.media=matchMedia('(prefers-reduced-motion: reduce)');this.media.addEventListener('change',this.cancel);}
  componentWillUnmount(){this.props.onElement?.(null,this.props.value);this.observer?.disconnect();this.media?.removeEventListener('change',this.cancel);this.cancel();}
  getSnapshotBeforeUpdate(previous:Props):Snapshot{
@@ -22,8 +22,10 @@ export class MotionTabContent extends Component<Props>{
   if(!snapshot)return;const root=this.root.current,parent=root?.parentElement;if(!root||!parent)return;this.cancel();
   const {copy,left,top,width,height,oldIndex}=snapshot;Object.assign(copy.style,{position:'absolute',left:`${left}px`,top:`${top}px`,width:`${width}px`,height:`${height}px`,margin:'0',pointerEvents:'none',zIndex:'1'});parent.appendChild(copy);this.outgoing=copy;
   const style=getComputedStyle(document.documentElement),duration=parseFloat(style.getPropertyValue('--editor-motion-tabSwitch-duration')),easing=style.getPropertyValue('--editor-motion-tabSwitch-easing').trim()||'ease-in-out',direction=this.props.index>=oldIndex?1:-1,axis=this.props.orientation==='vertical'?'Y':'X',offset=this.props.orientation==='vertical'?18:24;
-  const incoming=root.animate([{transform:`translate${axis}(${direction*offset}px)`,opacity:.45},{transform:`translate${axis}(0px)`,opacity:1}],{duration,easing});
-  const outgoing=copy.animate([{transform:`translate${axis}(0px)`,opacity:1},{transform:`translate${axis}(${-direction*offset}px)`,opacity:0}],{duration,easing});this.animations=[incoming,outgoing];
+  const swipe=document.documentElement.dataset.tabTransition==='swipe',distance=swipe?(axis==='Y'?root.getBoundingClientRect().height:root.getBoundingClientRect().width):offset;
+  if(swipe){this.clipped={element:parent,overflow:parent.style.overflow};parent.style.overflow='hidden';}
+  const incoming=root.animate(swipe?[{transform:`translate${axis}(${direction*distance}px)`},{transform:`translate${axis}(0px)`}]:[{transform:`translate${axis}(${direction*distance}px)`,opacity:.45},{transform:`translate${axis}(0px)`,opacity:1}],{duration,easing});
+  const outgoing=copy.animate(swipe?[{transform:`translate${axis}(0px)`},{transform:`translate${axis}(${-direction*distance}px)`}]:[{transform:`translate${axis}(0px)`,opacity:1},{transform:`translate${axis}(${-direction*distance}px)`,opacity:0}],{duration,easing});this.animations=[incoming,outgoing];
   const dialog=root.closest<HTMLElement>('.editor-settings-dialog'),target=dialog?.getBoundingClientRect();if(dialog&&target&&snapshot.dialog&&(Math.abs(snapshot.dialog.width-target.width)>.5||Math.abs(snapshot.dialog.height-target.height)>.5)){this.animations.push(dialog.animate([{width:`${snapshot.dialog.width}px`,height:`${snapshot.dialog.height}px`},{width:`${target.width}px`,height:`${target.height}px`}],{duration,easing}));}
   outgoing.onfinish=()=>this.cancel();
  }

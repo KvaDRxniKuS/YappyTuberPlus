@@ -35,6 +35,7 @@ export function useEditorPreferences(persist=true){
   if(!previousMotion.current&&preferences.animations)document.querySelectorAll('.dialog-backdrop,.overlay-dialog,.module-dialog').forEach(element=>element.classList.add('motion-no-enter'));
   previousMotion.current=preferences.animations;
   document.documentElement.dataset.editorMotion=preferences.animations?'on':'off';
+  document.documentElement.dataset.tabTransition=preferences.tabTransition;
   document.documentElement.style.setProperty('--editor-motion-duration',`${preferences.animationMs}ms`);
   for(const key of Object.keys(MOTION_TYPES) as MotionType[]){const motion=preferences.motion[key];document.documentElement.style.setProperty(`--editor-motion-${key}-duration`,`${preferences.animations&&motion.enabled?motion.ms:0}ms`);document.documentElement.style.setProperty(`--editor-motion-${key}-easing`,motionEasing(motion.curve,motion.power));document.documentElement.style.setProperty(`--editor-motion-${key}-curve`,motion.curve);document.documentElement.style.setProperty(`--editor-motion-${key}-power`,String(motion.power));}
   if(persist)try{localStorage.setItem(KEY,JSON.stringify(preferences));}catch{}

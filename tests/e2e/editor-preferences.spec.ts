@@ -14,3 +14,6 @@ test('power curves migrate safely and agree at their endpoints and midpoint',asy
  for(const curve of ['linear','in','out','in-out'] as const)for(const power of [2,3,4,5]){expect(motionProgress(0,curve,power)).toBe(0);expect(motionProgress(1,curve,power)).toBe(1);expect(motionEasing(curve,power)).toBeTruthy();}
  expect(motionProgress(.5,'in-out',5)).toBe(.5);expect(motionProgress(.5,'in',3)).toBe(.125);expect(motionProgress(.5,'out',3)).toBe(.875);
 });
+test('tab transition preference migrates legacy to fading and rejects unknown modes',()=>{
+ expect(readEditorPreferences({}).tabTransition).toBe('fading');expect(readEditorPreferences({tabTransition:'swipe'}).tabTransition).toBe('swipe');expect(readEditorPreferences({tabTransition:'unexpected'}).tabTransition).toBe('fading');
+});

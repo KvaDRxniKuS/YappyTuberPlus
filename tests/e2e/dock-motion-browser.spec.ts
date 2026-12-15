@@ -84,3 +84,14 @@ test('dragged tab starts settling from the released pointer position',async({pag
  const data=await tab.evaluate((el,drop)=>{const frame=(window as any).dockMotions.find((m:any)=>m.id==='globals').frames[0];const startTransform=new DOMMatrixReadOnly(frame.transform);const current=new DOMMatrixReadOnly(getComputedStyle(el).transform);return {startX:startTransform.m41,finalX:el.getBoundingClientRect().left-current.m41,drop};},{x,y});
  expect(Math.abs(data.finalX+data.startX-(x-10))).toBeLessThan(2);
 });
+
+test('swipe preference uses opaque full-distance vertical and horizontal transitions',async({page})=>{
+ await setup(page);await page.getByRole('button',{name:'Параметры',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Параметры приложения'});await dialog.getByRole('tab',{name:'Анимации',exact:true}).click();
+ const mode=dialog.getByLabel('Режим переключения вкладок');await expect(mode).toHaveValue('fading');await mode.selectOption('swipe');await expect(page.locator('html')).toHaveAttribute('data-tab-transition','swipe');
+ await dialog.getByRole('tab',{name:'Автосохранение',exact:true}).click();const live=dialog.getByRole('tabpanel');
+ const vertical=await live.evaluate(el=>({height:el.getBoundingClientRect().height,overflow:(el.parentElement as HTMLElement).style.overflow,frames:(el.getAnimations()[0]?.effect as KeyframeEffect)?.getKeyframes()}));
+ expect(vertical.overflow).toBe('hidden');expect(vertical.frames[0].opacity).toBeUndefined();expect(vertical.frames[1].opacity).toBeUndefined();expect(vertical.frames[0].transform).toContain('translateY');expect(Math.abs(parseFloat(vertical.frames[0].transform!.match(/[-\d.]+/)![0]))).toBeCloseTo(vertical.height,0);
+ await dialog.getByRole('button',{name:'Закрыть параметры'}).click();const leaf=page.locator('[data-dock-node="details"]');await leaf.getByRole('tab',{name:/^Состояния/}).click();
+ const horizontal=await leaf.locator('.dock-slot:not([aria-hidden=true])').evaluate(el=>({width:el.getBoundingClientRect().width,frames:(el.getAnimations()[0]?.effect as KeyframeEffect)?.getKeyframes()}));expect(horizontal.frames[0].opacity).toBeUndefined();expect(horizontal.frames[0].transform).toContain('translateX');expect(Math.abs(parseFloat(horizontal.frames[0].transform!.match(/[-\d.]+/)![0]))).toBeCloseTo(horizontal.width,0);
+ await expect(leaf.locator('.dock-slot[aria-hidden=true]')).toHaveCount(0);await expect(leaf.locator('.dock-slot:not([aria-hidden=true]) .dock-panel-content')).toHaveCount(1);
+});
