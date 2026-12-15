@@ -1,9 +1,10 @@
+import {useDialogContentResize} from '../workspace/useDialogContentResize';
 import {APP_COMMANDS,readCommandBindings,writeCommandBinding,resetCommandBindings} from '../engine/commandBindings';
 import {MotionTabContent} from './MotionTabContent';
 import {TabStrip} from './TabStrip';
 import {readToolBindings,writeToolBinding,resetToolBindings} from '../engine/toolBindings';
 import {SHORTCUT_GROUPS,TOOL_SHORTCUTS,toolKey} from '../engine/shortcuts';
-import {useEffect,useState,type Dispatch,type SetStateAction} from 'react';
+import {useEffect,useRef,useState,type Dispatch,type SetStateAction} from 'react';
 import {X} from 'lucide-react';
 import {AUTOSAVE_MINUTES,MOTION_TYPES,type MotionType,type EditorPreferences} from '../engine/editorPreferences';
 export function EditorSettingsDialog({value,onChange,onClose,initialTab='save'}:{initialTab?:'save'|'motion'|'keys';value:EditorPreferences;onChange:Dispatch<SetStateAction<EditorPreferences>>;onClose:()=>void}){
@@ -11,8 +12,8 @@ export function EditorSettingsDialog({value,onChange,onClose,initialTab='save'}:
  const [bindings,setBindings]=useState(readToolBindings),[bindingError,setBindingError]=useState('');
  useEffect(()=>{const sync=()=>setBindings(readToolBindings());window.addEventListener('storage',sync);return()=>window.removeEventListener('storage',sync);},[]);
  useEffect(()=>{const key=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();event.stopPropagation();onClose();}};window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);},[onClose]);
- const [tab,setTab]=useState<'save'|'motion'|'keys'>(initialTab);const patch=(next:Partial<EditorPreferences>)=>onChange(old=>({...old,...next}));
- return <div className="dialog-backdrop" onKeyDown={e=>{if(e.key==='Escape')onClose();}} onMouseDown={e=>{if(e.target===e.currentTarget)onClose();}}><section className="module-dialog editor-settings-dialog" role="dialog" aria-modal="true" aria-label="Параметры приложения">
+ const [tab,setTab]=useState<'save'|'motion'|'keys'>(initialTab),dialog=useRef<HTMLElement>(null);useDialogContentResize(dialog,tab);const patch=(next:Partial<EditorPreferences>)=>onChange(old=>({...old,...next}));
+ return <div className="dialog-backdrop" onKeyDown={e=>{if(e.key==='Escape')onClose();}} onMouseDown={e=>{if(e.target===e.currentTarget)onClose();}}><section ref={dialog} className="module-dialog editor-settings-dialog" role="dialog" aria-modal="true" aria-label="Параметры приложения">
   <header className="workspace-view-heading"><h2>Параметры</h2><button className="icon-button" aria-label="Закрыть параметры" onClick={onClose}><X size={18}/></button></header>
   <div className="editor-settings-layout"><TabStrip label="Настройки приложения" orientation="vertical" value={tab} onChange={id=>setTab(id as typeof tab)} items={[{id:'save',label:'Автосохранение'},{id:'motion',label:'Анимации'},{id:'keys',label:'Горячие клавиши'}]}/><MotionTabContent value={tab} index={['save','motion','keys'].indexOf(tab)} orientation="vertical" className="editor-settings-content" role="tabpanel">
 
