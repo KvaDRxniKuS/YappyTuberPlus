@@ -16,7 +16,7 @@ import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
  * Файл объекта лежит в хранилище webview (`asset:<id>`), поэтому URL берётся
  * хуком: пока IndexedDB читает блоб, строка показывает значок типа.
  */
-function TreeThumbnail({ object }: { object: RigObject }) {
+export function TreeThumbnail({ object }: { object: RigObject }) {
   const preview = useAssetUrl(object.image);
   const mediaPreview = useAssetUrl(object.media?.src);
   if (object.kind === "group") return <Folder size={15} />;

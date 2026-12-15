@@ -2716,3 +2716,14 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 .artmesh-generator-tabs { display: flex; gap: 8px; padding: 0 22px 12px; }
 .artmesh-generator-tabs [aria-selected="true"] { background: #293840; color: var(--accent); }
 .tree-selected-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; margin-top: 4px; }
+.object-tree-picker { position: relative; min-width: 0; flex: 1; }
+.object-picker-trigger { display:flex; align-items:center; gap:6px; width:100%; min-width:0; }
+.object-picker-trigger span { overflow:hidden; text-overflow:ellipsis; flex:1; text-align:left; }
+.object-tree-picker img { width:20px; height:20px; object-fit:contain; }
+.object-picker-popup { position:absolute; z-index:70; top:100%; left:0; width:max(240px,100%); max-width:calc(100vw - 40px); padding:8px; background:#20262e; border:1px solid #536171; border-radius:6px; box-shadow:0 10px 24px #0008; }
+.object-picker-popup input { width:100%; }
+.object-picker-popup [role=tree] { overflow:auto; max-height:300px; margin-top:6px; }
+.object-picker-row { display:flex; align-items:center; }
+.object-picker-row [role=treeitem] { display:flex; align-items:center; gap:6px; flex:1; min-width:0; text-align:left; }
+.object-picker-row [aria-selected=true] { background:#354a59; }
+.object-picker-indent { width:24px; flex:none; }

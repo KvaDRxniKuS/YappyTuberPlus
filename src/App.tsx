@@ -1,3 +1,4 @@
+import {ObjectTreePicker} from './components/ObjectTreePicker';
 import {EditorCloseFlow,ExclusiveTask,saveEditorSnapshot} from "./engine/editorFileFlow";
 import {useEditorPreferences} from "./workspace/useEditorPreferences";
 import {EditorSettingsDialog} from "./components/EditorSettingsDialog";
@@ -1612,7 +1613,7 @@ export default function App() {
     if(live&&panel.binding!=='auto')pinnedObjects.current.set(panel.id,live);
     const selected=live??(panel.binding!=='auto'?pinnedObjects.current.get(panel.id)??null:null);
     const selectedObjects=panel.binding==='auto'?preset.objects.filter(o=>selection.includes(o.id)):selected?[selected]:[];
-    return (<div className="dock-bound-view">{panel.binding!=='auto'&&<label className="dock-binding">{live?'Объект':'Объект удалён'}<select aria-label="Объект закреплённой панели" value={live?.id??''} onChange={e=>setWorkspace(current=>({...current,panels:current.panels.map(p=>p.id===panel.id?{...p,binding:e.target.value}:p)}))}><option value="" disabled>Выберите объект</option>{preset.objects.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></label>}<div style={{display:panel.binding!=='auto'&&!live?'none':'contents'}}><RightPanel active={active} panelTab={panel.kind as import("./components/RightPanel").Tab} onNavigate={kind=>dockApi.current?.open(kind)}
+    return (<div className="dock-bound-view">{panel.binding!=='auto'&&<label className="dock-binding">{live?'Объект':'Объект удалён'}<ObjectTreePicker objects={preset.objects} value={live?.id??''} label="Объект закреплённой панели" onChange={binding=>setWorkspace(current=>({...current,panels:current.panels.map(p=>p.id===panel.id?{...p,binding}:p)}))}/></label>}<div style={{display:panel.binding!=='auto'&&!live?'none':'contents'}}><RightPanel active={active} panelTab={panel.kind as import("./components/RightPanel").Tab} onNavigate={kind=>dockApi.current?.open(kind)}
           selected={selected}
           selectedCount={selection.length}
           objects={preset.objects}
