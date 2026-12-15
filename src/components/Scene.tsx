@@ -894,10 +894,12 @@ export function Scene(props: SceneProps) {
         <div className="scene-tools">
           <button className={(props.tool === "move" || ((props.tool==="deform"||props.tool==="warp"||(props.tool==='transform'&&artPointTarget)) && !artBrush && (chosenPointTool??"move")==="move")) ? "active" : ""} title={`Выделение и перемещение (${toolKey("move")}) · Ctrl+клик — добавить, Shift+клик — тоже добавить`} onClick={() => {chooseSceneTool("move");}}><MousePointer2 size={15} /></button>
 {props.tool==='deform'&&<button aria-label="Ручные рёбра" aria-pressed={edgeTool} title="Соединять вершины по порядку без изменения выделения. Клик мимо вершины завершает цепочку." onClick={()=>{artEdgeAnchor.current=null;setArtEdgeTool(old=>!old);markDirty();}}><span aria-hidden="true">⌁</span></button>}
-           <SceneToolOptions label="Кисть артмеша" active={artBrush} icon={<Brush size={15}/>} onClick={()=>chooseSceneTool("brush")}>
+           <SceneToolOptions pinnable label="Кисть артмеша" active={artBrush} icon={<Brush size={15}/>} onClick={()=>chooseSceneTool("brush")}>
             <label>Радиус<input aria-label="Радиус кисти артмеша" type="number" min={1} max={1000} value={artRadius} onChange={e=>setArtRadius(Math.max(1,Math.min(1000,Number(e.target.value)||1)))}/></label>
             <label>Жёсткость<input aria-label="Жёсткость кисти артмеша" type="range" min={0} max={1} step={.01} value={artHardness} onChange={e=>setArtHardness(Number(e.target.value))}/></label>
             <label title="Нажим стилуса управляет силой сдвига; мышь всегда использует полную силу"><input type="checkbox" aria-label="Нажим пера — сила кисти" checked={artPressure} onChange={e=>setArtPressure(e.target.checked)}/>Нажим пера → сила</label>
+            <small>Нажим виден во время движения пера по сцене. Нажмите кнопку кисти ещё раз, чтобы закрыть настройки.</small>
+            <output aria-label="Текущий нажим пера">Нажим: {Math.round(livePressure*100)}% · сила: {Math.round((artPressure?pressureResponse(livePressure,artPressureCurve):livePressure)*100)}%</output>
             <PressureCurveEditor pressure={livePressure} value={artPressureCurve} onChange={setArtPressureCurve} disabled={!artPressure}/>
             <label>Режим<select aria-label="Режим кисти артмеша" value={artDynamic?"dynamic":"static"} onChange={e=>setArtDynamic(e.target.value==="dynamic")}><option value="static">Статичная</option><option value="dynamic">Динамичная</option></select></label>
            </SceneToolOptions>

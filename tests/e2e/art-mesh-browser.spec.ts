@@ -766,3 +766,9 @@ test('scene shortcut guide contains mesh workflow help instead of expanding the 
  await expect(page.getByLabel('Редактор артмеша',{exact:true}).locator('details')).toHaveCount(2);
  await guide.getByRole('button',{name:'Закрыть параметры',exact:true}).click();await expect(guide).toHaveCount(0);
 });
+
+test('brush settings remain visible over scene interaction and show pressure values',async({page})=>{
+ await open(page,project());const brush=page.getByRole('button',{name:'Кисть артмеша',exact:true});await brush.click();
+ const settings=page.getByRole('group',{name:'Настройки: Кисть артмеша'});await expect(settings).toBeVisible();await expect(settings.getByLabel('Текущий нажим пера')).toContainText('Нажим:');
+ const canvas=page.locator('.scene-viewport canvas').first(),box=(await canvas.boundingBox())!;await page.mouse.click(box.x+box.width/2,box.y+box.height/2);await expect(settings).toBeVisible();await brush.click();await expect(settings).toBeHidden();
+});
