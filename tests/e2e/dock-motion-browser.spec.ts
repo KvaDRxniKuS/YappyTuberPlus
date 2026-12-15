@@ -43,3 +43,9 @@ test('detached hosts follow owner motion changes without taking over preference 
  await expect(child.locator('html')).toHaveAttribute('data-editor-motion','on');await expect.poll(()=>child.locator('html').evaluate(el=>(el as HTMLElement).style.getPropertyValue('--editor-motion-tabMove-duration'))).toBe('300ms');
  await child.bringToFront();await child.reload({waitUntil:'domcontentloaded'});await expect(child.locator('html')).toHaveAttribute('data-linked-mounted-at-ready','true');await expect(child.locator('.cm-content')).toBeVisible();await expect.poll(()=>child.locator('html').evaluate(el=>(el as HTMLElement).style.getPropertyValue('--editor-motion-tabMove-duration'))).toBe('300ms');
 });
+
+test('active capsule covers close button and targets active tab layout after reorder',async({page})=>{
+ await setup(page);await page.getByRole('tab',{name:'Глобальные',exact:true}).click();await reorder(page);
+ const header=page.locator('[data-dock-node="details"] .dock-tabs');
+ await expect.poll(()=>header.evaluate(el=>{const shape=el.querySelector<HTMLElement>('.dock-active-shape')!,tab=el.querySelector<HTMLElement>('[role=tab][aria-selected=true]')!.closest<HTMLElement>('[data-dock-tab]')!;return [shape.style.left,shape.style.top,shape.style.width,shape.style.height].join(',')===[`${tab.offsetLeft}px`,`${tab.offsetTop}px`,`${tab.offsetWidth}px`,`${tab.offsetHeight}px`].join(',');})).toBe(true);
+});

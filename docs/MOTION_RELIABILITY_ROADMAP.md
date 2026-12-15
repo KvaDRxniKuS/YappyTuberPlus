@@ -36,3 +36,6 @@ commit 1.33 → 2.01 → 3.92 → 5.99 GiB (Modules, два окна); guard о�
 
 ## Журнал
 - План создан; следующий шаг — аудит linked structural snapshots.
+- Геометрия active capsule теперь включает кнопку закрытия и использует layout
+  координаты вместо промежуточного transform при reorder; отслеживает размеры
+  вкладок. TypeScript и browser regression (reorder + active target) прошли.
