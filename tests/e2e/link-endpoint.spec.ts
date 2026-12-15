@@ -19,3 +19,10 @@ test('endpoints isolate sessions, reject malformed messages and ignore deliverie
  expect(messages).toEqual([]);endpoint.accept({session:'s',host:'h',type:'hello',endpoint:'peer'});expect(messages).toHaveLength(1);
  endpoint.close();endpoint.accept({session:'s',host:'h',type:'hello',endpoint:'peer'});expect(messages).toHaveLength(1);
 });
+
+test('native workspace messages are addressed only to the intended host or owner',async()=>{
+ const {nativeLinkTarget}=await import('../../src/workspace/linkBus');
+ expect(nativeLinkTarget('abc-123',false)).toBe('dock-abc-123');
+ expect(nativeLinkTarget('host/unsafe',false)).toBe('dock-host-unsafe');
+ expect(nativeLinkTarget('abc-123',true)).toBe('main');
+});

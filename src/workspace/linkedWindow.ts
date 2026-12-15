@@ -2,9 +2,10 @@ import {idempotentWindowClose} from './windowLifecycle';
 import type {DesktopPoint} from '../engine/workspaceDrag';
 import {isTauri} from '../overlay/window';
 import {recoverWindowBounds,type WindowBounds} from '../engine/panelLink';
+export function linkedWindowLabel(host:string){return `dock-${host.replace(/[^a-zA-Z0-9-]/g,'-')}`;}
 export interface LinkedWindowHandle {close:()=>Promise<void>;show:()=>Promise<void>}
 export async function openLinkedWindow(session:string,host:string,onClose:()=>void,drop?:DesktopPoint):Promise<LinkedWindowHandle>{
- const url=new URL(import.meta.env.BASE_URL,location.href);url.searchParams.set('linkedPanel',host);url.searchParams.set('editorSession',session);if(drop){url.searchParams.set('dropX',String(drop.x));url.searchParams.set('dropY',String(drop.y));}const label=`dock-${host.replace(/[^a-zA-Z0-9-]/g,'-')}`;
+ const url=new URL(import.meta.env.BASE_URL,location.href);url.searchParams.set('linkedPanel',host);url.searchParams.set('editorSession',session);if(drop){url.searchParams.set('dropX',String(drop.x));url.searchParams.set('dropY',String(drop.y));}const label=linkedWindowLabel(host);
  if(isTauri()){
   const {WebviewWindow}=await import('@tauri-apps/api/webviewWindow');const existing=await WebviewWindow.getByLabel(label);if(existing)await existing.destroy();
   const child=new WebviewWindow(label,{url:url.toString(),title:'YappyTuberPlus — Панели',width:850,height:750,minWidth:340,minHeight:240,visible:false,dragDropEnabled:false});
