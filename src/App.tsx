@@ -668,6 +668,7 @@ export default function App() {
     try {
       // Never open Save As on a timer, or download repeated browser copies.
       if(automatic&&(!isTauri()||!filePathRef.current))return false;
+      notify('Сохранение…',60_000);
       const {snapshot,result}=await saveEditorSnapshot(
         ()=>dockApi.current?.flush()??Promise.resolve(),
         ()=>presetRef.current,
@@ -675,9 +676,9 @@ export default function App() {
       );
       savedPresetRef.current=snapshot;
       if(!result.downloaded){filePathRef.current=result.path;setPresetPath(result.path);setSavedAt(new Date().toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"}));}
-      if(!automatic)notify(withMissing(result.downloaded?"Браузерный режим: файл скачан":`Сохранено: ${fileNameOf(result.path)||"пресет"}`,result.missing));
+      notify(withMissing(result.downloaded?"Браузерный режим: файл скачан":`Сохранено · ${fileNameOf(result.path)||"пресет"} · ${new Date().toLocaleTimeString("ru-RU")}`,result.missing),5000);
       return true;
-    }catch(reason){reportFileError(reason);return false;}
+    }catch(reason){notify('Сохранение не выполнено',5000);reportFileError(reason);return false;}
    },as?'save-as':'save');
   },[notify]);
   const saveCurrent=useCallback(()=>saveFile(),[saveFile]);

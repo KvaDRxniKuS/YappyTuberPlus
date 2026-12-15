@@ -2727,3 +2727,5 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 .object-picker-row [role=treeitem] { display:flex; align-items:center; gap:6px; flex:1; min-width:0; text-align:left; }
 .object-picker-row [aria-selected=true] { background:#354a59; }
 .object-picker-indent { width:24px; flex:none; }
+/* Dock projection coordinates are local to the workspace, not the viewport. */
+.dock-workspace { position:relative; }

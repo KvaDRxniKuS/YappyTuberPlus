@@ -11,3 +11,11 @@ test('standard is immutable, plus creates distinct named copies, rename is expli
  let book:WorkspaceProfiles={selected:'standard',items:[]};const w=defaultWorkspace();expect(deleteWorkspaceProfile(book,'standard')).toBe(book);expect(renameWorkspaceProfile(book,'standard','other')).toBe(book);
  const changed=moveWorkspacePanel(w,'scene',null,'details','center');book=trackWorkspaceProfile(book,changed);expect(book.selected).toBe('modified');book=createWorkspaceProfile(book,changed);const first=book.selected;book=createWorkspaceProfile(book,w);expect(book.items.map(p=>p.name)).toEqual(['Новая раскладка','Новая раскладка 1']);book=renameWorkspaceProfile(book,book.selected,'Рабочая');expect(book.items[1].name).toBe('Рабочая');book=trackWorkspaceProfile(book,changed);expect(book.items[1].workspace).toEqual(changed);book=deleteWorkspaceProfile(book,first);expect(book.items).toHaveLength(1);
 });
+
+test('reserved layout names cannot become user profiles and Modified clears when Standard is restored',async()=>{
+ const {renameWorkspaceProfile,readWorkspaceProfiles,trackWorkspaceProfile}=await import('../../src/engine/workspaceProfiles');
+ const book={selected:'mine',items:[{id:'mine',name:'Mine',workspace:defaultWorkspace()}]};
+ expect(renameWorkspaceProfile(book,'mine','  ИЗМЕНЁННАЯ РАСКЛАДКА  ')).toBe(book);
+ expect(readWorkspaceProfiles({selected:'mine',items:[{...book.items[0],name:'Измененная раскладка'}]}).items).toHaveLength(0);
+ expect(trackWorkspaceProfile({selected:'modified',items:[]},defaultWorkspace()).selected).toBe('standard');
+});
