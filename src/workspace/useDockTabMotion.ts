@@ -4,7 +4,7 @@ type Position={element:HTMLElement;left:number;top:number;header:HTMLElement|nul
 /** FLIP is presentation only: React commits order and panel ownership first.
  * Keep just one animation per tab; interrupted moves start at the visual position.
  */
-export function useDockTabMotion(root:RefObject<HTMLElement|null>,order:string,selector='[data-dock-tab]',motion='tabMove',dropOrigin?:RefObject<{id:string;left:number;top:number;expires:number}|null>){
+export function useDockTabMotion(root:RefObject<HTMLElement|null>,order:string,selector='[data-dock-tab]',motion='tabMove'){
  const previous=useRef(new Map<string,Position>());
  const running=useRef(new Map<HTMLElement,Animation>());
  useLayoutEffect(()=>{
@@ -19,7 +19,6 @@ export function useDockTabMotion(root:RefObject<HTMLElement|null>,order:string,s
    const matrix=transform==='none'?null:new DOMMatrixReadOnly(transform);
    origins.set(id,{left:old.left+(matrix?.m41??0)-((old.header?.scrollLeft??0)-old.scrollLeft),top:old.top+(matrix?.m42??0)});
   }
-  const drop=dropOrigin?.current;if(drop&&performance.now()<drop.expires&&origins.has(drop.id))origins.set(drop.id,{left:drop.left,top:drop.top});if(dropOrigin)dropOrigin.current=null;
   for(const animation of running.current.values())animation.cancel();
   running.current.clear();
   const next=new Map<string,Position>();
@@ -37,7 +36,7 @@ export function useDockTabMotion(root:RefObject<HTMLElement|null>,order:string,s
    animation.onfinish=clear;animation.oncancel=clear;
   }
   previous.current=next;
- },[root,order,selector,motion,dropOrigin]);
+ },[root,order,selector,motion]);
  useLayoutEffect(()=>{
   const cancel=()=>{for(const animation of running.current.values())animation.cancel();running.current.clear();};
   // A preference change interrupts ongoing motion immediately, not on next drop.
