@@ -1,3 +1,4 @@
+import {linkedHostNeedsFrames} from './linkedFrameDemand';
 import {recordPanelEncode,recordFrameAck} from './linkMetrics';
 import {LatestFrameStream} from './latestFrameStream';
 import {SnapshotCache} from './snapshotCache';
@@ -42,7 +43,7 @@ export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,ren
  useEffect(()=>{
   if(!enabled)return;let disposed=false;const results=new Map<string,Promise<LinkMessage>>(),snapshots=new SnapshotCache(),peers=new Map<string,unknown>();
   const frames=new LatestFrameStream<RigFrame>((host,frame,sequence)=>bus.current?.send({session,host,type:'frame',frame,sequence}));
-  const sendFrame=(host:string)=>{if(frameRef?.current)frames.offer(host,frameRef.current);};
+  const sendFrame=(host:string)=>{if(!linkedHostNeedsFrames(latest.current.value,host)){frames.reset(host);return;}if(frameRef?.current)frames.offer(host,frameRef.current);};
   const snapshot=(host:string)=>{
    const current=latest.current,root=windowDockRoot(current.value,host);
    const workspace={...current.value,root,panels:current.value.panels.filter(p=>panelHost(p)===host&&p.window==='open').map(({host:_,window:__,...p})=>p),detached:{}};
@@ -57,7 +58,7 @@ export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,ren
   };
   void createLinkBus(session,message=>{
    const current=latest.current.value,host=message.host;if(!current.panels.some(p=>p.window==='open'&&panelHost(p)===host))return;
-   if(message.type==='frame-ack'&&typeof message.sequence==='number'){recordFrameAck();frames.acknowledge(host,message.sequence);}
+   if(message.type==='frame-ack'&&typeof message.sequence==='number'){recordFrameAck();if(linkedHostNeedsFrames(current,host))frames.acknowledge(host,message.sequence);else frames.reset(host);}
    if(message.type==='physics-test'&&typeof message.key==='string'){
     const preset=(latest.current.context as {preset?:RigPreset}|undefined)?.preset;
     if(preset&&physicsConfig(preset.modules).some(chain=>chain.name===message.key)){
@@ -92,7 +93,7 @@ export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,ren
    }
   }).then(transport=>{if(disposed)transport.close();else bus.current=transport;}).catch(e=>setError(String(e)));
   let lastFrame=-Infinity;const stopFrames=onFrameProduced(()=>{if(!frameRef||performance.now()-lastFrame<33)return;lastFrame=performance.now();for(const host of new Set(latest.current.value.panels.filter(p=>p.window==='open').map(panelHost)))sendFrame(host);});
-  const timer=setInterval(()=>{const panels=latest.current.value.panels.filter(p=>p.window==='open'),hosts=new Set(panels.map(panelHost));frames.retain(hosts);for(const host of peers.keys())if(!hosts.has(host))peers.delete(host);snapshots.retain(new Set([...panels.map(p=>`panel:${p.id}`),...[...hosts].map(h=>`layout:${h}`)]));for(const id of callbacks.current.keys())if(!panels.some(p=>p.id===id))callbacks.current.delete(id);for(const host of hosts)snapshot(host);},150);
+  const timer=setInterval(()=>{const panels=latest.current.value.panels.filter(p=>p.window==='open'),hosts=new Set(panels.map(panelHost));frames.retain(new Set([...hosts].filter(host=>linkedHostNeedsFrames(latest.current.value,host))));for(const host of peers.keys())if(!hosts.has(host))peers.delete(host);snapshots.retain(new Set([...panels.map(p=>`panel:${p.id}`),...[...hosts].map(h=>`layout:${h}`)]));for(const id of callbacks.current.keys())if(!panels.some(p=>p.id===id))callbacks.current.delete(id);for(const host of hosts)snapshot(host);},150);
   const unload=()=>{for(const [host,handle] of windows.current){bus.current?.send({session,host,type:'owner-closed'});void handle.close().catch(()=>{});}windows.current.clear();};window.addEventListener('beforeunload',unload);
   return()=>{disposed=true;window.removeEventListener('beforeunload',unload);unload();frames.clear();stopFrames();clearInterval(timer);for(const timeout of startup.current.values())clearTimeout(timeout);startup.current.clear();bus.current?.close();bus.current=null;};
  },[enabled,session]);
