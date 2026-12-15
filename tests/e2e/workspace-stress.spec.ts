@@ -24,3 +24,17 @@ test('post-close sample waits for window closure, timeout is reported and never 
  const failed=await runWorkspaceStress({initial,signal:new AbortController().signal,apply:()=>{},flush:async()=>{},waitReady:async()=>{},waitClosed:async()=>{throw new Error('close timeout');},progress:()=>{},measure:async()=>JSON.stringify({native:{peakPrivateBytes:5*1024**3}})});
  expect(failed.closeConfirmed).toBe(false);expect(failed.closeError).toBe('close timeout');expect(failed.error).toContain('4 ГиБ');expect(failed.results.some(r=>r.stage==='После закрытия тестовых окон')).toBe(false);
 });
+
+test('continuous guard abort gets bounded post-close sample, user cancellation does not',async()=>{
+ const {ResourceGuardError}=await import('../../src/engine/resourceGuard');const initial=defaultWorkspace();
+ for(const mode of ['guard','cancel','close-timeout','cancel-recovery'] as const){
+  const controller=new AbortController(),recovery=new AbortController(),stages:string[]=[];let closed=false;
+  const result=await runWorkspaceStress({initial,signal:controller.signal,recoverySignal:recovery.signal,apply:()=>{},flush:async()=>{},waitReady:async()=>{},waitClosed:async()=>{if(mode==='close-timeout')throw new Error('timeout');closed=true;},progress:()=>{},measure:async(stage,signal)=>{
+   stages.push(stage);if(stage==='Одно дочернее окно'){controller.abort(mode==='cancel'?undefined:new ResourceGuardError(5*1024**3,1,1));throw new DOMException('cancel','AbortError');}
+   if(stage==='После закрытия тестовых окон'){expect(closed).toBe(true);expect(signal?.aborted).toBe(false);if(mode==='cancel-recovery'){recovery.abort();return await new Promise<string>((_,reject)=>signal!.addEventListener('abort',()=>reject(new Error('cancelled')),{once:true}));}}
+   return JSON.stringify({native:{peakPrivateBytes:1}});
+  }});
+  expect(result.closeConfirmed).toBe(mode!=='close-timeout');expect(stages.includes('После закрытия тестовых окон')).toBe(mode==='guard'||mode==='cancel-recovery');
+  expect(result.results.some(r=>r.stage==='После закрытия тестовых окон')).toBe(mode==='guard');if(mode==='cancel-recovery')expect(result.recoveryError).toContain('замер');
+ }
+});

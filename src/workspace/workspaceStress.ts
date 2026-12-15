@@ -1,9 +1,10 @@
+import {guardFailure} from '../engine/resourceGuard';
 import {dockId,dockLeaves,moveWorkspacePanel,rootOf,type Workspace,type PanelKind} from '../engine/workspace';
 export interface StressMeasurement {stage:string;report:string}
 /** Layout-only experiment: no project/history mutation. Finally always restores
  * the original layout, including on cancellation or resource guard failure.
  */
-export async function runWorkspaceStress(options:{initial:Workspace;apply:(w:Workspace)=>void;flush:()=>Promise<void>;waitReady:(hosts:string[],signal:AbortSignal)=>Promise<void>;waitClosed?:(hosts:string[])=>Promise<void>;measure:(stage:string)=>Promise<string>;signal:AbortSignal;progress:(stage:string)=>void;inspect?:(stage:string)=>Promise<void>}){
+export async function runWorkspaceStress(options:{initial:Workspace;apply:(w:Workspace)=>void;flush:()=>Promise<void>;waitReady:(hosts:string[],signal:AbortSignal)=>Promise<void>;waitClosed?:(hosts:string[])=>Promise<void>;measure:(stage:string,signal?:AbortSignal)=>Promise<string>;signal:AbortSignal;recoverySignal?:AbortSignal;progress:(stage:string)=>void;inspect?:(stage:string)=>Promise<void>}){
  const {initial,signal}=options;
  if(initial.panels.some(p=>p.window==='open'))throw new Error('Перед синтетическим тестом верните или закройте дочерние окна.');
  const backup=structuredClone(initial),results:StressMeasurement[]=[];
@@ -13,7 +14,7 @@ export async function runWorkspaceStress(options:{initial:Workspace;apply:(w:Wor
   const host=dockId(),kinds:PanelKind[]=['scene','modules','object','states'],panels=kinds.map(kind=>({id:dockId(),kind,binding:'auto',host,window:'open' as const}));
   return {host,workspace:{...w,panels:[...w.panels,...panels],detached:{...w.detached,[host]:{id:dockId(),type:'tabs' as const,tabs:panels.map(p=>p.id),active:panels[0].id}}}};
  };
- let failure:string|null=null,closeError:string|null=null,closeConfirmed:boolean|null=null;const testHosts:string[]=[];
+ let failure:string|null=null,closeError:string|null=null,recoveryError:string|null=null,closeConfirmed:boolean|null=null;const testHosts:string[]=[];
  try{
   await options.flush();await sample('Редактор: исходный уровень');
   const first=addHost(backup);testHosts.push(first.host);options.apply(first.workspace);await options.waitReady([first.host],signal);await sample('Одно дочернее окно');
@@ -39,5 +40,13 @@ export async function runWorkspaceStress(options:{initial:Workspace;apply:(w:Wor
  // cannot show whether closing synthetic hosts changed resource usage. Preserve
  // the original failure and never continue the experiment or ignore cancellation.
  if(!signal.aborted&&closeConfirmed!==false)try{await sample('После закрытия тестовых окон');}catch(error){failure??=error instanceof Error?error.message:String(error);}
- return {version:1,cancelled:signal.aborted,error:failure,closeConfirmed,closeError,results,restored:true,baselineLeaves:dockLeaves(backup.root).length};
+ else if(guardFailure(signal)&&closeConfirmed===true&&options.recoverySignal&&!options.recoverySignal.aborted){
+  // A short bounded probe only after actual closure; the user can still cancel.
+  const probe=new AbortController(),cancel=()=>probe.abort();options.recoverySignal.addEventListener('abort',cancel,{once:true});
+  const timeout=setTimeout(cancel,5000),stage='После закрытия тестовых окон';
+  try{options.progress(stage);const cancelled=new Promise<never>((_,reject)=>probe.signal.addEventListener('abort',()=>reject(new DOMException('Контрольный замер отменён или истёк','AbortError')),{once:true}));const report=await Promise.race([cancelled,Promise.resolve().then(()=>options.measure(stage,probe.signal))]);results.push({stage,report});}
+  catch(error){recoveryError=`Контрольный замер после закрытия не выполнен: ${error instanceof Error?error.message:String(error)}`;}
+  finally{clearTimeout(timeout);options.recoverySignal.removeEventListener('abort',cancel);}
+ }
+ return {version:1,cancelled:signal.aborted,error:failure,closeConfirmed,closeError,recoveryError,results,restored:true,baselineLeaves:dockLeaves(backup.root).length};
 }
