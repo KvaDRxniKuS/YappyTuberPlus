@@ -20,3 +20,7 @@ test('split hit areas and rendered polygons agree across corners and sizes',asyn
  }
  expect(dockSplitTarget({left:0,top:0,width:0,height:10},0,1)).toBeNull();
 });
+test('tab insertion respects midpoints, gaps, unequal widths, scroll offsets and end proximity',async()=>{
+ const {dockTabInsertion}=await import('../../src/engine/dockProjection');const tabs=[{id:'a',left:-45,right:25},{id:'b',left:29,right:139},{id:'c',left:143,right:183}];
+ expect(dockTabInsertion(tabs,-46)).toEqual({before:'a'});expect(dockTabInsertion(tabs,27)).toEqual({before:'b'});expect(dockTabInsertion(tabs,140)).toEqual({before:'c'});expect(dockTabInsertion(tabs,190)).toEqual({});expect(dockTabInsertion(tabs,210)).toBeNull();expect(dockTabInsertion(tabs,-70)).toBeNull();expect(dockTabInsertion([],0)).toBeNull();
+});

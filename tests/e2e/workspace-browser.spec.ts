@@ -46,9 +46,9 @@ test('cross-window tab drop flushes source and destination before moving members
  await open(page);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const opened=page.waitForEvent('popup');await tabAction(page,'Отделить: Скрипт объекта');const view=await opened;await expect(view.locator('.cm-content')).toBeVisible();
  await page.bringToFront();const transfer=await page.evaluateHandle(()=>new DataTransfer());await page.getByRole('tab',{name:/Состояния/}).dispatchEvent('dragstart',{dataTransfer:transfer});
  await view.bringToFront();const leaf=view.locator('.dock-leaf').first();
- const header=leaf.locator('.dock-tabs'),head=(await header.boundingBox())!;
- await expect(async()=>{await header.dispatchEvent('dragover',{clientX:head.x+head.width-20,clientY:head.y+head.height/2});await expect(view.locator('.dock-tabs-drop-target')).toBeVisible();}).toPass({timeout:5000});
- await header.dispatchEvent('drop',{clientX:head.x+head.width-20,clientY:head.y+head.height/2});await expect(view.getByRole('tab',{name:/Состояния/})).toHaveCount(1);await expect(page.getByRole('tab',{name:/Состояния/})).toHaveCount(0);
+ const header=leaf.locator('.dock-tabs'),head=(await header.boundingBox())!,last=(await header.locator('[data-dock-tab]').last().boundingBox())!;
+ await expect(async()=>{await header.dispatchEvent('dragover',{clientX:last.x+last.width-2,clientY:head.y+head.height/2});await expect(view.locator('.dock-tabs-drop-target')).toBeVisible();}).toPass({timeout:5000});
+ await header.dispatchEvent('drop',{clientX:last.x+last.width-2,clientY:head.y+head.height/2});await expect(view.getByRole('tab',{name:/Состояния/})).toHaveCount(1);await expect(page.getByRole('tab',{name:/Состояния/})).toHaveCount(0);
  await view.getByRole('button',{name:'Вернуть в редактор',exact:true}).click();await page.bringToFront();await expect(page.getByRole('tab',{name:/Состояния/})).toHaveCount(1);
 });
 
@@ -183,4 +183,12 @@ test('View sees an automatic panel in a linked host and can hide and reopen it',
  await leaf.dispatchEvent('dragover',{dataTransfer:transfer,clientX:box.x+box.width/2,clientY:box.y+box.height/2});await expect(page.locator('.dock-drop-region')).toHaveCount(4);await expect(page.locator('.dock-drop-region.zone-active')).toHaveCount(0);await expect(page.locator('.dock-preview')).toHaveCount(0);
  await leaf.dispatchEvent('drop',{dataTransfer:transfer,clientX:box.x+box.width/2,clientY:box.y+box.height/2});await expect(page.locator('[role=tab]')).toHaveText(tabs);
  await tab.dispatchEvent('dragstart',{dataTransfer:transfer});await leaf.dispatchEvent('dragover',{dataTransfer:transfer,clientX:box.x+box.width/2,clientY:box.y+box.height*.25});await expect(page.locator('.dock-drop-region.zone-active')).toHaveAttribute('data-dock-edge','top');await expect(page.locator('.dock-preview')).toBeVisible();
+});
+
+test('header insertion marker follows tab gaps and far empty header is not a target',async({page})=>{
+ await open(page);const transfer=await page.evaluateHandle(()=>new DataTransfer()),source=page.getByRole('tab',{name:'Сцена',exact:true}).locator('..'),header=page.locator('[data-dock-node="details"] .dock-tabs'),tabs=header.locator('[data-dock-tab]');
+ await source.dispatchEvent('dragstart',{dataTransfer:transfer});const first=(await tabs.nth(0).boundingBox())!,second=(await tabs.nth(1).boundingBox())!,h=(await header.boundingBox())!,gap=(first.x+first.width+second.x)/2;
+ await header.dispatchEvent('dragover',{dataTransfer:transfer,clientX:gap,clientY:h.y+h.height/2});const marker=page.locator('.dock-insert-marker');await expect(marker).toHaveCount(1);expect(Math.abs((await marker.boundingBox())!.x+1.5-gap)).toBeLessThanOrEqual(2);
+ const last=(await tabs.last().boundingBox())!;await header.dispatchEvent('dragover',{dataTransfer:transfer,clientX:last.x+last.width+5,clientY:h.y+h.height/2});await expect(page.locator('.dock-insert-end')).toHaveCount(1);
+ if(h.x+h.width>last.x+last.width+40){await header.dispatchEvent('dragover',{dataTransfer:transfer,clientX:h.x+h.width-5,clientY:h.y+h.height/2});await expect(page.locator('.dock-tabs-drop-target')).toHaveCount(0);}
 });

@@ -2797,3 +2797,6 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 
 .dock-drop-region { fill:#739dbd22; stroke:#739dbd; stroke-width:1px; stroke-dasharray:4 4; vector-effect:non-scaling-stroke; }
 .dock-drop-region.zone-active { fill:#448dc760; stroke:#a9d5ff; stroke-dasharray:none; }
+
+.dock-insert-marker { left:-3.5px; }
+.dock-insert-marker.dock-insert-end { position:absolute; left:auto; right:-3.5px; top:3px; bottom:3px; width:3px; height:auto; margin:0; }

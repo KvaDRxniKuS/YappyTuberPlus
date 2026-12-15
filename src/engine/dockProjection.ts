@@ -46,3 +46,11 @@ export function dockSplitTarget(rect:DockRect,x:number,y:number):DockSplitEdge|n
  const distances:[DockSplitEdge,number][]=[['left',dx],['right',1-dx],['top',dy],['bottom',1-dy]];
  distances.sort((a,b)=>a[1]-b[1]);return distances[0][1]<DOCK_SPLIT_FRACTION?distances[0][0]:null;
 }
+
+/** Header drops only join a group over its tabs or within a small end margin.
+ * The midpoint rule handles uneven widths, gaps and a scrolled strip. */
+export function dockTabInsertion(tabs:Array<{id:string;left:number;right:number}>,x:number,margin=24):{before?:string}|null{
+ if(!tabs.length||x<tabs[0].left-margin||x>tabs[tabs.length-1].right+margin)return null;
+ const next=tabs.find(tab=>x<(tab.left+tab.right)/2);
+ return next?{before:next.id}:{};
+}
