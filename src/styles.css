@@ -2770,3 +2770,9 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 .dock-outer-zones .outer-top { top:0; left:0; right:0; height:11px; }
 .dock-outer-zones .outer-bottom { bottom:0; left:0; right:0; height:11px; }
 .dock-outer-zones .zone-active { background:#448dc780; border-style:solid; }
+.version-check-progress,.version-check-observation { position:fixed; z-index:160; right:18px; bottom:18px; width:min(480px,calc(100vw - 36px)); max-height:calc(100vh - 36px); overflow:auto; padding:16px; color:var(--text); background:#20262ef5; border:1px solid #739dbd; border-radius:8px; box-shadow:0 12px 40px #0009; }
+.version-check-progress { width:340px; }
+.version-check-observation label { display:flex; flex-direction:column; gap:6px; margin:10px 0; }
+.version-check-observation textarea { min-height:130px; resize:vertical; }
+.version-check-observation button,.version-check-progress button { margin:5px 6px 0 0; }
+.version-check-note { white-space:pre-wrap; overflow-wrap:anywhere; max-width:440px; font:inherit; }

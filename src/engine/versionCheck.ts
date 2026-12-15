@@ -13,7 +13,7 @@ export function newVersionReport(context:object):VersionCheckReport{return {sche
  'Нажим планшета, DPI, графические артефакты, физические файлы/ошибки доступа и настоящий выход требуют человека. Недоступно или не проверено не означает успех.',
  'Файловые unit-проверки используют фиктивный IO. Они не доказывают успешную запись файла или корректность OS-диалогов.',
 ]};}
-export async function runVersionCheck(options:{report:VersionCheckReport;signal:AbortSignal;context:()=>object;measure:(stage:string)=>Promise<string>;stress:StressRunner;observe:(request:ObservationRequest)=>Promise<ObservationAnswer>;update:(report:VersionCheckReport)=>void;progress:(stage:string)=>void;checks?:SelfCheck[]}){
+export async function runVersionCheck(options:{report:VersionCheckReport;signal:AbortSignal;context:()=>object;measure:(stage:string)=>Promise<string>;stress:StressRunner;observe:(request:ObservationRequest,onDraft:(text:string)=>void)=>Promise<ObservationAnswer>;update:(report:VersionCheckReport)=>void;progress:(stage:string)=>void;checks?:SelfCheck[]}){
  const report=options.report;
  const publish=()=>options.update(structuredClone(report));
  const check=()=>{if(options.signal.aborted)throw new DOMException('Проверка отменена','AbortError');};
@@ -21,7 +21,7 @@ export async function runVersionCheck(options:{report:VersionCheckReport;signal:
   check();options.progress(title);const began=performance.now(),item:CheckResult={id,title,kind,status:'running',startedAt:new Date().toISOString()};report.results.push(item);publish();
   try{await run(item);if(item.status==='running')item.status='passed';}catch(error){item.status=options.signal.aborted?'cancelled':'failed';item.error=errorText(error);if(options.signal.aborted)throw error;}finally{item.finishedAt=new Date().toISOString();item.durationMs=Math.round(performance.now()-began);publish();}
  };
- const observe=async(request:ObservationRequest)=>step(request.id,request.title,'observation',async item=>{const answer=await options.observe(request);check();item.status=answer.status;item.observation=answer.text;item.evidence={instructions:request.instructions};});
+ const observe=async(request:ObservationRequest)=>step(request.id,request.title,'observation',async item=>{const answer=await options.observe(request,text=>{item.observation=text;publish();});check();item.status=answer.status;item.observation=answer.text;item.evidence={instructions:request.instructions};});
  publish();
  try{
   await step('runtime','Готовность запущенного движка','automatic',async item=>{const context=options.context() as {engineStatus?:string};item.evidence=context;if(context.engineStatus!=='ready'){item.status='unavailable';item.error=`Движок: ${context.engineStatus??'неизвестно'}`;}});
