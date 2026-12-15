@@ -2815,3 +2815,10 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 .pressure-test-surface { display:flex; flex-direction:column; gap:6px; padding:10px; border:1px dashed #769d9a; border-radius:6px; background:#142326; touch-action:none; user-select:none; }
 .pressure-test-track { height:9px; overflow:hidden; border-radius:5px; background:#344549; }
 .pressure-test-track > div { height:100%; background:#82d5c1; }
+.object-picker-row { height:32px; gap:5px; border:1px solid transparent; border-radius:5px; color:#aeb6c0; }
+.object-picker-row:hover { background:#ffffff05; }
+.object-picker-row:has([aria-selected=true]) { background:#6bc0aa1f; border-color:#74c8b359; color:#e7f4f0; }
+.object-picker-row [role=treeitem] { height:100%; background:transparent; border:0; color:inherit; }
+.object-picker-row [aria-selected=true] { background:transparent; font-weight:600; }
+.object-picker-row > button:not([role=treeitem]) { padding:3px; background:transparent; border:0; color:#aeb6c0; }
+.object-picker-popup[aria-hidden=true] { pointer-events:none; }
