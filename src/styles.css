@@ -2800,3 +2800,8 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 
 .dock-insert-marker { left:-3.5px; }
 .dock-insert-marker.dock-insert-end { position:absolute; left:auto; right:-3.5px; top:3px; bottom:3px; width:3px; height:auto; margin:0; }
+
+.dock-group-region { fill:#9b81d22a; stroke:#c4aef5; }
+.dock-group-region.zone-active { fill:#a487dc70; stroke:#dfcaff; }
+.dock-outer-zones .outer-left,.dock-outer-zones .outer-right { width:21px; top:22px; bottom:22px; }
+.dock-outer-zones .outer-top,.dock-outer-zones .outer-bottom { height:21px; }

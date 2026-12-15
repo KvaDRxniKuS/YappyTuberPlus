@@ -150,6 +150,7 @@ test('reloading a connected linked host receives a fresh layout even when owner 
 test('dragging within a tab header inserts before the hovered tab instead of appending',async({page})=>{
  await open(page);const transfer=await page.evaluateHandle(()=>new DataTransfer());
  await page.getByRole('tab',{name:'Глобальные',exact:true}).locator('..').dispatchEvent('dragstart',{dataTransfer:transfer});
+ await expect(page.locator('.dock-tabs-drop-target')).toHaveCount(1);await expect(page.locator('.dock-drop-zones, .dock-outer-zones')).toHaveCount(0);
  const target=page.getByRole('tab',{name:/^Состояния/}),box=(await target.boundingBox())!;
  await target.dispatchEvent('dragover',{dataTransfer:transfer,clientX:box.x+2,clientY:box.y+box.height/2});await expect(page.locator('.dock-insert-marker')).toHaveCount(1);await expect(page.locator('.dock-tabs-drop-target')).toHaveCount(1);await expect(page.locator('.dock-drop-zones, .dock-outer-zones')).toHaveCount(0);
  await target.dispatchEvent('drop',{dataTransfer:transfer,clientX:box.x+2,clientY:box.y+box.height/2});
@@ -177,12 +178,12 @@ test('View sees an automatic panel in a linked host and can hide and reopen it',
  const reopened=page.waitForEvent('popup');await toggle.click();const other=await reopened;await expect(other.locator('.cm-content')).toBeVisible();await expect(toggle).toHaveAttribute('aria-pressed','true');
 });
 
- test('content center is not a group target while split zones match the hovered edge',async({page})=>{
+ test('content center is a group target while split zones match the hovered edge',async({page})=>{
  await open(page);const transfer=await page.evaluateHandle(()=>new DataTransfer()),tab=page.getByRole('tab',{name:'Глобальные',exact:true}).locator('..'),leaf=page.locator('[data-dock-node="view"]'),box=(await leaf.boundingBox())!;
  const tabs=await page.locator('[role=tab]').allTextContents();await tab.dispatchEvent('dragstart',{dataTransfer:transfer});
- await leaf.dispatchEvent('dragover',{dataTransfer:transfer,clientX:box.x+box.width/2,clientY:box.y+box.height/2});await expect(page.locator('.dock-drop-region')).toHaveCount(4);await expect(page.locator('.dock-drop-region.zone-active')).toHaveCount(0);await expect(page.locator('.dock-preview')).toHaveCount(0);
- await leaf.dispatchEvent('drop',{dataTransfer:transfer,clientX:box.x+box.width/2,clientY:box.y+box.height/2});await expect(page.locator('[role=tab]')).toHaveText(tabs);
- await tab.dispatchEvent('dragstart',{dataTransfer:transfer});await leaf.dispatchEvent('dragover',{dataTransfer:transfer,clientX:box.x+box.width/2,clientY:box.y+box.height*.25});await expect(page.locator('.dock-drop-region.zone-active')).toHaveAttribute('data-dock-edge','top');await expect(page.locator('.dock-preview')).toBeVisible();
+ await leaf.dispatchEvent('dragover',{dataTransfer:transfer,clientX:box.x+box.width/2,clientY:box.y+box.height/2});await expect(page.locator('.dock-drop-region')).toHaveCount(5);await expect(page.locator('.dock-drop-region.zone-active')).toHaveAttribute('data-dock-edge','center');await expect(page.locator('.dock-preview')).toBeVisible();
+ await leaf.dispatchEvent('drop',{dataTransfer:transfer,clientX:box.x+box.width/2,clientY:box.y+box.height/2});await expect(leaf.getByRole('tab',{name:'Глобальные',exact:true})).toHaveCount(1);
+ const moved=page.getByRole('tab',{name:/^Состояния/}).locator('..');await moved.dispatchEvent('dragstart',{dataTransfer:transfer});await leaf.dispatchEvent('dragover',{dataTransfer:transfer,clientX:box.x+box.width/2,clientY:box.y+box.height*.25});await expect(page.locator('.dock-drop-region.zone-active')).toHaveAttribute('data-dock-edge','top');await expect(page.locator('.dock-preview')).toBeVisible();
 });
 
 test('header insertion marker follows tab gaps and far empty header is not a target',async({page})=>{
