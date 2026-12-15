@@ -6,7 +6,7 @@ import {readPhysicsFrame,replacePhysicsTests} from '../modules/physics';
 import type {SharedDockDrag} from '../engine/workspaceDrag';
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {DockWorkspace,type DockApi} from '../components/DockWorkspace';
-import {defaultWorkspace,readWorkspace,type Workspace} from '../engine/workspace';
+import {defaultWorkspace,readWorkspace,dockLeaves,type Workspace} from '../engine/workspace';
 import {createLinkBus,flushEditors,type LinkBus} from './linkBus';
 import {decodePanel,encodePanel,type WireCallbacks} from './linkWire';
 import {panelUiStore} from './panelUi';
@@ -42,7 +42,9 @@ export function LinkedPanelWindow({session,host}:{session:string;host:string}){
   };
   window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);
  });
- useEffect(()=>{let disposed=false,stopPlacement:(()=>void)|undefined,stopClose:(()=>void)|undefined;
+ useEffect(()=>{let bootstrapLayout:Workspace|null=null;const bootstrapPanels=new Set<string>();
+  const hello=()=>bus.current?.send({session,host,type:'hello',needsSnapshot:!bootstrapLayout||dockLeaves(bootstrapLayout.root).some(leaf=>!bootstrapPanels.has(leaf.active))||Date.now()-lastOwnerMessage.current>6000});
+  let disposed=false,stopPlacement:(()=>void)|undefined,stopClose:(()=>void)|undefined;
   const call=(panel:string,epoch:number,callback:string,args:unknown[])=>{
    const request=`${host}-${++sequence.current}`,encoded=encodePanel(args,new Map()),readOnly=['checkScript','onPreviewState','onActivatePreview'].includes(callback.split('.').at(-1)!);
    const promise=new Promise<unknown>((resolve,reject)=>{const timer=setTimeout(()=>{pending.current.delete(request);reject(new Error('Основной редактор не подтвердил команду.'));},15000);pending.current.set(request,{resolve,reject,timer});bus.current?.send({session,host,type:'invoke',panel,epoch,callback,args:encoded,request});}).catch(e=>{if(!readOnly){const next=[...recoveryRef.current,{panel,callback,args:encoded,error:String(e)}];recoveryRef.current=next;setRecovery(next);localStorage.setItem(recoveryKey,JSON.stringify(next));}throw e;});
@@ -50,22 +52,22 @@ export function LinkedPanelWindow({session,host}:{session:string;host:string}){
   };
   void createLinkBus(session,message=>{if(message.host!==host)return;
    if(['snapshot','frame','layout','result','heartbeat'].includes(message.type)){lastOwnerMessage.current=Date.now();setConnected(true);}
-   if(message.type==='layout'&&(!layout.current||message.ack===layout.current.request)){if(layout.current){clearTimeout(layout.current.timer);layout.current.resolve();layout.current=null;}const next=readWorkspace(message.workspace),ids=new Set(next.panels.map(p=>p.id));setWorkspace(next);
+   if(message.type==='layout'&&(!layout.current||message.ack===layout.current.request)){if(layout.current){clearTimeout(layout.current.timer);layout.current.resolve();layout.current=null;}const next=readWorkspace(message.workspace),ids=new Set(next.panels.map(p=>p.id));bootstrapLayout=next;for(const id of bootstrapPanels)if(!ids.has(id))bootstrapPanels.delete(id);setWorkspace(next);
     setViews(old=>Object.fromEntries(Object.entries(old).filter(([id])=>ids.has(id))));for(const id of frameRefs.current.keys())if(!ids.has(id))frameRefs.current.delete(id);for(const id of wireCallbacks.current.keys())if(!ids.has(id))wireCallbacks.current.delete(id);}
    if(message.type==='frame'){if(message.frame)readPhysicsFrame(message.frame);for(const refs of frameRefs.current.values())for(const ref of refs.values())ref.current=message.frame;frameProduced();if(typeof message.sequence==='number')bus.current?.send({session,host,type:'frame-ack',sequence:message.sequence});}
    if(message.type==='drag-state')setDrag(message.drag??null);
    if(message.type==='flush')void flush().then(()=>bus.current?.send({session,host,type:'flush-result',request:message.request})).catch(e=>bus.current?.send({session,host,type:'flush-result',request:message.request,error:String(e)}));
-   if(message.type==='snapshot')try{panelUiStore(message.panel).replace(message.ui??{});if(Array.isArray(message.physicsTests))replacePhysicsTests(message.physicsTests);let refs=frameRefs.current.get(message.panel);if(!refs){refs=new Map();frameRefs.current.set(message.panel,refs);}const panelId=message.panel as string,revision=message.epoch as number;let registry=wireCallbacks.current.get(panelId);if(!registry){registry={current:()=>{},values:new Map()};wireCallbacks.current.set(panelId,registry);}registry.current=(path,args)=>call(panelId,revision,path,args);const view=decodePanel(message.tree,registry.current,0,refs,registry);setViews(old=>({...old,[message.panel]:view}));}catch(e){setError(String(e));}
+   if(message.type==='snapshot')try{panelUiStore(message.panel).replace(message.ui??{});if(Array.isArray(message.physicsTests))replacePhysicsTests(message.physicsTests);let refs=frameRefs.current.get(message.panel);if(!refs){refs=new Map();frameRefs.current.set(message.panel,refs);}const panelId=message.panel as string,revision=message.epoch as number;let registry=wireCallbacks.current.get(panelId);if(!registry){registry={current:()=>{},values:new Map()};wireCallbacks.current.set(panelId,registry);}registry.current=(path,args)=>call(panelId,revision,path,args);const view=decodePanel(message.tree,registry.current,0,refs,registry);bootstrapPanels.add(panelId);setViews(old=>({...old,[message.panel]:view}));}catch(e){setError(String(e));}
    if(message.type==='result'){const item=pending.current.get(message.request);if(item){clearTimeout(item.timer);pending.current.delete(message.request);if(message.error)item.reject(new Error(message.error));else item.resolve(decodePanel(message.value,()=>{}));}}
    if(message.type==='owner-closed'){lastOwnerMessage.current=0;setConnected(false);setError('Основной редактор закрыт. Сохраните локальные черновики.');}
-  }).then(transport=>{if(disposed)transport.close();else{bus.current=transport;transport.send({session,host,type:'hello'});}}).catch(e=>setError(String(e)));
-  const hello=setInterval(()=>{if(Date.now()-lastOwnerMessage.current>6000)setConnected(false);bus.current?.send({session,host,type:'hello'});},1000);
+  }).then(transport=>{if(disposed)transport.close();else{bus.current=transport;hello();}}).catch(e=>setError(String(e)));
+  const helloTimer=setInterval(()=>{if(Date.now()-lastOwnerMessage.current>6000)setConnected(false);hello();},1000);
   const ui=(event:Event)=>{const detail=(event as CustomEvent).detail;bus.current?.send({session,host,type:'ui',panel:detail.panel,values:detail.values});};window.addEventListener('yappy-panel-ui',ui);
   const shortcuts=()=>bus.current?.send({session,host,type:'open-shortcuts'});window.addEventListener('yappy-open-shortcuts',shortcuts);
   const physics=(event:Event)=>{const detail=(event as CustomEvent).detail;bus.current?.send({session,host,type:'physics-test',...detail});};window.addEventListener('yappy-physics-test',physics);
   void trackWorkspaceWindowPlacement(e=>setError(String(e))).then(stop=>{if(disposed)stop();else stopPlacement=stop;});
   if(isTauri())void import('@tauri-apps/api/window').then(async({getCurrentWindow})=>{const win=getCurrentWindow();const stop=await win.onCloseRequested(e=>{e.preventDefault();void flush().then(()=>{bus.current?.send({session,host,type:'hide'});return win.destroy();}).catch(e=>setError(String(e)));});if(disposed)stop();else stopClose=stop;});
-  return()=>{disposed=true;window.removeEventListener('yappy-open-shortcuts',shortcuts);clearInterval(hello);window.removeEventListener('yappy-panel-ui',ui);window.removeEventListener('yappy-physics-test',physics);bus.current?.close();bus.current=null;stopPlacement?.();stopClose?.();for(const item of pending.current.values()){clearTimeout(item.timer);item.reject(new Error('Окно закрыто'));}pending.current.clear();};
+  return()=>{disposed=true;window.removeEventListener('yappy-open-shortcuts',shortcuts);clearInterval(helloTimer);window.removeEventListener('yappy-panel-ui',ui);window.removeEventListener('yappy-physics-test',physics);bus.current?.close();bus.current=null;stopPlacement?.();stopClose?.();for(const item of pending.current.values()){clearTimeout(item.timer);item.reject(new Error('Окно закрыто'));}pending.current.clear();};
  },[session,host]);
  const editLayout=(next:Workspace)=>{void flush().then(()=>{
   const request=`layout-${++sequence.current}`;let resolve!:()=>void,reject!:(e:Error)=>void;const promise=new Promise<void>((yes,no)=>{resolve=yes;reject=no;});void promise.catch(e=>setError(String(e)));
