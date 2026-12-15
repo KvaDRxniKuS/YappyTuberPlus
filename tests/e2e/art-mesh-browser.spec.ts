@@ -761,8 +761,8 @@ test('dedicated edge tool chains vertices without modifying point selection and 
 
 test('scene shortcut guide contains mesh workflow help instead of expanding the mesh toolbar',async({page})=>{
  await open(page,project());await page.getByRole('button',{name:'Клавиши и сочетания',exact:true}).click();
- const guide=page.getByLabel('Справочник клавиш',{exact:true});await guide.getByRole('tab',{name:'Артмеш',exact:true}).click();
+ const guide=page.getByRole('dialog',{name:'Параметры приложения'});await expect(guide.getByRole('tab',{name:'Горячие клавиши',exact:true})).toHaveAttribute('aria-selected','true');
  await expect(guide).toContainText('Ручные рёбра');await expect(guide).toContainText('Ручные рёбра сохраняют приоритет');await expect(guide).toContainText('ПКМ или Esc завершает вставку');
- await expect(page.getByLabel('Редактор артмеша',{exact:true}).locator('details')).toHaveCount(0);
- await guide.getByRole('button',{name:'Закрыть справочник',exact:true}).click();await expect(guide).toHaveCount(0);
+ await expect(page.getByLabel('Редактор артмеша',{exact:true}).locator('details')).toHaveCount(2);
+ await guide.getByRole('button',{name:'Закрыть параметры',exact:true}).click();await expect(guide).toHaveCount(0);
 });

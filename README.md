@@ -1046,6 +1046,8 @@ npm run build:wasm
 - [ WORKSPACES.md ](docs/WORKSPACES.md)
 
 - [Workspace follow-up roadmap](docs/WORKSPACE_ROADMAP.md)
+- [Нативная обратная связь: реализация](docs/NATIVE_FEEDBACK_ROADMAP.md)
+- [Повторная нативная приёмка](docs/NATIVE_FEEDBACK_ACCEPTANCE.md)
 
 ## Структура
 
