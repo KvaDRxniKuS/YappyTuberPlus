@@ -25,3 +25,9 @@ test('shared nested frame is serialized once and restored as the same immutable 
  const decoded=decodePanel(wire,()=>{});expect(decoded.props.inspector.props.frame).toBe(decoded.props.frame);expect(decoded.props.frame).toEqual(frame);
  expect(()=>decodePanel({tag:'alias',path:'missing'},()=>{})).toThrow(/alias/);
 });
+
+test('shared immutable object list is serialized once across nested inspector',async()=>{
+ const React=(await import('react')).default,{RightPanel}=await import('../../src/components/RightPanel'),{Inspector}=await import('../../src/components/Inspector');
+ const objects=[{id:'a',script:'distinct-object-script'.repeat(100)}];const view=React.createElement(RightPanel as any,{objects,inspector:React.createElement(Inspector as any,{objects})});
+ const wire=encodePanel(view,new Map());expect(JSON.stringify(wire).split('distinct-object-script').length-1).toBe(100);const decoded=decodePanel(wire,()=>{});expect(decoded.props.objects).toBe(decoded.props.inspector.props.objects);expect(decoded.props.objects).toEqual(objects);
+});
