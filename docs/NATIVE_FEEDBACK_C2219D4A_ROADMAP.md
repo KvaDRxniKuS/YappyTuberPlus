@@ -81,3 +81,4 @@
 ## Журнал
 
 - Роадмап составлен по отчёту `c2219d4a` и уточнениям пользователя. Это план; реализация перечисленных новых исправлений и native gates ещё не подтверждена.
+- Исправлена потеря `recoverySignal` в production-адаптере App; тест guard→restore→report теперь проходит через тот же `dockStressRunner`. TypeScript и 30 guard/runner/stress тестов прошли; реальное окно и нативный guard требуют Windows.

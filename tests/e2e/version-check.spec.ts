@@ -17,11 +17,11 @@ test('suggestions remain distinct from errors and unchecked results with priorit
 });
 
 test('guarded version report retains a confirmed post-close measurement and original failure',async()=>{
- const {ResourceGuardError}=await import('../../src/engine/resourceGuard'),{runWorkspaceStress}=await import('../../src/workspace/workspaceStress'),{defaultWorkspace}=await import('../../src/engine/workspace');
+ const {ResourceGuardError}=await import('../../src/engine/resourceGuard'),{runWorkspaceStress}=await import('../../src/workspace/workspaceStress'),{defaultWorkspace}=await import('../../src/engine/workspace'),{dockStressRunner}=await import('../../src/workspace/dockStressRunner');
  const abort=new AbortController(),recovery=new AbortController();const calls:string[]=[];
  const report=await runVersionCheck({report:newVersionReport({}),signal:abort.signal,recoverySignal:recovery.signal,context:()=>({engineStatus:'ready'}),checks:[],update:()=>{},progress:()=>{},observe:async()=>({status:'not-checked',text:''}),
   measure:async(stage,signal)=>{calls.push(stage);if(stage==='Одно дочернее окно'){abort.abort(new ResourceGuardError(5*1024**3,2,2));throw new DOMException('cancel','AbortError');}if(stage==='После закрытия тестовых окон')expect(signal?.aborted).toBe(false);return JSON.stringify({native:{status:'measured',currentPrivateBytes:123,peakPrivateBytes:456}});},
-  stress:(signal,measure,progress,inspect,recoverySignal)=>runWorkspaceStress({initial:defaultWorkspace(),signal,recoverySignal,measure,progress,inspect,flush:async()=>{},apply:()=>{},waitReady:async()=>{},waitClosed:async()=>{}})
+  stress:dockStressRunner(()=>({stress:(signal,measure,progress,inspect,recoverySignal)=>runWorkspaceStress({initial:defaultWorkspace(),signal,recoverySignal,measure,progress,inspect,flush:async()=>{},apply:()=>{},waitReady:async()=>{},waitClosed:async()=>{}})}))
  });
  expect(report.status).toBe('failed');expect(report.results.find(r=>r.id==='resource-guard')?.status).toBe('failed');expect((report.resourceComparison as any).afterRestore.currentPrivateBytes).toBe(123);expect(calls.at(-1)).toBe('После закрытия тестовых окон');expect((report.workspace as any).closeConfirmed).toBe(true);
 });
