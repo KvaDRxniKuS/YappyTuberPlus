@@ -1,3 +1,4 @@
+import {ArtMeshDropdown} from './ArtMeshDropdown';
 import {toolForCode,toolKey} from '../engine/shortcuts';
 import {usePanelUi,usePanelState} from '../workspace/panelUi';
 import {artPointBounds,pointHandles,hitPointFrame,transformArtPoint,type PointBounds,type PointHandle} from "../engine/artPointTransform";
@@ -984,15 +985,15 @@ export function Scene(props: SceneProps) {
 
             </>}
 </>} mesh={<><button title="Сгенерировать артмеш" aria-label="Сгенерировать артмеш" onClick={()=>setArtGenerator("single")}><Grid3X3 size={15}/>Генератор…</button>
-            <details className="artmesh-dropdown" onClick={e=>{if((e.target as Element).closest("button"))e.currentTarget.open=false;}}><summary>Копировать</summary><div><button aria-label="Копировать артмеш" disabled={!meshTarget.artMesh} title="Копировать всю сетку и авторскую деформацию в общий буфер" onClick={()=>{
+            <ArtMeshDropdown label="Копировать"><button aria-label="Копировать артмеш" disabled={!meshTarget.artMesh} title="Копировать всю сетку и авторскую деформацию в общий буфер" onClick={()=>{
               try{holdArtMesh(meshTarget);setArtTopologyError("");}catch(error){setArtTopologyError(error instanceof Error?error.message:"Ошибка копирования.");}
             }}>Все точки</button>
 
-            <button aria-label="Копировать точки" title="Копировать только выделенные точки, их внутренние связи и деформацию в общий буфер" onClick={()=>{if(artSelection.current.objectId===meshTarget.id&&artSelection.current.ids.size)holdArtSelection(meshTarget,artSelection.current.ids);}}>Выделенные точки</button></div></details>
-            <details className="artmesh-dropdown" onClick={e=>{if((e.target as Element).closest("button"))e.currentTarget.open=false;}}><summary>Вставить</summary><div>            <button title="Вставлять точки из общего буфера: ЛКМ — копия, ПКМ/Esc — завершить" aria-label="Вставить точки" onClick={()=>{if(props.tool!=='deform')chooseSceneTool('deform');startFloatingPaste();}}>Добавить</button>
+            <button aria-label="Копировать точки" title="Копировать только выделенные точки, их внутренние связи и деформацию в общий буфер" onClick={()=>{if(artSelection.current.objectId===meshTarget.id&&artSelection.current.ids.size)holdArtSelection(meshTarget,artSelection.current.ids);}}>Выделенные точки</button></ArtMeshDropdown>
+            <ArtMeshDropdown label="Вставить">            <button title="Вставлять точки из общего буфера: ЛКМ — копия, ПКМ/Esc — завершить" aria-label="Вставить точки" onClick={()=>{if(props.tool!=='deform')chooseSceneTool('deform');startFloatingPaste();}}>Добавить</button>
             <button aria-label="Вставить артмеш…" title="Вставить новый артмеш с подтверждением замены" onClick={()=>{
               const clip=heldArtMesh();if(clip)setArtPaste(clip);else setArtTopologyError("Буфер артмеша пуст.");
-            }}>Заменить</button></div></details>
+            }}>Заменить</button></ArtMeshDropdown>
             {!meshTarget.artMesh&&artTopologyError&&<span role="status">{artTopologyError}</span>}
 </>}/>}
       {artContext&&<div className="artmesh-context" role="menu" style={{position:'fixed',left:artContext.x,top:artContext.y}}><button role="menuitem" onClick={()=>{const object=propsRef.current.preset.objects.find(o=>o.id===propsRef.current.primaryId);if(object?.artMesh&&artSelection.current.ids.size){holdArtSelection(object,artSelection.current.ids);const clip=heldArtMesh()!;commitArtTopology(object.id,{type:'paste',clip,at:artClipCenter(clip),mirror:{angle:artToolRef.current.angle,center:axisCenter(object)}});}setArtContext(null);}}>Зеркально скопировать выделенное</button><button role="menuitem" onClick={()=>setArtContext(null)}>Закрыть</button></div>}

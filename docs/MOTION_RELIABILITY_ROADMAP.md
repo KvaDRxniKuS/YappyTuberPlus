@@ -39,3 +39,6 @@ commit 1.33 → 2.01 → 3.92 → 5.99 GiB (Modules, два окна); guard о�
 - Геометрия active capsule теперь включает кнопку закрытия и использует layout
   координаты вместо промежуточного transform при reorder; отслеживает размеры
   вкладок. TypeScript и browser regression (reorder + active target) прошли.
+- Меню mesh Copy/Paste вынесены порталом за пределы scroll-контейнера, закрываются
+  по Escape/внешнему нажатию/прокрутке. Clipboard: 5 passed; реальный browser
+  copy/replace/undo: 1 passed; TypeScript passed. UI кисти ещё не завершён.

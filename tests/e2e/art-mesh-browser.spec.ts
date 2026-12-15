@@ -23,7 +23,7 @@ async function open(page:Page,preset:RigPreset){
  await page.getByTitle("Деформация артмеша (T)",{exact:true}).click();
  await page.getByTitle("Вписать сцену",{exact:true}).click();
 }
-async function meshMenu(page:Page,name:string){const button=page.getByRole('button',{name,exact:true});const menu=page.getByLabel('Редактор артмеша',{exact:true}).locator('details').filter({has:page.locator(`button[aria-label="${name}"]`)});await menu.locator('summary').click();await button.click();}
+async function meshMenu(page:Page,name:string){const label=name.startsWith('Копировать')?'Копировать':'Вставить';await page.getByLabel('Редактор артмеша',{exact:true}).getByRole('button',{name:`${label} ▾`,exact:true}).click();const popup=page.locator('.artmesh-popup');await expect(popup).toBeVisible();expect(await popup.evaluate(el=>el.parentElement===document.body)).toBe(true);await popup.getByRole('button',{name,exact:true}).click();}
 const stored=(page:Page)=>page.evaluate(()=>JSON.parse(localStorage.getItem("yappytuberplus.preset.v2")!));
 async function undo(page:Page){await page.locator(".scene-title").click();await page.keyboard.press("Control+z");}
 
