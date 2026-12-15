@@ -30,7 +30,7 @@ export function useVersionCheck({context,stress,hide,busy}:{context:()=>object;s
   if(!confirm('Проверка текущей версии выполнит встроенные проверки на отдельных фикстурах, затем временно изменит раскладку и откроет два окна текущего проекта. Проект не редактируется автоматически, файлы не записываются. На визуальных этапах потребуется ваше наблюдение. Закройте дополнительные окна. Предыдущий отчёт будет заменён. Продолжить?'))return;
   const abort=new AbortController();controller.current=abort;setActive(true);setShowReport(false);latest.current.hide();
   const initial=newVersionReport(latest.current.context());save(initial);
-  const stopGuard=startResourceGuard(abort,warning=>{if(!initial.limitations.includes(warning))initial.limitations.push(warning);});
+  const stopGuard=startResourceGuard(abort,warning=>{if(!initial.limitations.includes(warning))initial.limitations.push(warning);if(!initial.results.some(result=>result.id==='resource-guard-unavailable'))initial.results.push({id:'resource-guard-unavailable',title:'Доступность предохранителя памяти',kind:'automatic',status:'unavailable',startedAt:new Date().toISOString(),error:warning});});
   try{await runVersionCheck({report:initial,signal:abort.signal,context:()=>latest.current.context(),stress:latest.current.stress,measure:()=>collectPerformanceReport(()=>latest.current.context(),abort.signal,10000),progress:setStage,update:save,observe:(question,onDraft)=>observe(question,abort.signal,onDraft)});}
   finally{stopGuard();controller.current=null;setActive(false);setRequest(null);setShowReport(true);}
  };
