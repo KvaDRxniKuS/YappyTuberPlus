@@ -15,3 +15,11 @@ test('retargeted scrolling keeps moving and svg inside a horizontal block routes
   const svg=parent.querySelector('rect')!;svg.dispatchEvent(new WheelEvent('wheel',{deltaY:70,bubbles:true,cancelable:true}));await new Promise(r=>setTimeout(r,700));const wheel=parent.scrollTop;parent.remove();return {before,after,end,wheel};
  });expect(result.after).toBeGreaterThan(result.before);expect(result.end).toBeCloseTo(350,0);expect(result.wheel).toBeGreaterThan(result.end);
 });
+test('scroll reversal retargets within bounds and vertical edge chains to parent',async({page})=>{
+ await page.goto('/');await expect(page.locator('.tree-row')).toHaveCount(10);
+ const result=await page.evaluate(async()=>{
+  const {smoothScrollBy}=await import('/src/workspace/useScrollMotion.ts');const parent=document.createElement('div');parent.style.cssText='width:180px;height:100px;overflow:auto;position:fixed;top:0;left:0;z-index:1000';parent.innerHTML='<div style="height:700px"><div class="child" style="height:60px;overflow-y:auto"><div style="height:200px"></div></div></div>';document.body.append(parent);const child=parent.querySelector<HTMLElement>('.child')!;document.documentElement.style.setProperty('--editor-motion-scroll-duration','450ms');await new Promise(r=>setTimeout(r,40));
+  smoothScrollBy(parent,0,200);await new Promise(r=>setTimeout(r,170));const before=parent.scrollTop;smoothScrollBy(parent,0,-120);await new Promise(r=>setTimeout(r,520));const reversed=parent.scrollTop;
+  child.scrollTop=child.scrollHeight-child.clientHeight;child.firstElementChild!.dispatchEvent(new WheelEvent('wheel',{deltaY:80,bubbles:true,cancelable:true}));await new Promise(r=>setTimeout(r,520));const after=parent.scrollTop,childAfter=child.scrollTop;parent.remove();return {before,reversed,after,childAfter};
+ });expect(result.before).toBeGreaterThan(0);expect(result.reversed).toBeCloseTo(80,0);expect(result.after).toBeCloseTo(160,0);expect(result.childAfter).toBe(140);
+});
