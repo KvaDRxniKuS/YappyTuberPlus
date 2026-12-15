@@ -1048,6 +1048,7 @@ npm run build:wasm
 - [Workspace follow-up roadmap](docs/WORKSPACE_ROADMAP.md)
 - [Нативная обратная связь: реализация](docs/NATIVE_FEEDBACK_ROADMAP.md)
 - [Повторная нативная приёмка](docs/NATIVE_FEEDBACK_ACCEPTANCE.md)
+- [Надёжность окон и анимации](docs/MOTION_RELIABILITY_ROADMAP.md)
 
 ## Структура
 
