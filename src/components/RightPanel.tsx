@@ -309,7 +309,6 @@ export function RightPanel(props: RightPanelProps) {
               {tab === "globals" ? "globals.rig" : `${props.selected?.id || "object"}.rig`}
               {tab === "object" && props.selectedCount > 1 && <b className="script-multi"> +{props.selectedCount - 1}</b>}
             </span>
-            <span className="autosave-note">авто · 420 мс</span>
           </div>
           {(tab === "globals" || props.selected) ? <ScriptEditor
             key={editorKey}
