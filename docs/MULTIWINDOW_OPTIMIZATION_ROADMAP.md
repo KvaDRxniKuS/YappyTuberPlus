@@ -333,3 +333,6 @@ CPU / 2,00 GiB peak private commit; одно окно 16,55% / 2,55 GiB; два 
   и Swipe (2 tests), также 4 targeted motion tests и TypeScript прошли.
   Переключение на третью вкладку, native визуал и tainted canvas остаются
   отдельными границами проверки.
+- Общая browser-регрессия после изменений: 12 сценариев dock-motion и полный
+  version-check с настоящими popup-переносами прошли (13 passed, 3,1 минуты).
+  Browser guard недоступен; запуск не заменяет нативный замер и Windows gate.
