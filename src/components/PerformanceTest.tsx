@@ -1,10 +1,11 @@
+import type {StressRunner} from '../engine/versionCheck';
 import {createPortal} from "react-dom";
 import {useEffect,useRef,useState} from "react";
 import {collectPerformanceReport} from "../engine/performanceReport";
 
 interface Report {text:string;label:string;cpu:number|null;draws:number;frames:number;drawMs:number;heapDelta:number;status:string;hidden:boolean}
 /** State stays local: diagnostic UI never rerenders the editor tree. */
-export function PerformanceTest({context,stress}:{context:()=>object;stress?:(signal:AbortSignal,measure:(stage:string)=>Promise<string>,progress:(stage:string)=>void)=>Promise<unknown>}) {
+export function PerformanceTest({context,stress}:{context:()=>object;stress?:StressRunner}) {
   const latest=useRef(context);latest.current=context;
   const controller=useRef<AbortController|null>(null);
   const text=useRef<HTMLTextAreaElement>(null);

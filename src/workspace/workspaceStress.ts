@@ -3,12 +3,12 @@ export interface StressMeasurement {stage:string;report:string}
 /** Layout-only experiment: no project/history mutation. Finally always restores
  * the original layout, including on cancellation or resource guard failure.
  */
-export async function runWorkspaceStress(options:{initial:Workspace;apply:(w:Workspace)=>void;flush:()=>Promise<void>;waitReady:(hosts:string[],signal:AbortSignal)=>Promise<void>;measure:(stage:string)=>Promise<string>;signal:AbortSignal;progress:(stage:string)=>void}){
+export async function runWorkspaceStress(options:{initial:Workspace;apply:(w:Workspace)=>void;flush:()=>Promise<void>;waitReady:(hosts:string[],signal:AbortSignal)=>Promise<void>;measure:(stage:string)=>Promise<string>;signal:AbortSignal;progress:(stage:string)=>void;inspect?:(stage:string)=>Promise<void>}){
  const {initial,signal}=options;
  if(initial.panels.some(p=>p.window==='open'))throw new Error('Перед синтетическим тестом верните или закройте дочерние окна.');
  const backup=structuredClone(initial),results:StressMeasurement[]=[];
  const check=()=>{if(signal.aborted)throw new DOMException('Тест отменён','AbortError');};
- const sample=async(stage:string)=>{check();options.progress(stage);const report=await options.measure(stage);results.push({stage,report});const data=JSON.parse(report.slice(report.indexOf('{')));if((data.native?.peakPrivateBytes??0)>4*1024**3)throw new Error('Защитная остановка: private commit дерева процессов превысил 4 ГиБ.');};
+ const sample=async(stage:string)=>{check();options.progress(stage);const report=await options.measure(stage);results.push({stage,report});const data=JSON.parse(report.slice(report.indexOf('{')));if((data.native?.peakPrivateBytes??0)>4*1024**3)throw new Error('Защитная остановка: private commit дерева процессов превысил 4 ГиБ.');await options.inspect?.(stage);check();};
  const addHost=(w:Workspace)=>{
   const host=dockId(),kinds:PanelKind[]=['scene','modules','object','states'],panels=kinds.map(kind=>({id:dockId(),kind,binding:'auto',host,window:'open' as const}));
   return {host,workspace:{...w,panels:[...w.panels,...panels],detached:{...w.detached,[host]:{id:dockId(),type:'tabs' as const,tabs:panels.map(p=>p.id),active:panels[0].id}}}};
@@ -35,6 +35,6 @@ export async function runWorkspaceStress(options:{initial:Workspace;apply:(w:Wor
   }
  }catch(error){failure=error instanceof Error?error.message:String(error);}
  finally{options.progress('Восстановление раскладки');try{await options.flush();}catch(error){failure??=String(error);}options.apply(backup);}
- if(!signal.aborted&&!failure)await sample('После закрытия тестовых окон');
+ if(!signal.aborted&&!failure)try{await sample('После закрытия тестовых окон');}catch(error){failure=error instanceof Error?error.message:String(error);}
  return {version:1,cancelled:signal.aborted,error:failure,results,restored:true,baselineLeaves:dockLeaves(backup.root).length};
 }
