@@ -23,7 +23,7 @@ export function useDockTabMotion(root:RefObject<HTMLElement|null>,order:string,s
   running.current.clear();
   const next=new Map<string,Position>();
   for(const element of host.querySelectorAll<HTMLElement>(selector)){
-   const id=(element.dataset.dockTab??element.dataset.dockNode)!,rect=element.getBoundingClientRect();
+   const id=(element.dataset.dockAction?`action:${element.dataset.dockAction}`:element.dataset.dockTab??element.dataset.dockNode)!,rect=element.getBoundingClientRect();
    const header=element.closest<HTMLElement>('.dock-tabs');
    next.set(id,{element,left:rect.left,top:rect.top,header,scrollLeft:header?.scrollLeft??0,width:rect.width,height:rect.height});
    const from=origins.get(id);if(!enabled||!from||typeof element.animate!=='function')continue;

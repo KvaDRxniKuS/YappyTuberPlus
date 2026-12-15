@@ -116,3 +116,9 @@ test('motion settings use separate readable blocks at ordinary and narrow widths
  const fits=()=>rows.evaluateAll(items=>items.every(row=>[...row.querySelectorAll('input,select')].every(input=>{const r=row.getBoundingClientRect(),c=input.getBoundingClientRect();return c.left>=r.left-1&&c.right<=r.right+1;})));
  expect(await fits()).toBe(true);await page.setViewportSize({width:500,height:800});await expect.poll(fits).toBe(true);await expect(dialog.getByLabel('Длительность: Переключение вкладок')).toBeVisible();
 });
+
+test('group detach button follows the animated tab layout after closing a tab',async({page})=>{
+ await setup(page);const header=page.locator('[data-dock-node="details"] .dock-tabs'),button=header.getByRole('button',{name:'Отделить группу'}),close=header.getByRole('button',{name:'Скрыть: Глобальные',exact:true});await close.scrollIntoViewIfNeeded();const before=(await button.boundingBox())!,beforeScroll=await header.evaluate(el=>el.scrollLeft);
+ await close.click();const result=await button.evaluate(el=>{const a=el.getAnimations().find(x=>(x.effect as KeyframeEffect).getKeyframes().some(f=>f.transform));const frames=(a?.effect as KeyframeEffect)?.getKeyframes();return {frames,rect:el.getBoundingClientRect().left,current:new DOMMatrixReadOnly(getComputedStyle(el).transform).m41,delta:frames?new DOMMatrixReadOnly(frames[0].transform!).m41:0};});
+ expect(result.frames).toBeTruthy();const afterScroll=await header.evaluate(el=>el.scrollLeft);expect(Math.abs(result.rect-result.current+result.delta-(before.x-(afterScroll-beforeScroll)))).toBeLessThan(2);
+});

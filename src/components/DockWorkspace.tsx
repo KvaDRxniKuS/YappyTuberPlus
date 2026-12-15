@@ -40,7 +40,7 @@ export function DockWorkspace({value,onChange,render,apiRef,remote,commandContex
  useEffect(()=>{if(!remote?.drag&&!linked.drag&&!localDrag)native.cancel();},[remote?.drag,linked.drag,localDrag]);
  useEffect(()=>{const wheel=(event:WheelEvent)=>{const header=(event.target as HTMLElement)?.closest<HTMLElement>('.dock-tabs');if(!header||header.scrollWidth<=header.clientWidth)return;event.preventDefault();smoothScrollBy(header,event.deltaY||event.deltaX,0);};document.addEventListener('wheel',wheel,{passive:false});return()=>document.removeEventListener('wheel',wheel);},[]);
  const surface=useRef<HTMLDivElement|null>(null);
- useDockTabMotion(surface,JSON.stringify(dockLeaves(value.root).map(leaf=>[leaf.id,leaf.tabs])),'[data-dock-tab]','tabMove');
+ useDockTabMotion(surface,JSON.stringify(dockLeaves(value.root).map(leaf=>[leaf.id,leaf.tabs])),'[data-dock-tab], [data-dock-action]','tabMove');
  useDockTabMotion(surface,JSON.stringify(dockLeaves(value.root).map(leaf=>[leaf.id,leaf.tabs])),'.dock-leaf','panelMove');
  const projection=drag&&hover?.edge&&!hover.header&&surface.current?projectDockDrop(value,drag,remote?.host??null,hover.id,hover.edge,{left:0,top:0,width:surface.current.clientWidth,height:surface.current.clientHeight},hover.before):null;
  const hoverElement=hover&&surface.current?Array.from(surface.current.querySelectorAll<HTMLElement>('[data-dock-node]')).find(el=>el.dataset.dockNode===hover.id):null;
@@ -78,7 +78,7 @@ export function DockWorkspace({value,onChange,render,apiRef,remote,commandContex
     <button className="dock-tab-action" aria-label={`Скрыть: ${PANEL_TITLES[panel.kind]}`} onClick={()=>close(id)}><X size={12}/></button>
     {hover?.header&&hover.edge==='center'&&hover.id===node.id&&!hover.before&&id===node.tabs[node.tabs.length-1]&&<span className="dock-insert-marker dock-insert-end"/>}
    </div>;})}
-   <button aria-label="Отделить группу" onClick={()=>{const source={source:remote?.host??null,node:node.id};if(remote)remote.detach(source);else linked.detachDrag(source);}}>↗</button></div><DockSlot active={node.active} tabs={node.tabs} slots={slots}/>
+   <button data-dock-action={node.id} aria-label="Отделить группу" onClick={()=>{const source={source:remote?.host??null,node:node.id};if(remote)remote.detach(source);else linked.detachDrag(source);}}>↗</button></div><DockSlot active={node.active} tabs={node.tabs} slots={slots}/>
 
   </section>;
  };
