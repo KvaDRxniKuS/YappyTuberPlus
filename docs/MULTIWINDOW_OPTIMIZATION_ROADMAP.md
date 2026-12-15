@@ -222,3 +222,10 @@ CPU / 2,00 GiB peak private commit; одно окно 16,55% / 2,55 GiB; два 
   Недоступные показатели остаются null, частичное покрытие явно указано.
   TypeScript и 29 native-summary/performance/runner unit tests прошли; это не
   полноценный Windows замер и не подтверждение освобождения всей памяти.
+- Подтверждён конкретный дубль: один `engine.snapshot` попадал в wire tree
+  одновременно как RightPanel.frame и Inspector.frame. В рамках одного snapshot
+  идентичный объект frame теперь кодируется один раз и восстанавливается alias;
+  отдельный live frame stream и callbacks не меняются. Фикстура подтверждает
+  один экземпляр payload и identity на decode; циклы по-прежнему ограничены.
+  TypeScript и 11+8 wire/stream unit тестов прошли. Эффект и многоконная
+  совместимость в настоящем WebView2 не измерены, browser gate ещё открыт.

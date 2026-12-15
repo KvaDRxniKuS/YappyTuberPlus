@@ -17,3 +17,11 @@ test('identical panel payload bootstraps separately after moving to another host
  expect(cache.changed(panelSnapshotKey('first','a'),payload)).toBe(true);expect(cache.changed(panelSnapshotKey('first','a'),payload)).toBe(false);expect(cache.changed(panelSnapshotKey('second','a'),payload)).toBe(true);
  expect(panelSnapshotKey('a:b','c')).not.toBe(panelSnapshotKey('a','b:c'));
 });
+test('shared nested frame is serialized once and restored as the same immutable value',async()=>{
+ const React=(await import('react')).default,{RightPanel}=await import('../../src/components/RightPanel'),{Inspector}=await import('../../src/components/Inspector');
+ const frame={seq:42,objects:{example:{payload:'unique-frame-value'.repeat(50)}}};
+ const view=React.createElement(RightPanel as any,{frame,inspector:React.createElement(Inspector as any,{frame})});const wire=encodePanel(view,new Map()),json=JSON.stringify(wire);
+ expect(json.split('unique-frame-value').length-1).toBe(50);expect(json).toContain('"tag":"alias"');
+ const decoded=decodePanel(wire,()=>{});expect(decoded.props.inspector.props.frame).toBe(decoded.props.frame);expect(decoded.props.frame).toEqual(frame);
+ expect(()=>decodePanel({tag:'alias',path:'missing'},()=>{})).toThrow(/alias/);
+});
