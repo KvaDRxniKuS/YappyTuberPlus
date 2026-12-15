@@ -1,3 +1,4 @@
+import {recordPanelEncode,recordFrameAck} from './linkMetrics';
 import {LatestFrameStream} from './latestFrameStream';
 import {SnapshotCache} from './snapshotCache';
 import {onFrameProduced} from '../engine/frameSignal';
@@ -46,7 +47,7 @@ export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,ren
    if(snapshots.changed(`layout:${host}`,workspace))bus.current?.send({session,host,type:'layout',workspace});
    let changed=false;
    for(const panel of current.value.panels.filter(p=>p.window==='open'&&panelHost(p)===host))try{
-    const handlers:Callbacks=new Map(),tree=encodePanel(current.render(panel,dockLeaves(root).some(l=>l.active===panel.id)),handlers);callbacks.current.set(panel.id,handlers);
+    const handlers:Callbacks=new Map(),started=performance.now(),tree=encodePanel(current.render(panel,dockLeaves(root).some(l=>l.active===panel.id)),handlers);recordPanelEncode(performance.now()-started);callbacks.current.set(panel.id,handlers);
     const payload={panel:panel.id,tree,physicsTests:[...physicsTest],epoch:epoch.current.revision,ui:panelUiStore(panel.id).snapshot()};
     if(snapshots.changed(`panel:${panel.id}`,payload)){changed=true;bus.current?.send({session,host,type:'snapshot',...payload});}
    }catch(e){setError(String(e));}
@@ -54,7 +55,7 @@ export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,ren
   };
   void createLinkBus(session,message=>{
    const current=latest.current.value,host=message.host;if(!current.panels.some(p=>p.window==='open'&&panelHost(p)===host))return;
-   if(message.type==='frame-ack'&&typeof message.sequence==='number')frames.acknowledge(host,message.sequence);
+   if(message.type==='frame-ack'&&typeof message.sequence==='number'){recordFrameAck();frames.acknowledge(host,message.sequence);}
    if(message.type==='physics-test'&&typeof message.key==='string'){
     const preset=(latest.current.context as {preset?:RigPreset}|undefined)?.preset;
     if(preset&&physicsConfig(preset.modules).some(chain=>chain.name===message.key)){

@@ -1,3 +1,4 @@
+import {readLinkMetrics,linkMetricsDelta} from '../workspace/linkMetrics';
 import {startRenderProfile} from "./renderProfile";
 import {startFrameRetentionProbe} from "./frameRetention";
 import {nativeProbeAvailable,nativePerformanceSnapshot,summarizeNative,type NativePoint} from "./nativePerformance";
@@ -21,7 +22,7 @@ export function summarizeDelays(samples:number[]) {
 /** Passive 15s observation, not a synthetic stress test. Timer only while running. */
 export async function collectPerformanceReport(context:()=>object,signal:AbortSignal,duration=15000):Promise<string> {
   const startContext=context(),start=readWorkTotals(),memoryStart=readMemory(),began=performance.now();
-  const wakeStart=readSceneWakes();
+  const wakeStart=readSceneWakes(),linkStart=readLinkMetrics();
   const delays:number[]=[];
   const nativePoints:NativePoint[]=[];
   const nativeErrors:string[]=[];
@@ -76,6 +77,7 @@ export async function collectPerformanceReport(context:()=>object,signal:AbortSi
       native:{available:nativeProbeAvailable(),
         status:!nativeProbeAvailable()?"browser-unavailable":nativeErrors.length?"unavailable":nativePoints.length<2?"insufficient-samples":"measured",
         errors:nativeErrors,...summarizeNative(nativePoints)},
+      linkedTransport:{scope:"только текущее окно; длина JSON — UTF-16 символы, не байты IPC",...linkMetricsDelta(linkStart)},
       sceneWakeRequests:Object.fromEntries(Object.entries(readSceneWakes()).map(([reason,count])=>[reason,count-(wakeStart[reason]??0)])),
       workTimeline,work:workDelta(start,readWorkTotals(),seconds),mainThreadTimerDelay:summarizeDelays(delays),
       longTasks:{supported:!!longTasksSupported,count:longTasks,totalMs:longTaskMs},
