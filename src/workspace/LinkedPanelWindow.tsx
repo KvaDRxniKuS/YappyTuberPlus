@@ -1,3 +1,4 @@
+import {useScrollMotion} from './useScrollMotion';
 import {useEditorPreferences} from "./useEditorPreferences";
 import {frameProduced} from '../engine/frameSignal';
 import {readPhysicsFrame,replacePhysicsTests} from '../modules/physics';
@@ -12,6 +13,7 @@ import {trackWorkspaceWindowPlacement} from './linkedWindow';
 import {isTauri} from '../overlay/window';
 export function LinkedPanelWindow({session,host}:{session:string;host:string}){
  useEditorPreferences(false);
+ useScrollMotion();
  const returning=useRef(false),content=useRef<HTMLDivElement|null>(null);
  const [returningView,setReturningView]=useState(false);
  const [connected,setConnected]=useState(false);const lastOwnerMessage=useRef(0);

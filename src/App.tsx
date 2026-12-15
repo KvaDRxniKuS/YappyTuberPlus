@@ -1,3 +1,4 @@
+import {useScrollMotion} from './workspace/useScrollMotion';
 import {ObjectTreePicker} from './components/ObjectTreePicker';
 import {EditorCloseFlow,ExclusiveTask,saveEditorSnapshot} from "./engine/editorFileFlow";
 import {useEditorPreferences} from "./workspace/useEditorPreferences";
@@ -141,6 +142,7 @@ function loadGuides(): GuideSettings {
 
 export default function App() {
   useEffect(()=>{countAppCommit();});
+ useScrollMotion();
   const [preferences,setPreferences]=useEditorPreferences();
   const [settingsOpen,setSettingsOpen]=useState(false);
   const [settingsTab,setSettingsTab]=useState<'save'|'motion'|'keys'>('save');

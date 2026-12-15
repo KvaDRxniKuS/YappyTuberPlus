@@ -1,3 +1,4 @@
+import {smoothScrollBy} from '../workspace/useScrollMotion';
 import {DockActiveShape} from './DockActiveShape';
 import {useTabContentMotion} from '../workspace/useTabContentMotion';
 import {runWorkspaceStress} from '../workspace/workspaceStress';
@@ -36,7 +37,7 @@ export function DockWorkspace({value,onChange,render,apiRef,remote,commandContex
  const native=useNativeDragOut((source,point)=>{if(remote)remote.detach(source,point);else linked.detachDrag(source,point);broadcast(null);},()=>broadcast(null),e=>setNativeError(String(e)));
  const startDrag=(value:{panel?:string;node?:string})=>{const source={...value,source:remote?.host??null};native.begin(source);broadcast(source);};
  useEffect(()=>{if(!remote?.drag&&!linked.drag&&!localDrag)native.cancel();},[remote?.drag,linked.drag,localDrag]);
- useEffect(()=>{const wheel=(event:WheelEvent)=>{const header=(event.target as HTMLElement)?.closest<HTMLElement>('.dock-tabs');if(!header||header.scrollWidth<=header.clientWidth)return;event.preventDefault();header.scrollLeft+=event.deltaY||event.deltaX;};document.addEventListener('wheel',wheel,{passive:false});return()=>document.removeEventListener('wheel',wheel);},[]);
+ useEffect(()=>{const wheel=(event:WheelEvent)=>{const header=(event.target as HTMLElement)?.closest<HTMLElement>('.dock-tabs');if(!header||header.scrollWidth<=header.clientWidth)return;event.preventDefault();smoothScrollBy(header,event.deltaY||event.deltaX,0);};document.addEventListener('wheel',wheel,{passive:false});return()=>document.removeEventListener('wheel',wheel);},[]);
  const surface=useRef<HTMLDivElement|null>(null);
  useDockTabMotion(surface,JSON.stringify(dockLeaves(value.root).map(leaf=>[leaf.id,leaf.tabs])));
  useDockTabMotion(surface,JSON.stringify(dockLeaves(value.root).map(leaf=>[leaf.id,leaf.tabs])),'.dock-leaf','panelMove');
