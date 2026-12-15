@@ -1049,6 +1049,7 @@ npm run build:wasm
 - [Нативная обратная связь: реализация](docs/NATIVE_FEEDBACK_ROADMAP.md)
 - [Повторная нативная приёмка](docs/NATIVE_FEEDBACK_ACCEPTANCE.md)
 - [Надёжность окон и анимации](docs/MOTION_RELIABILITY_ROADMAP.md)
+- [Оптимизация нескольких окон и встраивание](docs/MULTIWINDOW_OPTIMIZATION_ROADMAP.md)
 
 ## Структура
 
