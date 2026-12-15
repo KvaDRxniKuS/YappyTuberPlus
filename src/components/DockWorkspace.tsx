@@ -1,3 +1,4 @@
+import {runWorkspaceStress} from '../workspace/workspaceStress';
 import {resizeDockDivider} from '../engine/dockResize';
 import {useDockTabMotion} from "../workspace/useDockTabMotion";
 import {ContextMenu} from './ContextMenu';
@@ -12,12 +13,13 @@ import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {Settings,X,Copy} from 'lucide-react';
 import {defaultWorkspace,activateDockTab,dockId,dockLeaves,dockTarget,filterDock,mapDock,moveWorkspaceNode,moveWorkspacePanel,placeDockTab,readWorkspace,PANEL_TITLES,type DockEdge,type DockNode,type PanelInstance,type PanelKind,type Workspace} from '../engine/workspace';
-export interface DockApi {showView:()=>void;flush:()=>Promise<void>;openReference:(kind:PanelKind,binding:string)=>void;open:(kind:PanelKind,binding?:string,copy?:boolean)=>void}
+export interface DockApi {stress:(signal:AbortSignal,measure:(stage:string)=>Promise<string>,progress:(stage:string)=>void)=>Promise<unknown>;showView:()=>void;flush:()=>Promise<void>;openReference:(kind:PanelKind,binding:string)=>void;open:(kind:PanelKind,binding?:string,copy?:boolean)=>void}
 export interface RemoteDockActions {host:string;drag:SharedDockDrag|null;broadcastDrag:(drag:SharedDockDrag|null)=>void;move:(drag:SharedDockDrag,target:string|null,edge:DockEdge,before?:string)=>void;detach:(drag:SharedDockDrag,point?:DesktopPoint)=>void}
 interface Props {historyActions?:{undo:()=>void;redo:()=>void};frameRef?:React.RefObject<import("../types").RigFrame|null>;remote?:RemoteDockActions;commandContext?:unknown;value:Workspace;onChange:(value:Workspace)=>void;render:(panel:PanelInstance,active:boolean)=>ReactNode;apiRef:React.MutableRefObject<DockApi|null>}
 /** Each panel has one stable portal container. Reparent containers, never remount editors. */
 export function DockWorkspace({value,onChange,render,apiRef,remote,commandContext,frameRef,historyActions}:Props){
  const linked=useLinkedPanels(value,onChange,render,commandContext,!remote,frameRef,historyActions);
+ const [stressActive,setStressActive]=useState(false);
  const [settings,setSettings]=useState(false);
  const [tabMenu,setTabMenu]=useState<{id:string;x:number;y:number}|null>(null);
  const [book,setBook]=useWorkspaceProfiles(value,!remote);
@@ -45,7 +47,7 @@ export function DockWorkspace({value,onChange,render,apiRef,remote,commandContex
   const panel=existing||{id:dockId(),kind,binding};const leaf=dockLeaves(value.root).find(l=>l.tabs.includes(panel.id));
   onChange({...value,panels:existing?value.panels:[...value.panels,panel],root:leaf?mapDock(value.root,leaf.id,n=>n.type==='tabs'?activateDockTab(n,panel.id):n):placeDockTab(value.root,panel.id,dockLeaves(value.root).at(-1)?.id??null,'center')});
  };
- apiRef.current={showView:()=>setSettings(true),open,flush:linked.flushAll,openReference:(kind,binding)=>{const old=value.panels.find(p=>p.kind===kind&&p.binding===binding&&(p.window==='hidden'||!p.window&&!dockLeaves(value.root).some(l=>l.tabs.includes(p.id))));if(old){if(old.window)linked.show(old);else linked.detach(old);return;}const id=dockId();onChange({...value,panels:[...value.panels,{id,kind,binding,host:id,window:'open'}],detached:{...value.detached,[id]:{id:dockId(),type:'tabs',tabs:[id],active:id}}});}};
+ apiRef.current={stress:async(signal,measure,progress)=>{if(remote||stressActive)throw new Error('Тест уже выполняется или окно не является владельцем.');setStressActive(true);try{return await runWorkspaceStress({initial:value,apply:onChange,flush:linked.flushAll,signal,measure,progress,waitReady:linked.waitReady});}finally{setStressActive(false);}},showView:()=>setSettings(true),open,flush:linked.flushAll,openReference:(kind,binding)=>{const old=value.panels.find(p=>p.kind===kind&&p.binding===binding&&(p.window==='hidden'||!p.window&&!dockLeaves(value.root).some(l=>l.tabs.includes(p.id))));if(old){if(old.window)linked.show(old);else linked.detach(old);return;}const id=dockId();onChange({...value,panels:[...value.panels,{id,kind,binding,host:id,window:'open'}],detached:{...value.detached,[id]:{id:dockId(),type:'tabs',tabs:[id],active:id}}});}};
  const close=(id:string)=>{window.dispatchEvent(new Event('yappy-flush-editors'));onChange({...value,root:filterDock(value.root,tab=>tab!==id)});};
  const reset=()=>{window.dispatchEvent(new Event('yappy-flush-editors'));onChange(defaultWorkspace());};
  const drop=()=>{if(!drag||!hover)return;native.cancel();if(remote)remote.move(drag,hover.id,hover.edge,hover.before);else linked.move(drag,null,hover.id,hover.edge,hover.before);broadcast(null);setHover(null);};
@@ -71,7 +73,7 @@ export function DockWorkspace({value,onChange,render,apiRef,remote,commandContex
   </section>;
  };
  return <>{linked.starting.length>0&&<span role="status" aria-label="Подключение окна" className="dock-connecting">Подключение окна…</span>}{nativeError&&<div role="alert">{nativeError}</div>}{linked.error&&<div role="alert">{linked.error}</div>}
- <div ref={surface} className="dock-workspace" onDragEnd={()=>{native.domEnd();setHover(null);dragEndTimer.current=setTimeout(()=>broadcast(null),1000);}} onDragOverCapture={e=>{
+ <div ref={surface} inert={stressActive} className="dock-workspace" onDragEnd={()=>{native.domEnd();setHover(null);dragEndTimer.current=setTimeout(()=>broadcast(null),1000);}} onDragOverCapture={e=>{
   if(!drag)return;e.preventDefault();e.stopPropagation();if(e.dataTransfer)e.dataTransfer.dropEffect='move';const path=e.nativeEvent.composedPath().filter((el):el is HTMLElement=>el instanceof HTMLElement&&!!el.dataset.dockNode);
   const header=(e.target as HTMLElement).closest('.dock-tabs'),leaf=header?.closest<HTMLElement>('[data-dock-node]');
   if(header&&leaf){const r=header.getBoundingClientRect();if(e.clientX<r.left+24)header.scrollLeft-=18;else if(e.clientX>r.right-24)header.scrollLeft+=18;const tab=(e.target as HTMLElement).closest<HTMLElement>('[data-dock-tab]');let before:string|undefined;

@@ -1805,7 +1805,7 @@ export default function App() {
             {engine.status === "error" ? engine.error : engine.status === "ready" ? `Кадр #${engine.snapshot?.seq || 0} · ${engine.snapshot?.time.toFixed(1) || "0.0"} c` : "Компиляция Rust-ядра…"}
           </span>
           <WorkMeter />
-          <PerformanceTest context={()=>({
+          <PerformanceTest stress={(signal,measure,progress)=>{if(!dockApi.current)throw new Error("Редактор не готов");return dockApi.current.stress(signal,measure,progress);}} context={()=>({
             version:versionString(),build:{commit:buildInfo?.commit??null,builtAt:buildInfo?.builtAt??null},
             backend:engine.backendLabel,engineStatus:engine.status,
             mode:stopped?"stopped":paused?"paused":"playing",runtime:preset.runtime,

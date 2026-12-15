@@ -4,7 +4,7 @@ import {collectPerformanceReport} from "../engine/performanceReport";
 
 interface Report {text:string;label:string;cpu:number|null;draws:number;frames:number;drawMs:number;heapDelta:number;status:string;hidden:boolean}
 /** State stays local: diagnostic UI never rerenders the editor tree. */
-export function PerformanceTest({context}:{context:()=>object}) {
+export function PerformanceTest({context,stress}:{context:()=>object;stress?:(signal:AbortSignal,measure:(stage:string)=>Promise<string>,progress:(stage:string)=>void)=>Promise<unknown>}) {
   const latest=useRef(context);latest.current=context;
   const controller=useRef<AbortController|null>(null);
   const text=useRef<HTMLTextAreaElement>(null);
@@ -12,6 +12,8 @@ export function PerformanceTest({context}:{context:()=>object}) {
   const [open,setOpen]=useState(false),[running,setRunning]=useState(false);
   const [duration,setDuration]=useState(15),[remaining,setRemaining]=useState(0);
   const [reports,setReports]=useState<Report[]>([]),[selected,setSelected]=useState(0);
+  const [stressReport,setStressReport]=useState('');
+  const [stressRunning,setStressRunning]=useState(false);
   const [message,setMessage]=useState("");
   const openDevtools=async()=>{
     if (!(window as unknown as {__TAURI_INTERNALS__?:unknown}).__TAURI_INTERNALS__) {
@@ -33,6 +35,13 @@ export function PerformanceTest({context}:{context:()=>object}) {
     const timer=setInterval(()=>setRemaining(Math.max(0,Math.ceil((until-Date.now())/1000))),1000);
     return ()=>clearInterval(timer);
   },[running,duration]);
+  const startStress=async()=>{
+    if(!stress||controller.current)return;
+    if(!confirm('Тест временно изменит раскладку и создаст два окна с копиями Scene, Modules, Script и States. Не редактируйте проект во время теста. Затем раскладка будет восстановлена. Продолжить?'))return;
+    const abort=new AbortController();controller.current=abort;setStressRunning(true);setStressReport('');
+    try{const result=await stress(abort.signal,()=>collectPerformanceReport(()=>latest.current(),abort.signal,10000),setMessage);setStressReport(JSON.stringify(result,null,2));}
+    catch(error){setMessage(String(error));}finally{controller.current=null;setStressRunning(false);}
+  };
   const start=async()=>{
     if(controller.current)return;
     const abort=new AbortController();controller.current=abort;
@@ -72,15 +81,16 @@ export function PerformanceTest({context}:{context:()=>object}) {
           <section className="performance-section"><h4>Новый замер</h4>
           <p>Пассивный замер: сцена, частота симуляции и настройки не меняются. Окно диагностики скроется на время теста. Оставьте приложение видимым и не редактируйте сцену. Сравните работу, паузу и стоп отдельными замерами.</p>
           <div className="performance-actions">
-            <label>Длительность <select aria-label="Длительность замера" disabled={running} value={duration} onChange={event=>setDuration(Number(event.target.value))}>
+            <label>Длительность <select aria-label="Длительность замера" disabled={running||stressRunning} value={duration} onChange={event=>setDuration(Number(event.target.value))}>
               <option value={15}>15 секунд</option><option value={30}>30 секунд</option><option value={60}>60 секунд</option>
             </select></label>
             {running?<button className="performance-button performance-cancel" onClick={cancel}>Отменить · {remaining} с</button>:<button className="performance-button performance-primary" onClick={()=>void start()}>Начать замер</button>}
           </div>
           </section>
+          {stress&&<section className="performance-section"><h4>Синтетический тест окон</h4><p>Временные копии панелей, этапы по 10 секунд: исходный уровень, одно/два окна, разные панели, восстановление. Текущий проект не изменяется. Закройте дополнительные окна перед запуском. Защитный предел private commit — 4 ГиБ.</p><button disabled={running||stressRunning} onClick={()=>void startStress()}>Запустить тест окон</button>{stressRunning&&<button onClick={()=>{controller.current?.abort();setMessage('Остановка и восстановление…');}}>Остановить тест окон</button>}{stressReport&&<><textarea readOnly aria-label="Отчёт теста окон" value={stressReport}/><button onClick={()=>{const url=URL.createObjectURL(new Blob([stressReport],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='yappytuber-workspace-stress.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}>Скачать отчёт теста окон</button></>}</section>}
           <p className="performance-note">CPU и память дерева процессов доступны в новой нативной сборке Windows/Linux. В браузере или старой оболочке будет частичный отчёт. GPU utilization/time, чистое IPC-время и полный профиль React не измеряются.</p>
           <section className="performance-section"><h4>Снимок памяти</h4>
-            <button className="performance-button" disabled={running} onClick={()=>void openDevtools()}>Открыть DevTools редактора</button>
+            <button className="performance-button" disabled={running||stressRunning} onClick={()=>void openDevtools()}>Открыть DevTools редактора</button>
             <p>Нужна новая нативная сборка. Во вкладке Memory выберите Heap snapshot и Take snapshot.
             Снимите первый после прогрева сцены, второй через 2–3 минуты без редактирования, третий после остановки.
             Сохраняйте через Save рядом со снимком. Это отдельный эксперимент: снимок может вызвать сборку мусора
@@ -103,7 +113,8 @@ export function PerformanceTest({context}:{context:()=>object}) {
               {report.status!=="measured"&&<p className="performance-warning">Частичный отчёт: системные показатели не измерены или недостаточно проб.</p>}
               {report.hidden&&<p className="performance-warning">Окно было скрыто: браузер мог замедлить таймеры. Повторите замер с видимым окном.</p>}
             </section>}
-            <p className="performance-note">CPU: 100% = все логические ядра. Проверьте cpuCoverage и предупреждения отчёта: неполное покрытие процессов может занижать сумму.</p>
+            {stress&&<section className="performance-section"><h4>Синтетический тест окон</h4><p>Временные копии панелей, этапы по 10 секунд: исходный уровень, одно/два окна, разные панели, восстановление. Текущий проект не изменяется. Закройте дополнительные окна перед запуском. Защитный предел private commit — 4 ГиБ.</p><button disabled={running||stressRunning} onClick={()=>void startStress()}>Запустить тест окон</button>{stressRunning&&<button onClick={()=>{controller.current?.abort();setMessage('Остановка и восстановление…');}}>Остановить тест окон</button>}{stressReport&&<><textarea readOnly aria-label="Отчёт теста окон" value={stressReport}/><button onClick={()=>{const url=URL.createObjectURL(new Blob([stressReport],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='yappytuber-workspace-stress.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}>Скачать отчёт теста окон</button></>}</section>}
+          <p className="performance-note">CPU: 100% = все логические ядра. Проверьте cpuCoverage и предупреждения отчёта: неполное покрытие процессов может занижать сумму.</p>
             <section className="performance-section"><h4>Отчёт для отправки</h4>
             <div className="performance-actions"><button className="performance-button performance-primary" onClick={()=>void copy()}>Копировать отчёт</button><button className="performance-button" onClick={save}>Скачать .txt</button></div>
             <details ref={raw}><summary>Технические данные · полный текст</summary>
