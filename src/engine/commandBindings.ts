@@ -12,3 +12,4 @@ export function writeCommandBinding(id:AppCommand,event:KeyboardEvent){
  bindings[id]=key;localStorage.setItem(KEY,JSON.stringify(bindings));return bindings;
 }
 export function resetCommandBindings(){localStorage.removeItem(KEY);}
+export function commandLabel(id:AppCommand){return (readCommandBindings()[id]??APP_COMMANDS.find(c=>c.id===id)!.key).replace('Mod+','Ctrl/Cmd+').replace(/Key/g,'').replace('ArrowUp','↑').replace('ArrowDown','↓');}

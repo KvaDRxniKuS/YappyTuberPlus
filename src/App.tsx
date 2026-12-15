@@ -1,4 +1,4 @@
-import {commandMatches} from './engine/commandBindings';
+import {commandMatches,commandLabel} from './engine/commandBindings';
 import {useScrollMotion} from './workspace/useScrollMotion';
 import {ObjectTreePicker} from './components/ObjectTreePicker';
 import {EditorCloseFlow,ExclusiveTask,saveEditorSnapshot} from "./engine/editorFileFlow";
@@ -1731,13 +1731,13 @@ export default function App() {
         <div className="history-actions">
           <button
             className="icon-button"
-            title={historyState.undoLabel ? `Отменить: ${historyState.undoLabel} · Ctrl+Z` : "Отменить · Ctrl+Z"}
+            title={`${historyState.undoLabel?`Отменить: ${historyState.undoLabel}`:"Отменить"} · ${commandLabel("undo")}`}
             disabled={!historyState.canUndo}
             onClick={undo}
           ><Undo2 size={16} /></button>
           <button
             className="icon-button"
-            title={historyState.redoLabel ? `Вернуть: ${historyState.redoLabel} · Ctrl+Y` : "Вернуть · Ctrl+Y"}
+            title={`${historyState.redoLabel?`Вернуть: ${historyState.redoLabel}`:"Вернуть"} · ${commandLabel("redo")}`}
             disabled={!historyState.canRedo}
             onClick={redo}
           ><Redo2 size={16} /></button>
@@ -1747,14 +1747,14 @@ export default function App() {
         <div className="playback-controls">
           <button
             className={`icon-button playback ${paused ? "paused" : ""}`}
-            title={paused ? "Продолжить · K" : "Пауза · K"}
+            title={`${paused?"Продолжить":"Пауза"} · ${commandLabel("pause")}`}
             onClick={togglePause}
           >
             {paused ? <Play size={16} /> : <Pause size={16} />}
           </button>
           <button
             className={`icon-button stop ${stopped ? "active" : ""}`}
-            title="Стоп: нейтральная поза для расстановки, состояние анимации сбрасывается · Shift+K"
+            title={`Стоп: нейтральная поза для расстановки, состояние анимации сбрасывается · ${commandLabel("stop")}`}
             onClick={stopTimeline}
           >
             <Square size={13} fill={stopped ? "currentColor" : "none"} />
@@ -1788,8 +1788,8 @@ export default function App() {
           <button className="button secondary" title="Создать пустой пресет" onClick={newPreset}><FilePlus2 size={14} /> Создать</button>
           <button className="button secondary" title="Открыть файл пресета" onClick={() => void openFile()}><FolderOpen size={14} /> Открыть</button>
           <div className="split-button">
-            <button className="button primary" title="Сохранить файл · Ctrl+S" onClick={() => void saveCurrent()}><Save size={14} /> Сохранить</button>
-            <button className="button primary caret" title="Сохранить как… · Ctrl+Shift+S" onClick={() => void saveCurrentAs()}><ChevronDown size={13} /></button>
+            <button className="button primary" title={`Сохранить файл · ${commandLabel("save")}`} onClick={() => void saveCurrent()}><Save size={14} /> Сохранить</button>
+            <button className="button primary caret" title={`Сохранить как… · ${commandLabel("saveAs")}`} onClick={() => void saveCurrentAs()}><ChevronDown size={13} /></button>
           </div>
         </div>
       </header>
