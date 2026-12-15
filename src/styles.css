@@ -2763,3 +2763,10 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 @media (prefers-reduced-motion:reduce) {
  *,*::before,*::after { animation:none !important; transition:none !important; scroll-behavior:auto !important; }
 }
+.dock-outer-zones { position:absolute; inset:0; pointer-events:none; z-index:20; }
+.dock-outer-zones span { position:absolute; border:1px dashed #739dbd; background:#739dbd18; }
+.dock-outer-zones .outer-left { left:0; top:12px; bottom:12px; width:11px; }
+.dock-outer-zones .outer-right { right:0; top:12px; bottom:12px; width:11px; }
+.dock-outer-zones .outer-top { top:0; left:0; right:0; height:11px; }
+.dock-outer-zones .outer-bottom { bottom:0; left:0; right:0; height:11px; }
+.dock-outer-zones .zone-active { background:#448dc780; border-style:solid; }
