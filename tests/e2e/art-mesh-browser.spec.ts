@@ -829,3 +829,12 @@ test('switching from full pen pressure to mouse restores manual brush settings',
  await canvas.dispatchEvent('pointermove',{pointerType:'pen',pointerId:77,clientX:box.x+20,clientY:box.y+20,buttons:1,pressure:1});await expect(readout).toContainText('сила: 100%');
  await canvas.dispatchEvent('pointermove',{pointerType:'mouse',pointerId:1,clientX:box.x+21,clientY:box.y+20,buttons:0,pressure:0});await expect(readout).toContainText('нет сигнала пера');await expect(readout).toContainText('сила: 30%');await expect(readout).toContainText('жёсткость: 80%');
 });
+
+test('manual strength and pen override affect the actual static brush stroke',async({page})=>{
+ const preset=project(false);preset.objects[0].shape!.items=[{id:'path',kind:'path',points:[{x:0,y:0},{x:160,y:0},{x:160,y:120},{x:0,y:120}],closed:true}];
+ await open(page,preset);await page.keyboard.press('KeyB');const brush=page.getByRole('button',{name:'Кисть артмеша',exact:true});await brush.click();await page.getByLabel('Сила кисти артмеша').fill('0.3');await page.getByLabel('Нажим пера — сила кисти').uncheck();await brush.click();await page.getByTitle('Вписать сцену',{exact:true}).click();
+ const canvas=page.locator('.scene-viewport canvas').first(),box=(await canvas.boundingBox())!,z=Math.max(.05,Math.min((box.width-70)/400,(box.height-70)/300,2)),x=box.x+(box.width-400*z)/2+100*z,y=box.y+(box.height-300*z)/2+80*z;
+ await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+20*z,y,{steps:4});await page.mouse.up();
+ const value=async()=>(await stored(page)).objects[0].shape.items[0].points[0].x;await expect.poll(value).toBeCloseTo(6,1);await undo(page);await expect.poll(value).toBeCloseTo(0,1);
+ await brush.click();await page.getByLabel('Нажим пера — сила кисти').check();await brush.click();await page.mouse.move(x,y);await page.mouse.down();await canvas.dispatchEvent('pointermove',{pointerId:1,pointerType:'pen',buttons:1,clientX:x+20*z,clientY:y,pressure:.5});await page.mouse.up();await expect.poll(value).toBeCloseTo(10,1);await undo(page);await expect.poll(value).toBeCloseTo(0,1);
+});
