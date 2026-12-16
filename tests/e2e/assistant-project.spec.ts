@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {createEmptyPreset} from '../../src/data/demoPreset';
-import {emptyAssistantProject,pauseAssistantOnOpen,readAssistantProject,enqueueAssistantTask,cancelAssistantTask,startNextAssistantTask,finishAssistantTask,resumeAssistantQueue,type AssistantProject} from '../../src/engine/assistantProject';
+import {emptyAssistantProject,pauseAssistantOnOpen,readAssistantProject,enqueueAssistantTask,cancelAssistantTask,startNextAssistantTask,finishAssistantTask,resumeAssistantQueue,createAssistantChat,renameAssistantChat,deleteAssistantChat,appendAssistantMessage,type AssistantProject} from '../../src/engine/assistantProject';
 import {parsePreset,presetFileContents,stampPreset} from '../../src/engine/presetFile';
 import {PRESET_FORMAT} from '../../src/version';
 
@@ -50,4 +50,15 @@ test('ambiguous saved queues are rejected rather than overwritten',()=>{
 
 test('resuming interrupted work precedes previously queued work',()=>{
  let data:AssistantProject={...emptyAssistantProject(),queuePaused:true,tasks:[{id:'b',chatId:'c',request:'queued',status:'queued',createdAt:'now',steps:[]},{id:'a',chatId:'c',request:'paused',status:'paused',createdAt:'earlier',steps:[]}]};data=startNextAssistantTask(resumeAssistantQueue(data));expect(data.tasks.find(t=>t.status==='running')?.id).toBe('a');
+});
+
+
+test('multiple project chats keep independent history and deletion preserves completed records',()=>{
+ let data=emptyAssistantProject();data=createAssistantChat(data,{id:'one',title:'  Риг  ',messages:[]});data=createAssistantChat(data,{id:'two',title:'Вид',messages:[]});data=appendAssistantMessage(data,'one',{id:'m',text:'Привет',role:'user',at:'now'});data=renameAssistantChat(data,'two',' Раскладка ');
+ expect(data.chats.map(c=>[c.title,c.messages.length])).toEqual([['Риг',1],['Раскладка',0]]);expect(()=>appendAssistantMessage(data,'one',{id:'m',text:'Дубль',role:'user',at:'now'})).toThrow();
+ data={...data,tasks:[{id:'task',chatId:'one',request:'Риг',status:'completed',createdAt:'now',steps:[]}],changelog:[{id:'change',chatId:'one',taskId:'task',text:'Изменено',at:'now'}]};data=deleteAssistantChat(data,'one');expect(data.tasks).toHaveLength(1);expect(data.changelog).toHaveLength(1);expect(data.chats.map(c=>c.id)).toEqual(['two']);
+});
+
+test('cannot delete a chat while its task is running, paused or queued',()=>{
+ for(const status of ['queued','running','paused'] as const){const data:AssistantProject={...emptyAssistantProject(),chats:[{id:'c',title:'Риг',messages:[]}],tasks:[{id:'t',chatId:'c',request:'работа',status,createdAt:'now',steps:[]}]};expect(()=>deleteAssistantChat(data,'c')).toThrow();}
 });

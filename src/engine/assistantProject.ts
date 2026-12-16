@@ -57,3 +57,23 @@ export function resumeAssistantQueue(value:AssistantProject):AssistantProject{
  tasks.splice(first<0?tasks.length:first,0,{...paused,status:'queued'});
  return {...value,queuePaused:false,tasks};
 }
+
+/** Chats live inside the project; removing one never removes tasks or audit records. */
+export function createAssistantChat(value:AssistantProject,chat:AssistantChat):AssistantProject{
+ if(!chat.id||!chat.title.trim()||chat.messages.length||value.chats.some(item=>item.id===chat.id))throw new Error('Невозможно создать чат: неверное имя или идентификатор.');
+ return {...value,chats:[...value.chats,{...chat,title:chat.title.trim()}]};
+}
+export function renameAssistantChat(value:AssistantProject,id:string,title:string):AssistantProject{
+ title=title.trim();if(!title||!value.chats.some(chat=>chat.id===id))throw new Error('Укажите имя существующего чата.');
+ return {...value,chats:value.chats.map(chat=>chat.id===id?{...chat,title}:chat)};
+}
+export function deleteAssistantChat(value:AssistantProject,id:string):AssistantProject{
+ if(!value.chats.some(chat=>chat.id===id))throw new Error('Чат не найден.');
+ if(value.tasks.some(task=>task.chatId===id&&['running','queued','paused'].includes(task.status)))throw new Error('Сначала завершите или отмените связанные активные и ожидающие задачи.');
+ return {...value,chats:value.chats.filter(chat=>chat.id!==id)};
+}
+export function appendAssistantMessage(value:AssistantProject,chatId:string,message:AssistantMessage):AssistantProject{
+ const chat=value.chats.find(item=>item.id===chatId);
+ if(!chat||!message.id||!message.text.trim()||!message.at||!['user','assistant'].includes(message.role)||chat.messages.some(item=>item.id===message.id))throw new Error('Не удалось добавить сообщение в чат.');
+ return {...value,chats:value.chats.map(item=>item.id===chatId?{...item,messages:[...item.messages,message]}:item)};
+}
