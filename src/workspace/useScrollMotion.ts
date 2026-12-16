@@ -15,9 +15,20 @@ export function smoothScrollBy(element:HTMLElement,x:number,y:number){
 }
 export function useScrollMotion(){useEffect(()=>{
  const wheel=(event:WheelEvent)=>{
-  if(event.defaultPrevented||event.ctrlKey||(event.target as Element)?.closest('input,textarea,select,.cm-editor,canvas,.dock-tabs'))return;
+  if(event.defaultPrevented||event.ctrlKey||(event.target as Element)?.closest('select,input[type=number],input[type=range],input[type=checkbox],canvas,.dock-tabs'))return;
+  const horizontal=Math.abs(event.deltaX)>Math.abs(event.deltaY)||event.shiftKey;
   let element=event.target instanceof Element?event.target as HTMLElement:null;
-  while(element&&element!==document.documentElement){const style=getComputedStyle(element),factor=event.deltaMode===1?16:event.deltaMode===2?element.clientHeight:1,delta=event.deltaY*factor;if(/auto|scroll/.test(style.overflowY)&&element.scrollHeight>element.clientHeight&&((delta<0&&element.scrollTop>0)||(delta>0&&element.scrollTop<element.scrollHeight-element.clientHeight))){const duration=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--editor-motion-scroll-duration'));if(duration>0&&document.documentElement.dataset.editorMotion!=='off'){event.preventDefault();smoothScrollBy(element,event.deltaX*factor,delta);}return;}element=element.parentElement;}
+  while(element&&element!==document.documentElement){
+   const style=getComputedStyle(element),factor=event.deltaMode===1?16:event.deltaMode===2?(horizontal?element.clientWidth:element.clientHeight):1;
+   const delta=(horizontal?(event.deltaX||event.deltaY):event.deltaY)*factor;
+   const position=horizontal?element.scrollLeft:element.scrollTop,max=horizontal?element.scrollWidth-element.clientWidth:element.scrollHeight-element.clientHeight,overflow=horizontal?style.overflowX:style.overflowY;
+   if(delta&&/auto|scroll/.test(overflow)&&max>0&&((delta<0&&position>0)||(delta>0&&position<max))){
+    const duration=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--editor-motion-scroll-duration'));
+    if(duration>0&&document.documentElement.dataset.editorMotion!=='off'&&!matchMedia('(prefers-reduced-motion: reduce)').matches){event.preventDefault();smoothScrollBy(element,horizontal?delta:0,horizontal?0:delta);}
+    return;
+   }
+   element=element.parentElement;
+  }
  };
  const cancel=()=>cancelScrollMotion();document.addEventListener('wheel',wheel,{passive:false});document.addEventListener('pointerdown',cancel);document.addEventListener('keydown',cancel);document.addEventListener('dragstart',cancel);const observer=new MutationObserver(cancel);observer.observe(document.documentElement,{attributes:true,attributeFilter:['style','data-editor-motion']});
  return()=>{document.removeEventListener('wheel',wheel);document.removeEventListener('pointerdown',cancel);document.removeEventListener('keydown',cancel);document.removeEventListener('dragstart',cancel);observer.disconnect();cancel();};
