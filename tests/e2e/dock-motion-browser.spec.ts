@@ -137,3 +137,15 @@ test('settings dialog morphs when content grows on the same page',async({page})=
  await dialog.locator('.editor-settings-fields').evaluate(el=>{const block=document.createElement('div');block.style.height='180px';block.textContent='additional content';el.appendChild(block);});
  await expect.poll(()=>dialog.evaluate(el=>el.getAnimations().some(a=>(a.effect as KeyframeEffect).getKeyframes().some(f=>f.height!==undefined)))).toBe(true);await expect(dialog.getByRole('tab',{name:'Автосохранение'})).toBeVisible();
 });
+
+test('horizontal tab transitions keep incoming and outgoing content aligned vertically',async({page})=>{
+ await setup(page);const leaf=page.locator('[data-dock-node="details"]');
+ for(const mode of ['fading','swipe']){
+  await page.evaluate(mode=>{document.documentElement.dataset.tabTransition=mode;document.documentElement.style.setProperty('--editor-motion-tabSwitch-duration','1200ms');},mode);await page.waitForTimeout(50);
+  const live=leaf.locator('.dock-slot:not([aria-hidden=true])'),before=(await live.boundingBox())!;
+  const tab=mode==='fading'?leaf.getByRole('tab',{name:/^Состояния/}):leaf.getByRole('tab',{name:'Глобальные',exact:true});await tab.click();
+  const values=await leaf.evaluate(el=>{const live=el.querySelector<HTMLElement>('.dock-slot:not([aria-hidden])')!,copy=el.querySelector<HTMLElement>('.dock-slot[aria-hidden]')!;for(const item of [live,copy])for(const a of item.getAnimations()){a.pause();a.currentTime=450;}return {live:live.getBoundingClientRect().top,copy:copy.getBoundingClientRect().top};});
+  expect(Math.abs(values.live-before.y)).toBeLessThan(.5);expect(Math.abs(values.copy-before.y)).toBeLessThan(.5);
+  await page.evaluate(()=>{document.documentElement.dataset.editorMotion='off';});await page.waitForTimeout(40);await page.evaluate(()=>{document.documentElement.dataset.editorMotion='on';});
+ }
+});

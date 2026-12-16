@@ -19,7 +19,7 @@ export class MotionTabContent extends Component<Props>{
   const canvases=root.querySelectorAll('canvas'),copies=copy.querySelectorAll('canvas');canvases.forEach((canvas,index)=>{try{copies[index]?.getContext('2d')?.drawImage(canvas,0,0);}catch{/* Tainted canvases cannot be captured. */}});
   copy.setAttribute('aria-hidden','true');copy.inert=true;copy.removeAttribute('role');copy.querySelectorAll('[id]').forEach(el=>el.removeAttribute('id'));
   const dialog=root.closest<HTMLElement>('.editor-settings-dialog'),dialogBox=dialog?.getBoundingClientRect();
-  return {copy,left:box.left-origin.left+parent.scrollLeft-(matrix?.m41??0),top:box.top-origin.top+parent.scrollTop-(matrix?.m42??0),width:box.width,height:box.height,oldIndex:previous.index,currentTransform,currentOpacity,returning,dialog:dialogBox?{width:dialogBox.width,height:dialogBox.height}:undefined};
+  return {copy,left:box.left-origin.left-parent.clientLeft+parent.scrollLeft-(matrix?.m41??0),top:box.top-origin.top-parent.clientTop+parent.scrollTop-(matrix?.m42??0),width:box.width,height:box.height,oldIndex:previous.index,currentTransform,currentOpacity,returning,dialog:dialogBox?{width:dialogBox.width,height:dialogBox.height}:undefined};
  }
  componentDidUpdate(_previous:Props,_state:unknown,snapshot:Snapshot){
   if(_previous.value!==this.props.value){_previous.onElement?.(null,_previous.value);this.props.onElement?.(this.root.current,this.props.value);}
