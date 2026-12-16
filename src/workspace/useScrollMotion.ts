@@ -15,7 +15,7 @@ export function smoothScrollBy(element:HTMLElement,x:number,y:number){
 }
 export function useScrollMotion(){useEffect(()=>{
  const wheel=(event:WheelEvent)=>{
-  if(event.defaultPrevented||event.ctrlKey||(event.target as Element)?.closest('select,input[type=number],input[type=range],input[type=checkbox],canvas,.dock-tabs'))return;
+  if(event.defaultPrevented||event.ctrlKey||(event.target as Element)?.closest('select,input[type=number]:focus,input[type=range],input[type=checkbox],canvas,.dock-tabs'))return;
   const horizontal=Math.abs(event.deltaX)>Math.abs(event.deltaY)||event.shiftKey;
   let element=event.target instanceof Element?event.target as HTMLElement:null;
   while(element&&element!==document.documentElement){

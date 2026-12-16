@@ -33,7 +33,7 @@ test('wheel over text inputs and textareas animates the appropriate nested scrol
   input.dispatchEvent(new WheelEvent('wheel',{deltaY:100,bubbles:true,cancelable:true}));const initial=parent.scrollTop;await new Promise(r=>setTimeout(r,450));const parentAfter=parent.scrollTop;
   text.dispatchEvent(new WheelEvent('wheel',{deltaY:80,bubbles:true,cancelable:true}));const childInitial=text.scrollTop;await new Promise(r=>setTimeout(r,450));const childAfter=text.scrollTop,parentStill=parent.scrollTop;
   text.scrollTop=text.scrollHeight-text.clientHeight;text.dispatchEvent(new WheelEvent('wheel',{deltaY:60,bubbles:true,cancelable:true}));await new Promise(r=>setTimeout(r,450));const chained=parent.scrollTop;
-  const event=new WheelEvent('wheel',{deltaY:80,bubbles:true,cancelable:true});number.dispatchEvent(event);parent.remove();return {initial,parentAfter,childInitial,childAfter,parentStill,chained,numberPrevented:event.defaultPrevented};
+  number.focus();const event=new WheelEvent('wheel',{deltaY:80,bubbles:true,cancelable:true});number.dispatchEvent(event);parent.remove();return {initial,parentAfter,childInitial,childAfter,parentStill,chained,numberPrevented:event.defaultPrevented};
  });expect(result.initial).toBe(0);expect(result.parentAfter).toBe(100);expect(result.childInitial).toBe(0);expect(result.childAfter).toBe(80);expect(result.parentStill).toBe(100);expect(result.chained).toBe(160);expect(result.numberPrevented).toBe(false);
 });
 
@@ -42,5 +42,13 @@ test('wheel over the real script editor animates its CodeMirror scroller',async(
  const content=page.locator('.cm-content:visible');await content.click();await page.keyboard.press('Control+End');await page.keyboard.insertText('\n'+Array(100).fill('// scrolling').join('\n'));
  const scroller=page.locator('.cm-scroller:visible');await scroller.evaluate(el=>{el.scrollTop=0;document.documentElement.style.setProperty('--editor-motion-scroll-duration','400ms');});await page.waitForTimeout(60);
  const result=await content.evaluate(async(el)=>{const scroller=el.closest<HTMLElement>('.cm-scroller')!;const event=new WheelEvent('wheel',{deltaY:140,bubbles:true,cancelable:true});el.dispatchEvent(event);const initial=scroller.scrollTop;await new Promise(r=>setTimeout(r,520));return {initial,end:scroller.scrollTop,prevented:event.defaultPrevented};});
+ expect(result.prevented).toBe(true);expect(result.initial).toBe(0);expect(result.end).toBeGreaterThan(0);
+});
+
+test('wheel over an unfocused VTube Studio port field animates its module panel',async({page})=>{
+ await page.goto('/');await expect(page.locator('.tree-row')).toHaveCount(10);await page.getByRole('tab',{name:'Модули',exact:true}).click();await page.getByRole('button',{name:'Добавить модуль'}).click();
+ await page.getByPlaceholder('Поиск по библиотеке шаблонов').fill('VTube Studio');await page.locator('.module-palette-item').filter({hasText:'VTube Studio'}).click();
+ const field=page.getByTitle('Порт приложения на телефоне',{exact:true});await expect(field).toBeVisible();
+ const result=await field.evaluate(async(el)=>{const parent=el.closest<HTMLElement>('.modules-panel')!;parent.scrollTop=0;document.documentElement.style.setProperty('--editor-motion-scroll-duration','400ms');await new Promise(r=>setTimeout(r,80));(document.activeElement as HTMLElement)?.blur();const wheel=new WheelEvent('wheel',{deltaY:100,bubbles:true,cancelable:true});el.dispatchEvent(wheel);const initial=parent.scrollTop;await new Promise(r=>setTimeout(r,520));return {initial,end:parent.scrollTop,prevented:wheel.defaultPrevented};});
  expect(result.prevented).toBe(true);expect(result.initial).toBe(0);expect(result.end).toBeGreaterThan(0);
 });
