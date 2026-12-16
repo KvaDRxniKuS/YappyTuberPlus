@@ -1812,7 +1812,7 @@ export default function App() {
        if(panel.kind==='assistant'){
         const data=readAssistantProject(preset.assistant);
         const onAction=(action:AssistantChatAction)=>{const current=presetRef.current,parsed=readAssistantProject(current.assistant);if(parsed.kind==='unsupported')throw new Error('Неизвестные данные ассистента нельзя изменять.');const value=parsed.kind==='ready'?parsed.value:emptyAssistantProject();const next=action.type==='create'?createAssistantChat(value,{id:action.id,title:action.title,messages:[]}):action.type==='rename'?renameAssistantChat(value,action.id,action.title):action.type==='delete'?deleteAssistantChat(value,action.id):cancelAssistantTask(value,action.id);const updated={...current,assistant:next};presetRef.current=updated;setPreset(updated);};
-        return <AssistantPanel data={data.kind==='ready'?data.value:null} unsupported={data.kind==='unsupported'} onAction={onAction}/>;
+        return <AssistantPanel connection={preferences.assistantConnection} onConfigure={connection=>setPreferences(old=>({...old,assistantConnection:connection}))} data={data.kind==='ready'?data.value:null} unsupported={data.kind==='unsupported'} onAction={onAction}/>;
        }
        return panel.kind==='objects'?renderTree():panel.kind==='scene'?renderScene(panel.id):renderDetails(panel,active);
       }}/>

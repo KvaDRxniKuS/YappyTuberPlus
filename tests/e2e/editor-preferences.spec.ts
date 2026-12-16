@@ -17,3 +17,9 @@ test('power curves migrate safely and agree at their endpoints and midpoint',asy
 test('tab transition preference migrates legacy to fading and rejects unknown modes',()=>{
  expect(readEditorPreferences({}).tabTransition).toBe('fading');expect(readEditorPreferences({tabTransition:'swipe'}).tabTransition).toBe('swipe');expect(readEditorPreferences({tabTransition:'unexpected'}).tabTransition).toBe('fading');
 });
+
+test('assistant server settings validate and migrate without touching project settings',()=>{
+ expect(readEditorPreferences({}).assistantConnection).toEqual({address:'127.0.0.1',port:1234,model:''});
+ expect(readEditorPreferences({assistantConnection:{address:'192.168.1.5',port:5000,model:'local'}}).assistantConnection).toEqual({address:'192.168.1.5',port:5000,model:'local'});
+ expect(readEditorPreferences({assistantConnection:{address:'http://name:secret@server',port:5000,model:'x'}}).assistantConnection).toEqual({address:'127.0.0.1',port:1234,model:''});
+});
