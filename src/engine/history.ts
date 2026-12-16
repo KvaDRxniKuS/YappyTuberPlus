@@ -12,6 +12,8 @@ import { assetIdOf } from "./assets";
 export interface HistorySnapshot {
   preset: RigPreset;
   selection: string[];
+  /** Identifies a project across undo/redo; absent in older callers. */
+  projectId?: string;
 }
 
 interface Step {
@@ -93,4 +95,13 @@ export class History {
     this.past = [];
     this.future = [];
   }
+}
+
+/** Chat history is not a rig undo step. Preserve it only within the same
+ * project; undoing a project open must restore that project's own data. */
+export function assistantSafeHistoryPreset(snapshot:HistorySnapshot,current:RigPreset,currentProjectId:string):RigPreset{
+ if(!snapshot.projectId||snapshot.projectId!==currentProjectId)return snapshot.preset;
+ const next={...snapshot.preset};
+ if(Object.hasOwn(current,'assistant'))next.assistant=current.assistant;else delete next.assistant;
+ return next;
 }

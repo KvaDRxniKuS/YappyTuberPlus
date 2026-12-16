@@ -76,7 +76,7 @@ import {
 } from "./engine/assets";
 import { textChannel } from "./render/text";
 import { createColorResolver } from "./render/color";
-import { History, type HistorySnapshot } from "./engine/history";
+import { History, assistantSafeHistoryPreset, type HistorySnapshot } from "./engine/history";
 import { rangeIds, selectionRoots, subtreeIds, toggleId } from "./engine/selection";
 import { propagateBase, repivot, reorderNeighbor, reorderObjects, withBases } from "./engine/structure";
 import { useRigEngine } from "./engine/useRigEngine";
@@ -216,6 +216,7 @@ export default function App() {
   useLayoutEffect(()=>{try{localStorage.setItem('yappytuberplus.workspace.v1',JSON.stringify(workspace));}catch{}},[workspace]);
   const [paused, setPaused] = useState(false);
   const [projectGeneration,setProjectGeneration]=useState(0);
+  const historyProjectId=useRef<string>(crypto.randomUUID());
   const [tool, setTool] = useState<SceneTool>("move");
   const [artSelectionTool,setArtSelectionTool]=useState<"move"|"marquee"|"lasso"|"brush">("move");
   /**
@@ -626,6 +627,7 @@ export default function App() {
   const snapshot = useCallback((): HistorySnapshot => ({
     preset: presetRef.current,
     selection: selectionRef.current,
+    projectId: historyProjectId.current,
   }), []);
 
   const bumpHistory = useCallback(() => setHistoryVersion((value) => value + 1), []);
@@ -646,7 +648,9 @@ export default function App() {
   }, [pushUndo]);
 
   const applySnapshot = useCallback((value: HistorySnapshot) => {
-    setPreset(value.preset);
+    const restored=assistantSafeHistoryPreset(value,presetRef.current,historyProjectId.current);
+    if(value.projectId&&value.projectId!==historyProjectId.current){historyProjectId.current=value.projectId;setProjectGeneration(v=>v+1);}
+    setPreset(restored);
     setSelection(value.selection.filter((id) => value.preset.objects.some((object) => object.id === id)));
     setRenameId(null);
     bumpHistory();
@@ -757,6 +761,7 @@ export default function App() {
     }
     setProjectGeneration(v=>v+1);
     commit(opened, { label: "Открытие пресета" });
+    historyProjectId.current=crypto.randomUUID();
     savedPresetRef.current = opened;
     setPresetPath(path);
     setSavedAt(null);
@@ -777,6 +782,7 @@ export default function App() {
     commit(result, {
       label: choice === "apply" ? "Модули пресета" : choice === "disable" ? "Модули отключены" : "Пресет с текущими модулями",
     });
+    historyProjectId.current=crypto.randomUUID();
     setPresetPath(pending.path);
     setSavedAt(null);
     setSelection(result.objects[0] ? [result.objects[0].id] : []);
@@ -835,6 +841,7 @@ export default function App() {
     setProjectGeneration(v=>v+1);
     const empty = createEmptyPreset();
     commit(empty, { label: "Новый пресет" });
+    historyProjectId.current=crypto.randomUUID();
     setPresetPath(null);
     setSavedAt(null);
     setSelection([]);

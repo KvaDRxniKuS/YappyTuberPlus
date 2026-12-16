@@ -31,3 +31,15 @@ test('saved queue opens paused and an individual waiting task can be cancelled',
  await page.reload();await expect(page.locator('.tree-row')).toHaveCount(10);await page.getByRole('tab',{name:'Ассистент',exact:true}).click();const panel=page.locator('.assistant-panel');await panel.getByRole('button',{name:'Роадмап'}).click();await expect(panel.getByRole('status')).toContainText('Очередь приостановлена');await expect(panel.getByRole('region',{name:'Задача: Первая'})).toContainText('Приостановлена');await panel.getByRole('region',{name:'Задача: Вторая'}).getByRole('button',{name:'Отменить задачу'}).click();await expect(panel.getByRole('region',{name:'Задача: Вторая'})).toContainText('Отменена');await expect(panel.getByRole('region',{name:'Задача: Первая'})).toContainText('Приостановлена');
  await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('yappytuberplus.preset.v2')!).assistant.tasks[1].status)).toBe('cancelled');
 });
+
+test('undo and redo of rig changes do not erase later assistant chats',async({page})=>{
+ await page.goto('/');await expect(page.locator('.tree-row')).toHaveCount(10);const name=page.locator('.preset-identity input'),initial=await name.inputValue();await name.fill('Изменённый риг');
+ await page.getByRole('tab',{name:'Ассистент',exact:true}).click();const panel=page.locator('.assistant-panel');await panel.getByRole('button',{name:'Создать чат'}).click();await panel.getByLabel('Имя чата').fill('Не терять');await expect(panel.locator('select option')).toHaveText(['Не терять']);
+ await page.locator('.history-actions button').first().click();await expect(name).toHaveValue(initial);await expect(panel.locator('select option')).toHaveText(['Не терять']);await page.locator('.history-actions button').nth(1).click();await expect(name).toHaveValue('Изменённый риг');await expect(panel.locator('select option')).toHaveText(['Не терять']);
+});
+
+test('undo across new projects restores each project’s own assistant data',async({page})=>{
+ await page.goto('/');await expect(page.locator('.tree-row')).toHaveCount(10);await page.getByRole('tab',{name:'Ассистент',exact:true}).click();const panel=page.locator('.assistant-panel');await panel.getByRole('button',{name:'Создать чат'}).click();await panel.getByLabel('Имя чата').fill('Исходный');await expect(panel.locator('select option')).toHaveText(['Исходный']);
+ await page.getByRole('button',{name:'Создать',exact:true}).click();await expect(panel.locator('select option')).toHaveText(['Нет чатов']);await panel.getByRole('button',{name:'Создать чат'}).click();await panel.getByLabel('Имя чата').fill('Другой');await expect(panel.locator('select option')).toHaveText(['Другой']);
+ await page.locator('.history-actions button').first().click();await expect(panel.locator('select option')).toHaveText(['Исходный']);await page.locator('.history-actions button').nth(1).click();await expect(panel.locator('select option')).toHaveText(['Другой']);
+});
