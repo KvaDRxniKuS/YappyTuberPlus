@@ -165,3 +165,11 @@ test('tab and group drags use a transparent drag image rather than a cursor ghos
  await target.dispatchEvent('dragstart',{dataTransfer:transfer});await target.dispatchEvent('dragend',{dataTransfer:transfer});await page.locator('[data-dock-node="details"] .dock-tabs').dispatchEvent('dragstart',{dataTransfer:transfer});
  const images=await page.evaluate(()=>(window as any).dragImages);expect(images).toEqual([{tag:'CANVAS',width:1,height:1,x:0,y:0},{tag:'CANVAS',width:1,height:1,x:0,y:0}]);
 });
+
+test('settings controls use application styling and allow selecting explanatory text',async({page})=>{
+ await setup(page);await page.getByRole('button',{name:'Параметры',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Параметры приложения'});
+ const note=dialog.getByText(/Запись в файл начинается/),select=dialog.getByLabel('Интервал автосохранения');
+ const styles=await note.evaluate(el=>({selectable:getComputedStyle(el).userSelect,selection:getComputedStyle(el,'::selection').backgroundColor}));expect(styles.selectable).toBe('text');expect(styles.selection).not.toBe('rgba(0, 0, 0, 0)');
+ const control=await select.evaluate(el=>({background:getComputedStyle(el).backgroundColor,border:getComputedStyle(el).borderTopStyle,radius:parseFloat(getComputedStyle(el).borderRadius)}));expect(control.background).not.toBe('rgba(0, 0, 0, 0)');expect(control.border).toBe('solid');expect(control.radius).toBeGreaterThan(0);
+ await dialog.getByRole('tab',{name:'Анимации',exact:true}).click();await dialog.getByLabel('Режим переключения вкладок').selectOption('swipe');await expect(dialog.getByLabel('Режим переключения вкладок')).toHaveValue('swipe');
+});

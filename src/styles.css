@@ -2835,3 +2835,19 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 .scene-topology-warning { position:absolute; z-index:8; left:50%; top:12px; transform:translateX(-50%); width:max-content; max-width:calc(100% - 32px); box-sizing:border-box; display:flex; align-items:flex-start; gap:10px; padding:9px 10px; border:1px solid #a87a4f; border-radius:6px; background:#302820; color:#f2d4b0; box-shadow:0 4px 16px #0008; font-size:12px; }
 .scene-topology-warning span { overflow-wrap:anywhere; }
 .scene-topology-warning button { flex:none; border:0; background:transparent; color:inherit; cursor:pointer; }
+
+/* Settings use the same compact controls and selectable explanatory text as the editor. */
+.editor-settings-content { user-select:text; }
+.editor-settings-content button,.editor-settings-content input[type=checkbox] { user-select:none; }
+.editor-settings-fields select,.editor-settings-fields input:not([type=checkbox]) {
+  min-width:0; min-height:30px; padding:5px 8px; color:var(--text); background:#181d23;
+  border:1px solid #39434d; border-radius:5px;
+}
+.editor-settings-fields select option { color:var(--text); background:#1c2229; }
+.editor-settings-fields input[type=checkbox] { accent-color:var(--accent); width:15px; height:15px; flex:none; }
+.editor-settings-fields select:not(:disabled):hover,.editor-settings-fields input:not(:disabled):hover { border-color:#638779; }
+.editor-settings-fields button { align-self:flex-start; padding:6px 10px; border:1px solid var(--border); border-radius:5px; background:var(--surface-2); }
+.editor-settings-fields button:hover:not(:disabled) { border-color:var(--accent-dim); }
+.editor-settings-fields h3 { margin:0; color:var(--text); font-size:13px; }
+.editor-settings-fields .editor-motion-row { border-color:var(--border); background:var(--surface-2); }
+.editor-settings-content ::selection { color:#f3fffb; background:#447e70; }
