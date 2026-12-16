@@ -27,7 +27,8 @@ export function readAssistantProject(raw:unknown):{kind:'empty'}|{kind:'ready';v
 }
 /** An interrupted run is not resumed by opening the project. */
 export function pauseAssistantOnOpen(value:AssistantProject):AssistantProject{
- return {...value,queuePaused:true,tasks:value.tasks.map(task=>task.status==='running'?{...task,status:'paused',steps:task.steps.map(step=>step.status==='running'?{...step,status:'blocked'}:step)}:task)};
+ const hasPending=value.tasks.some(task=>['queued','running','paused'].includes(task.status));
+ return {...value,queuePaused:value.queuePaused||hasPending,tasks:value.tasks.map(task=>task.status==='running'?{...task,status:'paused',steps:task.steps.map(step=>step.status==='running'?{...step,status:'blocked'}:step)}:task)};
 }
 
 /** These operations are pure; only the main project owner may persist transitions. */

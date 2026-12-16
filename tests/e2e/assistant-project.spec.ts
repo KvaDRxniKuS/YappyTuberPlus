@@ -11,8 +11,8 @@ test('legacy presets open without inventing assistant data',()=>{
 
 test('assistant project survives normalization, file export and reload',async()=>{
  const assistant:AssistantProject={version:1,queuePaused:false,chats:[{id:'c1',title:'Риг',messages:[{id:'m1',role:'user',text:'Обсуждаем',at:'2026-01-01'}]}],tasks:[{id:'t1',chatId:'c1',request:'План',status:'paused',createdAt:'2026-01-01',steps:[{id:'s1',text:'Исследовать',status:'done'}]}],changelog:[{id:'e1',taskId:'t1',chatId:'c1',text:'Изменено',at:'2026-01-01'}],events:[]};
- const preset={...createEmptyPreset(),assistant};const normalized=parsePreset(JSON.stringify(preset));expect(readAssistantProject(normalized.assistant)).toEqual({kind:'ready',value:assistant});
- const exported=await presetFileContents(normalized);expect(parsePreset(exported.text).assistant).toEqual(assistant);expect(stampPreset(normalized).assistant).toEqual(assistant);
+ const preset={...createEmptyPreset(),assistant};const normalized=parsePreset(JSON.stringify(preset));const resumed={...assistant,queuePaused:true};expect(readAssistantProject(normalized.assistant)).toEqual({kind:'ready',value:resumed});
+ const exported=await presetFileContents(normalized);expect(parsePreset(exported.text).assistant).toEqual(resumed);expect(stampPreset(normalized).assistant).toEqual(resumed);
 });
 
 test('unknown or malformed assistant versions are never normalized into writable empty data',()=>{
@@ -61,4 +61,11 @@ test('multiple project chats keep independent history and deletion preserves com
 
 test('cannot delete a chat while its task is running, paused or queued',()=>{
  for(const status of ['queued','running','paused'] as const){const data:AssistantProject={...emptyAssistantProject(),chats:[{id:'c',title:'Риг',messages:[]}],tasks:[{id:'t',chatId:'c',request:'работа',status,createdAt:'now',steps:[]}]};expect(()=>deleteAssistantChat(data,'c')).toThrow();}
+});
+
+
+test('opening a project pauses pending work without blocking a brand-new empty queue',()=>{
+ const initial=emptyAssistantProject();expect((parsePreset(JSON.stringify({...createEmptyPreset(),assistant:initial})).assistant as AssistantProject).queuePaused).toBe(false);
+ const queued={...initial,chats:[{id:'c',title:'Чат',messages:[]}],tasks:[{id:'a',chatId:'c',request:'Работа',status:'queued',createdAt:'now',steps:[]}]};
+ const opened=readAssistantProject(parsePreset(JSON.stringify({...createEmptyPreset(),assistant:queued})).assistant);expect(opened.kind).toBe('ready');if(opened.kind==='ready'){expect(opened.value.queuePaused).toBe(true);expect(startNextAssistantTask(opened.value)).toBe(opened.value);}
 });

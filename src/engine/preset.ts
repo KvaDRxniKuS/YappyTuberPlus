@@ -1,3 +1,4 @@
+import {pauseAssistantOnOpen,readAssistantProject} from './assistantProject';
 import {normalizeConfigBindings,moduleConfigWatch} from "../modules/configBindings";
 import {baseBindingWatch,normalizeBindingBase,compileBaseBindings,normalizeBaseBindings} from "./baseBindings";
 import {environmentDataScript,normalizeDataBindings,objectDataEntries,objectDataName,objectDataScript} from "./objectData";
@@ -332,6 +333,7 @@ export function normalizePreset(value: unknown): RigPreset | null {
   if (!PRESET_FORMATS_READABLE.includes(Number(preset.version))
     || !Array.isArray(preset.objects) || !preset.canvas) return null;
   if(presetObjectDataIssues(preset.objects).length)return null;
+  const assistant=readAssistantProject(preset.assistant);
   return ensureModules({
     version: PRESET_FORMAT,
     // Штамп сборки переезжает как есть: по нему видно, чем файл записан.
@@ -341,7 +343,7 @@ export function normalizePreset(value: unknown): RigPreset | null {
     ...(typeof preset.needs === "number" && Number.isFinite(preset.needs) ? { needs: preset.needs } : {}),
     name: preset.name || "Без названия",
     // Preserve unknown assistant versions byte-for-byte at the JSON value level.
-    ...(Object.hasOwn(preset,"assistant") ? {assistant:preset.assistant} : {}),
+    ...(Object.hasOwn(preset,"assistant") ? {assistant:assistant.kind==='ready'?pauseAssistantOnOpen(assistant.value):preset.assistant} : {}),
     canvas: { width: Number(preset.canvas.width) || 1000, height: Number(preset.canvas.height) || 600 },
     // Окружение есть только когда задано: у простых пресетов его нет вовсе,
     // поэтому файл остаётся таким же коротким, как раньше.
