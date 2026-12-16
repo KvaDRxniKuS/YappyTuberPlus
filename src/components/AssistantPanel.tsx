@@ -1,7 +1,7 @@
 import {forwardRef,useEffect,useImperativeHandle,useRef,useState} from 'react';
 import {Plus,Trash2} from 'lucide-react';
 import type {AssistantProject} from '../engine/assistantProject';
-export type AssistantChatAction={type:'create';id:string;title:string}|{type:'rename';id:string;title:string}|{type:'delete';id:string};
+export type AssistantChatAction={type:'create';id:string;title:string}|{type:'rename';id:string;title:string}|{type:'delete';id:string}|{type:'cancel-task';id:string};
 /** Keep a local draft across delayed linked-window acknowledgements. Flush it
  * on blur/transfer, and never replace a newer draft with an old snapshot. */
 const ChatName=forwardRef<{flush:()=>Promise<void>},{id:string;title:string;onRename:(id:string,title:string)=>void|Promise<void>;onError:(error:unknown)=>void}>(function ChatName({id,title,onRename,onError},ref){
@@ -29,6 +29,8 @@ export function AssistantPanel({data,unsupported,onAction}:{data:AssistantProjec
  const nameRef=useRef<{flush:()=>Promise<void>}>(null);
  const chats=data?.chats??[],current=chats.find(chat=>chat.id===selected)??chats[0];
  const act=async(action:AssistantChatAction)=>{try{await onAction(action);setError('');if(action.type==='create')setSelected(action.id);if(action.type==='delete')setSelected('');}catch(e){setError(String(e));}};
+ const statuses={queued:'В очереди',running:'Выполняется',paused:'Приостановлена',completed:'Завершена',cancelled:'Отменена',failed:'Ошибка'} as const;
+ const stepStatuses={pending:'Ожидает',running:'Выполняется',done:'Готово',blocked:'Остановлен'} as const;
  const nextTitle=()=>{const names=new Set(chats.map(chat=>chat.title));let n=1;while(names.has(n===1?'Новый чат':`Новый чат ${n}`))n++;return n===1?'Новый чат':`Новый чат ${n}`;};
  if(unsupported)return <div className="assistant-panel" role="alert">Данные ассистента имеют неизвестную версию или повреждены. Они сохранены в проекте без изменений; редактирование отключено.</div>;
  return <div className="assistant-panel"><header><strong>Ассистент</strong><span>Подключение к модели пока не реализовано</span></header>
@@ -39,6 +41,6 @@ export function AssistantPanel({data,unsupported,onAction}:{data:AssistantProjec
    <button className="icon-button" onMouseDown={e=>e.preventDefault()} aria-label="Удалить чат" title="Удалить чат" disabled={!current} onClick={()=>{if(current&&window.confirm(`Удалить чат «${current.title}»? Задачи и чейнджлог сохранятся.`))void (async()=>{await nameRef.current?.flush();await act({type:'delete',id:current.id});})();}}><Trash2 size={16}/></button>
    {current&&<ChatName ref={nameRef} key={current.id} id={current.id} title={current.title} onRename={(id,title)=>onAction({type:'rename',id,title})} onError={e=>setError(String(e))}/>}
    </div>
-   <div className="assistant-history" aria-label="История чата">{current?.messages.map(message=><article key={message.id}><b>{message.role==='user'?'Вы':'Ассистент'}</b><p>{message.text}</p></article>)}{current&&!current.messages.length&&<p>В этом чате пока нет сообщений.</p>}</div><p>Отправка сообщений станет доступна после реализации подключения и исполнителя.</p></>:section==='roadmap'?<div className="assistant-history">{!data?.tasks.length&&<p>Задач пока нет.</p>}{data?.tasks.map(task=><section key={task.id}><b>{task.request}</b> · {task.status}<ol>{task.steps.map(step=><li key={step.id}>{step.text} — {step.status}</li>)}</ol></section>)}</div>:<div className="assistant-history"><h3>Чейнджлог</h3>{data?.changelog.map(item=><p key={item.id}>{item.text}</p>)}<h3>Журнал действий</h3>{data?.events.map(item=><p key={item.id}>{item.text}</p>)}</div>}
+   <div className="assistant-history" aria-label="История чата">{current?.messages.map(message=><article key={message.id}><b>{message.role==='user'?'Вы':'Ассистент'}</b><p>{message.text}</p></article>)}{current&&!current.messages.length&&<p>В этом чате пока нет сообщений.</p>}</div><p>Отправка сообщений станет доступна после реализации подключения и исполнителя.</p></>:section==='roadmap'?<div className="assistant-history">{data?.queuePaused&&<p role="status">Очередь приостановлена после открытия проекта. Возобновление станет доступно после реализации исполнителя.</p>}{!data?.tasks.length&&<p>Задач пока нет.</p>}{data?.tasks.map(task=><section key={task.id} aria-label={`Задача: ${task.request}`}><b>{task.request}</b> · {statuses[task.status]}{['queued','paused'].includes(task.status)&&<button type="button" onClick={()=>void act({type:'cancel-task',id:task.id})}>Отменить задачу</button>}<ol>{task.steps.map(step=><li key={step.id}>{step.text} — {stepStatuses[step.status]}</li>)}</ol></section>)}</div>:<div className="assistant-history"><h3>Чейнджлог</h3>{data?.changelog.map(item=><p key={item.id}>{item.text}</p>)}<h3>Журнал действий</h3>{data?.events.map(item=><p key={item.id}>{item.text}</p>)}</div>}
  </div>;
 }

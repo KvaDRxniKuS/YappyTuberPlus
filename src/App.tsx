@@ -1,5 +1,5 @@
 import {AssistantPanel,type AssistantChatAction} from './components/AssistantPanel';
-import {readAssistantProject,emptyAssistantProject,createAssistantChat,renameAssistantChat,deleteAssistantChat} from './engine/assistantProject';
+import {readAssistantProject,emptyAssistantProject,createAssistantChat,renameAssistantChat,deleteAssistantChat,cancelAssistantTask} from './engine/assistantProject';
 import {dockStressRunner} from './workspace/dockStressRunner';
 import {readWorkspaceBeforeTest,completeWorkspaceTest} from './workspace/workspaceStressRecovery';
 import {commandMatches,commandLabel} from './engine/commandBindings';
@@ -1804,7 +1804,7 @@ export default function App() {
       <DockWorkspace historyActions={{undo,redo,save:()=>{void saveCurrent();},saveAs:()=>{void saveCurrentAs();}}} frameRef={engine.frameRef} commandContext={linkedCommandContext} value={workspace} onChange={setWorkspace} apiRef={dockApi} render={(panel,active)=>{
        if(panel.kind==='assistant'){
         const data=readAssistantProject(preset.assistant);
-        const onAction=(action:AssistantChatAction)=>{const current=presetRef.current,parsed=readAssistantProject(current.assistant);if(parsed.kind==='unsupported')throw new Error('Неизвестные данные ассистента нельзя изменять.');const value=parsed.kind==='ready'?parsed.value:emptyAssistantProject();const next=action.type==='create'?createAssistantChat(value,{id:action.id,title:action.title,messages:[]}):action.type==='rename'?renameAssistantChat(value,action.id,action.title):deleteAssistantChat(value,action.id);const updated={...current,assistant:next};presetRef.current=updated;setPreset(updated);};
+        const onAction=(action:AssistantChatAction)=>{const current=presetRef.current,parsed=readAssistantProject(current.assistant);if(parsed.kind==='unsupported')throw new Error('Неизвестные данные ассистента нельзя изменять.');const value=parsed.kind==='ready'?parsed.value:emptyAssistantProject();const next=action.type==='create'?createAssistantChat(value,{id:action.id,title:action.title,messages:[]}):action.type==='rename'?renameAssistantChat(value,action.id,action.title):action.type==='delete'?deleteAssistantChat(value,action.id):cancelAssistantTask(value,action.id);const updated={...current,assistant:next};presetRef.current=updated;setPreset(updated);};
         return <AssistantPanel data={data.kind==='ready'?data.value:null} unsupported={data.kind==='unsupported'} onAction={onAction}/>;
        }
        return panel.kind==='objects'?renderTree():panel.kind==='scene'?renderScene(panel.id):renderDetails(panel,active);
