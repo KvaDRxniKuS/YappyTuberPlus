@@ -24,9 +24,10 @@ export function movePressureKnot(curve:PressureCurve,index:number,x:number,y:num
  return curve.map((p,i)=>i===index?{x:Math.max(before.x+.02,Math.min(after.x-.02,x)),y:Math.max(before.y,Math.min(after.y,y))}:p) as PressureCurve;
 }
 
-/** Independent pressure channels use the same response curve. Disabled channels
- * retain their base value; non-pen pointers always produce full pressure. */
-export function pressureBrushValues(event:{pointerType:string;pressure:number},curve:PressureCurve,base:{radius:number;hardness:number},channels:{strength:boolean;radius:boolean;hardness:boolean}){
- const response=pressureResponse(brushPressure(event),curve);
- return {response,strength:channels.strength?response:1,radius:base.radius*(channels.radius?response:1),hardness:Math.max(0,Math.min(1,base.hardness*(channels.hardness?response:1)))};
+/** A pen response temporarily replaces manual strength/hardness; mouse, touch
+ * and unavailable pressure retain manual settings. Radius keeps its multiplier. */
+export function pressureBrushValues(event:{pointerType:string;pressure:number},curve:PressureCurve,base:{radius:number;hardness:number;strength?:number},channels:{strength:boolean;radius:boolean;hardness:boolean}){
+ const hasPenPressure=event.pointerType==='pen'&&Number.isFinite(event.pressure);
+ const response=pressureResponse(brushPressure(event),curve),strength=Math.max(0,Math.min(1,base.strength??1)),hardness=Math.max(0,Math.min(1,base.hardness));
+ return {response,strength:hasPenPressure&&channels.strength?response:strength,radius:base.radius*(hasPenPressure&&channels.radius?response:1),hardness:hasPenPressure&&channels.hardness?response:hardness};
 }

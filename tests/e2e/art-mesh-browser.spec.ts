@@ -813,3 +813,12 @@ test('crossing edge warning overlays the scene without moving the canvas',async(
  const warning=page.locator('.scene-topology-warning');await expect(warning).toContainText('пересекаются');const after=(await canvas.boundingBox())!;
  expect(after).toEqual(before);await warning.getByRole('button',{name:'Закрыть предупреждение'}).click();await expect(warning).toHaveCount(0);expect(await canvas.boundingBox()).toEqual(before);
 });
+
+test('pen temporarily replaces manual brush strength and hardness without changing sliders',async({page})=>{
+ await open(page,project());await page.getByRole('button',{name:'Кисть артмеша',exact:true}).click();
+ const strength=page.getByLabel('Сила кисти артмеша'),hardness=page.getByLabel('Жёсткость кисти артмеша'),readout=page.getByLabel('Текущий нажим пера');
+ await strength.fill('0.3');await hardness.fill('0.8');await page.getByLabel('Нажим пера — жёсткость кисти').check();
+ const canvas=page.locator('.scene-viewport canvas').first(),box=(await canvas.boundingBox())!,event={pointerType:'pen',pointerId:77,clientX:box.x+20,clientY:box.y+20,buttons:1};
+ await canvas.dispatchEvent('pointermove',{...event,pressure:.25});await expect(readout).toContainText('сила: 25%');await expect(readout).toContainText('жёсткость: 25%');await expect(strength).toHaveValue('0.3');await expect(hardness).toHaveValue('0.8');
+ await page.getByLabel('Нажим пера — сила кисти').uncheck();await page.getByLabel('Нажим пера — жёсткость кисти').uncheck();await expect(readout).toContainText('сила: 30%');await expect(readout).toContainText('жёсткость: 80%');
+});

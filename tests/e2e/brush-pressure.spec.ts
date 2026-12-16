@@ -35,7 +35,24 @@ test('pressure channels are independent, bounded, and ignored by mouse and touch
  const evaluate=(strength:boolean,radius:boolean,hardness:boolean)=>pressureBrushValues(event,curve,base,{strength,radius,hardness});
  expect(evaluate(true,false,false)).toMatchObject({strength:.25,radius:100,hardness:.8});
  expect(evaluate(false,true,false)).toMatchObject({strength:1,radius:25,hardness:.8});
- expect(evaluate(false,false,true)).toMatchObject({strength:1,radius:100,hardness:.2});
+ expect(evaluate(false,false,true)).toMatchObject({strength:1,radius:100,hardness:.25});
  expect(pressureBrushValues({...event,pressure:0},curve,base,{strength:true,radius:true,hardness:true})).toMatchObject({strength:0,radius:0,hardness:0});
  for(const pointerType of ['mouse','touch'])expect(pressureBrushValues({pointerType,pressure:0},curve,base,{strength:true,radius:true,hardness:true})).toMatchObject({strength:1,radius:100,hardness:.8});
+});
+
+
+test('manual strength and hardness are replaced only by valid selected pen channels',async()=>{
+ const {pressureBrushValues,defaultPressureCurve}=await import('../../src/engine/brushPressure');
+ const base={radius:100,strength:.3,hardness:.8},curve=defaultPressureCurve(),channels={strength:true,radius:false,hardness:true};
+ for(const pressure of [0,.25,.5,1])expect(pressureBrushValues({pointerType:'pen',pressure},curve,base,channels)).toMatchObject({strength:pressure,hardness:pressure,radius:100});
+ for(const pointerType of ['mouse','touch',''])expect(pressureBrushValues({pointerType,pressure:.5},curve,base,channels)).toMatchObject(base);
+ expect(pressureBrushValues({pointerType:'pen',pressure:NaN},curve,base,channels)).toMatchObject(base);
+ expect(pressureBrushValues({pointerType:'pen',pressure:.5},curve,base,{strength:false,radius:false,hardness:false})).toMatchObject(base);
+});
+
+test('hardness defines the full-strength inner radius and zero influence outside',async()=>{
+ const {artBrushWeight}=await import('../../src/render/artMeshEditor');
+ expect(artBrushWeight(0,100,0)).toBe(1);expect(artBrushWeight(50,100,0)).toBeCloseTo(.5);expect(artBrushWeight(100,100,0)).toBe(0);
+ expect(artBrushWeight(50,100,.5)).toBe(1);expect(artBrushWeight(75,100,.5)).toBeCloseTo(.5);expect(artBrushWeight(100,100,.5)).toBe(0);
+ expect(artBrushWeight(99.9,100,1)).toBe(1);expect(artBrushWeight(100,100,1)).toBe(0);
 });
