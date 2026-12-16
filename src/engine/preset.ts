@@ -340,6 +340,8 @@ export function normalizePreset(value: unknown): RigPreset | null {
     // сохранении пересчитает по фактической сцене.
     ...(typeof preset.needs === "number" && Number.isFinite(preset.needs) ? { needs: preset.needs } : {}),
     name: preset.name || "Без названия",
+    // Preserve unknown assistant versions byte-for-byte at the JSON value level.
+    ...(Object.hasOwn(preset,"assistant") ? {assistant:preset.assistant} : {}),
     canvas: { width: Number(preset.canvas.width) || 1000, height: Number(preset.canvas.height) || 600 },
     // Окружение есть только когда задано: у простых пресетов его нет вовсе,
     // поэтому файл остаётся таким же коротким, как раньше.

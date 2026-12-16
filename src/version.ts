@@ -69,16 +69,17 @@ export const SLOT_INFO: Record<VersionSlot, SlotInfo> = {
  * 4 — материал объекта (`material`) и окружение сцены, 5 — материал с `ior` и
  * пресеты материала, 6 — привязки цветов (`object.colors`) и модуль цвета с
  * каналами,
- * 8 — единый stable-ID artMesh/artPose и локальные vertex channels состояний.
+ * 8 — единый stable-ID artMesh/artPose и локальные vertex channels состояний;
+ * 9 — проектные данные ассистента (чаты, роадмап и журнал).
  * 7 — эталон позы телефона (`source.calibration`) у трекера лица. Старые номера
  * принимаются при чтении: чего в них не было, получает значения по умолчанию.
  * Новый номер старый редактор не поймёт — он молча потерял бы свет, материал
  * или эталон, поэтому формат растёт вместе с такими полями.
  */
-export const PRESET_FORMAT = 8;
+export const PRESET_FORMAT = 9;
 
 /** Форматы, которые этот редактор ещё читает. Здесь только старые поколения. */
-export const PRESET_FORMATS_READABLE: readonly number[] = [2, 3, 4, 5, 6, 7, PRESET_FORMAT];
+export const PRESET_FORMATS_READABLE: readonly number[] = [2, 3, 4, 5, 6, 7, 8, PRESET_FORMAT];
 
 /**
  * Поколение контракта шаблонов модулей: `public/modules/*.json`.

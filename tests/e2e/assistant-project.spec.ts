@@ -1,0 +1,27 @@
+import {test,expect} from '@playwright/test';
+import {createEmptyPreset} from '../../src/data/demoPreset';
+import {emptyAssistantProject,pauseAssistantOnOpen,readAssistantProject,type AssistantProject} from '../../src/engine/assistantProject';
+import {parsePreset,presetFileContents,stampPreset} from '../../src/engine/presetFile';
+import {PRESET_FORMAT} from '../../src/version';
+
+test('legacy presets open without inventing assistant data',()=>{
+ const preset=parsePreset(JSON.stringify({...createEmptyPreset(),version:8}));
+ expect(preset.version).toBe(PRESET_FORMAT);expect(Object.hasOwn(preset,'assistant')).toBe(false);expect(readAssistantProject(preset.assistant)).toEqual({kind:'empty'});
+});
+
+test('assistant project survives normalization, file export and reload',async()=>{
+ const assistant:AssistantProject={version:1,chats:[{id:'c1',title:'Риг',messages:[{id:'m1',role:'user',text:'Обсуждаем',at:'2026-01-01'}]}],tasks:[{id:'t1',chatId:'c1',request:'План',status:'paused',createdAt:'2026-01-01',steps:[{id:'s1',text:'Исследовать',status:'done'}]}],changelog:[{id:'e1',taskId:'t1',chatId:'c1',text:'Изменено',at:'2026-01-01'}],events:[]};
+ const preset={...createEmptyPreset(),assistant};const normalized=parsePreset(JSON.stringify(preset));expect(readAssistantProject(normalized.assistant)).toEqual({kind:'ready',value:assistant});
+ const exported=await presetFileContents(normalized);expect(parsePreset(exported.text).assistant).toEqual(assistant);expect(stampPreset(normalized).assistant).toEqual(assistant);
+});
+
+test('unknown or malformed assistant versions are never normalized into writable empty data',()=>{
+ for(const assistant of [{version:2,chats:[{future:'сохранить'}],newField:[1,2]}, {version:1,chats:[],tasks:[{unexpected:true}],events:[],changelog:[]}, null]){
+  const loaded=parsePreset(JSON.stringify({...createEmptyPreset(),assistant}));expect(readAssistantProject(loaded.assistant)).toEqual({kind:'unsupported'});expect(JSON.parse(JSON.stringify(stampPreset(loaded))).assistant).toEqual(assistant);
+ }
+});
+
+test('recovery pauses running work without removing queued work or completed actions',()=>{
+ const source:AssistantProject={...emptyAssistantProject(),tasks:[{id:'a',chatId:'c',request:'Работа',status:'running',createdAt:'now',steps:[{id:'1',text:'Готово',status:'done'},{id:'2',text:'Текущий',status:'running'}]},{id:'b',chatId:'d',request:'Следующая',status:'queued',createdAt:'now',steps:[]}]};
+ const restored=pauseAssistantOnOpen(source);expect(restored.tasks.map(t=>t.status)).toEqual(['paused','queued']);expect(restored.tasks[0].steps.map(s=>s.status)).toEqual(['done','blocked']);expect(source.tasks[0].status).toBe('running');
+});

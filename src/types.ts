@@ -528,6 +528,8 @@ export interface RigPreset {
    */
   needs?: number;
   name: string;
+  /** Opaque on load: unsupported assistant versions must survive a save unchanged. */
+  assistant?: unknown;
   canvas: { width: number; height: number };
   /** Окружение сцены: без него металл чёрный. Уровень 0 — вид как раньше. */
   environment?: EnvironmentSpec;
