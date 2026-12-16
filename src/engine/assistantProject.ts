@@ -20,7 +20,10 @@ const event=(x:unknown)=>record(x)&&str(x.id)&&(x.taskId===null||str(x.taskId))&
 export function readAssistantProject(raw:unknown):{kind:'empty'}|{kind:'ready';value:AssistantProject}|{kind:'unsupported'}{
  if(raw===undefined)return {kind:'empty'};
  if(!record(raw)||raw.version!==1||typeof raw.queuePaused!=='boolean'||!Array.isArray(raw.chats)||!raw.chats.every(chat)||!Array.isArray(raw.tasks)||!raw.tasks.every(task)||!Array.isArray(raw.changelog)||!raw.changelog.every(event)||!Array.isArray(raw.events)||!raw.events.every(event))return {kind:'unsupported'};
- return {kind:'ready',value:raw as unknown as AssistantProject};
+ const data=raw as unknown as AssistantProject;
+ const unique=(ids:string[])=>ids.every(Boolean)&&new Set(ids).size===ids.length;
+ if(!unique(data.chats.map(chat=>chat.id))||!unique(data.tasks.map(task=>task.id))||data.tasks.filter(task=>task.status==='running').length>1||data.chats.some(chat=>!unique(chat.messages.map(message=>message.id)))||data.tasks.some(task=>!unique(task.steps.map(step=>step.id)))||!unique(data.events.map(event=>event.id))||!unique(data.changelog.map(event=>event.id)))return {kind:'unsupported'};
+ return {kind:'ready',value:data};
 }
 /** An interrupted run is not resumed by opening the project. */
 export function pauseAssistantOnOpen(value:AssistantProject):AssistantProject{

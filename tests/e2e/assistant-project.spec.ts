@@ -39,3 +39,15 @@ test('queued tasks may be cancelled independently and never start afterwards',()
  let value:AssistantProject={...emptyAssistantProject(),chats:[{id:'c',title:'Чат',messages:[]}]};
  value=enqueueAssistantTask(value,{id:'a',chatId:'c',request:'a',status:'queued',createdAt:'now',steps:[]});value=enqueueAssistantTask(value,{id:'b',chatId:'c',request:'b',status:'queued',createdAt:'now',steps:[]});value=cancelAssistantTask(value,'a');value=startNextAssistantTask(value);expect(value.tasks.map(t=>t.status)).toEqual(['cancelled','running']);
 });
+
+
+test('ambiguous saved queues are rejected rather than overwritten',()=>{
+ const task={id:'a',chatId:'c',request:'q',status:'running',createdAt:'now',steps:[]};
+ const invalid={...emptyAssistantProject(),tasks:[task,{...task,id:'b'}]};
+ expect(readAssistantProject(invalid)).toEqual({kind:'unsupported'});
+ const duplicate={...emptyAssistantProject(),chats:[{id:'x',title:'a',messages:[]},{id:'x',title:'b',messages:[]}]};expect(readAssistantProject(duplicate)).toEqual({kind:'unsupported'});
+});
+
+test('resuming interrupted work precedes previously queued work',()=>{
+ let data:AssistantProject={...emptyAssistantProject(),queuePaused:true,tasks:[{id:'b',chatId:'c',request:'queued',status:'queued',createdAt:'now',steps:[]},{id:'a',chatId:'c',request:'paused',status:'paused',createdAt:'earlier',steps:[]}]};data=startNextAssistantTask(resumeAssistantQueue(data));expect(data.tasks.find(t=>t.status==='running')?.id).toBe('a');
+});
