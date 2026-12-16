@@ -26,6 +26,12 @@ function suppressDockDragImage(dataTransfer:DataTransfer){
 export interface DockApi {stress:(signal:AbortSignal,measure:(stage:string,signal?:AbortSignal)=>Promise<string>,progress:(stage:string)=>void,inspect?:(stage:string)=>Promise<void>,recoverySignal?:AbortSignal)=>Promise<unknown>;showView:()=>void;flush:()=>Promise<void>;openReference:(kind:PanelKind,binding:string)=>void;open:(kind:PanelKind,binding?:string,copy?:boolean)=>void}
 export interface RemoteDockActions {host:string;drag:SharedDockDrag|null;broadcastDrag:(drag:SharedDockDrag|null)=>void;move:(drag:SharedDockDrag,target:string|null,edge:DockEdge,before?:string)=>void;detach:(drag:SharedDockDrag,point?:DesktopPoint)=>void}
 interface Props {historyActions?:{undo:()=>void;redo:()=>void;save?:()=>void;saveAs?:()=>void};frameRef?:React.RefObject<import("../types").RigFrame|null>;remote?:RemoteDockActions;commandContext?:unknown;value:Workspace;onChange:(value:Workspace)=>void;render:(panel:PanelInstance,active:boolean)=>ReactNode;apiRef:React.MutableRefObject<DockApi|null>}
+/** Structural changes can move tabs even when leaf order is unchanged. Ratios
+ * are intentionally omitted: dragging a divider must track the pointer directly. */
+function dockMotionStructure(node:DockNode|null):unknown{
+ if(!node)return null;
+ return node.type==='tabs'?[node.id,node.tabs]:[node.id,node.axis,dockMotionStructure(node.first),dockMotionStructure(node.second)];
+}
 function DockSlot({active,tabs,slots}:{active:string;tabs:string[];slots:React.MutableRefObject<Map<string,HTMLDivElement>>}){return <MotionTabContent value={active} index={tabs.indexOf(active)} orientation="horizontal" className="dock-slot" onElement={(element,id)=>{if(element)slots.current.set(id,element);else slots.current.delete(id);}}/>;}
 /** Each panel has one stable portal container. Reparent containers, never remount editors. */
 export function DockWorkspace({value,onChange,render,apiRef,remote,commandContext,frameRef,historyActions}:Props){
@@ -46,8 +52,9 @@ export function DockWorkspace({value,onChange,render,apiRef,remote,commandContex
  useEffect(()=>{if(!remote?.drag&&!linked.drag&&!localDrag)native.cancel();},[remote?.drag,linked.drag,localDrag]);
  useEffect(()=>{const wheel=(event:WheelEvent)=>{const header=(event.target as HTMLElement)?.closest<HTMLElement>('.dock-tabs');if(!header||header.scrollWidth<=header.clientWidth)return;event.preventDefault();smoothScrollBy(header,event.deltaY||event.deltaX,0);};document.addEventListener('wheel',wheel,{passive:false});return()=>document.removeEventListener('wheel',wheel);},[]);
  const surface=useRef<HTMLDivElement|null>(null);
- const captureTabs=useDockTabMotion(surface,JSON.stringify(dockLeaves(value.root).map(leaf=>[leaf.id,leaf.tabs])),'[data-dock-tab], [data-dock-action]','tabMove');
- const capturePanels=useDockTabMotion(surface,JSON.stringify(dockLeaves(value.root).map(leaf=>[leaf.id,leaf.tabs])),'.dock-leaf','panelMove');
+ const motionStructure=JSON.stringify(dockMotionStructure(value.root));
+ const captureTabs=useDockTabMotion(surface,motionStructure,'[data-dock-tab], [data-dock-action]','tabMove');
+ const capturePanels=useDockTabMotion(surface,motionStructure,'.dock-leaf','panelMove');
  const projection=drag&&hover?.edge&&!hover.header&&surface.current?projectDockDrop(value,drag,remote?.host??null,hover.id,hover.edge,{left:0,top:0,width:surface.current.clientWidth,height:surface.current.clientHeight},hover.before):null;
  const hoverElement=hover&&surface.current?Array.from(surface.current.querySelectorAll<HTMLElement>('[data-dock-node]')).find(el=>el.dataset.dockNode===hover.id):null;
  const hoverBox=hoverElement?.getBoundingClientRect(),surfaceBox=surface.current?.getBoundingClientRect();

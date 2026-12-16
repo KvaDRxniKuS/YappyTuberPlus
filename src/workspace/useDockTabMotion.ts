@@ -1,6 +1,6 @@
 import {useLayoutEffect,useRef,type RefObject} from 'react';
 
-type Position={element:HTMLElement;left:number;top:number;header:HTMLElement|null;scrollLeft:number;width:number;height:number};
+type Position={element:HTMLElement;left:number;top:number;header:HTMLElement|null;groupId:string|null;groupBox:{left:number;top:number;width:number;height:number}|null;scrollLeft:number;width:number;height:number};
 /** FLIP is presentation only: React commits order and panel ownership first.
  * Keep just one animation per tab; interrupted moves start at the visual position.
  */
@@ -21,24 +21,28 @@ export function useDockTabMotion(root:RefObject<HTMLElement|null>,order:string,s
    if(visual instanceof HTMLElement&&visual.dataset.dockFlight==='true'){const rect=visual.getBoundingClientRect();origins.set(id,{left:rect.left,top:rect.top});flying.add(id);continue;}
    const transform=old.element.isConnected?getComputedStyle(old.element).transform:'none';
    const matrix=transform==='none'?null:new DOMMatrixReadOnly(transform);
-   origins.set(id,{left:old.left+(matrix?.m41??0)-((old.header?.scrollLeft??0)-old.scrollLeft),top:old.top+(matrix?.m42??0)});
+   const scrollLeft=old.header?.isConnected?old.header.scrollLeft:old.scrollLeft;
+   origins.set(id,{left:old.left+(matrix?.m41??0)-(scrollLeft-old.scrollLeft),top:old.top+(matrix?.m42??0)});
   }
   cancelRunning();
   const next=new Map<string,Position>();
   for(const element of host.querySelectorAll<HTMLElement>(selector)){
    const id=(element.dataset.dockAction?`action:${element.dataset.dockAction}`:element.dataset.dockTab??element.dataset.dockNode)!,rect=element.getBoundingClientRect();
-   const header=element.closest<HTMLElement>('.dock-tabs');
-   next.set(id,{element,left:rect.left,top:rect.top,header,scrollLeft:header?.scrollLeft??0,width:rect.width,height:rect.height});
+   const header=element.closest<HTMLElement>('.dock-tabs'),group=header?.closest<HTMLElement>('[data-dock-node]'),groupRect=group?.getBoundingClientRect();
+   next.set(id,{element,left:rect.left,top:rect.top,header,groupId:group?.dataset.dockNode??null,groupBox:groupRect?{left:groupRect.left,top:groupRect.top,width:groupRect.width,height:groupRect.height}:null,scrollLeft:header?.scrollLeft??0,width:rect.width,height:rect.height});
    const from=origins.get(id);if(!enabled||!from||typeof element.animate!=='function')continue;
    const dx=from.left-rect.left,dy=from.top-rect.top;
    if(Math.abs(dx)<.5&&Math.abs(dy)<.5&&Math.abs((previous.current.get(id)?.width??rect.width)-rect.width)<.5&&Math.abs((previous.current.get(id)?.height??rect.height)-rect.height)<.5)continue;
    const old=previous.current.get(id),scale=old?` scale(${old.width/Math.max(1,rect.width)}, ${old.height/Math.max(1,rect.height)})`:'';
    // Cross-group tabs would be clipped by the destination header. Present an
    // inert snapshot above both headers while keeping the one live tab in place.
-   const crossGroup=motion==='tabMove'&&!!element.dataset.dockTab&&old?.header&&header&&(old.header!==header||flying.has(id));
+   const movedGroup=!!(old?.groupBox&&groupRect&&(['left','top','width','height'] as const).some(key=>Math.abs(old.groupBox![key]-groupRect[key])>.5));
+   // A transformed panel would apply its FLIP on top of the tab's FLIP. An
+   // independent snapshot keeps the tab in screen coordinates instead.
+   const crossGroup=motion==='tabMove'&&!!(element.dataset.dockTab||element.dataset.dockAction)&&old?.header&&header&&(old.groupId!==(group?.dataset.dockNode??null)||flying.has(id)||movedGroup);
    let visual:HTMLElement=element,restore:(()=>void)|undefined;
    if(crossGroup){visual=old!.element.cloneNode(true) as HTMLElement;visual.inert=true;visual.setAttribute('aria-hidden','true');visual.dataset.dockFlight='true';visual.querySelectorAll('[id]').forEach(n=>n.removeAttribute('id'));Object.assign(visual.style,{position:'fixed',left:`${rect.left}px`,top:`${rect.top}px`,width:`${rect.width}px`,height:`${rect.height}px`,margin:'0',pointerEvents:'none',visibility:'visible',zIndex:'9999'});document.body.appendChild(visual);const visibility=element.style.visibility;element.style.visibility='hidden';restore=()=>{visual.remove();element.style.visibility=visibility;};}
-   const animation=visual.animate([{transformOrigin:'top left',transform:`translate(${dx}px, ${dy}px)${scale}`},{transform:'translate(0px, 0px)'}],{duration,easing:style.getPropertyValue(`--editor-motion-${motion}-easing`).trim()||'ease-in-out'});
+   const animation=visual.animate([{transformOrigin:'top left',transform:`translate(${dx}px, ${dy}px)${scale}`},{transform:'translate(0px, 0px)'}],{duration,fill:'backwards',easing:style.getPropertyValue(`--editor-motion-${motion}-easing`).trim()||'ease-in-out'});
    running.current.set(element,animation);
    const clear=()=>{if(!cleanups.current.has(animation))return;cleanups.current.delete(animation);restore?.();if(running.current.get(element)===animation)running.current.delete(element);};
    cleanups.current.set(animation,clear);
@@ -52,8 +56,8 @@ export function useDockTabMotion(root:RefObject<HTMLElement|null>,order:string,s
   const host=root.current;if(!host)return;
   for(const element of host.querySelectorAll<HTMLElement>(selector)){
    const id=(element.dataset.dockAction?`action:${element.dataset.dockAction}`:element.dataset.dockTab??element.dataset.dockNode)!;
-   const rect=element.getBoundingClientRect(),header=element.closest<HTMLElement>('.dock-tabs'),transform=getComputedStyle(element).transform,matrix=transform==='none'?null:new DOMMatrixReadOnly(transform);
-   previous.current.set(id,{element,left:rect.left-(matrix?.m41??0),top:rect.top-(matrix?.m42??0),width:rect.width,height:rect.height,header,scrollLeft:header?.scrollLeft??0});
+   const rect=element.getBoundingClientRect(),header=element.closest<HTMLElement>('.dock-tabs'),group=header?.closest<HTMLElement>('[data-dock-node]'),groupRect=group?.getBoundingClientRect(),transform=getComputedStyle(element).transform,matrix=transform==='none'?null:new DOMMatrixReadOnly(transform);
+   previous.current.set(id,{element,left:rect.left-(matrix?.m41??0),top:rect.top-(matrix?.m42??0),width:rect.width,height:rect.height,header,groupId:group?.dataset.dockNode??null,groupBox:groupRect?{left:groupRect.left,top:groupRect.top,width:groupRect.width,height:groupRect.height}:null,scrollLeft:header?.scrollLeft??0});
   }
  };
  useLayoutEffect(()=>{

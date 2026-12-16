@@ -173,3 +173,39 @@ test('settings controls use application styling and allow selecting explanatory 
  const control=await select.evaluate(el=>({background:getComputedStyle(el).backgroundColor,border:getComputedStyle(el).borderTopStyle,radius:parseFloat(getComputedStyle(el).borderRadius)}));expect(control.background).not.toBe('rgba(0, 0, 0, 0)');expect(control.border).toBe('solid');expect(control.radius).toBeGreaterThan(0);
  await dialog.getByRole('tab',{name:'Анимации',exact:true}).click();await dialog.getByLabel('Режим переключения вкладок').selectOption('swipe');await expect(dialog.getByLabel('Режим переключения вкладок')).toHaveValue('swipe');
 });
+
+test('native pointer drag visibly moves the dropped tab from its original position',async({page})=>{
+ await setup(page);await page.evaluate(()=>document.documentElement.style.setProperty('--editor-motion-tabMove-duration','1200ms'));await page.waitForTimeout(100);
+ const tab=page.getByRole('tab',{name:/^Состояния/}).locator('..'),target=page.getByRole('tab',{name:/^Поведение/}),a=(await tab.boundingBox())!,b=(await target.boundingBox())!;
+ await page.mouse.move(a.x+a.width/2,a.y+a.height/2);await page.mouse.down();await page.mouse.move(b.x+4,b.y+b.height/2,{steps:12});await page.mouse.up();
+ await expect.poll(()=>page.evaluate(()=>(window as any).dockMotions.some((m:any)=>m.id==='states'))).toBe(true);
+ const result=await tab.evaluate(async el=>{const a=el.getAnimations().find(a=>a.playState==='running');if(!a)return null;const r=el.getBoundingClientRect();await new Promise(resolve=>setTimeout(resolve,350));const next=el.getBoundingClientRect();return {start:r.left,mid:next.left,alive:a.playState};});
+ expect(result).not.toBeNull();expect(Math.abs(result!.start-a.x)).toBeLessThan(20);expect(Math.abs(result!.mid-result!.start)).toBeGreaterThan(3);expect(result!.alive).toBe('running');
+});
+
+test('native pointer cross-group drop keeps a visible moving tab until arrival',async({page})=>{
+ await setup(page);await page.evaluate(()=>document.documentElement.style.setProperty('--editor-motion-tabMove-duration','1200ms'));await page.waitForTimeout(100);
+ const source=page.getByRole('tab',{name:/^Состояния/}).locator('..'),target=page.getByRole('tab',{name:'Сцена',exact:true}),a=(await source.boundingBox())!,b=(await target.boundingBox())!;
+ await page.mouse.move(a.x+a.width/2,a.y+a.height/2);await page.mouse.down();await page.mouse.move(b.x+4,b.y+b.height/2,{steps:15});await page.mouse.up();
+ const flight=page.locator('[data-dock-flight=true]');await expect(flight).toHaveCount(1);const result=await flight.evaluate(async el=>{const a=el.getAnimations()[0];if(!a)return null;const r=el.getBoundingClientRect();await new Promise(resolve=>setTimeout(resolve,350));const next=el.getBoundingClientRect();return {start:{x:r.x,y:r.y},mid:{x:next.x,y:next.y},state:a.playState,visible:getComputedStyle(el).visibility};});
+ expect(result).not.toBeNull();expect(Math.hypot(result!.start.x-a.x,result!.start.y-a.y)).toBeLessThan(30);expect(Math.hypot(result!.mid.x-result!.start.x,result!.mid.y-result!.start.y)).toBeGreaterThan(5);expect(result!.state).toBe('running');expect(result!.visible).toBe('visible');
+});
+
+test('native pointer drop from a disappearing group keeps the flight aligned with the moving destination',async({page})=>{
+ await setup(page);await page.evaluate(()=>{document.documentElement.style.setProperty('--editor-motion-tabMove-duration','1200ms');document.documentElement.style.setProperty('--editor-motion-panelMove-duration','1200ms');});await page.waitForTimeout(100);
+ const source=page.getByRole('tab',{name:'Сцена',exact:true}).locator('..'),target=page.getByRole('tab',{name:/^Состояния/}),a=(await source.boundingBox())!,b=(await target.boundingBox())!;
+ await page.mouse.move(a.x+a.width/2,a.y+a.height/2);await page.mouse.down();await page.mouse.move(b.x+4,b.y+b.height/2,{steps:15});await page.mouse.up();
+ const flight=page.locator('[data-dock-flight=true][data-dock-tab=scene]');await expect(flight).toHaveCount(1);const result=await flight.evaluate(el=>{const a=el.getAnimations()[0];a.pause();a.currentTime=0;const start=el.getBoundingClientRect();a.currentTime=1190;const end=el.getBoundingClientRect();return {start:{x:start.x,y:start.y},end:{x:end.x,y:end.y}};});
+ expect(Math.hypot(result.start.x-a.x,result.start.y-a.y)).toBeLessThan(3);
+ const live=page.locator('[data-dock-tab="scene"]:not([data-dock-flight])');await page.waitForTimeout(1250);const destination=(await live.boundingBox())!;expect(Math.hypot(result.end.x-destination.x,result.end.y-destination.y)).toBeLessThan(4);
+});
+
+test('moving a group into a new split animates even when leaf order stays the same',async({page})=>{
+ await setup(page);await page.evaluate(()=>{document.documentElement.style.setProperty('--editor-motion-tabMove-duration','1200ms');document.documentElement.style.setProperty('--editor-motion-panelMove-duration','1200ms');});await page.waitForTimeout(100);
+ const before=(await page.getByRole('tab',{name:'Сцена',exact:true}).boundingBox())!,arrowBefore=(await page.locator('[data-dock-action=view]').boundingBox())!;const source=page.locator('[data-dock-node="tree"] .dock-tabs'),details=page.locator('[data-dock-node="view"]'),a=(await source.boundingBox())!,b=(await details.boundingBox())!;
+ await page.mouse.move(a.x+a.width-40,a.y+a.height/2);await page.mouse.down();await page.mouse.move(b.x+b.width/2,b.y+Math.min(65,b.height*.2),{steps:16});
+ await expect(page.locator('.dock-drop-region.zone-active[data-dock-edge="top"]')).toBeVisible();await page.mouse.up();
+ const tab=page.locator('[data-dock-flight=true][data-dock-tab=scene]');await expect(tab).toHaveCount(1);
+ const start=await tab.evaluate(el=>{for(const animation of el.getAnimations()){animation.pause();animation.currentTime=0;}const r=el.getBoundingClientRect();return {x:r.x,y:r.y};});expect(Math.hypot(start.x-before.x,start.y-before.y)).toBeLessThan(3);
+ const arrow=page.locator('[data-dock-flight=true][data-dock-action=view]');await expect(arrow).toHaveCount(1);const initial=await arrow.evaluate(el=>{const animation=el.getAnimations()[0];animation.pause();animation.currentTime=0;const r=el.getBoundingClientRect();return {x:r.x,y:r.y};});expect(Math.hypot(initial.x-arrowBefore.x,initial.y-arrowBefore.y)).toBeLessThan(3);
+});
