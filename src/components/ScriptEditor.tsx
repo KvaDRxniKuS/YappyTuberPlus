@@ -5,7 +5,7 @@ import { basicSetup } from "codemirror";
 import { EditorState, Prec, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, EditorView, keymap, showTooltip, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { HighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
-import { autocompletion, snippet, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
+import { acceptCompletion, autocompletion, snippet, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { tags } from "@lezer/highlight";
 import type { ScriptIssueInfo } from "../types";
 import {
@@ -680,7 +680,7 @@ export function ScriptEditor({
         hintTooltip,
         autocompletion({ override: [completion], activateOnTyping: true }),
         dropSnippet,
-        Prec.highest(keymap.of([{ key: "Mod-s", run: () => { applyNow(); return true; } }])),
+        Prec.highest(keymap.of([{ key: "Tab", run: acceptCompletion }, { key: "Enter", run: acceptCompletion }, { key: "Mod-s", run: () => { applyNow(); return true; } }])),
         EditorView.updateListener.of((update) => {
           // Переименование — до остальной реакции на правку: подсказки и
           // проверка должны увидеть уже переписанный текст.

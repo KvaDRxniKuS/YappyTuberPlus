@@ -1,0 +1,4 @@
+import {test,expect} from '@playwright/test';
+for(const key of ['Tab','Enter'])test(`script completion inserts the highlighted suggestion with ${key}`,async({page})=>{
+ await page.goto('/');await expect(page.locator('.tree-row')).toHaveCount(10);await page.getByRole('tab',{name:/Скрипт объекта/}).click();const editor=page.locator('.cm-content:visible');await editor.click();await page.keyboard.press('Control+End');await page.keyboard.insertText('\nstate.');const list=page.locator('.cm-tooltip-autocomplete:visible');await expect(list).toBeVisible();const chosen=list.locator('li[aria-selected=true]').first();const label=await chosen.locator('.cm-completionLabel').innerText();await expect(chosen).toBeVisible();await page.waitForTimeout(150);await page.keyboard.press(key);await expect(editor).toContainText('state.'+label);await expect(list).toHaveCount(0);
+});
