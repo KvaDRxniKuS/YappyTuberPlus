@@ -27,7 +27,7 @@ export function LinkedPanelWindow({session,host}:{session:string;host:string}){
  const wireCallbacks=useRef(new Map<string,WireCallbacks>());
  const frameRefs=useRef(new Map<string,Map<string,{current:any}>>());
  const pending=useRef(new Map<string,{resolve:(value:unknown)=>void;reject:(e:Error)=>void;timer:ReturnType<typeof setTimeout>}>());
- const flush=async()=>{flushEditors();const results=await Promise.allSettled([...inFlight.current]);if(layout.current)await layout.current.promise;if(results.some(r=>r.status==='rejected')||recoveryRef.current.length)throw new Error('Есть неподтверждённые правки. Скопируйте сохранённый черновик перед переносом.');};
+ const flush=async()=>{flushEditors();let failed=false;while(inFlight.current.size){const results=await Promise.allSettled([...inFlight.current]);failed||=results.some(r=>r.status==='rejected');}if(layout.current)await layout.current.promise;if(failed||recoveryRef.current.length)throw new Error('Есть неподтверждённые правки. Скопируйте сохранённый черновик перед переносом.');};
  const action=(type:string)=>{
   if(returning.current)return;
   if(type==='return'){returning.current=true;if(content.current)content.current.inert=true;setReturningView(true);}

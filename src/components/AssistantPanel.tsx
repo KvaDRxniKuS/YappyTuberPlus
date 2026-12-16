@@ -1,17 +1,44 @@
-import {useState} from 'react';
+import {forwardRef,useEffect,useImperativeHandle,useRef,useState} from 'react';
+import {Plus,Trash2} from 'lucide-react';
 import type {AssistantProject} from '../engine/assistantProject';
 export type AssistantChatAction={type:'create';id:string;title:string}|{type:'rename';id:string;title:string}|{type:'delete';id:string};
+/** Keep a local draft across delayed linked-window acknowledgements. Flush it
+ * on blur/transfer, and never replace a newer draft with an old snapshot. */
+const ChatName=forwardRef<{flush:()=>Promise<void>},{id:string;title:string;onRename:(id:string,title:string)=>void|Promise<void>;onError:(error:unknown)=>void}>(function ChatName({id,title,onRename,onError},ref){
+ const [draft,setDraft]=useState(title),input=useRef<HTMLInputElement>(null),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined),draftRef=useRef(title),last=useRef(title),dirty=useRef(false),chain=useRef<Promise<void>>(Promise.resolve()),busy=useRef(false),rename=useRef(onRename),report=useRef(onError);
+ rename.current=onRename;report.current=onError;
+ const flush=()=>{
+  clearTimeout(timer.current);timer.current=undefined;
+  const value=draftRef.current.trim();
+  if(!value){dirty.current=false;draftRef.current=last.current;setDraft(last.current);return chain.current;}
+  if(!dirty.current||value===last.current){dirty.current=false;return chain.current;}
+  dirty.current=false;const previous=last.current;last.current=value;
+  const run=()=>{try{return Promise.resolve(rename.current(id,value));}catch(error){return Promise.reject(error);}};
+  const operation=busy.current?chain.current.then(run):run();busy.current=true;
+  const settled=operation.catch(error=>{if(last.current===value)last.current=previous;dirty.current=true;report.current(error);});chain.current=settled;
+  void settled.then(()=>{if(chain.current===settled)busy.current=false;});return settled;
+ };
+ const flushRef=useRef(flush);flushRef.current=flush;useImperativeHandle(ref,()=>({flush:()=>flushRef.current()}),[]);
+ useEffect(()=>{const sync=()=>flushRef.current();window.addEventListener('yappy-flush-editors',sync);return()=>{window.removeEventListener('yappy-flush-editors',sync);sync();};},[]);
+ useEffect(()=>{if(!dirty.current&&document.activeElement!==input.current){last.current=title;draftRef.current=title;setDraft(title);}},[title]);
+ return <label>Имя <input ref={input} aria-label="Имя чата" value={draft} onChange={e=>{const value=e.target.value;draftRef.current=value;setDraft(value);dirty.current=true;clearTimeout(timer.current);timer.current=setTimeout(()=>flushRef.current(),400);}} onBlur={()=>{void flush();}} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur();}}/></label>;
+});
 /** The project owner holds the data. Views contain presentation state only. */
 export function AssistantPanel({data,unsupported,onAction}:{data:AssistantProject|null;unsupported:boolean;onAction:(action:AssistantChatAction)=>void|Promise<void>}){
- const [selected,setSelected]=useState(''),[title,setTitle]=useState(''),[error,setError]=useState(''),[section,setSection]=useState<'chat'|'roadmap'|'log'>('chat');
+ const [selected,setSelected]=useState(''),[error,setError]=useState(''),[section,setSection]=useState<'chat'|'roadmap'|'log'>('chat');
+ const nameRef=useRef<{flush:()=>Promise<void>}>(null);
  const chats=data?.chats??[],current=chats.find(chat=>chat.id===selected)??chats[0];
- const act=async(action:AssistantChatAction)=>{try{await onAction(action);setError('');if(action.type==='create'){setSelected(action.id);setTitle('');}if(action.type==='delete')setSelected('');}catch(e){setError(String(e));}};
+ const act=async(action:AssistantChatAction)=>{try{await onAction(action);setError('');if(action.type==='create')setSelected(action.id);if(action.type==='delete')setSelected('');}catch(e){setError(String(e));}};
+ const nextTitle=()=>{const names=new Set(chats.map(chat=>chat.title));let n=1;while(names.has(n===1?'Новый чат':`Новый чат ${n}`))n++;return n===1?'Новый чат':`Новый чат ${n}`;};
  if(unsupported)return <div className="assistant-panel" role="alert">Данные ассистента имеют неизвестную версию или повреждены. Они сохранены в проекте без изменений; редактирование отключено.</div>;
  return <div className="assistant-panel"><header><strong>Ассистент</strong><span>Подключение к модели пока не реализовано</span></header>
   <nav aria-label="Разделы ассистента"><button aria-pressed={section==='chat'} onClick={()=>setSection('chat')}>Чаты</button><button aria-pressed={section==='roadmap'} onClick={()=>setSection('roadmap')}>Роадмап</button><button aria-pressed={section==='log'} onClick={()=>setSection('log')}>Чейнджлог и журнал</button></nav>
   {error&&<p role="alert">{error}</p>}
-  {section==='chat'?<><div className="assistant-chats"><label>Чат <select aria-label="Чат ассистента" value={current?.id??''} onChange={e=>{setSelected(e.target.value);setTitle('');}}>{!current&&<option value="">Нет чатов</option>}{chats.map(chat=><option key={chat.id} value={chat.id}>{chat.title}</option>)}</select></label>
-   <label>Имя <input aria-label="Имя чата" value={title} onChange={e=>setTitle(e.target.value)}/></label><button disabled={!title.trim()} onClick={()=>void act({type:'create',id:crypto.randomUUID(),title})}>Создать чат</button><button disabled={!current||!title.trim()} onClick={()=>current&&void act({type:'rename',id:current.id,title})}>Переименовать</button><button disabled={!current} onClick={()=>{if(current&&window.confirm(`Удалить чат «${current.title}»? Задачи и чейнджлог сохранятся.`))void act({type:'delete',id:current.id});}}>Удалить чат</button></div>
+  {section==='chat'?<><div className="assistant-chats"><label>Чат <select aria-label="Чат ассистента" value={current?.id??''} onChange={e=>setSelected(e.target.value)}>{!current&&<option value="">Нет чатов</option>}{chats.map(chat=><option key={chat.id} value={chat.id}>{chat.title}</option>)}</select></label>
+   <button className="icon-button" onMouseDown={e=>e.preventDefault()} aria-label="Создать чат" title="Создать чат" onClick={()=>{void (async()=>{await nameRef.current?.flush();await act({type:'create',id:crypto.randomUUID(),title:nextTitle()});})();}}><Plus size={16}/></button>
+   <button className="icon-button" onMouseDown={e=>e.preventDefault()} aria-label="Удалить чат" title="Удалить чат" disabled={!current} onClick={()=>{if(current&&window.confirm(`Удалить чат «${current.title}»? Задачи и чейнджлог сохранятся.`))void (async()=>{await nameRef.current?.flush();await act({type:'delete',id:current.id});})();}}><Trash2 size={16}/></button>
+   {current&&<ChatName ref={nameRef} key={current.id} id={current.id} title={current.title} onRename={(id,title)=>onAction({type:'rename',id,title})} onError={e=>setError(String(e))}/>}
+   </div>
    <div className="assistant-history" aria-label="История чата">{current?.messages.map(message=><article key={message.id}><b>{message.role==='user'?'Вы':'Ассистент'}</b><p>{message.text}</p></article>)}{current&&!current.messages.length&&<p>В этом чате пока нет сообщений.</p>}</div><p>Отправка сообщений станет доступна после реализации подключения и исполнителя.</p></>:section==='roadmap'?<div className="assistant-history">{!data?.tasks.length&&<p>Задач пока нет.</p>}{data?.tasks.map(task=><section key={task.id}><b>{task.request}</b> · {task.status}<ol>{task.steps.map(step=><li key={step.id}>{step.text} — {step.status}</li>)}</ol></section>)}</div>:<div className="assistant-history"><h3>Чейнджлог</h3>{data?.changelog.map(item=><p key={item.id}>{item.text}</p>)}<h3>Журнал действий</h3>{data?.events.map(item=><p key={item.id}>{item.text}</p>)}</div>}
  </div>;
 }
