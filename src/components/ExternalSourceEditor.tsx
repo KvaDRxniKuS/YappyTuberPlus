@@ -473,6 +473,7 @@ export function ExternalSourceEditor(props: ExternalSourceEditorProps) {
               <div className="twitch-line" key={`reward-${title}`}>
                 <span>{title}</span>
                 <span className="muted">→ {`redeem_${externalInputName(title)}`}</span>
+                <select aria-label={`Режим награды ${title}`} value={source.mapping.find(rule=>rule.input===`redeem_${externalInputName(title)}`&&rule.when?.equals===title)?.rewardMode ?? "timed"} onChange={event=>{const mode=event.target.value as "timed"|"toggle"|"timed-toggle";patch({mapping:source.mapping.map(rule=>rule.input===`redeem_${externalInputName(title)}`&&rule.when?.equals===title?{...rule,rewardMode:mode}:rule)}, "Режим награды");}}><option value="timed">Таймер</option><option value="toggle">Переключатель</option><option value="timed-toggle">Таймер + повторное выключение</option></select>
                 <button
                   className="icon-button"
                   title="Убрать награду"
@@ -492,7 +493,7 @@ export function ExternalSourceEditor(props: ExternalSourceEditorProps) {
               <button className="button secondary" onClick={addReward} disabled={!rewardDraft.trim()}><Plus size={12} /></button>
             </div>
             <p className="module-hint">
-              Команда даёт флаг на 3 с, награда — на 5 с. Текст сообщения читается в скрипте:
+              Команда даёт флаг на 3 с; длительность награды задаётся в таблице ниже. Переключатель действует до повторной награды, таймер с повторным выключением также истекает по времени. Текст сообщения читается в скрипте:
               <code> twitch.chat.message(0)</code> — последнее, <code>(-1)</code> — предыдущее.
             </p>
           </div>

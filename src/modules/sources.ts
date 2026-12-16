@@ -629,9 +629,19 @@ export class ExternalSourceHost {
       // пакет («пришла награда») успел сработать событием. Явный ноль снимает
       // удержание сразу: так ведут себя и OSC-флаги, и источники, которые
       // присылают и начало, и конец события.
-      if (rule?.holdMs && value !== 0) entry.holds[input] = { value, until: now + rule.holdMs };
-      else if (!rule?.count) delete entry.holds[input];
-      entry.values[input] = value;
+      const rewardToggle = rule?.event === "channel.channel_points_custom_reward_redemption.add" && rule.input.startsWith("redeem_") && (rule.rewardMode === "toggle" || rule.rewardMode === "timed-toggle");
+      if (rewardToggle && value !== 0) {
+        const previousHold = entry.holds[input];
+        const active = previousHold ? previousHold.until > now : !!entry.values[input];
+        const next = active ? 0 : 1;
+        delete entry.holds[input];
+        if (next && rule.rewardMode === "timed-toggle" && rule.holdMs) entry.holds[input] = {value: next, until: now + rule.holdMs};
+        entry.values[input] = next;
+      } else {
+        if (rule?.holdMs && value !== 0) entry.holds[input] = { value, until: now + rule.holdMs };
+        else if (!rule?.count) delete entry.holds[input];
+        entry.values[input] = value;
+      }
     }
     // Журнал трекера не забиваем: кадров 60 в секунду, и каждый — событие
     // отображения. Карточка и так показывает значения; журнал нужен ошибкам.

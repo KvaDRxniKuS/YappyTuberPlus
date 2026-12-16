@@ -232,6 +232,7 @@ export function readExternalSource(config: Record<string, unknown> | undefined):
         max: rule.max === undefined ? undefined : readNumber(rule.max, 1),
         step: rule.step === undefined ? undefined : readNumber(rule.step, 0.01),
         holdMs: rule.holdMs === undefined ? 0 : Math.max(0, readNumber(rule.holdMs, 0)),
+        rewardMode: rule.rewardMode === "toggle" || rule.rewardMode === "timed-toggle" ? rule.rewardMode : undefined,
         event: typeof rule.event === "string" && rule.event.trim() ? rule.event.trim() : undefined,
         when,
         fallback: rule.fallback === undefined ? undefined : readNumber(rule.fallback, 0),
