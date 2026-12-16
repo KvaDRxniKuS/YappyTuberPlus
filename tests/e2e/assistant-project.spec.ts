@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {createEmptyPreset} from '../../src/data/demoPreset';
-import {emptyAssistantProject,pauseAssistantOnOpen,readAssistantProject,type AssistantProject} from '../../src/engine/assistantProject';
+import {emptyAssistantProject,pauseAssistantOnOpen,readAssistantProject,enqueueAssistantTask,cancelAssistantTask,startNextAssistantTask,finishAssistantTask,resumeAssistantQueue,type AssistantProject} from '../../src/engine/assistantProject';
 import {parsePreset,presetFileContents,stampPreset} from '../../src/engine/presetFile';
 import {PRESET_FORMAT} from '../../src/version';
 
@@ -10,7 +10,7 @@ test('legacy presets open without inventing assistant data',()=>{
 });
 
 test('assistant project survives normalization, file export and reload',async()=>{
- const assistant:AssistantProject={version:1,chats:[{id:'c1',title:'Риг',messages:[{id:'m1',role:'user',text:'Обсуждаем',at:'2026-01-01'}]}],tasks:[{id:'t1',chatId:'c1',request:'План',status:'paused',createdAt:'2026-01-01',steps:[{id:'s1',text:'Исследовать',status:'done'}]}],changelog:[{id:'e1',taskId:'t1',chatId:'c1',text:'Изменено',at:'2026-01-01'}],events:[]};
+ const assistant:AssistantProject={version:1,queuePaused:false,chats:[{id:'c1',title:'Риг',messages:[{id:'m1',role:'user',text:'Обсуждаем',at:'2026-01-01'}]}],tasks:[{id:'t1',chatId:'c1',request:'План',status:'paused',createdAt:'2026-01-01',steps:[{id:'s1',text:'Исследовать',status:'done'}]}],changelog:[{id:'e1',taskId:'t1',chatId:'c1',text:'Изменено',at:'2026-01-01'}],events:[]};
  const preset={...createEmptyPreset(),assistant};const normalized=parsePreset(JSON.stringify(preset));expect(readAssistantProject(normalized.assistant)).toEqual({kind:'ready',value:assistant});
  const exported=await presetFileContents(normalized);expect(parsePreset(exported.text).assistant).toEqual(assistant);expect(stampPreset(normalized).assistant).toEqual(assistant);
 });
@@ -24,4 +24,18 @@ test('unknown or malformed assistant versions are never normalized into writable
 test('recovery pauses running work without removing queued work or completed actions',()=>{
  const source:AssistantProject={...emptyAssistantProject(),tasks:[{id:'a',chatId:'c',request:'Работа',status:'running',createdAt:'now',steps:[{id:'1',text:'Готово',status:'done'},{id:'2',text:'Текущий',status:'running'}]},{id:'b',chatId:'d',request:'Следующая',status:'queued',createdAt:'now',steps:[]}]};
  const restored=pauseAssistantOnOpen(source);expect(restored.tasks.map(t=>t.status)).toEqual(['paused','queued']);expect(restored.tasks[0].steps.map(s=>s.status)).toEqual(['done','blocked']);expect(source.tasks[0].status).toBe('running');
+});
+
+
+test('queue is single-runner, ordered and requires explicit resume after open',()=>{
+ let value:AssistantProject={...emptyAssistantProject(),chats:[{id:'c',title:'Чат',messages:[]}]};
+ const task=(id:string)=>({id,chatId:'c',request:id,status:'queued' as const,createdAt:'now',steps:[]});
+ value=enqueueAssistantTask(value,task('a'));value=enqueueAssistantTask(value,task('b'));expect(()=>enqueueAssistantTask(value,task('a'))).toThrow();
+ value=startNextAssistantTask(value);expect(value.tasks.map(t=>t.status)).toEqual(['running','queued']);expect(startNextAssistantTask(value)).toBe(value);value=pauseAssistantOnOpen(value);expect(value.queuePaused).toBe(true);expect(startNextAssistantTask(value)).toBe(value);
+ value=resumeAssistantQueue(value);value=startNextAssistantTask(value);expect(value.tasks.map(t=>t.status)).toEqual(['running','queued']);value=finishAssistantTask(value,'a','completed');value=startNextAssistantTask(value);expect(value.tasks.map(t=>t.status)).toEqual(['completed','running']);expect(()=>cancelAssistantTask(value,'b')).toThrow();
+});
+
+test('queued tasks may be cancelled independently and never start afterwards',()=>{
+ let value:AssistantProject={...emptyAssistantProject(),chats:[{id:'c',title:'Чат',messages:[]}]};
+ value=enqueueAssistantTask(value,{id:'a',chatId:'c',request:'a',status:'queued',createdAt:'now',steps:[]});value=enqueueAssistantTask(value,{id:'b',chatId:'c',request:'b',status:'queued',createdAt:'now',steps:[]});value=cancelAssistantTask(value,'a');value=startNextAssistantTask(value);expect(value.tasks.map(t=>t.status)).toEqual(['cancelled','running']);
 });
