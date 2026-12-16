@@ -126,7 +126,8 @@ test('group detach button follows the animated tab layout after closing a tab',a
 test('tab moved between groups morphs from its old location in an inert unclipped snapshot',async({page})=>{
  await setup(page);const tab=page.getByRole('tab',{name:'Глобальные',exact:true}).locator('..'),target=page.getByRole('tab',{name:'Сцена',exact:true}),start=(await tab.boundingBox())!,box=(await target.boundingBox())!,transfer=await page.evaluateHandle(()=>new DataTransfer());
  await tab.dispatchEvent('dragstart',{dataTransfer:transfer,clientX:start.x+10,clientY:start.y+10});await target.dispatchEvent('dragover',{dataTransfer:transfer,clientX:box.x+2,clientY:box.y+box.height/2});await target.dispatchEvent('drop',{dataTransfer:transfer,clientX:box.x+2,clientY:box.y+box.height/2});
- const flight=page.locator('[data-dock-flight=true]');await expect(flight).toHaveCount(1);await expect(flight).toHaveAttribute('inert','');const result=await flight.evaluate(el=>{const a=el.getAnimations()[0],f=(a.effect as KeyframeEffect).getKeyframes()[0],transform=new DOMMatrixReadOnly(f.transform!),style=getComputedStyle(el);return {x:parseFloat(style.left)+transform.m41,y:parseFloat(style.top)+transform.m42};});expect(Math.abs(result.x-start.x)).toBeLessThan(2);expect(Math.abs(result.y-start.y)).toBeLessThan(2);await expect(flight).toHaveCount(0);await expect(page.getByRole('tab',{name:'Глобальные',exact:true})).toBeVisible();
+ const flight=page.locator('[data-dock-flight=true]');await expect(flight).toHaveCount(1);await expect(flight).toHaveAttribute('inert','');const result=await flight.evaluate(el=>{const a=el.getAnimations()[0],f=(a.effect as KeyframeEffect).getKeyframes()[0],transform=new DOMMatrixReadOnly(f.transform!),style=getComputedStyle(el);return {x:parseFloat(style.left)+transform.m41,y:parseFloat(style.top)+transform.m42};});expect(Math.abs(result.x-start.x)).toBeLessThan(2);expect(Math.abs(result.y-start.y)).toBeLessThan(2);
+ const mid=await flight.evaluate(el=>{const a=el.getAnimations()[0];a.pause();a.currentTime=250;const r=el.getBoundingClientRect(),style=getComputedStyle(el);return {x:r.left,y:r.top,visibility:style.visibility};});expect(mid.visibility).toBe('visible');expect(Math.hypot(mid.x-start.x,mid.y-start.y)).toBeGreaterThan(1);await expect(page.locator('[data-dock-tab="globals"]:not([data-dock-flight])')).toHaveCSS('visibility','hidden');await flight.evaluate(el=>el.getAnimations()[0].play());await expect(flight).toHaveCount(0);await expect(page.getByRole('tab',{name:'Глобальные',exact:true})).toBeVisible();
 });
 test('interrupted cross-group tab movement continues from the visible snapshot',async({page})=>{
  await setup(page);const tab=page.getByRole('tab',{name:'Глобальные',exact:true}).locator('..'),target=page.getByRole('tab',{name:'Сцена',exact:true}),start=(await tab.boundingBox())!,box=(await target.boundingBox())!,transfer=await page.evaluateHandle(()=>new DataTransfer());await tab.dispatchEvent('dragstart',{dataTransfer:transfer,clientX:start.x+10,clientY:start.y+10});await target.dispatchEvent('dragover',{dataTransfer:transfer,clientX:box.x+2,clientY:box.y+box.height/2});await target.dispatchEvent('drop',{dataTransfer:transfer,clientX:box.x+2,clientY:box.y+box.height/2});
@@ -148,4 +149,19 @@ test('horizontal tab transitions keep incoming and outgoing content aligned vert
   expect(Math.abs(values.live-before.y)).toBeLessThan(.5);expect(Math.abs(values.copy-before.y)).toBeLessThan(.5);
   await page.evaluate(()=>{document.documentElement.dataset.editorMotion='off';});await page.waitForTimeout(40);await page.evaluate(()=>{document.documentElement.dataset.editorMotion='on';});
  }
+});
+
+test('drag captures the current tab position after layout changes',async({page})=>{
+ await setup(page);const tab=page.getByRole('tab',{name:'Глобальные',exact:true}).locator('..'),target=page.getByRole('tab',{name:/^Состояния/});
+ await tab.evaluate(el=>{(el as HTMLElement).style.marginLeft='36px';});const start=(await tab.boundingBox())!,destination=(await target.boundingBox())!,transfer=await page.evaluateHandle(()=>new DataTransfer());
+ await tab.dispatchEvent('dragstart',{dataTransfer:transfer,clientX:start.x+10,clientY:start.y+10});await target.dispatchEvent('dragover',{dataTransfer:transfer,clientX:destination.x+2,clientY:destination.y+destination.height/2});await target.dispatchEvent('drop',{dataTransfer:transfer,clientX:destination.x+2,clientY:destination.y+destination.height/2});
+ await expect.poll(()=>page.evaluate(()=>(window as any).dockMotions.some((m:any)=>m.id==='globals'))).toBe(true);
+ const x=await tab.evaluate(el=>{const frame=(window as any).dockMotions.find((m:any)=>m.id==='globals').frames[0],m=new DOMMatrixReadOnly(frame.transform),current=new DOMMatrixReadOnly(getComputedStyle(el).transform);return el.getBoundingClientRect().left-current.m41+m.m41;});expect(Math.abs(x-start.x)).toBeLessThan(2);
+});
+
+test('tab and group drags use a transparent drag image rather than a cursor ghost',async({page})=>{
+ await setup(page);const target=page.getByRole('tab',{name:'Глобальные',exact:true}).locator('..');
+ const transfer=await page.evaluateHandle(()=>{const data=new DataTransfer();(window as any).dragImages=[];data.setDragImage=(el,x,y)=>{(window as any).dragImages.push({tag:el.tagName,width:(el as HTMLCanvasElement).width,height:(el as HTMLCanvasElement).height,x,y});};return data;});
+ await target.dispatchEvent('dragstart',{dataTransfer:transfer});await target.dispatchEvent('dragend',{dataTransfer:transfer});await page.locator('[data-dock-node="details"] .dock-tabs').dispatchEvent('dragstart',{dataTransfer:transfer});
+ const images=await page.evaluate(()=>(window as any).dragImages);expect(images).toEqual([{tag:'CANVAS',width:1,height:1,x:0,y:0},{tag:'CANVAS',width:1,height:1,x:0,y:0}]);
 });

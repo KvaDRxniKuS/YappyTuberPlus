@@ -17,6 +17,12 @@ import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {Settings,X,Copy} from 'lucide-react';
 import {defaultWorkspace,activateDockTab,dockId,dockLeaves,filterDock,mapDock,moveWorkspaceNode,moveWorkspacePanel,placeDockTab,readWorkspace,PANEL_TITLES,type DockEdge,type DockNode,type PanelInstance,type PanelKind,type Workspace} from '../engine/workspace';
+/** Native HTML drag images follow the pointer; docking uses only its target preview. */
+function suppressDockDragImage(dataTransfer:DataTransfer){
+ const image=document.createElement('canvas');image.width=1;image.height=1;
+ Object.assign(image.style,{position:'fixed',left:'0',top:'0',width:'1px',height:'1px',opacity:'0',pointerEvents:'none'});
+ document.body.appendChild(image);dataTransfer.setDragImage(image,0,0);requestAnimationFrame(()=>image.remove());
+}
 export interface DockApi {stress:(signal:AbortSignal,measure:(stage:string,signal?:AbortSignal)=>Promise<string>,progress:(stage:string)=>void,inspect?:(stage:string)=>Promise<void>,recoverySignal?:AbortSignal)=>Promise<unknown>;showView:()=>void;flush:()=>Promise<void>;openReference:(kind:PanelKind,binding:string)=>void;open:(kind:PanelKind,binding?:string,copy?:boolean)=>void}
 export interface RemoteDockActions {host:string;drag:SharedDockDrag|null;broadcastDrag:(drag:SharedDockDrag|null)=>void;move:(drag:SharedDockDrag,target:string|null,edge:DockEdge,before?:string)=>void;detach:(drag:SharedDockDrag,point?:DesktopPoint)=>void}
 interface Props {historyActions?:{undo:()=>void;redo:()=>void;save?:()=>void;saveAs?:()=>void};frameRef?:React.RefObject<import("../types").RigFrame|null>;remote?:RemoteDockActions;commandContext?:unknown;value:Workspace;onChange:(value:Workspace)=>void;render:(panel:PanelInstance,active:boolean)=>ReactNode;apiRef:React.MutableRefObject<DockApi|null>}
@@ -36,12 +42,12 @@ export function DockWorkspace({value,onChange,render,apiRef,remote,commandContex
  const broadcast=(next:SharedDockDrag|null)=>{clearTimeout(dragEndTimer.current);setDrag(next);if(remote)remote.broadcastDrag(next);else linked.broadcastDrag(next);};
  const [nativeError,setNativeError]=useState('');
  const native=useNativeDragOut((source,point)=>{if(remote)remote.detach(source,point);else linked.detachDrag(source,point);broadcast(null);},()=>broadcast(null),e=>setNativeError(String(e)));
- const startDrag=(value:{panel?:string;node?:string})=>{const source={...value,source:remote?.host??null};native.begin(source);broadcast(source);};
+ const startDrag=(value:{panel?:string;node?:string})=>{captureTabs();capturePanels();const source={...value,source:remote?.host??null};native.begin(source);broadcast(source);};
  useEffect(()=>{if(!remote?.drag&&!linked.drag&&!localDrag)native.cancel();},[remote?.drag,linked.drag,localDrag]);
  useEffect(()=>{const wheel=(event:WheelEvent)=>{const header=(event.target as HTMLElement)?.closest<HTMLElement>('.dock-tabs');if(!header||header.scrollWidth<=header.clientWidth)return;event.preventDefault();smoothScrollBy(header,event.deltaY||event.deltaX,0);};document.addEventListener('wheel',wheel,{passive:false});return()=>document.removeEventListener('wheel',wheel);},[]);
  const surface=useRef<HTMLDivElement|null>(null);
- useDockTabMotion(surface,JSON.stringify(dockLeaves(value.root).map(leaf=>[leaf.id,leaf.tabs])),'[data-dock-tab], [data-dock-action]','tabMove');
- useDockTabMotion(surface,JSON.stringify(dockLeaves(value.root).map(leaf=>[leaf.id,leaf.tabs])),'.dock-leaf','panelMove');
+ const captureTabs=useDockTabMotion(surface,JSON.stringify(dockLeaves(value.root).map(leaf=>[leaf.id,leaf.tabs])),'[data-dock-tab], [data-dock-action]','tabMove');
+ const capturePanels=useDockTabMotion(surface,JSON.stringify(dockLeaves(value.root).map(leaf=>[leaf.id,leaf.tabs])),'.dock-leaf','panelMove');
  const projection=drag&&hover?.edge&&!hover.header&&surface.current?projectDockDrop(value,drag,remote?.host??null,hover.id,hover.edge,{left:0,top:0,width:surface.current.clientWidth,height:surface.current.clientHeight},hover.before):null;
  const hoverElement=hover&&surface.current?Array.from(surface.current.querySelectorAll<HTMLElement>('[data-dock-node]')).find(el=>el.dataset.dockNode===hover.id):null;
  const hoverBox=hoverElement?.getBoundingClientRect(),surfaceBox=surface.current?.getBoundingClientRect();
@@ -72,8 +78,8 @@ export function DockWorkspace({value,onChange,render,apiRef,remote,commandContex
    }}/><div className="dock-branch" style={{flex:`${1-node.ratio} 1 0`}}>{tree(node.second)}</div>
 
   </div>;
-  return <section key={node.id} data-dock-node={node.id} className="dock-leaf"><div className={`dock-tabs${hover?.header&&hover.edge==='center'&&hover.id===node.id?" dock-tabs-drop-target":""}`} role="tablist" draggable onDragStart={e=>{if((e.target as HTMLElement).closest('.dock-tab'))return;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('application/x-yappy-dock',node.id);startDrag({node:node.id});setHover({id:node.id,edge:'center',header:true});}}>
-   <DockActiveShape active={node.active} order={node.tabs.join("|")}/>{node.tabs.map(id=>{const panel=value.panels.find(p=>p.id===id);if(!panel)return null;return <div key={id} data-dock-tab={id} className="dock-tab" onContextMenu={e=>{e.preventDefault();e.stopPropagation();setTabMenu({id,x:e.clientX,y:e.clientY});}} draggable onDragStart={e=>{e.stopPropagation();e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('application/x-yappy-dock',id);startDrag({panel:id});setHover({id:node.id,edge:'center',before:id,header:true});}}>
+  return <section key={node.id} data-dock-node={node.id} className="dock-leaf"><div className={`dock-tabs${hover?.header&&hover.edge==='center'&&hover.id===node.id?" dock-tabs-drop-target":""}`} role="tablist" draggable onDragStart={e=>{if((e.target as HTMLElement).closest('.dock-tab'))return;e.dataTransfer.effectAllowed='move';suppressDockDragImage(e.dataTransfer);e.dataTransfer.setData('application/x-yappy-dock',node.id);startDrag({node:node.id});setHover({id:node.id,edge:'center',header:true});}}>
+   <DockActiveShape active={node.active} order={node.tabs.join("|")}/>{node.tabs.map(id=>{const panel=value.panels.find(p=>p.id===id);if(!panel)return null;return <div key={id} data-dock-tab={id} className="dock-tab" onContextMenu={e=>{e.preventDefault();e.stopPropagation();setTabMenu({id,x:e.clientX,y:e.clientY});}} draggable onDragStart={e=>{e.stopPropagation();e.dataTransfer.effectAllowed='move';suppressDockDragImage(e.dataTransfer);e.dataTransfer.setData('application/x-yappy-dock',id);startDrag({panel:id});setHover({id:node.id,edge:'center',before:id,header:true});}}>
     {hover?.header&&hover.edge==='center'&&hover.id===node.id&&hover.before===id&&<span className="dock-insert-marker"/>}<button role="tab" aria-selected={node.active===id} onClick={()=>onChange({...value,root:mapDock(value.root,node.id,n=>n.type==='tabs'?activateDockTab(n,id):n)})}>{PANEL_TITLES[panel.kind]}{panel.binding!=='auto'&&<small title="Закреплённая панель">📌</small>}</button>
     <button className="dock-tab-action" aria-label={`Скрыть: ${PANEL_TITLES[panel.kind]}`} onClick={()=>close(id)}><X size={12}/></button>
     {hover?.header&&hover.edge==='center'&&hover.id===node.id&&!hover.before&&id===node.tabs[node.tabs.length-1]&&<span className="dock-insert-marker dock-insert-end"/>}

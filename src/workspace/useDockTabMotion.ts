@@ -31,8 +31,8 @@ export function useDockTabMotion(root:RefObject<HTMLElement|null>,order:string,s
    next.set(id,{element,left:rect.left,top:rect.top,header,scrollLeft:header?.scrollLeft??0,width:rect.width,height:rect.height});
    const from=origins.get(id);if(!enabled||!from||typeof element.animate!=='function')continue;
    const dx=from.left-rect.left,dy=from.top-rect.top;
-   if(Math.abs(dx)<.5&&Math.abs(dy)<.5&&(motion!=='panelMove'||Math.abs((previous.current.get(id)?.width??rect.width)-rect.width)<.5&&Math.abs((previous.current.get(id)?.height??rect.height)-rect.height)<.5))continue;
-   const old=previous.current.get(id),scale=motion==='panelMove'&&old?` scale(${old.width/Math.max(1,rect.width)}, ${old.height/Math.max(1,rect.height)})`:'';
+   if(Math.abs(dx)<.5&&Math.abs(dy)<.5&&Math.abs((previous.current.get(id)?.width??rect.width)-rect.width)<.5&&Math.abs((previous.current.get(id)?.height??rect.height)-rect.height)<.5)continue;
+   const old=previous.current.get(id),scale=old?` scale(${old.width/Math.max(1,rect.width)}, ${old.height/Math.max(1,rect.height)})`:'';
    // Cross-group tabs would be clipped by the destination header. Present an
    // inert snapshot above both headers while keeping the one live tab in place.
    const crossGroup=motion==='tabMove'&&!!element.dataset.dockTab&&old?.header&&header&&(old.header!==header||flying.has(id));
@@ -46,6 +46,16 @@ export function useDockTabMotion(root:RefObject<HTMLElement|null>,order:string,s
   }
   previous.current=next;
  },[root,order,selector,motion]);
+ // Layout can change between commits (resizing, fonts or panel content). Capture
+ // the actual pre-drag layout rather than the last order-change measurement.
+ const capture=()=>{
+  const host=root.current;if(!host)return;
+  for(const element of host.querySelectorAll<HTMLElement>(selector)){
+   const id=(element.dataset.dockAction?`action:${element.dataset.dockAction}`:element.dataset.dockTab??element.dataset.dockNode)!;
+   const rect=element.getBoundingClientRect(),header=element.closest<HTMLElement>('.dock-tabs'),transform=getComputedStyle(element).transform,matrix=transform==='none'?null:new DOMMatrixReadOnly(transform);
+   previous.current.set(id,{element,left:rect.left-(matrix?.m41??0),top:rect.top-(matrix?.m42??0),width:rect.width,height:rect.height,header,scrollLeft:header?.scrollLeft??0});
+  }
+ };
  useLayoutEffect(()=>{
   const cancel=()=>cancelRunning();
   // A preference change interrupts ongoing motion immediately, not on next drop.
@@ -53,4 +63,5 @@ export function useDockTabMotion(root:RefObject<HTMLElement|null>,order:string,s
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');reduced.addEventListener('change',cancel);
   return ()=>{observer.disconnect();reduced.removeEventListener('change',cancel);cancel();previous.current.clear();};
  },[]);
+ return capture;
 }
