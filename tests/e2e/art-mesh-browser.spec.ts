@@ -822,3 +822,10 @@ test('pen temporarily replaces manual brush strength and hardness without changi
  await canvas.dispatchEvent('pointermove',{...event,pressure:.25});await expect(readout).toContainText('сила: 25%');await expect(readout).toContainText('жёсткость: 25%');await expect(strength).toHaveValue('0.3');await expect(hardness).toHaveValue('0.8');
  await page.getByLabel('Нажим пера — сила кисти').uncheck();await page.getByLabel('Нажим пера — жёсткость кисти').uncheck();await expect(readout).toContainText('сила: 30%');await expect(readout).toContainText('жёсткость: 80%');
 });
+
+test('switching from full pen pressure to mouse restores manual brush settings',async({page})=>{
+ await open(page,project());await page.getByRole('button',{name:'Кисть артмеша',exact:true}).click();await page.getByLabel('Сила кисти артмеша').fill('0.3');await page.getByLabel('Жёсткость кисти артмеша').fill('0.8');await page.getByLabel('Нажим пера — жёсткость кисти').check();
+ const canvas=page.locator('.scene-viewport canvas').first(),box=(await canvas.boundingBox())!,readout=page.getByLabel('Текущий нажим пера');
+ await canvas.dispatchEvent('pointermove',{pointerType:'pen',pointerId:77,clientX:box.x+20,clientY:box.y+20,buttons:1,pressure:1});await expect(readout).toContainText('сила: 100%');
+ await canvas.dispatchEvent('pointermove',{pointerType:'mouse',pointerId:1,clientX:box.x+21,clientY:box.y+20,buttons:0,pressure:0});await expect(readout).toContainText('нет сигнала пера');await expect(readout).toContainText('сила: 30%');await expect(readout).toContainText('жёсткость: 80%');
+});

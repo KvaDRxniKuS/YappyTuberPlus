@@ -1305,7 +1305,7 @@ export function Scene(props: SceneProps) {
             interaction.current = { type: "drag", ids: [targetObject.id], start: point, initial, pending: null, moved: false };
           }}
           onPointerMove={(event) => {
-            if(artBrush&&(event.pointerType==='pen'||pressureDisplay.current.raw!==1)){const raw=brushPressure(event,true),point=scenePoint(event);updatePressure(raw,event.pointerType==='pen'&&artPressure?pressureResponse(raw,artPressureCurve):artStrength,point,pressureResponse(raw,artPressureCurve),event.pointerType);hover.current=point;markDirty();}
+            if(artBrush&&(event.pointerType==='pen'||pressureDisplay.current.pointerType!==event.pointerType||pressureDisplay.current.raw!==1)){const raw=brushPressure(event,true),point=scenePoint(event);updatePressure(raw,event.pointerType==='pen'&&artPressure?pressureResponse(raw,artPressureCurve):artStrength,point,pressureResponse(raw,artPressureCurve),event.pointerType);hover.current=point;markDirty();}
             if(groupDrag.current){const d=groupDrag.current,end=scenePoint(event);
               if(d.handle==='pivot'){if(pointFrame.current)pointPivot.current={signature:pointFrame.current.signature,point:end};markDirty();return;}
               const deltas:ArtOffsets={};for(const v of d.vertices){const target=transformArtPoint(v.world,d.start,end,d.bounds,d.handle,d.pivot,event.shiftKey),shown=artEditorPoint(d.object,target,d.matrix),local=inverseArtEditorPoint(shown,v.local,d.deform);if(local)deltas[v.id]={x:local.x-v.local.x,y:local.y-v.local.y};}
