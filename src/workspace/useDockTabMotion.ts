@@ -53,11 +53,16 @@ export function useDockTabMotion(root:RefObject<HTMLElement|null>,order:string,s
     // Present each live leaf above the tree while its branch reserves space.
     const keys=['position','left','top','width','height','zIndex','pointerEvents'] as const;
     const saved=Object.fromEntries(keys.map(key=>[key,element.style[key]]));
-    Object.assign(element.style,{position:'fixed',left:`${rect.left}px`,top:`${rect.top}px`,width:`${rect.width}px`,height:`${rect.height}px`,zIndex:source?'9001':'9000',pointerEvents:'none'});
+    Object.assign(element.style,{position:'fixed',left:`${rect.left}px`,top:`${rect.top}px`,width:`${rect.width}px`,height:`${rect.height}px`,zIndex:source?'31':'30',pointerEvents:'none'});
     restore=()=>{for(const key of keys)element.style[key]=saved[key]??'';};
    }
-   if(crossGroup){visual=old!.element.cloneNode(true) as HTMLElement;visual.inert=true;visual.setAttribute('aria-hidden','true');visual.dataset.dockFlight='true';visual.querySelectorAll('[id]').forEach(n=>n.removeAttribute('id'));Object.assign(visual.style,{position:'fixed',left:`${rect.left}px`,top:`${rect.top}px`,width:`${rect.width}px`,height:`${rect.height}px`,margin:'0',pointerEvents:'none',visibility:'visible',zIndex:'9999'});document.body.appendChild(visual);const visibility=element.style.visibility;element.style.visibility='hidden';restore=()=>{visual.remove();element.style.visibility=visibility;};}
-   const animation=visual.animate([{transformOrigin:'top left',transform:`translate(${dx}px, ${dy}px)${scale}`},{transform:'translate(0px, 0px)'}],{duration,fill:'backwards',easing:style.getPropertyValue(`--editor-motion-${motion}-easing`).trim()||'ease-in-out'});
+   if(crossGroup){visual=old!.element.cloneNode(true) as HTMLElement;visual.inert=true;visual.setAttribute('aria-hidden','true');visual.dataset.dockFlight='true';visual.querySelectorAll('[id]').forEach(n=>n.removeAttribute('id'));Object.assign(visual.style,{position:'fixed',left:`${rect.left}px`,top:`${rect.top}px`,width:`${rect.width}px`,height:`${rect.height}px`,margin:'0',pointerEvents:'none',visibility:'visible',zIndex:'32'});document.body.appendChild(visual);const visibility=element.style.visibility;element.style.visibility='hidden';restore=()=>{visual.remove();element.style.visibility=visibility;};}
+   // Panels must reflow at their current size: transforming a final-width
+   // panel stretches text, canvases and controls during the entire transition.
+   const frames:Keyframe[]=motion==='panelMove'
+    ?[{left:`${from.left}px`,top:`${from.top}px`,width:`${from.width}px`,height:`${from.height}px`},{left:`${rect.left}px`,top:`${rect.top}px`,width:`${rect.width}px`,height:`${rect.height}px`}]
+    :[{transformOrigin:'top left',transform:`translate(${dx}px, ${dy}px)${scale}`},{transform:'translate(0px, 0px)'}];
+   const animation=visual.animate(frames,{duration,fill:'backwards',easing:style.getPropertyValue(`--editor-motion-${motion}-easing`).trim()||'ease-in-out'});
    running.current.set(element,animation);
    const clear=()=>{if(!cleanups.current.has(animation))return;cleanups.current.delete(animation);restore?.();if(running.current.get(element)===animation)running.current.delete(element);};
    cleanups.current.set(animation,clear);
