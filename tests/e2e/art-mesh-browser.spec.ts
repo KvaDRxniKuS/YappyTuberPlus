@@ -268,7 +268,7 @@ test("brush recording in layer key is undone in one step and key context menu co
  object.script=writeStates(object.script,{layers:[layer]},object).script;
  await open(page,preset);await page.getByRole("tab",{name:/^Состояния/}).click();
  await expect(page.locator(".states-key")).toHaveCount(2);
- const brush=page.getByRole("button",{name:"Кисть артмеша",exact:true});await brush.click();await brush.hover();await page.getByLabel("Радиус кисти артмеша").fill("25");
+ const brush=page.getByRole("button",{name:"Кисть артмеша",exact:true});await brush.click();await brush.hover();await page.getByLabel("Радиус кисти артмеша").fill("25");await brush.click();
  const canvas=page.locator(".scene-viewport canvas").first(),box=(await canvas.boundingBox())!;
  const z=Math.max(.05,Math.min((box.width-70)/400,(box.height-70)/300,2)),x=box.x+(box.width-400*z)/2+100*z,y=box.y+(box.height-300*z)/2+80*z;
  await page.mouse.move(box.x+box.width-15,box.y+30);
@@ -586,7 +586,7 @@ test("dynamic brush redraws its footprint during a captured stroke",async({page}
    return arc(...args);
   };
  });
- await page.mouse.move(x,y);await page.mouse.down();
+ await page.locator(".scene-title").hover();await page.mouse.move(x,y);await page.mouse.down();
  try{
   await page.mouse.move(x+70*z,y+20*z,{steps:8});
   await expect.poll(()=>canvas.evaluate(el=>{const p=(el as any).__brushCircle;return p?Math.hypot(p.x-170,p.y-100):Infinity;})).toBeLessThan(1);
@@ -617,7 +617,7 @@ test('brush and symmetry buttons are compact and pressure knots respond to drag 
  await open(page,project());
  const brush=page.getByRole('button',{name:'Кисть артмеша',exact:true}),symmetry=page.getByRole('button',{name:'Симметрия артмеша',exact:true});
  expect((await brush.boundingBox())!.width).toBeLessThanOrEqual(40);expect((await symmetry.boundingBox())!.width).toBeLessThanOrEqual(40);
- await brush.hover();const curve=page.getByRole('slider',{name:'Усилие: точка 2'});
+ await brush.click();const curve=page.getByRole('slider',{name:'Усилие: точка 2'});
  await expect(curve).toBeVisible();await curve.press('ArrowDown');await expect(curve).toHaveAttribute('aria-valuenow','48');
  const p=(await curve.boundingBox())!;
 
@@ -763,8 +763,8 @@ test('scene shortcut guide contains mesh workflow help instead of expanding the 
  await open(page,project());await page.getByRole('button',{name:'Клавиши и сочетания',exact:true}).click();
  const guide=page.getByRole('dialog',{name:'Параметры приложения'});await expect(guide.getByRole('tab',{name:'Горячие клавиши',exact:true})).toHaveAttribute('aria-selected','true');
  await expect(guide).toContainText('Ручные рёбра');await expect(guide).toContainText('Ручные рёбра сохраняют приоритет');await expect(guide).toContainText('ПКМ или Esc завершает вставку');
- await expect(page.getByLabel('Редактор артмеша',{exact:true}).locator('details')).toHaveCount(2);
  await guide.getByRole('button',{name:'Закрыть параметры',exact:true}).click();await expect(guide).toHaveCount(0);
+ const toolbar=page.getByLabel('Редактор артмеша',{exact:true});await expect(toolbar.getByRole('button',{name:'Копировать ▾',exact:true})).toBeVisible();await expect(toolbar.getByRole('button',{name:'Вставить ▾',exact:true})).toBeVisible();
 });
 
 test('brush settings remain visible over scene interaction and show pressure values',async({page})=>{
