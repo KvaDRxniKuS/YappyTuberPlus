@@ -65,7 +65,7 @@ export function rebuildArtTriangles(mesh:ArtDeformation):ArtDeformation{
   for(let i=0;i<segments.length;i++)for(let j=i+1;j<segments.length;j++){
    const [a,b]=segments[i],[c,d]=segments[j];if(a===c||a===d||b===c||b===d)continue;
    const [pa,pb,pc,pd]=[a,b,c,d].map(k=>mesh.vertices[k].rest);
-   if(cross(pa,pb,pc)*cross(pa,pb,pd)<-1e-12&&cross(pc,pd,pa)*cross(pc,pd,pb)<-1e-12)throw new Error("Закреплённые рёбра пересекаются. Удалите конфликтующее ручное ребро/грань или соедините их через общую вершину.");
+   if(cross(pa,pb,pc)*cross(pa,pb,pd)<-1e-12&&cross(pc,pd,pa)*cross(pc,pd,pb)<-1e-12)throw new Error("Пересекаются ограничения сетки: ручные рёбра/грани или границы удалённых граней. Верните точки назад или измените область удаления.");
   }
   const splitEdges:Array<[number,number]>=[];
   for(const [a,b] of segments){
