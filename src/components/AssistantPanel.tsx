@@ -1,0 +1,17 @@
+import {useState} from 'react';
+import type {AssistantProject} from '../engine/assistantProject';
+export type AssistantChatAction={type:'create';id:string;title:string}|{type:'rename';id:string;title:string}|{type:'delete';id:string};
+/** The project owner holds the data. Views contain presentation state only. */
+export function AssistantPanel({data,unsupported,onAction}:{data:AssistantProject|null;unsupported:boolean;onAction:(action:AssistantChatAction)=>void|Promise<void>}){
+ const [selected,setSelected]=useState(''),[title,setTitle]=useState(''),[error,setError]=useState(''),[section,setSection]=useState<'chat'|'roadmap'|'log'>('chat');
+ const chats=data?.chats??[],current=chats.find(chat=>chat.id===selected)??chats[0];
+ const act=async(action:AssistantChatAction)=>{try{await onAction(action);setError('');if(action.type==='create'){setSelected(action.id);setTitle('');}if(action.type==='delete')setSelected('');}catch(e){setError(String(e));}};
+ if(unsupported)return <div className="assistant-panel" role="alert">Данные ассистента имеют неизвестную версию или повреждены. Они сохранены в проекте без изменений; редактирование отключено.</div>;
+ return <div className="assistant-panel"><header><strong>Ассистент</strong><span>Подключение к модели пока не реализовано</span></header>
+  <nav aria-label="Разделы ассистента"><button aria-pressed={section==='chat'} onClick={()=>setSection('chat')}>Чаты</button><button aria-pressed={section==='roadmap'} onClick={()=>setSection('roadmap')}>Роадмап</button><button aria-pressed={section==='log'} onClick={()=>setSection('log')}>Чейнджлог и журнал</button></nav>
+  {error&&<p role="alert">{error}</p>}
+  {section==='chat'?<><div className="assistant-chats"><label>Чат <select aria-label="Чат ассистента" value={current?.id??''} onChange={e=>{setSelected(e.target.value);setTitle('');}}>{!current&&<option value="">Нет чатов</option>}{chats.map(chat=><option key={chat.id} value={chat.id}>{chat.title}</option>)}</select></label>
+   <label>Имя <input aria-label="Имя чата" value={title} onChange={e=>setTitle(e.target.value)}/></label><button disabled={!title.trim()} onClick={()=>void act({type:'create',id:crypto.randomUUID(),title})}>Создать чат</button><button disabled={!current||!title.trim()} onClick={()=>current&&void act({type:'rename',id:current.id,title})}>Переименовать</button><button disabled={!current} onClick={()=>{if(current&&window.confirm(`Удалить чат «${current.title}»? Задачи и чейнджлог сохранятся.`))void act({type:'delete',id:current.id});}}>Удалить чат</button></div>
+   <div className="assistant-history" aria-label="История чата">{current?.messages.map(message=><article key={message.id}><b>{message.role==='user'?'Вы':'Ассистент'}</b><p>{message.text}</p></article>)}{current&&!current.messages.length&&<p>В этом чате пока нет сообщений.</p>}</div><p>Отправка сообщений станет доступна после реализации подключения и исполнителя.</p></>:section==='roadmap'?<div className="assistant-history">{!data?.tasks.length&&<p>Задач пока нет.</p>}{data?.tasks.map(task=><section key={task.id}><b>{task.request}</b> · {task.status}<ol>{task.steps.map(step=><li key={step.id}>{step.text} — {step.status}</li>)}</ol></section>)}</div>:<div className="assistant-history"><h3>Чейнджлог</h3>{data?.changelog.map(item=><p key={item.id}>{item.text}</p>)}<h3>Журнал действий</h3>{data?.events.map(item=><p key={item.id}>{item.text}</p>)}</div>}
+ </div>;
+}

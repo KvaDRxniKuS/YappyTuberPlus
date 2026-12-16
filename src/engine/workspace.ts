@@ -1,5 +1,5 @@
 /** Workspace contains view references only: never project, history or engine state. */
-export const PANEL_TITLES={objects:'Объекты',scene:'Сцена',behaviour:'Поведение',states:'Состояния',parameters:'Параметры',shape:'Фигура',inputs:'Входы',modules:'Модули',object:'Скрипт объекта',globals:'Глобальные'} as const;
+export const PANEL_TITLES={objects:'Объекты',scene:'Сцена',behaviour:'Поведение',states:'Состояния',parameters:'Параметры',shape:'Фигура',inputs:'Входы',modules:'Модули',object:'Скрипт объекта',globals:'Глобальные',assistant:'Ассистент'} as const;
 export type PanelKind=keyof typeof PANEL_TITLES;
 export interface PanelInstance {id:string;kind:PanelKind;binding:'auto'|string;host?:string;window?:'open'|'hidden'}
 export interface DockTabs {id:string;type:'tabs';tabs:string[];active:string;history?:string[]}
@@ -86,7 +86,7 @@ export function moveWorkspacePanel(workspace:Workspace,id:string,destination:str
 export function moveWorkspaceGroup(workspace:Workspace,source:string,destination:string|null,target:string|null,edge:DockEdge){const root=windowDockRoot(workspace,source);return root?moveWorkspaceNode(workspace,source,root.id,destination,target,edge):workspace;}
 export function defaultWorkspace():Workspace {
  const tabs=(id:string,items:string[]):DockTabs=>({id,type:'tabs',tabs:items,active:items[0]});
- return {version:1,panels:(Object.keys(PANEL_TITLES) as PanelKind[]).map(kind=>({id:kind,kind,binding:'auto'})),root:{id:'root',type:'split',axis:'row',ratio:.18,first:tabs('tree',['objects']),second:{id:'main',type:'split',axis:'row',ratio:.64,first:tabs('view',['scene']),second:tabs('details',['behaviour','states','parameters','shape','inputs','modules','object','globals'])}},detached:{}};
+ return {version:1,panels:(Object.keys(PANEL_TITLES) as PanelKind[]).map(kind=>({id:kind,kind,binding:'auto'})),root:{id:'root',type:'split',axis:'row',ratio:.18,first:tabs('tree',['objects']),second:{id:'main',type:'split',axis:'row',ratio:.64,first:tabs('view',['scene']),second:tabs('details',['behaviour','states','parameters','shape','inputs','modules','object','globals','assistant'])}},detached:{}};
 }
 /** Untrusted persisted layout: bounded depth/count, unique nodes/tabs and valid membership. */
 export function readWorkspace(raw:unknown):Workspace {

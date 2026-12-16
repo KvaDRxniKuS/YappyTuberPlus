@@ -2859,3 +2859,10 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 .dock-outer-region.zone-fading { fill:#448dc780; stroke:#a9d5ff; stroke-dasharray:none; }
 .dock-tabs { transition:background-color var(--editor-motion-suggest-duration,180ms) var(--editor-motion-suggest-easing,ease-in-out),box-shadow var(--editor-motion-suggest-duration,180ms) var(--editor-motion-suggest-easing,ease-in-out); }
 @media (prefers-reduced-motion:reduce) { .dock-outer-zones,.dock-drop-zones,.dock-preview,.dock-insert-marker { animation:none !important; } }
+.assistant-panel { display:flex; flex-direction:column; gap:10px; padding:12px; min-width:0; min-height:0; width:100%; overflow:auto; }
+.assistant-panel header,.assistant-panel nav,.assistant-chats { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.assistant-panel header span { color:var(--muted); font-size:11px; }
+.assistant-panel nav button[aria-pressed=true] { background:#304353; border-color:#526b7e; }
+.assistant-chats label { display:flex; align-items:center; gap:5px; }
+.assistant-history { flex:1; min-height:80px; overflow:auto; border:1px solid var(--border); border-radius:6px; padding:10px; }
+.assistant-history article p { white-space:pre-wrap; overflow-wrap:anywhere; }

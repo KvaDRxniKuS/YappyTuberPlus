@@ -20,7 +20,7 @@ test('tab insertion reorders in either direction and supports incoming tabs with
  let w=defaultWorkspace();w=moveWorkspacePanel(w,'globals',null,'details','center','states');
  expect(dockLeaves(w.root).find(l=>l.id==='details')?.tabs.slice(0,4)).toEqual(['behaviour','globals','states','parameters']);
  w=moveWorkspacePanel(w,'behaviour',null,'details','center','object');
- expect(dockLeaves(w.root).find(l=>l.id==='details')?.tabs.slice(-3)).toEqual(['modules','behaviour','object']);
+ expect(dockLeaves(w.root).find(l=>l.id==='details')?.tabs.slice(-4)).toEqual(['modules','behaviour','object','assistant']);
  const unchanged=moveWorkspacePanel(w,'states',null,'details','center','states');expect(unchanged).toBe(w);
  w=moveWorkspacePanel(w,'scene',null,'details','center','globals');expect(dockLeaves(w.root).find(l=>l.id==='details')?.tabs[0]).toBe('scene');
 });

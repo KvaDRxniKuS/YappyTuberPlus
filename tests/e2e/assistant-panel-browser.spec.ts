@@ -1,0 +1,19 @@
+import {test,expect} from '@playwright/test';
+test('assistant panel manages multiple project chats and preserves them on reload',async({page})=>{
+ await page.goto('/');await expect(page.locator('.tree-row')).toHaveCount(10);
+ await page.getByRole('tab',{name:'Ассистент',exact:true}).click();const panel=page.locator('.assistant-panel');await expect(panel).toContainText('Подключение к модели пока не реализовано');
+ await panel.getByLabel('Имя чата').fill('Риг');await panel.getByRole('button',{name:'Создать чат'}).click();await expect(panel.getByLabel('Чат ассистента')).toHaveValue(/.+/);
+ await panel.getByLabel('Имя чата').fill('Раскладка');await panel.getByRole('button',{name:'Создать чат'}).click();await expect(panel.locator('select option')).toHaveText(['Риг','Раскладка']);
+ await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('yappytuberplus.preset.v2')??'{}').assistant?.chats?.length)).toBe(2);await page.reload();await expect(page.locator('.tree-row')).toHaveCount(10);await page.getByRole('tab',{name:'Ассистент',exact:true}).click();await expect(panel.locator('select option')).toHaveText(['Риг','Раскладка']);
+ await panel.getByLabel('Имя чата').fill('Модель');await panel.getByRole('button',{name:'Переименовать'}).click();await expect(panel.locator('select option')).toHaveText(['Модель','Раскладка']);
+ page.once('dialog',dialog=>dialog.accept());await panel.getByRole('button',{name:'Удалить чат'}).click();await expect(panel.locator('select option')).toHaveText(['Раскладка']);
+});
+
+test('unknown assistant data is read-only and not silently replaced',async({page})=>{
+ await page.goto('/');await expect(page.locator('.tree-row')).toHaveCount(10);await expect.poll(()=>page.evaluate(()=>!!localStorage.getItem('yappytuberplus.preset.v2'))).toBe(true);await page.evaluate(()=>{const key='yappytuberplus.preset.v2',p=JSON.parse(localStorage.getItem(key)!);p.assistant={version:99,future:['данные']};localStorage.setItem(key,JSON.stringify(p));});await page.reload();await expect(page.locator('.tree-row')).toHaveCount(10);await page.getByRole('tab',{name:'Ассистент',exact:true}).click();await expect(page.locator('.assistant-panel')).toContainText('редактирование отключено');expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('yappytuberplus.preset.v2')!).assistant)).toEqual({version:99,future:['данные']});
+});
+
+test('a detached assistant edits the single owner project and survives return',async({page})=>{
+ await page.goto('/');await expect(page.locator('.tree-row')).toHaveCount(10);const tab=page.getByRole('tab',{name:'Ассистент',exact:true});await tab.click();await tab.click({button:'right'});const popup=page.waitForEvent('popup');await page.getByRole('button',{name:'Отделить: Ассистент',exact:true}).click();const child=await popup;const panel=child.locator('.assistant-panel');await expect(panel).toBeVisible();await panel.getByLabel('Имя чата').fill('Общий');await panel.getByRole('button',{name:'Создать чат'}).click();await expect(panel.locator('select option')).toHaveText(['Общий']);await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('yappytuberplus.preset.v2')??'{}').assistant?.chats?.[0]?.title)).toBe('Общий');
+ await child.getByRole('button',{name:'Вернуть в редактор'}).click();await page.bringToFront();await page.getByRole('tab',{name:'Ассистент',exact:true}).click();await expect(page.locator('.assistant-panel select option')).toHaveText(['Общий']);
+});

@@ -4,7 +4,7 @@ import {defaultWorkspace,PANEL_TITLES,readWorkspace,type PanelKind,type Workspac
 import {createWorkspaceProfile,deleteWorkspaceProfile,renameWorkspaceProfile,type WorkspaceProfiles} from '../engine/workspaceProfiles';
 import {hideWorkspacePanels,panelIsOpen,restoreWorkspacePanels} from '../engine/workspaceVisibility';
 interface Batch {workspace:Workspace;ids:string[]}
-const independent=new Set<PanelKind>(['objects','scene','globals','inputs','modules']);
+const independent=new Set<PanelKind>(['objects','scene','globals','inputs','modules','assistant']);
 export function WorkspaceViewDialog({value,onChange,onCreate,onOpen,onClose,selectedObject,book,setBook}:{value:Workspace;onChange:(w:Workspace)=>Promise<void>;onCreate:(kind:PanelKind,binding:string)=>void;onOpen:(kind:PanelKind,binding:string)=>void;onClose:()=>void;selectedObject:string;book:WorkspaceProfiles;setBook:Dispatch<SetStateAction<WorkspaceProfiles>>}){
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[draft,setDraft]=useState('');
  const batches=useRef<Record<string,Batch>>({});

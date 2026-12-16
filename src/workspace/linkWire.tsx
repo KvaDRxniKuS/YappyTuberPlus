@@ -1,3 +1,4 @@
+import {AssistantPanel} from '../components/AssistantPanel';
 import {StreamedLinkedFrame} from './linkedFrame';
 import {ObjectTreePicker} from '../components/ObjectTreePicker';
 import React from 'react';
@@ -5,7 +6,7 @@ import {RightPanel} from '../components/RightPanel';
 import {TreePanel} from '../components/TreePanel';
 import {Scene} from '../components/Scene';
 import {Inspector} from '../components/Inspector';
-const components={ObjectTreePicker,RightPanel,TreePanel,Scene,Inspector};
+const components={ObjectTreePicker,RightPanel,TreePanel,Scene,Inspector,AssistantPanel};
 const LIVE_FRAME=Symbol('linked-live-frame');
 export type WireValue=null|boolean|string|number|{tag:'live-frame'}|{tag:'alias';path:string}|{tag:'ref';path:string;value:WireValue}|{tag:'undefined'}|{tag:'callback';path:string}|{tag:'array';items:WireValue[]}|{tag:'object';entries:[string,WireValue][]}|{tag:'element';type:string;key:string|null;props:WireValue};
 export type Callbacks=Map<string,(...args:any[])=>unknown>;
