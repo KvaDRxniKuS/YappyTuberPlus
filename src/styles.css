@@ -2830,3 +2830,8 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 .brush-options-section { display:flex; flex-direction:column; gap:8px; min-width:0; margin:0; padding:10px; border:1px solid #3d5264; border-radius:6px; }
 .brush-options-section legend { color:#d4e7ef; font-size:11px; padding:0 4px; }
 .scene-tool-popover output[aria-label="Текущий нажим пера"] { color:#b9dfd6; font-size:11px; line-height:1.4; }
+
+/* Topology warnings overlay the scene instead of reflowing the toolbars. */
+.scene-topology-warning { position:absolute; z-index:8; left:50%; top:12px; transform:translateX(-50%); width:max-content; max-width:calc(100% - 32px); box-sizing:border-box; display:flex; align-items:flex-start; gap:10px; padding:9px 10px; border:1px solid #a87a4f; border-radius:6px; background:#302820; color:#f2d4b0; box-shadow:0 4px 16px #0008; font-size:12px; }
+.scene-topology-warning span { overflow-wrap:anywhere; }
+.scene-topology-warning button { flex:none; border:0; background:transparent; color:inherit; cursor:pointer; }

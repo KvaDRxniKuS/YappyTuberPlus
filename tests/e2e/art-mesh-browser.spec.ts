@@ -749,7 +749,7 @@ test('dedicated edge tool chains vertices without modifying point selection and 
  const box=(await page.locator('.scene-viewport canvas').first().boundingBox())!;
  const z=Math.max(.05,Math.min((box.width-70)/400,(box.height-70)/300,2));
  const click=async(x:number,y:number)=>page.mouse.click(box.x+(box.width-400*z)/2+(100+x)*z,box.y+(box.height-300*z)/2+(80+y)*z);
- await click(160,120);const tool=page.getByRole('button',{name:'Ручные рёбра',exact:true});await expect(tool.locator('svg circle')).toHaveCount(2);await tool.click();await expect(tool).toHaveAttribute('aria-pressed','true');
+ await click(160,120);const tool=page.getByRole('button',{name:'Ручные рёбра',exact:true});await expect(tool.locator('svg circle')).toHaveCount(2);await tool.click();await expect(tool).toHaveAttribute('aria-pressed','true');await expect(tool).toHaveClass(/active/);await expect(tool).toHaveAttribute('title',/Ручные рёбра/);await expect(page.locator('.scene-tools > button').first()).not.toHaveClass(/active/);
  await page.keyboard.down("Control");await click(160,0);await click(0,120);await click(0,0);await page.keyboard.up("Control");
  const mesh=async()=>(await stored(page)).objects[0].artMesh;
  await expect.poll(async()=>(await mesh()).manualEdges).toEqual([['v1','v2'],['v2','v0']]);
@@ -801,4 +801,15 @@ test('dynamic symmetric brush keeps topology and undoes mirrored pen stroke once
  const preset=project();await open(page,preset);await page.keyboard.press('KeyB');const brush=page.getByRole('button',{name:'Кисть артмеша',exact:true});await brush.click();await page.getByLabel('Режим кисти артмеша').selectOption('dynamic');await page.getByLabel('Нажим пера — радиус кисти').check();await page.getByLabel('Нажим пера — жёсткость кисти').check();await brush.click();await page.getByRole('button',{name:'Симметрия артмеша',exact:true}).click();await page.getByTitle('Вписать сцену',{exact:true}).click();
  const canvas=page.locator('.scene-viewport canvas').first(),box=(await canvas.boundingBox())!,z=Math.max(.05,Math.min((box.width-70)/400,(box.height-70)/300,2)),x=box.x+(box.width-400*z)/2+100*z,y=box.y+(box.height-300*z)/2+80*z;
  await page.mouse.move(x,y);await page.mouse.down();await canvas.dispatchEvent('pointermove',{pointerId:1,pointerType:'pen',buttons:1,clientX:x+12*z,clientY:y+6*z,pressure:1});await page.mouse.up();await expect.poll(async()=>(await stored(page)).objects[0].artPose.v0?.x??0).toBeGreaterThan(0);const object=(await stored(page)).objects[0];expect(object.artPose.v1.x).toBeCloseTo(-object.artPose.v0.x,3);expect(object.artPose.v1.y).toBeCloseTo(object.artPose.v0.y,3);expect(object.artMesh).toEqual(preset.objects[0].artMesh);await undo(page);await expect.poll(async()=>(await stored(page)).objects[0].artPose).toEqual({});
+});
+
+test('crossing edge warning overlays the scene without moving the canvas',async({page})=>{
+ await open(page,project());await page.keyboard.press('KeyR');await page.getByTitle('Вписать сцену',{exact:true}).click();
+ const canvas=page.locator('.scene-viewport canvas').first(),box=(await canvas.boundingBox())!;
+ const z=Math.max(.05,Math.min((box.width-70)/400,(box.height-70)/300,2));
+ const click=async(x:number,y:number)=>page.mouse.click(box.x+(box.width-400*z)/2+(100+x)*z,box.y+(box.height-300*z)/2+(80+y)*z);
+ await page.getByRole('button',{name:'Ручные рёбра',exact:true}).click();await click(0,0);await click(160,120);
+ const before=(await canvas.boundingBox())!;await click(160,0);await click(0,120);
+ const warning=page.locator('.scene-topology-warning');await expect(warning).toContainText('пересекаются');const after=(await canvas.boundingBox())!;
+ expect(after).toEqual(before);await warning.getByRole('button',{name:'Закрыть предупреждение'}).click();await expect(warning).toHaveCount(0);expect(await canvas.boundingBox()).toEqual(before);
 });

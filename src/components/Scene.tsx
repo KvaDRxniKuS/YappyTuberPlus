@@ -901,8 +901,8 @@ export function Scene(props: SceneProps) {
       <div className="scene-toolbar">
         <div className="scene-title"><div><span className="eyebrow">ПРЕВЬЮ</span><h2>Сцена</h2></div><ShortcutGuide /></div>
         <div className="scene-tools">
-          <button className={(props.tool === "move" || ((props.tool==="deform"||props.tool==="warp"||(props.tool==='transform'&&artPointTarget)) && !artBrush && (chosenPointTool??"move")==="move")) ? "active" : ""} title={`Выделение и перемещение (${toolKey("move")}) · Ctrl+клик — добавить, Shift+клик — тоже добавить`} onClick={() => {chooseSceneTool("move");}}><MousePointer2 size={15} /></button>
-{props.tool==='deform'&&<button aria-label="Ручные рёбра" aria-pressed={edgeTool} title="Соединять вершины по порядку без изменения выделения. Клик мимо вершины завершает цепочку." onClick={()=>{artEdgeAnchor.current=null;setArtEdgeTool(old=>!old);markDirty();}}><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M4.5 11.5 11.5 4.5" stroke="currentColor" strokeWidth="1.5"/><circle cx="3.5" cy="12.5" r="2" fill="currentColor"/><circle cx="12.5" cy="3.5" r="2" fill="currentColor"/></svg></button>}
+          <button className={(!edgeTool && (props.tool === "move" || ((props.tool==="deform"||props.tool==="warp"||(props.tool==='transform'&&artPointTarget)) && !artBrush && (chosenPointTool??"move")==="move"))) ? "active" : ""} title={`Выделение и перемещение (${toolKey("move")}) · Ctrl+клик — добавить, Shift+клик — тоже добавить`} onClick={() => {chooseSceneTool("move");}}><MousePointer2 size={15} /></button>
+{props.tool==='deform'&&<button className={edgeTool?"active":""} aria-label="Ручные рёбра" aria-pressed={edgeTool} title="Ручные рёбра: соединять вершины по порядку без изменения выделения. Клик мимо вершины завершает цепочку." onClick={()=>{artEdgeAnchor.current=null;setArtEdgeTool(old=>!old);markDirty();}}><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M4.5 11.5 11.5 4.5" stroke="currentColor" strokeWidth="1.5"/><circle cx="3.5" cy="12.5" r="2" fill="currentColor"/><circle cx="12.5" cy="3.5" r="2" fill="currentColor"/></svg></button>}
            <SceneToolOptions pinnable label="Кисть артмеша" active={artBrush} icon={<Brush size={15}/>} onClick={()=>chooseSceneTool("brush")}>
             <fieldset className="brush-options-section"><legend>Параметры кисти</legend><label>Радиус<input aria-label="Радиус кисти артмеша" type="number" min={1} max={1000} value={artRadius} onChange={e=>setArtRadius(Math.max(1,Math.min(1000,Number(e.target.value)||1)))}/></label>
             <label>Жёсткость<input aria-label="Жёсткость кисти артмеша" type="range" min={0} max={1} step={.01} value={artHardness} onChange={e=>setArtHardness(Number(e.target.value))}/></label>
@@ -994,7 +994,6 @@ export function Scene(props: SceneProps) {
                 if(selection.objectId!==meshTarget.id||!selection.ids.size)return;
                 commitArtTopology(meshTarget.id,{type:"remove",rebuild:true,ids:[...selection.ids]});selection.ids.clear();markDirty();
               }}>Удалить вершины</button>}
-              {artTopologyError&&<span role="status">{artTopologyError}</span>}
 
             </>}
 </>} mesh={<><button title="Сгенерировать артмеш" aria-label="Сгенерировать артмеш" onClick={()=>setArtGenerator("single")}><Grid3X3 size={15}/>Генератор…</button>
@@ -1007,7 +1006,6 @@ export function Scene(props: SceneProps) {
             <button aria-label="Вставить артмеш…" title="Вставить новый артмеш с подтверждением замены" onClick={()=>{
               const clip=heldArtMesh();if(clip)setArtPaste(clip);else setArtTopologyError("Буфер артмеша пуст.");
             }}>Заменить</button></ArtMeshDropdown>
-            {!meshTarget.artMesh&&artTopologyError&&<span role="status">{artTopologyError}</span>}
 </>}/>}
       {artContext&&<div className="artmesh-context" role="menu" style={{position:'fixed',left:artContext.x,top:artContext.y}}><button role="menuitem" onClick={()=>{const object=propsRef.current.preset.objects.find(o=>o.id===propsRef.current.primaryId);if(object?.artMesh&&artSelection.current.ids.size){holdArtSelection(object,artSelection.current.ids);const clip=heldArtMesh()!;commitArtTopology(object.id,{type:'paste',clip,at:artClipCenter(clip),mirror:{angle:artToolRef.current.angle,center:axisCenter(object)}});}setArtContext(null);}}>Зеркально скопировать выделенное</button><button role="menuitem" onClick={()=>setArtContext(null)}>Закрыть</button></div>}
       {artPaste&&meshTarget&&<ArtMeshPasteDialog object={meshTarget} clip={artPaste} onClose={()=>setArtPaste(null)} onApply={(scale,pose)=>{
@@ -1034,7 +1032,8 @@ export function Scene(props: SceneProps) {
           drop(event.dataTransfer.files);
         }}
       >
-        <canvas
+        {artTopologyError&&<div className="scene-topology-warning" role="status"><span>{artTopologyError}</span><button aria-label="Закрыть предупреждение" onClick={()=>setArtTopologyError("")}>×</button></div>}
+          <canvas
           ref={canvas}
           tabIndex={0}
           onPointerDown={(event) => {
