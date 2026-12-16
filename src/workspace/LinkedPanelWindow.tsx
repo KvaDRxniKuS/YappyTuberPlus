@@ -47,7 +47,7 @@ export function LinkedPanelWindow({session,host}:{session:string;host:string}){
   const hello=()=>bus.current?.send({session,host,type:'hello',needsSnapshot:!bootstrapLayout||dockLeaves(bootstrapLayout.root).some(leaf=>!bootstrapPanels.has(leaf.active))||Date.now()-lastOwnerMessage.current>6000});
   let disposed=false,stopPlacement:(()=>void)|undefined,stopClose:(()=>void)|undefined;
   const call=(panel:string,epoch:number,callback:string,args:unknown[])=>{
-   const request=`${host}-${++sequence.current}`,encoded=encodePanel(args,new Map()),readOnly=['checkScript','onPreviewState','onActivatePreview'].includes(callback.split('.').at(-1)!);
+   const request=`${host}-${++sequence.current}`,encoded=encodePanel(args,new Map()),readOnly=['checkScript','onPreviewState','onActivatePreview','onDiscover'].includes(callback.split('.').at(-1)!);
    const promise=new Promise<unknown>((resolve,reject)=>{const timer=setTimeout(()=>{pending.current.delete(request);reject(new Error('Основной редактор не подтвердил команду.'));},15000);pending.current.set(request,{resolve,reject,timer});bus.current?.send({session,host,type:'invoke',panel,epoch,callback,args:encoded,request});}).catch(e=>{if(!readOnly){const next=[...recoveryRef.current,{panel,callback,args:encoded,error:String(e)}];recoveryRef.current=next;setRecovery(next);localStorage.setItem(recoveryKey,JSON.stringify(next));}throw e;});
    if(!readOnly)inFlight.current.add(promise);void promise.then(()=>inFlight.current.delete(promise),()=>inFlight.current.delete(promise));return promise;
   };

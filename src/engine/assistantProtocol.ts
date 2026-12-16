@@ -8,7 +8,9 @@ const isRecord=(x:unknown):x is Record<string,unknown>=>!!x&&typeof x==='object'
 export function modelEndpoint(address:string,port:number):ModelEndpoint{
  if(!Number.isInteger(port)||port<1||port>65535)throw new Error('Порт модели должен быть от 1 до 65535.');
  let url:URL;try{url=new URL(address.includes('://')?address:`http://${address}`);}catch{throw new Error('Неверный адрес сервера модели.');}
- if(!['http:','https:'].includes(url.protocol)||url.username||url.password||url.search||url.hash||url.pathname!=='/'||url.port)throw new Error('Укажите только адрес сервера без пути, порта и учётных данных.');
+ const authority=(address.includes('://')?address.slice(address.indexOf('://')+3):address).split(/[/?#]/,1)[0];
+ const explicitPort=authority.startsWith('[')?!authority.endsWith(']'):authority.includes(':');
+ if(!['http:','https:'].includes(url.protocol)||url.username||url.password||url.search||url.hash||url.pathname!=='/'||url.port||explicitPort)throw new Error('Укажите только адрес сервера без пути, порта и учётных данных.');
  url.port=String(port);return {origin:url.origin};
 }
 export function modelList(raw:unknown):ModelInfo[]{

@@ -4,6 +4,7 @@ mod overlay_server;
 mod schedule;
 mod diagnostics;
 mod sources;
+mod assistant;
 mod trackers;
 
 use std::path::{Path, PathBuf};
@@ -595,6 +596,7 @@ pub fn run() {
             schedule::rig_schedule_status,
             overlay_server::overlay_server_url,
             overlay_server::overlay_server_status,
+            assistant::assistant_discover_models,
             sources::source_request,
             sources::source_probe,
             sources::source_start,
