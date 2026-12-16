@@ -255,6 +255,7 @@ export function readExternalSource(config: Record<string, unknown> | undefined):
     host: typeof source.host === "string" ? source.host.trim() : "",
     port: readPort(source.port),
     listenPort: readPort(source.listenPort),
+    trackerStaleMs: Math.min(600_000, Math.max(0, readNumber(source.trackerStaleMs, 3000))),
     text: readTextConfig(source.text),
     channel: typeof source.channel === "string" && source.channel.trim()
       ? source.channel.trim().toLowerCase().replace(/^@/, "")

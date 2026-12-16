@@ -122,6 +122,8 @@ interface Entry {
    * живая таблица полей показывает значения до того, как их куда-то отнесли.
    */
   preview: Record<string, number>;
+  trackerFrame: Record<string, number> | null;
+  trackerChangedAt: number | null;
 }
 
 /** Событие из Rust: состояние источника или сырой текст пакета. */
@@ -184,11 +186,22 @@ export class ExternalSourceHost {
     }
   }
 
+  private trackerStale(entry: Entry, now = Date.now()): boolean {
+    const timeout = entry.source.trackerStaleMs ?? 3000;
+    return isTrackerTransport(entry.source.transport) && timeout > 0 && entry.trackerChangedAt !== null && now - entry.trackerChangedAt >= timeout;
+  }
+
+  private clearStaleTracker(entry: Entry): void {
+    for (const input of Object.keys(entry.values)) entry.values[input] = 0;
+    entry.holds = {};
+  }
+
   /** Значения модуля с учётом удержания: истёкшее значение возвращается в ноль. */
   values(name: string): Record<string, number> {
     const entry = this.entries.get(name);
     if (!entry) return {};
     const now = Date.now();
+    if (this.trackerStale(entry, now)) this.clearStaleTracker(entry);
     const result: Record<string, number> = { ...entry.values };
     for (const [input, hold] of Object.entries(entry.holds)) {
       if (hold.until > now) {
@@ -205,7 +218,12 @@ export class ExternalSourceHost {
 
   status(name: string): ExternalStatus {
     const entry = this.entries.get(name);
-    return entry ? { ...entry.status, rate: entry.rate } : emptyStatus();
+    return entry ? this.entryStatus(entry) : emptyStatus();
+  }
+
+  private entryStatus(entry: Entry): ExternalStatus {
+    const stale = this.trackerStale(entry);
+    return { ...entry.status, rate: entry.rate, ...(stale && entry.status.state === "live" ? {message: "Данные трекера не меняются или не поступают — входы сброшены"} : {}) };
   }
 
   /** Вход в Twitch: кнопка в карточке модуля. */
@@ -231,7 +249,7 @@ export class ExternalSourceHost {
     for (const [name, entry] of this.entries) {
       // Как есть, без эталона: карточка показывает рядом «прислал телефон» и
       // «получил персонаж», а эталон она читает из настроек модуля.
-      if (isTrackerTransport(entry.source.transport)) result[name] = entry.preview;
+      if (isTrackerTransport(entry.source.transport)) result[name] = this.trackerStale(entry) ? {} : entry.preview;
     }
     return result;
   }
@@ -239,7 +257,7 @@ export class ExternalSourceHost {
   /** Состояния всех источников: панель показывает их в карточке модуля. */
   statuses(): Record<string, ExternalStatus> {
     const result: Record<string, ExternalStatus> = {};
-    for (const [name, entry] of this.entries) result[name] = { ...entry.status, rate: entry.rate };
+    for (const [name, entry] of this.entries) result[name] = this.entryStatus(entry);
     return result;
   }
 
@@ -367,7 +385,7 @@ export class ExternalSourceHost {
       // сами, даже если новых сообщений нет.
       textRetainMs: Math.max(0, (source.text?.retainSeconds ?? TEXT_RETAIN_DEFAULT) * 1000),
       marks: {},
-      preview: {},
+      preview: {}, trackerFrame: null, trackerChangedAt: null,
       rate: 0, rateCount: 0, rateSince: 0,
     };
     this.entries.set(name, entry);
@@ -502,6 +520,8 @@ export class ExternalSourceHost {
         entry.marks = {};
         // Кадр трекера тоже обнуляется: залипшие «глаза» хуже пустоты.
         entry.preview = {};
+        entry.trackerFrame = null;
+        entry.trackerChangedAt = null;
         // Поток встал — частота ноль, а не последнее измеренное число.
         entry.rate = 0;
         entry.rateCount = 0;
@@ -551,7 +571,13 @@ export class ExternalSourceHost {
         this.record(entry, "warn", `кадр не разобран: ${text.slice(0, 80)}`);
         return;
       }
-      entry.preview = flattenFrame(parsed);
+      const frame = flattenFrame(parsed), previous = entry.trackerFrame;
+      const keys = Object.keys(frame);
+      if (previous === null || keys.length !== Object.keys(previous).length || keys.some(key => frame[key] !== previous[key])) {
+        entry.trackerFrame = frame;
+        entry.trackerChangedAt = Date.now();
+      }
+      entry.preview = frame;
     } else {
       try {
         parsed = JSON.parse(text);
@@ -564,6 +590,11 @@ export class ExternalSourceHost {
     // Кадр разобрался — значит, поток живой. Считаем его до отображения:
     // пустая таблица отображения не должна выглядеть как «данные не идут».
     this.countPacket(entry);
+    if (tracker && this.trackerStale(entry)) {
+      this.clearStaleTracker(entry);
+      entry.status = { ...entry.status, state: "live", packets: entry.status.packets + 1 };
+      return;
+    }
     const mapping = entry.source.mapping;
     // Эталон позы телефона: вычитается здесь, до отображения, поэтому входы и
     // формулы видят уже «ровную» нейтраль, а живая таблица — то, что прислал

@@ -803,6 +803,8 @@ export interface ExternalSourceConfig {
   port?: number;
   /** Трекер: порт, на который приходят кадры; у iFacialMocap он же 49983. */
   listenPort?: number;
+  /** Сброс одинакового/пропавшего кадра трекера через мс; 0 отключает. */
+  trackerStaleMs?: number;
   /** Трекер: эталон позы телефона. Нет поля — кадр идёт как есть. */
   calibration?: TrackerCalibration;
 }

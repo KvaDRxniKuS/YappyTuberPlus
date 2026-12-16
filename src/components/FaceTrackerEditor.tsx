@@ -286,6 +286,11 @@ export function FaceTrackerEditor(props: FaceTrackerEditorProps) {
           </div>
         </div>
 
+        <div className="module-field" title="Если данные телефона не меняются или кадры не приходят, входы сбросятся в ноль. Неподвижная поза тоже может считаться зависанием. Ноль отключает сброс.">
+          <span className="module-field-label">Сброс без изменений, с</span>
+          <div className="module-field-value"><NumberField value={(source.trackerStaleMs ?? 3000)/1000} min={0} max={600} step={0.5} title="Сброс трекера без изменений, секунд" onCommit={seconds=>patch({trackerStaleMs:Math.round(seconds*1000)}, "Таймаут трекера")}/></div>
+        </div>
+
         <div className="module-field" title="Порт, на который приходят кадры. У iFacialMocap он совпадает с портом приложения (49983), у VTube Studio может быть своим.">
           <span className="module-field-label">Порт приёма</span>
           <div className="module-field-value">
@@ -305,7 +310,7 @@ export function FaceTrackerEditor(props: FaceTrackerEditorProps) {
       {/* Риг переносят на другую машину, а телефон остаётся в своей сети: адрес,
           порты и эталон — настройки этой машины, не сцены. */}
       <p className="module-hint">
-        Адрес телефона, порты и эталон позы хранятся в профиле приложения:
+        Таймаут сохраняется в проекте; 0 отключает сброс. Неподвижный кадр также будет сброшен. Адрес телефона, порты и эталон позы хранятся в профиле приложения:
         риг переносится на другой компьютер без них.
       </p>
 

@@ -267,3 +267,9 @@ test("галки входов трекера живут в пресете и п�
   const stale = normalizeModules([{ ...module, disabledInputs: ["headrx", "нет_такого"] } as ModuleInstance]);
   expect(stale[0].disabledInputs).toEqual(["headrx"]);
 });
+
+test('таймаут зависшего трекера сохраняется с проектом и не попадает в профиль телефона',()=>{
+ const module=trackerModule({host:'192.168.1.2'});const source=(module.config as any).source;source.trackerStaleMs=7500;
+ const preset=presetWith(module);const stamped=stampPreset(preset);expect(sourceOf(stamped).trackerStaleMs).toBe(7500);expect(sourceOf(stamped).host).toBeUndefined();
+ const reopened=normalizePreset(JSON.parse(JSON.stringify(stamped)));expect(sourceConfig(reopened.modules[0]).trackerStaleMs).toBe(7500);
+});
