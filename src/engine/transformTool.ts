@@ -39,7 +39,12 @@ export function transformGesture(object:RigObject,values:ObjectFrame,zone:Affine
  }else{
   const local=identity();
   const safe=(v:number)=>Math.abs(v)<.001?(v<0?-.001:.001):v;
-  if(handle.kind==="move"){local.e=p.x-s.x;local.f=p.y-s.y;}
+  if(handle.kind==="move"){
+   // Axis lock is in scene coordinates, independent of the frame's rotation.
+   let dx=end.x-start.x,dy=end.y-start.y;
+   if(options.shift){if(Math.abs(dx)>=Math.abs(dy))dy=0;else dx=0;}
+   local.e=inv.a*dx+inv.c*dy;local.f=inv.b*dx+inv.d*dy;
+  }
   if(handle.kind==="scale"){
    if(handle.x!==.5)local.a=safe(1+(p.x-s.x)/safe(handle.x-anchor.x));
    if(handle.y!==.5)local.d=safe(1+(p.y-s.y)/safe(handle.y-anchor.y));

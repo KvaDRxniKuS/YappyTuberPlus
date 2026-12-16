@@ -50,3 +50,11 @@ for(const ctrl of [false,true])for(const alt of [false,true])test(`Shift keeps p
   close(transformPoint(next,anchor.x,anchor.y),transformPoint(z,anchor.x,anchor.y));
  }
 });
+test('Shift locks scene axis when translating a rotated object or frame',()=>{
+ const o=object();o.base={...o.base,rotation:37,skewX:12};const v=staticValues(o),z=worldZone(o,v),start=transformPoint(z,.4,.4);
+ for(const ctrl of [false,true])for(const [dx,dy,x,y] of [[30,10,30,0],[8,-25,0,-25]]){
+  const r=transformGesture(o,v,z,{kind:'move',x:.5,y:.5},start,{x:start.x+dx,y:start.y+dy},{ctrl,alt:false,shift:true});
+  const next=worldZone({...o,...(r.base?{base:r.base}:{}),...(r.frame?{transformFrame:r.frame}:{})},v);
+  close(transformPoint(next,.4,.4),{x:start.x+x,y:start.y+y});
+ }
+});

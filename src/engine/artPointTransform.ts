@@ -13,7 +13,7 @@ export function hitPointFrame(b:PointBounds,point:Vec2,zoom:number,pivot:Vec2):P
  return point.x>=b.left&&point.x<=b.right&&point.y>=b.top&&point.y<=b.bottom?'move':null;
 }
 export function transformArtPoint(p:Vec2,start:Vec2,end:Vec2,b:PointBounds,handle:PointHandle,pivot:Vec2,proportional=false):Vec2{
- if(handle==='move')return {x:p.x+end.x-start.x,y:p.y+end.y-start.y};
+ if(handle==='move'){let dx=end.x-start.x,dy=end.y-start.y;if(proportional){if(Math.abs(dx)>=Math.abs(dy))dy=0;else dx=0;}return {x:p.x+dx,y:p.y+dy};}
  if(handle==='rotate'){let angle=Math.atan2(end.y-pivot.y,end.x-pivot.x)-Math.atan2(start.y-pivot.y,start.x-pivot.x);if(proportional)angle=Math.round(angle/(Math.PI/12))*Math.PI/12;const x=p.x-pivot.x,y=p.y-pivot.y;return {x:pivot.x+x*Math.cos(angle)-y*Math.sin(angle),y:pivot.y+x*Math.sin(angle)+y*Math.cos(angle)};}
  if(handle==='pivot')return p;
  let sx=1,sy=1;

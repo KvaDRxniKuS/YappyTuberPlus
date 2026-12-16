@@ -27,3 +27,7 @@ test('mirror fragment reuses axis points, preserves internal edges and never cre
  const next=editArtTopology(source,{type:'paste',clip,at:{x:35,y:50},mirror:{angle:0,center:{x:50,y:50}}});
  expect(next.artMesh!.vertices).toHaveLength(4);expect(next.artMesh!.triangles).toHaveLength(2);expect(next.artMesh!.vertices[3].rest).toEqual({x:80,y:50});
 });
+test('Shift locks point group movement to the dominant scene axis',()=>{
+ expect(transformArtPoint({x:3,y:5},{x:0,y:0},{x:25,y:-10},bounds,'move',pivot,true)).toEqual({x:28,y:5});
+ expect(transformArtPoint({x:3,y:5},{x:0,y:0},{x:2,y:-10},bounds,'move',pivot,true)).toEqual({x:3,y:-5});
+});
