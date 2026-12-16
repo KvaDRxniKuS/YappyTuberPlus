@@ -2851,3 +2851,11 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 .editor-settings-fields h3 { margin:0; color:var(--text); font-size:13px; }
 .editor-settings-fields .editor-motion-row { border-color:var(--border); background:var(--surface-2); }
 .editor-settings-content ::selection { color:#f3fffb; background:#447e70; }
+/* Presentation only: hit testing and drop commit follow the current target. */
+@keyframes dock-suggest-in { from { opacity:0; } to { opacity:1; } }
+.dock-outer-zones:not([data-suggest-exit]),.dock-drop-zones:not([data-suggest-exit]),.dock-preview:not([data-suggest-exit]),.dock-insert-marker:not([data-suggest-exit]) { animation:dock-suggest-in var(--editor-motion-suggest-duration,180ms) var(--editor-motion-suggest-easing,ease-in-out) both; }
+.dock-drop-region.zone-fading { fill:#448dc760; stroke:#a9d5ff; stroke-dasharray:none; }
+.dock-group-region.zone-fading { fill:#a487dc70; stroke:#dfcaff; }
+.dock-outer-region.zone-fading { fill:#448dc780; stroke:#a9d5ff; stroke-dasharray:none; }
+.dock-tabs { transition:background-color var(--editor-motion-suggest-duration,180ms) var(--editor-motion-suggest-easing,ease-in-out),box-shadow var(--editor-motion-suggest-duration,180ms) var(--editor-motion-suggest-easing,ease-in-out); }
+@media (prefers-reduced-motion:reduce) { .dock-outer-zones,.dock-drop-zones,.dock-preview,.dock-insert-marker { animation:none !important; } }
