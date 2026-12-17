@@ -294,8 +294,9 @@ function createGlState(): GlState | null {
     indices,
     texture,
     // Many small sprites should fit without per-frame LRU churn. The byte
-    // budget remains fixed: large textures still evict old entries safely.
-    textures: new TextureCache(entry=>gl.deleteTexture(entry.texture),128,32*1024*1024),
+    // budget remains fixed; the separate entry ceiling bounds driver overhead,
+    // not the number of layers a project may contain.
+    textures: new TextureCache(entry=>gl.deleteTexture(entry.texture),1024,32*1024*1024),
     position: gl.getAttribLocation(program, "a_pos"),
     uv: gl.getAttribLocation(program, "a_uv"),
     matrix: gl.getUniformLocation(program, "u_matrix"),

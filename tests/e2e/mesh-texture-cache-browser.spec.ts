@@ -31,3 +31,14 @@ test('one hundred small distinct mesh textures survive successive frames',async(
  },fixture);
  expect(result.backend).toContain('WebGL2');expect(result.first).toBe(100);expect(result.second).toBe(0);
 });
+
+
+test('more than 128 distinct small textures are retained subject to byte and entry limits',async({page})=>{
+ await page.goto('/');await expect(page.locator('.tree-row')).toHaveCount(10);
+ const result=await page.evaluate(async()=>{
+  const path='/src/render/mesh.ts',runtime='/src/engine/artMeshRuntime.ts',deformation='/src/engine/artDeformation.ts';const {drawArtMesh}=await import(/* @vite-ignore */ path);const {compileArtMesh}=await import(/* @vite-ignore */ runtime);const {generateRegularArt}=await import(/* @vite-ignore */ deformation);
+  const images=await Promise.all(Array.from({length:200},async(_,i)=>{const c=document.createElement('canvas');c.width=c.height=16;const c2=c.getContext('2d')!;c2.fillStyle=`rgb(${i},${(i*19)%256},${(i*43)%256})`;c2.fillRect(0,0,16,16);const image=new Image();image.src=c.toDataURL();await image.decode();return image;}));
+  const canvas=document.createElement('canvas');canvas.width=canvas.height=20;const ctx=canvas.getContext('2d')!,mesh=compileArtMesh(generateRegularArt(2,2,16,16));const original=WebGL2RenderingContext.prototype.texImage2D;let count=0;WebGL2RenderingContext.prototype.texImage2D=function(...args:any[]){count++;return (original as any).apply(this,args);} as typeof original;
+  try{for(const image of images)drawArtMesh(ctx,image,mesh);const first=count;for(const image of images)drawArtMesh(ctx,image,mesh);return {first,second:count-first};}finally{WebGL2RenderingContext.prototype.texImage2D=original;}
+ });expect(result.first).toBe(200);expect(result.second).toBe(0);
+});
