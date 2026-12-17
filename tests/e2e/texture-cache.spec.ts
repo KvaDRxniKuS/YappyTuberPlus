@@ -13,3 +13,11 @@ test("byte budget and replacing a changed source release old textures",()=>{
  cache.set("a",1,6);cache.set("b",2,6);expect(released).toEqual([1]);
  cache.set("b",3,5);expect(released).toEqual([1,2]);expect(cache.bytes).toBe(5);
 });
+test('five alternating mesh images fit without thrashing while memory remains bounded',()=>{
+ const released:number[]=[];const cache=new TextureCache<number,number>(n=>released.push(n),16,32*1024*1024);let uploads=0;
+ for(let frame=0;frame<20;frame++)for(let image=0;image<5;image++)if(cache.get(image)===undefined){uploads++;cache.set(image,image,500*1024);}
+ expect(uploads).toBe(5);expect(cache.bytes).toBe(5*500*1024);
+ for(let image=5;image<25;image++)cache.set(image,image,4*1024*1024);
+ expect(cache.bytes).toBeLessThanOrEqual(32*1024*1024);expect(cache.size).toBeLessThanOrEqual(16);expect(released.length).toBeGreaterThan(0);
+ cache.clear();expect(cache.bytes).toBe(0);
+});

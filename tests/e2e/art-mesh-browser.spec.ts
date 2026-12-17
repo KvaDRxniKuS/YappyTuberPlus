@@ -810,7 +810,7 @@ test('crossing edge warning overlays the scene without moving the canvas',async(
  const click=async(x:number,y:number)=>page.mouse.click(box.x+(box.width-400*z)/2+(100+x)*z,box.y+(box.height-300*z)/2+(80+y)*z);
  await page.getByRole('button',{name:'Ручные рёбра',exact:true}).click();await click(0,0);await click(160,120);
  const before=(await canvas.boundingBox())!;await click(160,0);await click(0,120);
- const warning=page.locator('.scene-topology-warning');await expect(warning).toContainText('пересекаются');const after=(await canvas.boundingBox())!;
+ const warning=page.locator('.scene-topology-warning');await expect(warning).toContainText(/пересекаются/i);const after=(await canvas.boundingBox())!;
  expect(after).toEqual(before);await warning.getByRole('button',{name:'Закрыть предупреждение'}).click();await expect(warning).toHaveCount(0);expect(await canvas.boundingBox()).toEqual(before);
 });
 
