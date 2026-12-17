@@ -293,10 +293,9 @@ function createGlState(): GlState | null {
     buffer,
     indices,
     texture,
-    // Five distinct meshes already exceed the generic four-entry default and
-    // evict one another every frame. Keep the same 32 MiB budget, but let
-    // small images share it without constant reuploads.
-    textures: new TextureCache(entry=>gl.deleteTexture(entry.texture),16,32*1024*1024),
+    // Many small sprites should fit without per-frame LRU churn. The byte
+    // budget remains fixed: large textures still evict old entries safely.
+    textures: new TextureCache(entry=>gl.deleteTexture(entry.texture),128,32*1024*1024),
     position: gl.getAttribLocation(program, "a_pos"),
     uv: gl.getAttribLocation(program, "a_uv"),
     matrix: gl.getUniformLocation(program, "u_matrix"),
