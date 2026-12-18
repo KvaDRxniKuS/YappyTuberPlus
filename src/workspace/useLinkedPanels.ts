@@ -53,7 +53,10 @@ export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,ren
     stableRevision=epoch.current.revision;
     const preset=(latest.current.context as {preset?:RigPreset}|undefined)?.preset;
     const started=performance.now();
-    stableWire=preset?new ImmutableWireCache([preset,preset.objects,preset.modules,preset.canvas]):undefined;
+    // Project updates are immutable: unchanged objects retain identity across
+    // drag revisions. Reuse their validated wire trees, never callback closures.
+    stableWire??=new ImmutableWireCache([]);
+    stableWire.setSources(preset?[...preset.objects,...preset.modules,preset.objects,preset.modules,preset.canvas,preset]:[]);
     recordSnapshotPreparation(performance.now()-started);
    }
    const current=latest.current,root=windowDockRoot(current.value,host);

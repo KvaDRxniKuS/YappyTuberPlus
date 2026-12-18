@@ -70,3 +70,28 @@ test('reused object-list wire still registers aliases in each new snapshot',asyn
  const outer=decoded.props.componentProps,inner=outer.inspector.props.componentProps;
  expect(outer.objects).toBe(inner.objects);expect(outer.objects).toEqual(objects);
 });
+
+test('drag revisions reuse unchanged object wire and preserve fresh object data',async()=>{
+ const {readFileSync}=await import('node:fs');const preset=JSON.parse(readFileSync('benchmarks/mesh-stress-100x100.yappy.json','utf8'));
+ const cache=new ImmutableWireCache([]),snapshots=new PanelSnapshotCache();
+ const sources=(p:any)=>[...p.objects,...p.modules,p.objects,p.modules,p.canvas,p];
+ const render=(p:any)=>React.createElement(Scene as any,{preset:p,frameRef:{current:null},onDragObjects:()=>{}});
+ cache.setSources(sources(preset));const first=encodeLinkedPanel(render(preset),new Map(),cache),original=cache.get(preset.objects[1],'root.props.preset.objects.1');
+ expect(original).toBeDefined();expect(snapshots.changed('scene',first,{epoch:1})).toBe(true);
+ const changed={...preset,objects:preset.objects.map((obj:any,i:number)=>i===0?{...obj,base:{...obj.base,x:obj.base.x+30}}:obj)};
+ cache.setSources(sources(changed));const next=encodeLinkedPanel(render(changed),new Map(),cache);
+ expect(cache.get(changed.objects[1],'root.props.preset.objects.1')).toBe(original);
+ expect(cache.get(changed.objects[0],'root.props.preset.objects.0')).not.toBe(cache.get(preset.objects[0],'root.props.preset.objects.0'));
+ expect(JSON.stringify(next)).toBe(JSON.stringify(encodeLinkedPanel(render(changed),new Map())));
+ expect(decodePanel(next,()=>{}).props.preset.objects[0].base.x).toBe(changed.objects[0].base.x);
+ expect(snapshots.changed('scene',next,{epoch:2})).toBe(true);
+});
+
+test('revision cache rejects cycles, accessors and retains at most four paths',()=>{
+ const cycle:any={};cycle.self=cycle;const unsafe={get x(){return 1;}},data={name:'safe'};
+ const cache=new ImmutableWireCache([cycle,unsafe,data]);
+ for(let i=0;i<6;i++)cache.set(data,`path${i}`,{tag:'object',entries:[]});
+ expect(cache.get(data,'path0')).toBeUndefined();expect(cache.get(data,'path1')).toBeUndefined();expect(cache.get(data,'path5')).toBeDefined();
+ cache.set(cycle,'x',null);cache.set(unsafe,'x',null);expect(cache.get(cycle,'x')).toBeUndefined();expect(cache.get(unsafe,'x')).toBeUndefined();
+ cache.setSources([]);expect(cache.get(data,'path5')).toBeUndefined();cache.setSources([data]);expect(cache.get(data,'path5')).toBeDefined();
+});
