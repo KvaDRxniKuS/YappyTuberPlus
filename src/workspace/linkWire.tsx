@@ -1,3 +1,4 @@
+import type {ImmutableWireCache} from './immutableWireCache';
 import {AssistantPanel} from '../components/AssistantPanel';
 import {StreamedLinkedFrame} from './linkedFrame';
 import {ObjectTreePicker} from '../components/ObjectTreePicker';
@@ -13,28 +14,29 @@ export type Callbacks=Map<string,(...args:any[])=>unknown>;
 // Immutable project views often repeat these same large values in nested panels.
 const sharedSnapshotValue=(path:string)=>/\.props\.(?:frame|objects|modules|canvas)$/.test(path);
 /** No eval/module loading from the wire. Only explicit component and property types. */
-export function encodePanel(value:unknown,callbacks:Callbacks,path='root',depth=0,frames=new WeakMap<object,string>(),streamFrames=false):WireValue {
+export function encodePanel(value:unknown,callbacks:Callbacks,path='root',depth=0,frames=new WeakMap<object,string>(),streamFrames=false,stable?:ImmutableWireCache):WireValue {
  if(depth>100)throw new Error('Panel data exceeds nesting limit');
  if(value===null||typeof value==='string'||typeof value==='boolean'||typeof value==='number')return value;
  if(value===undefined)return {tag:'undefined'};
  if(typeof value==='function'){callbacks.set(path,value as (...args:any[])=>unknown);return {tag:'callback',path};}
  if(value&&typeof value==='object'&&sharedSnapshotValue(path)){const first=frames.get(value);if(first)return {tag:'alias',path:first};}
+ if(value&&typeof value==='object'){const cached=stable?.get(value,path);if(cached){if(sharedSnapshotValue(path))frames.set(value,path);return cached;}}
  if(React.isValidElement(value)){
   const type=typeof value.type==='string'?`html:${value.type}`:value.type===React.Fragment?'fragment':Object.entries(components).find(([,component])=>component===value.type)?.[0];
   if(!type)throw new Error('Unsupported linked component');
   const stream=streamFrames&&(type==='RightPanel'||type==='Inspector');
   const source=stream?{...(value.props as object),frame:null}:value.props;
-  const props=encodePanel(source,callbacks,`${path}.props`,depth+1,frames,streamFrames);
+  const props=encodePanel(source,callbacks,`${path}.props`,depth+1,frames,streamFrames,stable);
   if(stream&&props&&typeof props==='object'&&props.tag==='object')props.entries=props.entries.map(([key,item])=>[key,key==='frame'?{tag:'live-frame'}:item]);
   return {tag:'element',type,key:value.key,props};
  }
  if(path.endsWith('.frameRef')&&value&&typeof value==='object'&&'current' in value)return {tag:'ref',path,value:null};
- if(Array.isArray(value)){const result:WireValue={tag:'array',items:value.map((v,i)=>encodePanel(v,callbacks,`${path}.${i}`,depth+1,frames,streamFrames))};if(sharedSnapshotValue(path))frames.set(value,path);return result;}
- if(typeof value==='object'){const result:WireValue={tag:'object',entries:Object.entries(value).map(([key,v])=>[key,encodePanel(v,callbacks,`${path}.${key}`,depth+1,frames,streamFrames)])};if(sharedSnapshotValue(path))frames.set(value,path);return result;}
+ if(Array.isArray(value)){const result:WireValue={tag:'array',items:value.map((v,i)=>encodePanel(v,callbacks,`${path}.${i}`,depth+1,frames,streamFrames,stable))};if(sharedSnapshotValue(path))frames.set(value,path);stable?.set(value,path,result);return result;}
+ if(typeof value==='object'){const result:WireValue={tag:'object',entries:Object.entries(value).map(([key,v])=>[key,encodePanel(v,callbacks,`${path}.${key}`,depth+1,frames,streamFrames,stable)])};if(sharedSnapshotValue(path))frames.set(value,path);stable?.set(value,path,result);return result;}
  throw new Error('Unsupported linked value');
 }
 /** Only snapshots use streamed-frame markers; RPC values remain ordinary wire data. */
-export function encodeLinkedPanel(value:unknown,callbacks:Callbacks){return encodePanel(value,callbacks,'root',0,new WeakMap(),true);}
+export function encodeLinkedPanel(value:unknown,callbacks:Callbacks,stable?:ImmutableWireCache){return encodePanel(value,callbacks,'root',0,new WeakMap(),true,stable);}
 export interface WireCallbacks {current:(path:string,args:unknown[])=>unknown;values:Map<string,(...args:unknown[])=>unknown>}
 export function decodePanel(value:WireValue,call:(path:string,args:unknown[])=>unknown,depth=0,refs?:Map<string,{current:any}>,callbacks?:WireCallbacks,aliases=new Map<string,unknown>(),path='root'):any {
  if(depth>100)throw new Error('Panel data exceeds nesting limit');

@@ -77,7 +77,7 @@ export async function collectPerformanceReport(context:()=>object,signal:AbortSi
       native:{available:nativeProbeAvailable(),
         status:!nativeProbeAvailable()?"browser-unavailable":nativeErrors.length?"unavailable":nativePoints.length<2?"insufficient-samples":"measured",
         errors:nativeErrors,...summarizeNative(nativePoints)},
-      linkedTransport:{scope:"только текущее окно; длина JSON — UTF-16 символы, не байты IPC",...linkMetricsDelta(linkStart)},
+      linkedTransport:{scope:"только текущее окно; JSON для проверки изменений раскладки и метаданных — UTF-16 символы, не транспорт и не байты IPC; snapshotEncodeMs включает структурное сравнение, snapshotPrepareMs — подготовку кэша",...linkMetricsDelta(linkStart)},
       sceneWakeRequests:Object.fromEntries(Object.entries(readSceneWakes()).map(([reason,count])=>[reason,count-(wakeStart[reason]??0)])),
       workTimeline,work:workDelta(start,readWorkTotals(),seconds),mainThreadTimerDelay:summarizeDelays(delays),
       longTasks:{supported:!!longTasksSupported,count:longTasks,totalMs:longTaskMs},
