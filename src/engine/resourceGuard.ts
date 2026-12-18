@@ -1,6 +1,7 @@
 import {nativePerformanceSnapshot,nativeProbeAvailable,type NativeSnapshot} from './nativePerformance';
-export const RESOURCE_LIMIT=4*1024**3;
-export class ResourceGuardError extends Error {constructor(readonly privateBytes:number,readonly measured:number,readonly processes:number){super(`Защитная остановка: private commit дерева процессов превысил 4 ГиБ (${Math.round(privateBytes/1024**2)} МиБ; покрытие ${measured}/${processes}).`);this.name='ResourceGuardError';}}
+export const RESOURCE_LIMIT_GIB=8;
+export const RESOURCE_LIMIT=RESOURCE_LIMIT_GIB*1024**3;
+export class ResourceGuardError extends Error {constructor(readonly privateBytes:number,readonly measured:number,readonly processes:number){super(`Защитная остановка: private commit дерева процессов превысил ${RESOURCE_LIMIT_GIB} ГиБ (${Math.round(privateBytes/1024**2)} МиБ; покрытие ${measured}/${processes}).`);this.name='ResourceGuardError';}}
 /** Best-effort sampled safety, not an OS memory limit. At most one IPC in flight. */
 export function startResourceGuard(controller:AbortController,onUnavailable:(reason:string)=>void,probe:()=>Promise<NativeSnapshot>=nativePerformanceSnapshot,available=nativeProbeAvailable(),interval=1000){
  if(!available){onUnavailable('Предохранитель private commit недоступен в браузере.');return ()=>{};}

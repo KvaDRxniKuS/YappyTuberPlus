@@ -1,4 +1,4 @@
-import {guardFailure} from '../engine/resourceGuard';
+import {guardFailure,RESOURCE_LIMIT,RESOURCE_LIMIT_GIB} from '../engine/resourceGuard';
 import {dockId,dockLeaves,moveWorkspacePanel,rootOf,type Workspace,type PanelKind} from '../engine/workspace';
 export interface StressMeasurement {stage:string;report:string}
 /** Layout-only experiment: no project/history mutation. Finally always restores
@@ -9,7 +9,7 @@ export async function runWorkspaceStress(options:{initial:Workspace;apply:(w:Wor
  if(initial.panels.some(p=>p.window==='open'))throw new Error('Перед синтетическим тестом верните или закройте дочерние окна.');
  const backup=structuredClone(initial),results:StressMeasurement[]=[];
  const check=()=>{if(signal.aborted)throw new DOMException('Тест отменён','AbortError');};
- const sample=async(stage:string)=>{check();options.progress(stage);const report=await options.measure(stage);results.push({stage,report});const data=JSON.parse(report.slice(report.indexOf('{')));if((data.native?.peakPrivateBytes??0)>4*1024**3)throw new Error('Защитная остановка: private commit дерева процессов превысил 4 ГиБ.');await options.inspect?.(stage);check();};
+ const sample=async(stage:string)=>{check();options.progress(stage);const report=await options.measure(stage);results.push({stage,report});const data=JSON.parse(report.slice(report.indexOf('{')));if((data.native?.peakPrivateBytes??0)>RESOURCE_LIMIT)throw new Error(`Защитная остановка: private commit дерева процессов превысил ${RESOURCE_LIMIT_GIB} ГиБ.`);await options.inspect?.(stage);check();};
  const addHost=(w:Workspace)=>{
   const host=dockId(),kinds:PanelKind[]=['scene','modules','object','states'],panels=kinds.map(kind=>({id:dockId(),kind,binding:'auto',host,window:'open' as const}));
   return {host,workspace:{...w,panels:[...w.panels,...panels],detached:{...w.detached,[host]:{id:dockId(),type:'tabs' as const,tabs:panels.map(p=>p.id),active:panels[0].id}}}};
