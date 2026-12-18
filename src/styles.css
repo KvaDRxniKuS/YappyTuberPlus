@@ -3003,3 +3003,12 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 
 /* Secondary explanations remain readable on dark panel surfaces. */
 .behaviour-note,.behaviour-hint,.module-description,.states-empty,.states-hint,.tree-hint { color:var(--muted); }
+.linked-panel-title-actions { display:flex; align-items:center; gap:8px; }
+.linked-recovery { position:relative; }
+.linked-recovery summary { cursor:pointer; list-style:none; color:#e6c487; font-size:12px; white-space:nowrap; padding:6px 8px; border-radius:6px; }
+.linked-recovery summary::-webkit-details-marker { display:none; }
+.linked-recovery summary:hover, .linked-recovery[open] summary { background:#3b342a; }
+.linked-recovery summary span { display:inline-block; margin-left:3px; padding:1px 5px; border-radius:8px; background:#57442a; }
+.linked-recovery-popover { position:absolute; z-index:100; right:0; top:calc(100% + 6px); width:min(360px, calc(100vw - 24px)); box-sizing:border-box; padding:14px; border:1px solid #51483b; border-radius:8px; background:#242a33; box-shadow:0 10px 28px #0008; color:#e8e7e2; }
+.linked-recovery-popover p { color:#bcb8ae; font-size:12px; line-height:1.45; margin:8px 0; }
+.linked-recovery-popover textarea { box-sizing:border-box; width:100%; height:120px; resize:vertical; margin-bottom:8px; font-family:monospace; font-size:11px; }
