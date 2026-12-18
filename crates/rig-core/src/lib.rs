@@ -1,3 +1,4 @@
+pub mod mesh;
 mod model;
 mod physics;
 mod pulse;

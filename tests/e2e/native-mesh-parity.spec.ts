@@ -1,0 +1,8 @@
+import {test,expect} from '@playwright/test';
+import {readFileSync} from 'node:fs';
+import {compileArtMesh,evaluateArtMesh,addArtOffsets,evaluateArtMeshLayers} from '../../src/engine/artMeshRuntime';
+test('native mesh fixture matches TypeScript reference for authored and live poses',()=>{
+ const f=JSON.parse(readFileSync('tests/fixtures/native-mesh-parity.json','utf8'));const compiled=compileArtMesh(f.mesh);
+ expect(evaluateArtMesh(compiled,addArtOffsets(f.base,f.live))).toEqual(f.expected);
+ expect(evaluateArtMeshLayers(compiled,f.base,f.live)).toEqual(f.expected);
+});
