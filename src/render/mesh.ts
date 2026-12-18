@@ -2,6 +2,7 @@ import {TRANSPARENT_TEXTURE_BORDER_GLSL} from "./textureBorder";
 import {evaluateArtMesh, compiledArtMesh, addArtOffsets, type CompiledArtMesh} from "../engine/artMeshRuntime";
 import type {ArtOffsets} from "../engine/artDeformation";
 import {TextureCache} from "./textureCache";
+import {MeshBuffers} from "./meshBuffers";
 import {reportResources} from "../engine/meter";
 import {enterRenderStage} from "../engine/renderProfile";
 import type { ObjectFrame, RigObject, Vec2 } from "../types";
@@ -236,6 +237,7 @@ interface GlState {
   gl: WebGL2RenderingContext;
   program: WebGLProgram;
   buffer: WebGLBuffer;
+  scratch: MeshBuffers;
   indices: WebGLBuffer;
   texture: WebGLTexture;
   textures: TextureCache<CanvasImageSource,{texture:WebGLTexture;url:string;width:number;height:number}>;
@@ -304,6 +306,7 @@ function createGlState(): GlState | null {
     gl,
     program,
     buffer,
+    scratch: new MeshBuffers(),
     indices,
     texture,
     // Many small sprites should fit without per-frame LRU churn. The byte
@@ -446,19 +449,11 @@ function drawWithWebgl(
   const endSubmit=enterRenderStage("mesh-submit");
   try {
   const matrix = meshMatrix(transform, { left, top, width: canvas.width, height: canvas.height });
-  const positions = new Float32Array(geometry.targets.length * 2);
-  const uvs = new Float32Array(geometry.targets.length * 2);
-  geometry.targets.forEach((point, index) => {
-    positions[index * 2] = point.x;
-    positions[index * 2 + 1] = point.y;
-    uvs[index * 2] = geometry.uv[index].x;
-    uvs[index * 2 + 1] = geometry.uv[index].y;
-  });
-  const count = geometry.triangles.length;
-  const indices = new Uint16Array(count);
-  // 32×32 — это 1024 узла: в 16-битный индекс помещается с запасом.
+  // 16-bit indices are used by this renderer; larger meshes retain the
+  // existing Canvas fallback. Scratch arrays are rewritten for every object.
   if (geometry.targets.length > 65535) return false;
-  for (let index = 0; index < count; index += 1) indices[index] = geometry.triangles[index];
+  const {positions,uvs,indices}=state.scratch.pack(geometry);
+  const count = geometry.triangles.length;
 
   gl.useProgram(state.program);
   gl.bindBuffer(gl.ARRAY_BUFFER, state.buffer);
