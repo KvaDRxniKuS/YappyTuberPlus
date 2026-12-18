@@ -30,6 +30,16 @@ pub struct EvaluatedMesh<'a> {
 }
 pub type MeshOffsets = HashMap<String, Vec2>;
 
+/// Bindings borrow the compiled parent, so a topology revision cannot silently
+/// reuse indices belonging to a different mesh.
+pub struct MeshBindings<'a> {
+    parent: &'a CompiledMesh,
+    bindings: Vec<Option<Binding>>,
+}
+#[derive(Debug, Clone, Copy)]
+struct Binding { indices: [usize; 3], weights: [f64; 3] }
+
+
 impl CompiledMesh {
     /// Index validated topology once. Does not mutate source project data.
     /// Full project/schema validation remains the responsibility of the loader.
@@ -66,6 +76,27 @@ impl CompiledMesh {
         })
     }
 
+    /// First covering triangle wins, matching bindArtVertices. Points outside
+    /// the authored surface (including holes) remain unbound.
+    pub fn bind_points<'a>(&'a self, points: &[Vec2]) -> MeshBindings<'a> {
+        let bindings=points.iter().map(|point| {
+            for face in self.triangles.chunks_exact(3) {
+                let indices=[face[0],face[1],face[2]];
+                let [a,b,c]=indices.map(|i|self.rest[i]);
+                let det=(b.y-c.y)*(a.x-c.x)+(c.x-b.x)*(a.y-c.y);
+                if det.abs()<1e-12 {continue;}
+                let u=((b.y-c.y)*(point.x-c.x)+(c.x-b.x)*(point.y-c.y))/det;
+                let v=((c.y-a.y)*(point.x-c.x)+(a.x-c.x)*(point.y-c.y))/det;
+                let weights=[u,v,1.0-u-v];
+                if weights.iter().all(|w|*w>=-1e-9&&*w<=1.0+1e-9) {
+                    return Some(Binding{indices,weights});
+                }
+            }
+            None
+        }).collect();
+        MeshBindings{parent:self,bindings}
+    }
+
     /// Same addition order as addArtOffsets + evaluateArtMesh in the editor.
     /// Unknown offset IDs do not create vertices; UV and indices are borrowed.
     pub fn evaluate<'a>(&'a self, base: &MeshOffsets, live: &MeshOffsets) -> EvaluatedMesh<'a> {
@@ -79,6 +110,26 @@ impl CompiledMesh {
             Vec2 { x: rest.x + x, y: rest.y + y }
         }).collect();
         EvaluatedMesh { targets, uv: &self.uv, triangles: &self.triangles }
+    }
+}
+
+impl MeshBindings<'_> {
+    /// Applies the bound parent's current pose. Points with no containing face
+    /// retain their original coordinates. Size mismatches fail without output.
+    pub fn apply(&self, points:&[Vec2], base:&MeshOffsets, live:&MeshOffsets) -> Result<Vec<Vec2>,String> {
+        if points.len()!=self.bindings.len() {return Err("mesh binding size mismatch".into());}
+        let targets=self.parent.evaluate(base,live).targets;
+        Ok(points.iter().zip(&self.bindings).map(|(p,binding)|match binding {
+            None=>*p,
+            Some(binding)=>{
+                let mut result=Vec2{x:0.0,y:0.0};
+                for i in 0..3 {
+                    let target=targets[binding.indices[i]];
+                    result.x+=target.x*binding.weights[i];result.y+=target.y*binding.weights[i];
+                }
+                result
+            }
+        }).collect())
     }
 }
 
@@ -134,6 +185,28 @@ mod tests {
             std::hint::black_box(encoded);
         }
         println!("native 100×100 ×20: evaluate {eval:.2} ms, JSON {json_ms:.2} ms, bytes/frame {bytes}; not IPC or WebView");
+    }
+
+    #[test]
+    fn mesh_native_bindings_match_shared_fixture() {
+        #[derive(Deserialize)]
+        struct BindingFixture {mesh:MeshInput,points:Vec<Vec2>,base:MeshOffsets,live:MeshOffsets,expected:Value}
+        let f:BindingFixture=serde_json::from_str(include_str!("../../../tests/fixtures/native-mesh-binding-parity.json")).unwrap();
+        let mesh=CompiledMesh::compile(&f.mesh).unwrap();let binding=mesh.bind_points(&f.points);
+        assert_eq!(serde_json::to_value(binding.apply(&f.points,&f.base,&f.live).unwrap()).unwrap(),f.expected);
+        assert!(binding.apply(&f.points[..1],&f.base,&f.live).is_err());
+        let other=CompiledMesh::compile(&f.mesh).unwrap();let other_binding=other.bind_points(&f.points);
+        assert_eq!(serde_json::to_value(other_binding.apply(&f.points,&f.base,&f.live).unwrap()).unwrap(),f.expected);
+    }
+
+    #[test]
+    fn mesh_native_bindings_skip_degenerate_faces_and_preserve_holes() {
+        let v=|id:&str,x:f64,y:f64|MeshVertex{id:id.into(),rest:Vec2{x,y},uv:Vec2{x:0.0,y:0.0}};
+        let input=MeshInput{vertices:vec![v("a",0.0,0.0),v("b",4.0,0.0),v("c",8.0,0.0)],triangles:vec![["a".into(),"b".into(),"c".into()]]};
+        let mesh=CompiledMesh::compile(&input).unwrap();let points=[Vec2{x:2.0,y:0.0},Vec2{x:3.0,y:2.0}];let bindings=mesh.bind_points(&points);
+        let mut offsets=MeshOffsets::new();offsets.insert("a".into(),Vec2{x:10.0,y:20.0});
+        let result=bindings.apply(&points,&offsets,&MeshOffsets::new()).unwrap();
+        for (actual,expected) in result.iter().zip(points){assert_eq!(actual.x,expected.x);assert_eq!(actual.y,expected.y);}
     }
 
 }
