@@ -13,3 +13,9 @@ test('native binding fixture matches TypeScript including unbound exterior',asyn
  const targets=evaluateArtMesh(compiled,addArtOffsets(f.base,f.live)).targets;
  expect(applyArtBindings(compiled,targets,f.points,bindArtVertices(compiled,f.points))).toEqual(f.expected);
 });
+
+test('native state blend fixture matches TypeScript sparse average semantics',async()=>{
+ const {blendArtLayer}=await import('../../src/engine/artMeshBlend');
+ const f=JSON.parse(readFileSync('tests/fixtures/native-mesh-blend-parity.json','utf8'));
+ for(const item of f.cases)expect(blendArtLayer(f.layer,item.weights)).toEqual(item.expected);
+});

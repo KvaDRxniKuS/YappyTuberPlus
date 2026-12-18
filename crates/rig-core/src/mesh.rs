@@ -133,6 +133,44 @@ impl MeshBindings<'_> {
     }
 }
 
+/// Sparse poses in one state layer. Values are stored as pairs like the project
+/// format; timeline parsing and weight calculation remain outside this module.
+#[derive(Debug, Clone, Deserialize)]
+pub struct MeshPose {
+    #[serde(default)]
+    pub points: HashMap<String,[f64;2]>,
+}
+#[derive(Debug, Clone, Deserialize)]
+pub struct MeshStateLayer {
+    pub normalize: String,
+    pub poses: Vec<MeshPose>,
+}
+fn valid_vertex_id(id:&str)->bool {
+    let bytes=id.as_bytes();
+    bytes.len()>=2 && bytes[0]==b'v' && (bytes[1]==b'0'&&bytes.len()==2 || (b'1'..=b'9').contains(&bytes[1])&&bytes[2..].iter().all(u8::is_ascii_digit))
+}
+/// Equivalent to blendArtLayer for valid project data, including neutral poses,
+/// missing points, negative/zero weights and average normalization.
+pub fn blend_mesh_layer(layer:&MeshStateLayer,weights:&[f64])->MeshOffsets {
+    let mut result=MeshOffsets::new();let mut denominator=0.0;
+    for (i,pose) in layer.poses.iter().enumerate() {
+        let Some(&weight)=weights.get(i) else {continue};
+        if !weight.is_finite(){continue;}denominator+=weight;
+        for (id,point) in &pose.points {
+            if !valid_vertex_id(id){continue;}
+            let previous=result.entry(id.clone()).or_insert(Vec2{x:0.0,y:0.0});
+            previous.x+=point[0]*weight;previous.y+=point[1]*weight;
+        }
+    }
+    if layer.normalize=="average" {
+        for value in result.values_mut(){
+            if denominator.abs()>1e-9 {value.x/=denominator;value.y/=denominator;}
+            else {*value=Vec2{x:0.0,y:0.0};}
+        }
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,6 +245,17 @@ mod tests {
         let mut offsets=MeshOffsets::new();offsets.insert("a".into(),Vec2{x:10.0,y:20.0});
         let result=bindings.apply(&points,&offsets,&MeshOffsets::new()).unwrap();
         for (actual,expected) in result.iter().zip(points){assert_eq!(actual.x,expected.x);assert_eq!(actual.y,expected.y);}
+    }
+
+    #[test]
+    fn mesh_native_blend_matches_shared_fixture() {
+        #[derive(Deserialize)] struct Case {weights:Vec<f64>,expected:Value}
+        #[derive(Deserialize)] struct BlendFixture {layer:MeshStateLayer,cases:Vec<Case>}
+        let f:BlendFixture=serde_json::from_str(include_str!("../../../tests/fixtures/native-mesh-blend-parity.json")).unwrap();
+        for case in f.cases {assert_eq!(serde_json::to_value(blend_mesh_layer(&f.layer,&case.weights)).unwrap(),case.expected);}
+        let mut layer=f.layer;layer.normalize="sum".into();
+        let offsets=blend_mesh_layer(&layer,&[3.0,1.0,f64::NAN]);assert_eq!(offsets["v0"].x,20.0);assert!(!offsets.contains_key("invalid"));assert!(!offsets.contains_key("v3"));
+        assert!(valid_vertex_id("v0"));assert!(valid_vertex_id("v100"));assert!(!valid_vertex_id("v01"));assert!(!valid_vertex_id("v"));assert!(!valid_vertex_id("vx"));
     }
 
 }
