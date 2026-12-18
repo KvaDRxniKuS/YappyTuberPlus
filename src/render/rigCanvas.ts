@@ -1,3 +1,5 @@
+// Expose the renderer used by this module for diagnostics and benchmarks.
+export {meshRenderBackend} from "./mesh";
 import {disabledIds} from "../engine/frame";
 import {artFramePoints} from "../engine/artMeshPlayback";
 import {enterRenderStage} from "../engine/renderProfile";

@@ -5,8 +5,8 @@ for(const count of [100,200])test(`synthetic ${count} mesh stress measures JS pr
  test.setTimeout(180000);await page.goto('/');await expect(page.locator('.tree-row')).toHaveCount(10);
  const fixture=JSON.parse(readFileSync(`benchmarks/mesh-stress-${count}x100.yappy.json`,'utf8'));
  const stats=await page.evaluate(async raw=>{
-  const rf='/src/render/rigCanvas.ts',ff='/src/engine/frame.ts',mf='/src/render/mesh.ts',pf='/src/engine/renderProfile.ts';
-  const {SpriteAssets,prepareRigMeshes,drawRig}=await import(/* @vite-ignore */ rf);const {neutralFrame}=await import(/* @vite-ignore */ ff);const {meshRenderBackend}=await import(/* @vite-ignore */ mf);const {startRenderProfile}=await import(/* @vite-ignore */ pf);
+  const rf='/src/render/rigCanvas.ts',ff='/src/engine/frame.ts',pf='/src/engine/renderProfile.ts';
+  const {SpriteAssets,prepareRigMeshes,drawRig,meshRenderBackend}=await import(/* @vite-ignore */ rf);const {neutralFrame}=await import(/* @vite-ignore */ ff);const {startRenderProfile}=await import(/* @vite-ignore */ pf);
   const canvas=document.createElement('canvas');canvas.width=raw.canvas.width;canvas.height=raw.canvas.height;const ctx=canvas.getContext('2d')!;const assets=new SpriteAssets();assets.sync(raw.objects);await Promise.all(raw.objects.map((o:any)=>assets.get(o.image)!.decode()));
   const prep:number[]=[],draw:number[]=[],encode:number[]=[],bytes:number[]=[];const profile=startRenderProfile();let changed=0;
   for(let n=0;n<24;n++){
