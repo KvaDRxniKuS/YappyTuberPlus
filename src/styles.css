@@ -757,6 +757,7 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 10px; heigh
 .status-check:hover { border-color: #3d4653; color: #cfd8de; }
 .status-version b { color: #d8c69a; font-size: 10.5px; }
 .status-version span { color: #6b7681; }
+.status-version .build-commit { color: #b6c7bf; white-space: nowrap; }
 /* Расхождение версий: пресет новее сборки или ядро старше редактора. */
 .status-warn { display: flex; align-items: center; gap: 4px; color: #d8a878; font-size: 10px; cursor: help; }
 

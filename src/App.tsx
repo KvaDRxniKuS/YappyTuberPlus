@@ -42,7 +42,7 @@ import { needsReason, needsReport } from "./engine/coreFeatures";
 import {
   IncompatiblePresetError, presetCompatibility, type CompatibilityIssue, type CompatibilityReport,
 } from "./engine/presetCheck";
-import { buildInfoLine, buildInfoMessage, loadBuildInfo, type BuildInfo } from "./engine/buildInfo";
+import { buildCommitLabel, buildInfoLine, buildInfoMessage, loadBuildInfo, type BuildInfo } from "./engine/buildInfo";
 import {
   applyUpdateApp, applyUpdateWithAgent, fetchUpdateManifest, installableUpdate, manifestBaseUrl, planUpdate, skipKey,
   skippedUpdate, skipUpdate, updateChannel,
@@ -1832,7 +1832,7 @@ export default function App() {
           </span>
           <WorkMeter />
           <PerformanceTest stress={dockStressRunner(()=>dockApi.current)} context={()=>({
-            version:versionString(),build:{commit:buildInfo?.commit??null,builtAt:buildInfo?.builtAt??null},
+            version:versionString(),build:{commit:buildInfo?.commit??null,dirty:buildInfo?.dirty??null,builtAt:buildInfo?.builtAt??null},
             backend:engine.backendLabel,engineStatus:engine.status,
             mode:stopped?"stopped":paused?"paused":"playing",runtime:preset.runtime,
             modules:preset.modules.length,diagnostics:engine.snapshot?.diagnostics.length??0,
@@ -1869,12 +1869,14 @@ export default function App() {
               + `${fileNeeds > sceneNeeds ? `\nФайл записан сборкой с ядром ${fileNeeds}: после сохранения требование станет ${sceneNeeds}` : ""}`
               + `${buildInfoLine(buildInfo) ? `\n${buildInfoLine(buildInfo)}` : ""}`}
             onClick={() => {
-              void navigator.clipboard?.writeText(versionString())
-                .then(() => notify(`Скопировано: ${versionString()}`, 5000))
-                .catch(() => notify(`${versionString()} · ${versionLabel()}`, 6000));
+              const identity=`${versionString()} · ${buildCommitLabel(buildInfo)}`;
+              void navigator.clipboard?.writeText(identity)
+                .then(() => notify(`Скопировано: ${identity}`, 5000))
+                .catch(() => notify(`${identity} · ${versionLabel()}`, 6000));
             }}
           >
             <b>{versionShort()}</b>
+            <span className="build-commit">{buildCommitLabel(buildInfo)}</span>
             {/* «Нужно N» — минимум для сцены, а не требование к человеку. Галочка
                 показывает, что ядро его перекрывает: обновлять нечего. */}
             <span>

@@ -4,7 +4,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  buildInfoLine, buildInfoMessage, buildInfoSlots, type BuildInfo,
+  buildCommitLabel, buildInfoLine, buildInfoMessage, buildInfoSlots, type BuildInfo,
 } from "../../src/engine/buildInfo";
 import { VERSION, parseVersion, versionString } from "../../src/version";
 
@@ -54,6 +54,7 @@ test("сборка: числа в build.json совпадают с редакт�
   expect(info.packaging).toBe(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version);
   expect(info.schema).toBe(1);
   expect(typeof info.builtAt).toBe("string");
+  expect(["boolean", "object"]).toContain(typeof info.dirty);
 
   // Своя папка — проверка проходит.
   const ok = execFileSync("node", ["scripts/build-version.mjs", "--check", folder], { cwd: root, encoding: "utf8" });
@@ -150,4 +151,13 @@ test("проверка папки: отставший код виден, но н
   const foreign = check(folder);
   expect(foreign.code).toBe(0);
   expect(foreign.out).toContain("которого нет в этой копии");
+});
+
+
+test("build identity marks modified or unavailable source revisions",()=>{
+ expect(buildCommitLabel({version:versionString(),commit:"a1b2c3d",dirty:true})).toBe("коммит a1b2c3d · есть изменения исходников");
+ expect(buildCommitLabel({version:versionString(),commit:"a1b2c3d",dirty:false})).toBe("коммит a1b2c3d");
+ expect(buildCommitLabel({version:versionString(),commit:null})).toBe("коммит неизвестен");
+ expect(buildCommitLabel(null)).toBe("коммит неизвестен");
+ expect(buildInfoLine({version:versionString(),commit:"a1b2c3d",dirty:true})).toContain("есть изменения исходников");
 });

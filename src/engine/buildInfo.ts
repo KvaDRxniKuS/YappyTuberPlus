@@ -31,6 +31,8 @@ export interface BuildInfo {
   builtAt?: string;
   /** Коммит, из которого собрана папка. */
   commit?: string | null;
+  /** Есть изменения исходников вне коммита на момент записи паспорта. */
+  dirty?: boolean | null;
   /** Поколение самого формата `build.json`. */
   schema?: number;
   /**
@@ -64,6 +66,13 @@ export function buildInfoSlots(info: BuildInfo | null): VersionSlot[] {
   return SLOT_ORDER.filter((slot) => version[slot] !== VERSION[slot]);
 }
 
+/** Identity is the build passport, not a claim that every binary matches HEAD. */
+export function buildCommitLabel(info: BuildInfo | null): string {
+  const commit=typeof info?.commit === "string" && info.commit.trim() ? info.commit.trim() : null;
+  const state=info?.dirty === true ? " · есть изменения исходников" : "";
+  return commit ? `коммит ${commit}${state}` : "коммит неизвестен";
+}
+
 /** Строка для подсказки: из чего и когда собрана папка. */
 export function buildInfoLine(info: BuildInfo | null): string | null {
   if (!info) return null;
@@ -73,7 +82,7 @@ export function buildInfoLine(info: BuildInfo | null): string | null {
     : null;
   const parts = [`сборка ${info.version}`];
   if (when) parts.push(when);
-  if (info.commit) parts.push(`коммит ${info.commit}`);
+  parts.push(buildCommitLabel(info));
   return parts.join(" · ");
 }
 

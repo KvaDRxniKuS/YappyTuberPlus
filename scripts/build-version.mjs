@@ -62,6 +62,16 @@ function commitHash() {
   }
 }
 
+/** Source status when the passport is written. Build outputs are excluded:
+ * dist and regenerated WASM may change during a normal build. This is not a
+ * content hash and cannot prove that sources stayed unchanged during compilation. */
+function sourceDirty() {
+  try {
+    const output = execFileSync("git", ["status", "--porcelain", "--untracked-files=normal", "--", ".", ":(exclude)dist", ":(exclude)public/rig_core.wasm"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    return output.trim().length > 0;
+  } catch { return null; }
+}
+
 /** Все файлы папки, кроме самого манифеста: по ним считается обновление. */
 function listFiles(dir) {
   const found = [];
@@ -117,6 +127,7 @@ function buildInfo(out) {
     ...version,
     builtAt: new Date().toISOString(),
     commit: commitHash(),
+    dirty: sourceDirty(),
     /** Поколение формата самого манифеста. */
     schema: 1,
     /** Что скачивать обновлению: путь относительно папки, размер, sha256. */
