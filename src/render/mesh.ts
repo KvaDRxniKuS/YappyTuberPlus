@@ -30,13 +30,26 @@ export interface MeshGeometry {
   triangles: number[];
 }
 
+// Geometry for an authored static pose is immutable, just like its mesh and
+// pose inputs. Weak keys let replaced project data be collected. Live state
+// offsets and inherited deformations always take the evaluated path.
+const staticGeometry=new WeakMap<CompiledArtMesh,{empty?:MeshGeometry;poses:WeakMap<ArtOffsets,MeshGeometry>}>();
+
 /** Explicit faces clip the surface; no faces means the full image. */
 export function meshGeometry(object:RigObject,_width=object.width,_height=object.height,_values?:ObjectFrame|null,keyOffsets?:Record<string,Vec2>|null):MeshGeometry|null {
   if(!object.artMesh)return null;
   // Loose points author topology, not a clipped surface. Until faces exist,
   // render and hit-test the complete image (never invent editor vertices).
   if(!object.artMesh.triangles.length)return {targets:[{x:0,y:0},{x:_width,y:0},{x:_width,y:_height},{x:0,y:_height}],uv:[{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}],triangles:[0,1,2,0,2,3]};
-  return evaluateArtMesh(compiledArtMesh(object.artMesh),addArtOffsets(object.artPose,keyOffsets));
+  const compiled=compiledArtMesh(object.artMesh);
+  if(keyOffsets&&Object.keys(keyOffsets).length)return evaluateArtMesh(compiled,addArtOffsets(object.artPose,keyOffsets));
+  let cached=staticGeometry.get(compiled);
+  if(!cached){cached={poses:new WeakMap()};staticGeometry.set(compiled,cached);}
+  const existing=object.artPose?cached.poses.get(object.artPose):cached.empty;
+  if(existing)return existing;
+  const geometry=evaluateArtMesh(compiled,object.artPose);
+  if(object.artPose)cached.poses.set(object.artPose,geometry);else cached.empty=geometry;
+  return geometry;
 }
 
 /** Четырёхугольник вокруг всей нарисованной картинки: для рамок, кликов и тени. */

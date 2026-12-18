@@ -3,13 +3,16 @@ import type {RigObject,RigPreset,RigFrame,Vec2} from "../types";
 import {readStates,artWeightName,type States,type StatePreview} from "./states";
 import type {ArtOffsets} from "./artDeformation";
 const parsed=new WeakMap<RigObject,States>();
+const vertexIds=new WeakMap<NonNullable<RigObject["artMesh"]>,Set<string>>();
+function meshVertexIds(mesh:NonNullable<RigObject["artMesh"]>){let ids=vertexIds.get(mesh);if(!ids){ids=new Set(mesh.vertices.map(v=>v.id));vertexIds.set(mesh,ids);}return ids;}
 function statesOf(object:RigObject){let states=parsed.get(object);if(!states){states=readStates(object.script);parsed.set(object,states);}return states;}
 /** Uses evaluated weights from this frame only. Never guesses expressions from
  * current inputs (which may already belong to a newer frame). */
 export function artStateOffsets(object:RigObject,frame:RigFrame|null,preview?:StatePreview|null):ArtOffsets{
  const result:ArtOffsets={};if(!object.artMesh)return result;
- const ids=new Set(object.artMesh.vertices.map(v=>v.id));
  const layers=statesOf(object).layers.filter(l=>l.poses.length>0);
+ if(!layers.length)return result;
+ const ids=meshVertexIds(object.artMesh);
  layers.forEach((layer,i)=>{
   if(preview?.id===object.id&&preview.pointLayer===i){
    for(const [id,p] of Object.entries(preview.points??{}))if(ids.has(id)){
