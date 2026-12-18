@@ -1627,7 +1627,7 @@ mod tests {
     fn field_call_parses_as_input_field() {
         // `twitch.chat.message(-1)` — поле входа модуля, а не встроенная функция.
         let script = parse_script("text = twitch.chat.message(-1)").unwrap();
-        let Statement::Assign(_, Expr::FieldCall { subject, field, args }) = &script.assignments[0] else {
+        let Expr::FieldCall { subject, field, args } = script.assignments[0].1.as_ref() else {
             panic!("ожидался вызов поля входа: {:?}", script.assignments[0]);
         };
         assert_eq!(subject, "twitch.chat");
@@ -1636,13 +1636,13 @@ mod tests {
         // Без скобок — обычный доступ к полю входа.
         let plain = parse_script("text = twitch.chat.message").unwrap();
         assert!(matches!(
-            &plain.assignments[0],
-            Statement::Assign(_, Expr::Member { .. })
+            plain.assignments[0].1.as_ref(),
+            Expr::Member { .. }
         ));
         // Встроенные функции не перестали работать.
         assert!(matches!(
-            &parse_script("text = fixed(mic.db, 2)").unwrap().assignments[0],
-            Statement::Assign(_, Expr::Call { name, .. }) if name == "fixed"
+            parse_script("text = fixed(mic.db, 2)").unwrap().assignments[0].1.as_ref(),
+            Expr::Call { name, .. } if name == "fixed"
         ));
     }
 
