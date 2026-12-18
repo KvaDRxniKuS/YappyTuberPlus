@@ -130,8 +130,8 @@ export function InputsPanel(props: InputsPanelProps) {
                 onClick={() => toggle(module.name)}
               >
                 <ChevronDown size={12} />
-                <code>{module.name}</code>
-                <span>{definition.title}</span>
+                <code title={module.name}>{module.name}</code>
+                <span title={definition.title}>{definition.title}</span>
               </button>
               <small>
                 {!module.enabled ? "выключен" : live ? "микрофон" : auto ? "авто" : pointer ? "ввод" : external ? "источник" : definition.kind === "pulse" ? "генератор" : definition.kind === "physics" ? "физика" : "ручной"}

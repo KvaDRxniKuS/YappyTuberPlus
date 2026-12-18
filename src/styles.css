@@ -11,12 +11,23 @@
   --border: #30363e;
   --border-soft: #2a2f36;
   --text: #d8dde3;
-  --muted: #89929d;
-  --faint: #606974;
+  --muted: #9ba7b1;
+  --faint: #79858f;
   --accent: #82d5c1;
   --accent-dim: #5ba894;
   --danger: #df8d91;
   --warning: #ddb77d;
+  /* Shared editor chrome: panels keep their own layout, not their own palette. */
+  --ui-panel: #1b1f25;
+  --ui-raised: #252a31;
+  --ui-hover: #2e353c;
+  --ui-field: #15191e;
+  --ui-border: #37414a;
+  --ui-border-hover: #5a746d;
+  --ui-selected: #293e3b;
+  --ui-selected-border: #547f72;
+  --ui-text-strong: #e2e9e8;
+  --ui-shadow: 0 18px 50px #0009;
 }
 
 * { box-sizing: border-box; }
@@ -25,7 +36,7 @@ body { overflow: hidden; background: var(--bg); }
 body.is-resizing { user-select: none !important; }
 button, input, select, textarea { font: inherit; }
 button { color: inherit; }
-button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 2px solid #82d5c177; outline-offset: 1px; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline: 2px solid #82d5c177; outline-offset: 1px; }
 button:disabled, input:disabled, select:disabled { opacity: .38; cursor: default !important; }
 button { border: 0; background: none; cursor: pointer; }
 input, select { color: var(--text); }
@@ -2868,3 +2879,126 @@ html[data-editor-motion="off"] *, html[data-editor-motion="off"] *::before, html
 .assistant-history article p { white-space:pre-wrap; overflow-wrap:anywhere; }
 .assistant-connection { display:flex; flex-direction:column; align-items:flex-start; gap:10px; }
 .assistant-connection label { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+
+
+/* ── Shared visual language ───────────────────────────────────────────────
+   Colour, borders and control states are shared; component-specific geometry,
+   docking hit areas and editor/preview canvases intentionally stay independent. */
+.overlay-dialog,.module-dialog,.workspace-view-dialog {
+  color:var(--text); background:var(--ui-panel); border-color:var(--ui-border);
+  box-shadow:var(--ui-shadow);
+}
+.dialog-head,.workspace-view-heading { color:var(--ui-text-strong); }
+.editor-tab-indicator,.dock-active-shape {
+  background:var(--ui-selected); border-color:var(--ui-selected-border);
+}
+.editor-tabstrip [role=tab][aria-selected=true],
+.dock-tab [role=tab][aria-selected=true] { color:var(--ui-text-strong); }
+.workspace-panel-row button.active { color:var(--ui-text-strong); background:var(--ui-selected); }
+.workspace-panel-row button:hover:not(:disabled) { background:var(--ui-hover); }
+.object-picker-row [aria-selected=true] { background:var(--ui-selected); color:var(--ui-text-strong); }
+
+/* Diagnostics is an editor dialog, not a separate blue theme. */
+.performance-dialog { color:var(--text); }
+.performance-dialog h3 { color:var(--ui-text-strong); }
+.performance-eyebrow { color:var(--muted); }
+.performance-section { border-color:var(--border); background:var(--surface-2); }
+.performance-section h4 { color:var(--ui-text-strong); }
+.performance-section h4 small,.performance-note,.performance-actions label,
+.performance-cards span,.performance-cards small { color:var(--muted); }
+.performance-dialog .performance-button,.performance-history button {
+  border-color:var(--ui-border); background:var(--ui-raised); color:var(--text);
+}
+.performance-dialog .performance-button:hover:not(:disabled),
+.performance-history button:hover:not(:disabled) {
+  background:var(--ui-hover); border-color:var(--ui-border-hover); color:var(--ui-text-strong);
+}
+.performance-dialog .performance-primary {
+  background:var(--accent); border-color:var(--accent-dim); color:#14241f;
+}
+.performance-dialog .performance-primary:hover:not(:disabled) {
+  background:#9ae1cf; border-color:var(--accent); color:#14241f;
+}
+.performance-dialog .performance-cancel { border-color:var(--danger); }
+.performance-actions select,.performance-dialog textarea {
+  background:var(--ui-field); border-color:var(--ui-border); color:var(--text);
+}
+.performance-history button[aria-pressed=true] {
+  background:var(--ui-selected); border-color:var(--ui-selected-border); color:var(--ui-text-strong);
+}
+.performance-cards > div { background:var(--ui-field); border-color:var(--border); }
+.performance-dialog details summary { color:var(--accent); }
+.performance-dialog button:focus-visible,.performance-dialog summary:focus-visible {
+  outline:2px solid var(--accent); outline-offset:2px;
+}
+
+/* Assistant sections use the same controls as the rest of the editor. */
+.assistant-panel { color:var(--text); }
+.assistant-panel > header { align-items:baseline; padding-bottom:8px; border-bottom:1px solid var(--border-soft); }
+.assistant-panel > header strong { color:var(--ui-text-strong); font-size:15px; }
+.assistant-panel nav { gap:4px; padding:3px; border:1px solid var(--border-soft); border-radius:7px; background:var(--ui-field); }
+.assistant-panel nav button {
+  min-height:29px; padding:5px 9px; border:1px solid transparent; border-radius:5px;
+  color:var(--muted); font-size:11px; text-align:left;
+}
+.assistant-panel nav button:hover:not(:disabled) { color:var(--text); background:var(--ui-raised); }
+.assistant-panel nav button[aria-pressed=true],
+.assistant-panel nav button[aria-pressed=true]:hover:not(:disabled) {
+  color:var(--ui-text-strong); background:var(--ui-selected); border-color:var(--ui-selected-border);
+}
+.assistant-chats { padding:9px; border:1px solid var(--border-soft); border-radius:7px; background:var(--surface-2); }
+.assistant-chats label,.assistant-connection label { color:var(--muted); font-size:12px; min-width:0; }
+.assistant-chats input,.assistant-chats select,.assistant-connection input,.assistant-connection select {
+  min-width:0; max-width:100%; min-height:30px; padding:5px 8px;
+  border:1px solid var(--ui-border); border-radius:6px; background:var(--ui-field); color:var(--text);
+}
+.assistant-chats input:hover:not(:disabled),.assistant-chats select:hover:not(:disabled),
+.assistant-connection input:hover:not(:disabled),.assistant-connection select:hover:not(:disabled) { border-color:var(--ui-border-hover); }
+.assistant-connection { padding:12px; border:1px solid var(--border-soft); border-radius:7px; background:var(--surface-2); }
+.assistant-connection button,.assistant-history button {
+  min-height:30px; padding:5px 10px; border:1px solid var(--ui-border); border-radius:6px;
+  background:var(--ui-raised); color:var(--text); font-size:12px;
+}
+.assistant-connection button:hover:not(:disabled),.assistant-history button:hover:not(:disabled) {
+  background:var(--ui-hover); border-color:var(--ui-border-hover);
+}
+.assistant-history { background:var(--ui-field); border-color:var(--border-soft); }
+.assistant-history article,.assistant-history section { padding:8px 0; border-bottom:1px solid var(--border-soft); }
+.assistant-history article:last-child,.assistant-history section:last-child { border-bottom:0; }
+.assistant-history article b,.assistant-history h3 { color:var(--ui-text-strong); }
+.assistant-history h3 { font-size:13px; }
+.assistant-panel p { line-height:1.5; }
+.assistant-panel > p,.assistant-connection p { color:var(--muted); font-size:12px; }
+.assistant-panel [role=alert] { color:var(--danger); }
+.assistant-panel [role=status] { color:var(--accent); }
+
+/* Panels retain their specialised layouts while sharing the same surfaces. */
+.module-card,.physics-source,.physics-inspector { background:var(--ui-field); border-color:var(--border); }
+.physics-editor input:not([type=checkbox]):not([type=range]),.physics-editor select,
+.artmesh-panel-body input:not([type=checkbox]):not([type=range]),.artmesh-panel-body select,
+.artmesh-generator-settings input:not([type=checkbox]),.artmesh-generator-settings select {
+  background:var(--ui-field); border-color:var(--ui-border); color:var(--text);
+}
+.physics-editor button,.artmesh-panel-body button,.artmesh-generator-settings > button {
+  background:var(--ui-raised); border-color:var(--ui-border); color:var(--text);
+}
+.physics-editor button:hover:not(:disabled),.artmesh-panel-body button:hover:not(:disabled),
+.artmesh-generator-settings > button:hover:not(:disabled) {
+  background:var(--ui-hover); border-color:var(--ui-border-hover); color:var(--ui-text-strong);
+}
+.artmesh-panel-body button.active,.artmesh-panel-body button.primary {
+  color:var(--accent); border-color:var(--ui-selected-border); background:var(--ui-selected);
+}
+.object-picker-popup,.shortcut-guide-popup {
+  background:var(--ui-panel); border-color:var(--ui-border); box-shadow:var(--ui-shadow); color:var(--text);
+}
+.shortcut-guide-popup [role=tab][aria-selected=true] {
+  background:var(--ui-selected); border-color:var(--ui-selected-border); color:var(--ui-text-strong);
+}
+/* Module labels can shrink beside status and actions in narrow dock panels. */
+.module-group-toggle > code { flex:0 1 auto; min-width:0; max-width:48%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.module-group-toggle > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.module-group-head > small { flex:none; white-space:nowrap; }
+
+/* Secondary explanations remain readable on dark panel surfaces. */
+.behaviour-note,.behaviour-hint,.module-description,.states-empty,.states-hint,.tree-hint { color:var(--muted); }
