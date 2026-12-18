@@ -5,7 +5,7 @@ import {DEFAULT_BASE,type RigObject,type RigPreset} from '../types';
 
 /** Synthetic, deliberately uniform and intense load, not a VTuber model. */
 export function meshStressFixture(images:string[]):RigPreset {
- if(images.length<1||images.length>256||images.some(image=>!image))throw new Error('Expected 1–256 images');
+ if(images.length<1||images.some(image=>!image))throw new Error('Expected at least one image');
  const preset=createEmptyPreset(`Тест производительности — ${images.length}×100 вершин`);
  preset.canvas={width:1000,height:Math.ceil(images.length/10)*100};preset.runtime={fpsMode:'limited',fpsLimit:60};
  preset.objects=images.map((image,i)=>{

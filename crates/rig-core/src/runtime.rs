@@ -367,9 +367,6 @@ pub struct Rig {
 
 impl Rig {
     pub fn new(preset: RigPreset) -> Result<Self, String> {
-        if preset.objects.len() > 256 {
-            return Err("пресет содержит больше 256 объектов".into());
-        }
         let mut object_indices = HashMap::new();
         for (index, object) in preset.objects.iter().enumerate() {
             if object.id.is_empty()
@@ -403,16 +400,22 @@ impl Rig {
                 }
             }
         }
-        for object in &preset.objects {
-            let mut seen = HashSet::new();
-            let mut current = Some(object.id.clone());
-            while let Some(id) = current {
-                if !seen.insert(id.clone()) {
-                    return Err(format!("цикл родителей через объект '{}'", id));
+        // Каждое ребро проверяется один раз, без рекурсии и повторного обхода цепочек.
+        let mut colors = vec![0u8; preset.objects.len()];
+        let mut path = Vec::new();
+        for start in 0..preset.objects.len() {
+            if colors[start] != 0 { continue; }
+            let mut current = Some(start);
+            while let Some(index) = current {
+                if colors[index] == 1 {
+                    return Err(format!("цикл родителей через объект '{}'", preset.objects[index].id));
                 }
-                let index = object_indices[&id];
-                current = preset.objects[index].parent_id.clone();
+                if colors[index] == 2 { break; }
+                colors[index] = 1;
+                path.push(index);
+                current = preset.objects[index].parent_id.as_ref().map(|id| object_indices[id]);
             }
+            for index in path.drain(..) { colors[index] = 2; }
         }
 
         let mut expressions = HashMap::new();
@@ -3022,48 +3025,35 @@ fn check_recursion(
             }
         }
     }
-    // 0 — не посещён, 1 — в стеке, 2 — готов.
-    fn walk(
-        node: usize,
-        edges: &[Vec<usize>],
-        colors: &mut [u8],
-        stack: &mut Vec<usize>,
-        definitions: &[CompiledDefinition],
-        diagnostics: &mut BTreeSet<String>,
-    ) {
+    // Явный стек вместо рекурсивного DFS: длинная цепочка вызовов не
+    // расходует стек потока при проверке проекта.
+    let mut colors = vec![0u8; definitions.len()];
+    let mut stack: Vec<(usize, usize)> = Vec::new();
+    for node in 0..definitions.len() {
+        if colors[node] != 0 { continue; }
         colors[node] = 1;
-        stack.push(node);
-        for target in &edges[node] {
-            if colors[*target] == 1 {
-                let start = stack.iter().position(|entry| entry == target).unwrap_or(0);
-                let mut path: Vec<&str> = stack[start..]
-                    .iter()
-                    .map(|index| definitions[*index].name.as_str())
-                    .collect();
-                path.push(definitions[*target].name.as_str());
+        stack.push((node, 0));
+        while let Some(&(current, next)) = stack.last() {
+            if next == edges[current].len() {
+                colors[current] = 2;
+                stack.pop();
+                continue;
+            }
+            let target = edges[current][next];
+            stack.last_mut().unwrap().1 += 1;
+            if colors[target] == 1 {
+                let start = stack.iter().position(|entry| entry.0 == target).unwrap_or(0);
+                let mut path: Vec<&str> = stack[start..].iter()
+                    .map(|(index, _)| definitions[*index].name.as_str()).collect();
+                path.push(definitions[target].name.as_str());
                 diagnostics.insert(format!(
                     "рекурсия вызова: {} — событие не может вызывать себя через call",
                     path.join(" → ")
                 ));
-            } else if colors[*target] == 0 {
-                walk(*target, edges, colors, stack, definitions, diagnostics);
+            } else if colors[target] == 0 {
+                colors[target] = 1;
+                stack.push((target, 0));
             }
-        }
-        stack.pop();
-        colors[node] = 2;
-    }
-    let mut colors = vec![0u8; definitions.len()];
-    let mut stack = Vec::new();
-    for node in 0..definitions.len() {
-        if colors[node] == 0 {
-            walk(
-                node,
-                &edges,
-                &mut colors,
-                &mut stack,
-                definitions,
-                diagnostics,
-            );
         }
     }
 }
@@ -3506,6 +3496,25 @@ mod tests {
 
     fn tick(rig: &mut Rig, time: f64) -> Frame {
         rig.tick(time, InputValues::default(), false, false, None)
+    }
+
+    #[test]
+    fn large_project_ticks_without_an_object_count_limit() {
+        let objects = (0..1300).map(|i| object(&format!("obj_{}", i), None, "x = 42")).collect();
+        let mut rig = Rig::new(preset(objects, "")).unwrap();
+        let frame = tick(&mut rig, 0.0);
+        assert_eq!(frame.objects.len(), 1300);
+    }
+
+    #[test]
+    fn deep_parent_validation_is_iterative_and_rejects_cycles() {
+        let mut objects: Vec<_> = (0..20_000).map(|i| {
+            let parent = if i + 1 < 20_000 { Some(format!("obj_{}", i + 1)) } else { None };
+            object(&format!("obj_{}", i), parent.as_deref(), "")
+        }).collect();
+        assert!(Rig::new(preset(objects.clone(), "")).is_ok());
+        objects[19_999].parent_id = Some("obj_0".into());
+        assert!(Rig::new(preset(objects, "")).err().unwrap().contains("цикл родителей"));
     }
 
     #[test]

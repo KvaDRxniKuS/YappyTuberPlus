@@ -12,3 +12,10 @@ for(const count of [100,200])test(`stress project with ${count} meshes survives 
  const one=prepareRigMeshes(preset,frame),two=prepareRigMeshes(preset,frame2);expect(Object.keys(one)).toHaveLength(count);
  for(const object of preset.objects)expect(two[object.id].targets.some((p,i)=>p.x!==one[object.id].targets[i].x||p.y!==one[object.id].targets[i].y)).toBe(true);
 });
+
+test('fixture generator supports more than 1024 objects', async()=>{
+ const {meshStressFixture}=await import('../../src/engine/meshStressFixture');
+ const project=meshStressFixture(Array(1100).fill('data:image/png;base64,AA=='));
+ expect(project.objects).toHaveLength(1100);
+ expect(project.objects[1099].id).toBe('detail_1099');
+});

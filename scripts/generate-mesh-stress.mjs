@@ -3,7 +3,7 @@ import {writeFile,mkdir} from 'node:fs/promises';
 import {deflateSync} from 'node:zlib';
 import {createServer} from 'vite';
 const requested=process.argv[2]===undefined?100:Number(process.argv[2]);
-if(!Number.isInteger(requested)||requested<1||requested>256)throw new Error('Object count must be an integer from 1 to 256');
+if(!Number.isSafeInteger(requested)||requested<1)throw new Error('Object count must be a positive safe integer');
 const crc=(bytes)=>{let c=0xffffffff;for(const b of bytes){c^=b;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^0xffffffff)>>>0;};
 const chunk=(type,data)=>{const name=Buffer.from(type),length=Buffer.alloc(4),sum=Buffer.alloc(4);length.writeUInt32BE(data.length);sum.writeUInt32BE(crc(Buffer.concat([name,data])));return Buffer.concat([length,name,data,sum]);};
 function texture(index){

@@ -309,7 +309,7 @@ export function TreePanel(props: TreePanelProps) {
           <button className="icon-button danger" title="Удалить" disabled={!selectedIds.length} onClick={props.onDelete}><Trash2 size={14} /></button>
         </div>
       </div>
-      <div className="tree-hint"><Import size={12} /> PNG или WebP · до 256 объектов</div>
+      <div className="tree-hint"><Import size={12} /> PNG или WebP</div>
 
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={rowMenu(menu.id)} />
