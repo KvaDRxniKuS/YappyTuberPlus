@@ -1,5 +1,5 @@
 import {TRANSPARENT_TEXTURE_BORDER_GLSL} from "./textureBorder";
-import {evaluateArtMesh, compiledArtMesh, addArtOffsets, type CompiledArtMesh} from "../engine/artMeshRuntime";
+import {evaluateArtMesh, evaluateArtMeshLayers, compiledArtMesh, type CompiledArtMesh} from "../engine/artMeshRuntime";
 import type {ArtOffsets} from "../engine/artDeformation";
 import {TextureCache} from "./textureCache";
 import {MeshBuffers} from "./meshBuffers";
@@ -43,12 +43,12 @@ export function meshGeometry(object:RigObject,_width=object.width,_height=object
   // render and hit-test the complete image (never invent editor vertices).
   if(!object.artMesh.triangles.length)return {targets:[{x:0,y:0},{x:_width,y:0},{x:_width,y:_height},{x:0,y:_height}],uv:[{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}],triangles:[0,1,2,0,2,3]};
   const compiled=compiledArtMesh(object.artMesh);
-  if(keyOffsets&&Object.keys(keyOffsets).length)return evaluateArtMesh(compiled,addArtOffsets(object.artPose,keyOffsets));
+  if(keyOffsets&&Object.keys(keyOffsets).length)return evaluateArtMeshLayers(compiled,object.artPose,keyOffsets);
   let cached=staticGeometry.get(compiled);
   if(!cached){cached={poses:new WeakMap()};staticGeometry.set(compiled,cached);}
   const existing=object.artPose?cached.poses.get(object.artPose):cached.empty;
   if(existing)return existing;
-  const geometry=evaluateArtMesh(compiled,object.artPose);
+  const geometry=evaluateArtMesh(compiled,{...object.artPose});
   if(object.artPose)cached.poses.set(object.artPose,geometry);else cached.empty=geometry;
   return geometry;
 }

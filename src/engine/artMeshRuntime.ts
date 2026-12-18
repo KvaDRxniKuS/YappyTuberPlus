@@ -70,6 +70,19 @@ export function evaluateArtMesh(mesh:CompiledArtMesh,offsets:ArtOffsets={}):{tar
   return {targets:mesh.rest.map((p,i)=>({x:p.x+(offsets[mesh.ids[i]]?.x??0),y:p.y+(offsets[mesh.ids[i]]?.y??0)})),
     uv:mesh.uv,triangles:mesh.triangles};
 }
+/** Evaluate two immutable pose layers directly: avoid allocating an additional
+ * offset map and point per animated vertex on every rendered frame. */
+export function evaluateArtMeshLayers(mesh:CompiledArtMesh,base:ArtOffsets|undefined,live:ArtOffsets):{targets:Vec2[];uv:Vec2[];triangles:number[]} {
+  const targets=mesh.rest.map((p,i)=>{
+    const id=mesh.ids[i];
+    const a=base&&Object.hasOwn(base,id)?base[id]:undefined;
+    const b=Object.hasOwn(live,id)?live[id]:undefined;
+    const x=b?(a?.x??0)+b.x:(a?.x??0);
+    const y=b?(a?.y??0)+b.y:(a?.y??0);
+    return {x:p.x+x,y:p.y+y};
+  });
+  return {targets,uv:mesh.uv,triangles:mesh.triangles};
+}
 /** Pre-bind in the parent's rest-local coordinate system. Bindings retain only
  * triangle indices and weights; each animation frame uses evaluated positions.
  * Rebuild after topology/rest edits. Null means outside or in a hole. */
