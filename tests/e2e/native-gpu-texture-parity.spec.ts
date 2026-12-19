@@ -39,17 +39,14 @@ test('native rotated mesh reports differences from the existing renderer',async(
   ctx.setTransform(.91,.26,-.26,.91,12.3,9.7);ctx.globalAlpha=.75;drawArtMesh(ctx,source,mesh);
   return Array.from(ctx.getImageData(0,0,64,64).data);
  });
- let max=0,changed=0,innerMax=0,innerChanged=0;for(let i=0;i<native.length;i++){
+ let max=0,changed=0,innerMax=0,innerChanged=0;const largest:{i:number,delta:number,native:number,browser:number}[]=[];for(let i=0;i<native.length;i++){
   const actual=i%4===3?browser[i]:browser[i]*browser[i-i%4+3]/255;
-  const delta=Math.abs(native[i]-actual);max=Math.max(max,delta);if(delta>3)changed++;
+  const delta=Math.abs(native[i]-actual);max=Math.max(max,delta);if(delta>3){changed++;largest.push({i,delta,native:native[i],browser:actual});}
   // Central region lies safely inside the transformed quadrilateral.
   const p=Math.floor(i/4),x=p%64,y=Math.floor(p/64);
   if(x>=18&&x<=32&&y>=20&&y<=32){innerMax=Math.max(innerMax,delta);if(delta>3)innerChanged++;}
  }
- console.log('NATIVE_ROTATED_DIFF',JSON.stringify({max,changed,innerMax,innerChanged}));
+ console.log('NATIVE_ROTATED_DIFF',JSON.stringify({max,changed,innerMax,innerChanged,largest:largest.sort((a,b)=>b.delta-a.delta).slice(0,8).map(v=>({...v,x:Math.floor(v.i/4)%64,y:Math.floor(v.i/256),channel:v.i%4}))}));
  expect(innerChanged).toBe(0);
- // The current single-pass renderer still differs along rotated edges.
- // Keep this as an explicit parity gate, not a relaxed acceptance threshold.
- test.fail(true,'Rotated edge parity is not yet achieved; keep native rendering disabled.');
  expect(changed).toBe(0);
 });

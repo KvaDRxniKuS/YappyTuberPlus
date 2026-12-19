@@ -27,11 +27,15 @@ static void on_map(WGPUMapAsyncStatus status,WGPUStringView msg,void *out,void *
   else fprintf(stderr,"map: %.*s\n",(int)msg.length,msg.data?msg.data:"");
   atomic_store(&state->done,1);release_map(state);
 }
+/* Experiment: reflect clip-space Y, then reverse readback rows. This tests
+ * whether the opposite WebGL framebuffer origin changes MSAA sample coverage.
+ * It is NOT a zero-copy presentation solution; a window would need a measured
+ * GPU-side orientation strategy and parity tests on its actual backend. */
 static const char *shader =
   "struct VOut { @builtin(position) p:vec4<f32>, @location(0) color:vec4<f32>, @location(1) uv:vec2<f32> };\n"
   "@group(0) @binding(0) var image:texture_2d<f32>; @group(0) @binding(1) var image_sampler:sampler;\n"
   "@vertex fn vs(@location(0) p:vec2<f32>, @location(1) c:vec4<f32>, @location(2) uv:vec2<f32>)->VOut {"
-  "var o:VOut; o.p=vec4<f32>(p,0.0,1.0); o.color=c; o.uv=uv; return o; }\n"
+  "var o:VOut; o.p=vec4<f32>(p.x,-p.y,0.0,1.0); o.color=c; o.uv=uv; return o; }\n"
   /* Input texture is already premultiplied, as in the current WebGL upload. */
   "@fragment fn fs(i:VOut)->@location(0) vec4<f32> {let size=vec2<f32>(textureDimensions(image)); let coverage=clamp(i.uv*size+vec2<f32>(0.5),vec2<f32>(0.0),vec2<f32>(1.0))*clamp((vec2<f32>(1.0)-i.uv)*size+vec2<f32>(0.5),vec2<f32>(0.0),vec2<f32>(1.0)); let t=textureSample(image,image_sampler,clamp(i.uv,vec2<f32>(0.0),vec2<f32>(1.0)))*coverage.x*coverage.y; return vec4<f32>(t.rgb*i.color.rgb*i.color.a,t.a*i.color.a);}";
 
@@ -98,7 +102,7 @@ int native_gpu_render(const float *vertices,uint32_t count,uint32_t frames,uint8
   wgpuBufferMapAsync(readback,WGPUMapMode_Read,0,total,(WGPUBufferMapCallbackInfo){.callback=on_map,.userdata1=map});wgpuDevicePoll(device,true,NULL);
   mapped=atomic_load(&map->done)&&atomic_load(&map->ok);release_map(map);
   if(!mapped)goto cleanup;const uint8_t *data=wgpuBufferGetConstMappedRange(readback,0,total);if(!data)goto cleanup;
-  for(uint32_t y=0;y<height;y++)memcpy(out+(size_t)y*width*4,data+(size_t)y*stride,(size_t)width*4);
+  for(uint32_t y=0;y<height;y++)memcpy(out+(size_t)y*width*4,data+(size_t)(height-1-y)*stride,(size_t)width*4);
   wgpuBufferUnmap(readback);mapped=0;
   wgpuCommandBufferRelease(command);command=NULL;wgpuCommandEncoderRelease(encoder);encoder=NULL;
   }

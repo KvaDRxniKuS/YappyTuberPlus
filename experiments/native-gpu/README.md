@@ -20,7 +20,7 @@ WGPU_SDK="$PWD/.cache/wgpu-probe/package" bash experiments/native-gpu/run-linux.
 npx playwright test tests/e2e/native-gpu-texture-parity.spec.ts
 ```
 
-The test compares premultiplied RGBA with tolerance 3/255, since Canvas `getImageData` returns straight alpha. It skips without the environment variable. A second test compares a rotated, fractional-position rectangle with UVs outside the image and 0.75 opacity. Its **full-image parity assertion is expected to fail**: even with four-sample antialiasing, edge pixels differ. This is a blocker, not permission to enable the native path. Test results depend on the adapters; inspect the logged differences. Both tests skip independently without their output environment variables. They do not establish general pixel parity. 
+The test compares premultiplied RGBA with tolerance 3/255, since Canvas `getImageData` returns straight alpha. It skips without the environment variable. A second test compares a rotated, fractional-position rectangle with UVs outside the image and 0.75 opacity. The probe reflects clip-space Y and reverses readback rows to investigate MSAA sample orientation differences with WebGL. On the tested SwiftShader setup both comparisons pass; this is not a presentation solution or permission to enable the native path. Test results depend on the adapters; inspect the logged differences. Both tests skip independently without their output environment variables. They do not establish general pixel parity. 
 
 To run an optional synthetic timing including scene generation, device setup and 30 synchronously read-back frames:
 
