@@ -173,6 +173,33 @@ pub fn blend_mesh_layer(layer:&MeshStateLayer,weights:&[f64])->MeshOffsets {
     result
 }
 
+/// Per-object transient editor preview, replacing only the selected layer.
+pub struct MeshLayerPreview<'a> {pub layer:usize,pub points:&'a MeshOffsets}
+/// Combine the already evaluated weights for a single object. `weights` are in
+/// the order of layers with poses, matching the current JS playback semantics.
+/// This does not parse scripts, calculate weights or transform parent geometry.
+pub fn combine_mesh_layers(mesh:&CompiledMesh,layers:&[MeshStateLayer],weights:&[Vec<f64>],preview:Option<MeshLayerPreview<'_>>)->MeshOffsets {
+    let ids:HashSet<&str>=mesh.ids.iter().map(String::as_str).collect();
+    let mut result=MeshOffsets::new();
+    for (index,layer) in layers.iter().filter(|layer|!layer.poses.is_empty()).enumerate() {
+        if let Some(preview)=preview.as_ref().filter(|p|p.layer==index) {
+            for (id,p) in preview.points {
+                if ids.contains(id.as_str()) {
+                    let old=result.entry(id.clone()).or_insert(Vec2{x:0.0,y:0.0});old.x+=p.x;old.y+=p.y;
+                }
+            }
+            continue;
+        }
+        let offsets=blend_mesh_layer(layer,weights.get(index).map(Vec::as_slice).unwrap_or(&[]));
+        for (id,p) in offsets {
+            if ids.contains(id.as_str())&&(p.x!=0.0||p.y!=0.0) {
+                let old=result.entry(id).or_insert(Vec2{x:0.0,y:0.0});old.x+=p.x;old.y+=p.y;
+            }
+        }
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,6 +287,23 @@ mod tests {
         let mut layer=f.layer;layer.normalize="sum".into();
         let offsets=blend_mesh_layer(&layer,&[3.0,1.0,f64::NAN]);assert_eq!(offsets["v0"].x,20.0);assert!(!offsets.contains_key("invalid"));assert!(!offsets.contains_key("v3"));
         assert!(valid_vertex_id("v0"));assert!(valid_vertex_id("v100"));assert!(!valid_vertex_id("v01"));assert!(!valid_vertex_id("v"));assert!(!valid_vertex_id("vx"));
+    }
+
+    #[test]
+    fn mesh_native_layer_combination_and_preview_match_shared_fixture() {
+        #[derive(Deserialize)] struct Preview {layer:usize,points:MeshOffsets}
+        #[derive(Deserialize)] #[serde(rename_all="camelCase")]
+        struct Fixture {layers:Vec<MeshStateLayer>,weights:Vec<Vec<f64>>,normal:Value,preview:Preview,preview_expected:Value}
+        let f:Fixture=serde_json::from_str(include_str!("../../../tests/fixtures/native-mesh-layers-parity.json")).unwrap();
+        let mesh_fixture:MeshInput=serde_json::from_value(serde_json::from_str::<Value>(include_str!("../../../tests/fixtures/native-mesh-binding-parity.json")).unwrap()["mesh"].clone()).unwrap();
+        let mesh=CompiledMesh::compile(&mesh_fixture).unwrap();
+        assert_eq!(serde_json::to_value(combine_mesh_layers(&mesh,&f.layers,&f.weights,None)).unwrap(),f.normal);
+        let preview=MeshLayerPreview{layer:f.preview.layer,points:&f.preview.points};
+        assert_eq!(serde_json::to_value(combine_mesh_layers(&mesh,&f.layers,&f.weights,Some(preview))).unwrap(),f.preview_expected);
+        let empty=MeshOffsets::new();let empty_preview=MeshLayerPreview{layer:0,points:&empty};
+        let only_second=combine_mesh_layers(&mesh,&f.layers,&f.weights,Some(empty_preview));
+        assert_eq!(only_second.len(),2);assert_eq!(only_second["v0"].x,2.0);assert_eq!(only_second["v1"].y,3.0);
+        assert!(combine_mesh_layers(&mesh,&f.layers,&[],None).is_empty());
     }
 
 }

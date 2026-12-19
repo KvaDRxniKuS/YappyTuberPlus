@@ -19,3 +19,18 @@ test('native state blend fixture matches TypeScript sparse average semantics',as
  const f=JSON.parse(readFileSync('tests/fixtures/native-mesh-blend-parity.json','utf8'));
  for(const item of f.cases)expect(blendArtLayer(f.layer,item.weights)).toEqual(item.expected);
 });
+
+test('native layer combination and preview fixture matches live TypeScript playback',async()=>{
+ const {artStateOffsets}=await import('../../src/engine/artMeshPlayback');const {makeLayer,writeStates}=await import('../../src/engine/states');
+ const {createDemoPreset}=await import('../../src/data/demoPreset');const {neutralFrame}=await import('../../src/engine/frame');
+ const f=JSON.parse(readFileSync('tests/fixtures/native-mesh-layers-parity.json','utf8'));
+ const {mesh}=JSON.parse(readFileSync('tests/fixtures/native-mesh-binding-parity.json','utf8'));
+ const preset=createDemoPreset();const object={...preset.objects[0],artMesh:mesh};
+ const layers=f.layers.map((layer:any,index:number)=>({...makeLayer(index),...layer}));
+ object.script=writeStates(object.script,{layers},object).script;
+ const project={...preset,objects:[object]},frame=neutralFrame(project);frame.vars={[object.id]:{}};
+ f.weights.forEach((weights:number[],i:number)=>weights.forEach((weight,j)=>frame.vars![object.id][`states_art_w${i}_${j}`]=weight));
+ expect(artStateOffsets(object,frame)).toEqual(f.normal);
+ expect(artStateOffsets(object,frame,{id:object.id,pose:{},live:{},pointLayer:f.preview.layer,points:f.preview.points})).toEqual(f.previewExpected);
+ expect(artStateOffsets(object,frame,{id:object.id,pose:{},live:{},pointLayer:0,points:{}})).toEqual({v0:{x:2,y:0},v1:{x:2,y:3}});
+});
