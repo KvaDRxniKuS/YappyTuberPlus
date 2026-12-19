@@ -310,6 +310,7 @@ pub struct Rig {
     cache: HashMap<NodeKey, f64>,
     visiting: Vec<NodeKey>,
     visiting_index: HashMap<NodeKey, usize>,
+    #[cfg(test)] legacy_inheritance: bool,
     cycle_nodes: BTreeSet<NodeKey>,
     diagnostics: BTreeSet<String>,
     states: HashMap<StateKey, RuntimeState>,
@@ -911,6 +912,7 @@ impl Rig {
             cache: HashMap::new(),
             visiting: Vec::new(),
             visiting_index: HashMap::new(),
+            #[cfg(test)] legacy_inheritance: false,
             cycle_nodes: BTreeSet::new(),
             diagnostics: BTreeSet::new(),
             states: HashMap::new(),
@@ -1591,6 +1593,20 @@ impl Rig {
             }
         }
 
+        // A chain of unassigned parent parameters has no expression frames of
+        // its own. Traverse it explicitly, preserving the same active path and
+        // evaluation order; expressions and cross-node cycles still take the
+        // general evaluator below.
+        #[cfg(test)] let iterative_inheritance=!self.legacy_inheritance;
+        #[cfg(not(test))] let iterative_inheritance=true;
+        if iterative_inheritance {
+            if let NodeKey::Param(id,param)=key {
+                if !param.media_only() && !self.expressions.contains_key(key)
+                    && self.object_indices.get(id).and_then(|i|self.preset.objects[*i].parent_id.as_ref()).is_some() {
+                    return self.eval_inherited_chain(key);
+                }
+            }
+        }
         self.visiting_index.insert(key.clone(), self.visiting.len());
         self.visiting.push(key.clone());
         let expression = self.expressions.get(key).cloned();
@@ -1623,7 +1639,10 @@ impl Rig {
         };
         self.visiting.pop();
         self.visiting_index.remove(key);
+        self.finish_node(key,value)
+    }
 
+    fn finish_node(&mut self,key:&NodeKey,value:f64)->f64 {
         let mut value = if value.is_finite() {
             value
         } else {
@@ -1642,6 +1661,35 @@ impl Rig {
         }
         self.cache.insert(key.clone(), value);
         value
+    }
+
+    fn eval_inherited_chain(&mut self,start:&NodeKey)->f64 {
+        let mut path:Vec<(NodeKey,String)>=Vec::new();
+        let mut next=start.clone();
+        loop {
+            if self.cache.contains_key(&next)||self.visiting_index.contains_key(&next)||self.expressions.contains_key(&next) {break;}
+            let NodeKey::Param(id,param)=&next else {break};
+            if param.media_only(){break;}
+            let Some(parent)=self.object_indices.get(id).and_then(|i|self.preset.objects[*i].parent_id.clone()) else {break};
+            let following=NodeKey::Param(parent.clone(),*param);
+            self.visiting_index.insert(next.clone(),self.visiting.len());
+            self.visiting.push(next.clone());
+            path.push((next,parent));next=following;
+        }
+        let mut inherited=self.eval_node(&next);
+        while let Some((key,parent))=path.pop() {
+            let value=if let NodeKey::Param(id,param)=&key {
+                if matches!(param,Param::X|Param::Y) {
+                    let offset=self.offset_for(id);
+                    let followed=self.follow_vector(offset,&parent);
+                    inherited+if *param==Param::X {followed.x}else{followed.y}
+                } else {inherited}
+            } else {unreachable!("inherited chain contains only parameters")};
+            debug_assert_eq!(self.visiting.last(),Some(&key));
+            self.visiting.pop();self.visiting_index.remove(&key);
+            inherited=self.finish_node(&key,value);
+        }
+        inherited
     }
 
     fn default_param(&mut self, id: &str, param: Param) -> f64 {
@@ -3944,6 +3992,36 @@ mod tests {
             .any(|message| message.contains("цикл")));
         assert_eq!(first.objects["a"]["x"], 0.0);
         assert_eq!(first.objects["a"]["y"], 0.0);
+    }
+
+    #[test]
+    fn iterative_inheritance_matches_legacy_with_expressions_and_cycles() {
+        for (root_script,middle_script) in [("", ""), ("rotation = 30\nsizeX = 1.5", ""), ("x = leaf.x + 1", ""), ("visible = 0.5", ""), ("rotation = leaf.x", "sizeX = leaf.x + 1"), ("x = middle.y", "y = leaf.x + 1"), ("", "x = inherit + 5\nrotation = 15")] {
+            let mut objects=vec![object("leaf",Some("middle"),""),object("middle",Some("root"),middle_script),object("root",None,root_script)];
+            objects[0].base.x=40.0;objects[1].base.y=20.0;
+            let scene=preset(objects,"");let mut old=Rig::new(scene.clone()).unwrap();old.legacy_inheritance=true;
+            let mut new=Rig::new(scene).unwrap();
+            for (n,paused,reset) in [(0,false,false),(1,false,false),(2,true,false),(3,false,true)] {
+                let a=old.tick(n as f64*0.016,InputValues::default(),paused,reset,None);
+                let b=new.tick(n as f64*0.016,InputValues::default(),paused,reset,None);
+                assert_eq!(serde_json::to_value(a).unwrap(),serde_json::to_value(b).unwrap(),"script {root_script} / {middle_script}");
+                assert!(new.visiting.is_empty());assert!(new.visiting_index.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn deep_default_inheritance_ticks_on_small_stack() {
+        let worker=std::thread::Builder::new().stack_size(512*1024).spawn(||{
+            let count=8000;
+            let objects:Vec<_>=(0..count).map(|i| {
+                let parent=if i+1<count {Some(format!("obj_{}",i+1))}else{None};
+                object(&format!("obj_{}",i),parent.as_deref(),"")
+            }).collect();
+            let mut rig=Rig::new(preset(objects,"")).unwrap();let frame=tick(&mut rig,0.0);
+            assert_eq!(frame.objects.len(),count);assert_eq!(frame.objects["obj_0"]["sizeX"],1.0);
+            assert!(frame.diagnostics.is_empty(),"{:?}",frame.diagnostics);
+        }).unwrap();worker.join().unwrap();
     }
 
     #[test]
