@@ -3401,6 +3401,19 @@ impl RuntimeStore {
             Ok(request) => request,
             Err(_) => return self.call_json(&source.to_string()),
         };
+        // A tick is the hot path: serialize its typed frame directly rather
+        // than first copying every field into an intermediate JSON Value.
+        if let Request::Tick {handle, now, inputs, paused, reset_clock, step_dt} = request {
+            if let Some(rig)=self.rigs.get_mut(&handle) {
+                #[derive(serde::Serialize)]
+                struct FrameReply<'a> {ok:bool,frame:&'a Frame}
+                let frame=rig.tick(now,inputs,paused,reset_clock,step_dt);
+                return serde_json::to_string(&FrameReply{ok:true,frame:&frame})
+                    .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"serialization error\"}".into());
+            }
+            return serde_json::to_string(&json!({"ok": false, "error": "движок не найден или уже удалён"}))
+                .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"serialization error\"}".into());
+        }
         serde_json::to_string(&self.call(request))
             .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"serialization error\"}".into())
     }
@@ -3530,6 +3543,23 @@ mod tests {
     }
 
     #[test]
+    fn native_direct_frame_serialization_matches_events_text_and_many_objects() {
+        let mut objects:Vec<_>=(0..100).map(|i|object(&format!("obj{i}"),None,"x = 42")).collect();
+        let mut media=object("rain",None,"on start { play() }");media.kind=ObjectKind::Media;objects.push(media);
+        let mut label=object("label",None,"on start { text(\"привет\") }");label.kind=ObjectKind::Text;objects.push(label);
+        let create=json!({"op":"create","config":preset(objects,"")});
+        let mut old=RuntimeStore::default();let mut new=RuntimeStore::default();
+        assert_eq!(old.call_json(&create.to_string()),new.call_value_json(&create));
+        for frame in 0..10 {
+            let request=json!({"op":"tick","handle":1,"now":frame as f64*0.016,"inputs":{"values":{},"signals":{}},"resetClock":frame==6});
+            let original:JsonValue=serde_json::from_str(&old.call_json(&request.to_string())).unwrap();
+            let optimized:JsonValue=serde_json::from_str(&new.call_value_json(&request)).unwrap();
+            assert_eq!(original,optimized);
+            if frame==0 {assert_eq!(optimized["frame"]["texts"]["label"],"привет");assert_eq!(optimized["frame"]["media"]["rain"]["action"],"play");}
+        }
+    }
+
+    #[test]
     #[ignore = "local benchmark; no timing threshold"]
     fn native_value_request_benchmark() {
         use std::time::Instant;
@@ -3538,6 +3568,18 @@ mod tests {
         let start=Instant::now();for _ in 0..10000 {let text=request.to_string();let parsed=serde_json::from_str::<Request>(&text).unwrap();std::hint::black_box(parsed);}let text_time=start.elapsed();
         let start=Instant::now();for _ in 0..10000 {let parsed=Request::deserialize(&request).unwrap();std::hint::black_box(parsed);}let direct_time=start.elapsed();
         println!("10000 native request decodes: stringify + parse {text_time:?}, direct value {direct_time:?}; excludes engine, response and IPC");
+    }
+
+    #[test]
+    #[ignore = "local benchmark; no timing threshold"]
+    fn native_direct_frame_benchmark() {
+        use std::time::Instant;
+        let objects=(0..100).map(|i|object(&format!("obj{i}"),None,"x = 42")).collect();
+        let create=json!({"op":"create","config":preset(objects,"")});let mut old=RuntimeStore::default();let mut new=RuntimeStore::default();
+        old.call_json(&create.to_string());new.call_value_json(&create);
+        let start=Instant::now();for n in 0..120 {let request=json!({"op":"tick","handle":1,"now":n as f64*0.016,"inputs":{"values":{},"signals":{}}});std::hint::black_box(old.call_json(&request.to_string()));}let before=start.elapsed();
+        let start=Instant::now();for n in 0..120 {let request=json!({"op":"tick","handle":1,"now":n as f64*0.016,"inputs":{"values":{},"signals":{}}});std::hint::black_box(new.call_value_json(&request));}let after=start.elapsed();
+        println!("120 native ticks with 100 objects: value-tree response {before:?}, direct response {after:?}; excludes IPC and rendering");
     }
 
     #[test]
