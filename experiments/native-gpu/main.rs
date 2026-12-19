@@ -1,10 +1,30 @@
 //! Standalone Rust scene data + native wgpu offscreen correctness probe.
 //! Experimental: not an app renderer and not connected to WebView or OBS.
-use std::ffi::{c_char,c_float,c_int,CStr};
+use std::ffi::{c_char,c_float,c_int,c_void,CStr};
+use std::ptr::NonNull;
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Vertex {x:f32,y:f32,r:f32,g:f32,b:f32,a:f32,u:f32,v:f32}
-unsafe extern "C" {fn native_gpu_render(vertices:*const c_float,count:u32,frames:u32,out:*mut u8,width:u32,height:u32,texels:*const u8,tex_width:u32,tex_height:u32,name:*mut c_char,name_size:usize)->c_int;}
+unsafe extern "C" {
+fn native_gpu_create(count:u32,width:u32,height:u32,texels:*const u8,tw:u32,th:u32,name:*mut c_char,name_size:usize)->*mut c_void;
+fn native_gpu_frame(context:*mut c_void,vertices:*const c_float,count:u32,out:*mut u8)->c_int;
+fn native_gpu_destroy(context:*mut c_void);
+fn native_gpu_render(vertices:*const c_float,count:u32,frames:u32,out:*mut u8,width:u32,height:u32,texels:*const u8,tex_width:u32,tex_height:u32,name:*mut c_char,name_size:usize)->c_int;}
+// Owns one experimental offscreen device; do not send it across threads.
+struct Context { raw:NonNull<c_void>, capacity:usize, _single_thread:std::marker::PhantomData<std::rc::Rc<()>> }
+impl Context {
+ fn new(capacity:usize)->Option<Self>{
+  let capacity_u32=u32::try_from(capacity).ok()?;let mut name=[0 as c_char;512];let tex=[255u8;4];
+  let raw=unsafe{native_gpu_create(capacity_u32,64,64,tex.as_ptr(),1,1,name.as_mut_ptr(),name.len())};
+  Some(Self{raw:NonNull::new(raw)?,capacity,_single_thread:std::marker::PhantomData})
+ }
+ fn frame(&mut self,vertices:&[Vertex],out:Option<&mut [u8]>)->bool {
+  if vertices.is_empty()||vertices.len()>self.capacity||vertices.len()%3!=0{return false;}
+  let out_ptr=match out {Some(bytes) if bytes.len()==64*64*4=>bytes.as_mut_ptr(),Some(_)=>return false,None=>std::ptr::null_mut()};
+  unsafe{native_gpu_frame(self.raw.as_ptr(),vertices.as_ptr().cast(),vertices.len() as u32,out_ptr)!=0}
+ }
+}
+impl Drop for Context {fn drop(&mut self){unsafe{native_gpu_destroy(self.raw.as_ptr());}}}
 fn quad(left:f32,right:f32,color:[f32;4])->[Vertex;6]{
  let v=|x,y|Vertex{x,y,r:color[0],g:color[1],b:color[2],a:color[3],u:0.5,v:0.5};
  [v(left,-0.5),v(right,-0.5),v(right,0.5),v(left,-0.5),v(right,0.5),v(left,0.5)]
@@ -73,7 +93,21 @@ fn main(){
  let (reused,_)=render_frames(&frames,stress.len(),&[255,255,255,255],1,1);
  assert_eq!(reused,shifted,"reused resources must show the final updated frame without stale pixels");
  frames.truncate(stress.len()*3);let (restored,_)=render_frames(&frames,stress.len(),&[255,255,255,255],1,1);assert_eq!(restored,model,"moving back must clear the prior frame");
+ // Resources survive distinct calls; count may change within capacity.
+ let mut context=Context::new(stress.len()).expect("offscreen context");let mut out=vec![0;64*64*4];
+ assert!(context.frame(&stress,Some(&mut out)));assert_eq!(out,model);
+ assert!(context.frame(&changed,None)); // Waits for completion without CPU readback.
+ assert!(context.frame(&changed,Some(&mut out)));assert_eq!(out,shifted);
+ let only_red=quad(-0.75,0.25,[1.,0.,0.,0.5]);
+ assert!(context.frame(&only_red,Some(&mut out)));close(pixel(&out,12,32),[128,0,0,128]);close(pixel(&out,52,32),[0,0,0,0]);
+ let mut oversized=stress.clone();oversized.extend_from_slice(&stress[..3]);
+ let before=out.clone();assert!(!context.frame(&oversized,Some(&mut out)));assert!(!context.frame(&[],Some(&mut out)));assert!(!context.frame(&stress[..2],Some(&mut out)));assert_eq!(out,before);
+ assert!(!context.frame(&stress,Some(&mut [0u8;2])));
+ assert!(context.frame(&stress,Some(&mut out)));assert_eq!(out,model);
  if std::env::var_os("NATIVE_GPU_BENCH").is_some(){
+  let no_readback=std::time::Instant::now();
+  for i in 0..30 {assert!(context.frame(if i%2==0{&stress}else{&changed},None));}
+  println!("NATIVE_GPU_NO_READBACK_TIMING frames=30 upload_draw_wait_ms={:.3} (device already created; no presentation)",no_readback.elapsed().as_secs_f64()*1000.);
   let mut workload=Vec::new();let build=std::time::Instant::now();
   for i in 0..30 {workload.extend(stress_meshes((i%2) as f32*0.03));}
   let build_time=build.elapsed();let started=std::time::Instant::now();
