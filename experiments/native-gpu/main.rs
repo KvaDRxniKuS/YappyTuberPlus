@@ -7,16 +7,23 @@ use std::ptr::NonNull;
 struct Vertex {x:f32,y:f32,r:f32,g:f32,b:f32,a:f32,u:f32,v:f32}
 unsafe extern "C" {
 fn native_gpu_create(count:u32,width:u32,height:u32,texels:*const u8,tw:u32,th:u32,name:*mut c_char,name_size:usize)->*mut c_void;
+fn native_gpu_update_texture(context:*mut c_void,texels:*const u8,length:usize,width:u32,height:u32)->c_int;
 fn native_gpu_frame(context:*mut c_void,vertices:*const c_float,count:u32,out:*mut u8)->c_int;
 fn native_gpu_destroy(context:*mut c_void);
 fn native_gpu_render(vertices:*const c_float,count:u32,frames:u32,out:*mut u8,width:u32,height:u32,texels:*const u8,tex_width:u32,tex_height:u32,name:*mut c_char,name_size:usize)->c_int;}
 // Owns one experimental offscreen device; do not send it across threads.
 struct Context { raw:NonNull<c_void>, capacity:usize, _single_thread:std::marker::PhantomData<std::rc::Rc<()>> }
 impl Context {
- fn new(capacity:usize)->Option<Self>{
-  let capacity_u32=u32::try_from(capacity).ok()?;let mut name=[0 as c_char;512];let tex=[255u8;4];
-  let raw=unsafe{native_gpu_create(capacity_u32,64,64,tex.as_ptr(),1,1,name.as_mut_ptr(),name.len())};
+ fn new(capacity:usize)->Option<Self>{Self::with_texture(capacity,&[255u8;4],1,1)}
+ fn with_texture(capacity:usize,tex:&[u8],width:u32,height:u32)->Option<Self>{
+  let bytes=(width as usize).checked_mul(height as usize)?.checked_mul(4)?;
+  if tex.len()!=bytes{return None;}
+  let capacity_u32=u32::try_from(capacity).ok()?;let mut name=[0 as c_char;512];
+  let raw=unsafe{native_gpu_create(capacity_u32,64,64,tex.as_ptr(),width,height,name.as_mut_ptr(),name.len())};
   Some(Self{raw:NonNull::new(raw)?,capacity,_single_thread:std::marker::PhantomData})
+ }
+ fn texture(&mut self,tex:&[u8],width:u32,height:u32)->bool {
+  unsafe{native_gpu_update_texture(self.raw.as_ptr(),tex.as_ptr(),tex.len(),width,height)!=0}
  }
  fn frame(&mut self,vertices:&[Vertex],out:Option<&mut [u8]>)->bool {
   if vertices.is_empty()||vertices.len()>self.capacity||vertices.len()%3!=0{return false;}
@@ -83,6 +90,16 @@ fn main(){
  close(pixel(&textured,8,55),[0,0,149,149]);
  close(pixel(&textured,55,55),[0,0,0,0]);
  close(pixel(&textured,32,32),[60,32,64,156]);
+ // Texture changes persist across frame calls; rejected updates leave it intact.
+ let mut texture_context=Context::with_texture(6,&tex,2,2).expect("textured context");
+ let rect=[a,b,c,a,c,d];let mut updated=vec![0u8;64*64*4];
+ assert!(texture_context.frame(&rect,Some(&mut updated)));assert_eq!(updated,textured);
+ let new_tex=[0,0,255,255, 255,0,0,255, 0,128,0,128, 0,0,0,0];
+ assert!(texture_context.texture(&new_tex,2,2));assert!(texture_context.frame(&rect,Some(&mut updated)));
+ close(pixel(&updated,8,8),[0,0,149,149]);close(pixel(&updated,55,8),[149,0,0,149]);
+ let prev=updated.clone();assert!(!texture_context.texture(&new_tex[..4],2,2));assert!(!texture_context.texture(&new_tex,1,4));
+ assert!(texture_context.frame(&rect,Some(&mut updated)));assert_eq!(updated,prev);
+ assert!(texture_context.texture(&tex,2,2));assert!(texture_context.frame(&rect,Some(&mut updated)));assert_eq!(updated,textured);
  let stress=stress_meshes(0.0);assert_eq!(stress.len(),100*9*9*6);let (model,_)=render(&stress);
  for row in 0..10 {for col in 0..10 {
   let x=(col as f32*6.4+3.2) as usize;let y=(row as f32*6.4+3.2) as usize;

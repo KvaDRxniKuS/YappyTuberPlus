@@ -46,7 +46,7 @@ typedef struct NativeGpuContext {
  WGPUShaderModule module; WGPURenderPipeline pipeline; WGPUBuffer vb,readback;
  WGPUTexture texture,msaa,image; WGPUTextureView view,msaa_view,image_view;
  WGPUSampler sampler; WGPUBindGroupLayout bind_layout; WGPUBindGroup bind_group;
- uint32_t width,height,capacity,stride; uint64_t total;
+ uint32_t width,height,capacity,stride,tex_width,tex_height; uint64_t total;
 } NativeGpuContext;
 
 void native_gpu_destroy(NativeGpuContext *c) {
@@ -64,7 +64,7 @@ NativeGpuContext *native_gpu_create(uint32_t count,uint32_t width,uint32_t heigh
 #endif
  if(wgpuGetVersion()!=0x1d000101u){fprintf(stderr,"probe requires wgpu-native v29.0.1.1\n");return NULL;}
  NativeGpuContext *c=calloc(1,sizeof(*c));if(!c)return NULL;
- c->width=width;c->height=height;c->capacity=count;
+ c->width=width;c->height=height;c->capacity=count;c->tex_width=tex_width;c->tex_height=tex_height;
   c->instance=wgpuCreateInstance(NULL);if(!c->instance)goto fail;
   /* wgpu-native v29.0.1.1 invokes adapter/device callbacks synchronously.
    * Its wgpuInstanceWaitAny is unimplemented. Do not generalize this bridge
@@ -107,6 +107,15 @@ NativeGpuContext *native_gpu_create(uint32_t count,uint32_t width,uint32_t heigh
   return c;
 fail:
   native_gpu_destroy(c);return NULL;
+}
+
+/* Replace image contents only when size and byte length match exactly. */
+int native_gpu_update_texture(NativeGpuContext *c,const uint8_t *texels,size_t length,uint32_t width,uint32_t height) {
+ if(!c||!texels||width!=c->tex_width||height!=c->tex_height||length!=(size_t)width*height*4)return 0;
+ WGPUTexelCopyTextureInfo dst=WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;dst.texture=c->image;dst.aspect=WGPUTextureAspect_All;
+ WGPUTexelCopyBufferLayout layout=WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;layout.bytesPerRow=width*4;layout.rowsPerImage=height;
+ WGPUExtent3D extent={width,height,1};wgpuQueueWriteTexture(c->queue,&dst,texels,length,&layout,&extent);
+ return 1;
 }
 
 /* Submit one scene and wait for completion, with optional synchronous
