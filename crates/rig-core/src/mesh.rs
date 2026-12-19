@@ -41,6 +41,8 @@ struct Binding { indices: [usize; 3], weights: [f64; 3] }
 
 
 impl CompiledMesh {
+    pub fn topology(&self)->(&[Vec2], &[usize]) {(&self.uv,&self.triangles)}
+
     /// Index validated topology once. Does not mutate source project data.
     /// Full project/schema validation remains the responsibility of the loader.
     pub fn compile(input: &MeshInput) -> Result<Self, String> {
@@ -221,7 +223,7 @@ mod tests {
             let start=Instant::now();let result:Vec<_>=meshes.iter().map(|m|m.evaluate(&base,&live)).collect();eval+=start.elapsed().as_secs_f64()*1000.0;
             let start=Instant::now();let encoded=serde_json::to_vec(&result).unwrap();json_ms+=start.elapsed().as_secs_f64()*1000.0;bytes=encoded.len();
             let slices:Vec<&[Vec2]>=result.iter().map(|mesh|mesh.targets.as_slice()).collect();
-            let start=Instant::now();let binary=crate::mesh_wire::encode_mesh_frame(1,&slices).unwrap();binary_ms+=start.elapsed().as_secs_f64()*1000.0;binary_bytes=binary.len();
+            let start=Instant::now();let binary=crate::mesh_wire::encode_mesh_frame(&[0;16],1,&slices).unwrap();binary_ms+=start.elapsed().as_secs_f64()*1000.0;binary_bytes=binary.len();
             std::hint::black_box((encoded,binary));
         }
         println!("native 100×100 ×20: evaluate {eval:.2} ms, JSON {json_ms:.2} ms ({bytes} bytes/frame), binary {binary_ms:.2} ms ({binary_bytes} bytes/frame); not IPC or WebView");

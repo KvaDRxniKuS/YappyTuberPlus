@@ -1,5 +1,6 @@
 pub mod mesh;
 pub mod mesh_wire;
+pub mod mesh_scene;
 mod model;
 mod physics;
 mod pulse;
