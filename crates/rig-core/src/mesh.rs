@@ -216,13 +216,15 @@ mod tests {
         }).collect();
         let mut base=MeshOffsets::new();let mut live=MeshOffsets::new();
         for id in &meshes[0].ids {base.insert(id.clone(),Vec2{x:1.0,y:2.0});live.insert(id.clone(),Vec2{x:3.0,y:4.0});}
-        let mut eval=0.0;let mut json_ms=0.0;let mut bytes=0;
+        let mut eval=0.0;let mut json_ms=0.0;let mut binary_ms=0.0;let mut bytes=0;let mut binary_bytes=0;
         for _ in 0..20 {
             let start=Instant::now();let result:Vec<_>=meshes.iter().map(|m|m.evaluate(&base,&live)).collect();eval+=start.elapsed().as_secs_f64()*1000.0;
             let start=Instant::now();let encoded=serde_json::to_vec(&result).unwrap();json_ms+=start.elapsed().as_secs_f64()*1000.0;bytes=encoded.len();
-            std::hint::black_box(encoded);
+            let slices:Vec<&[Vec2]>=result.iter().map(|mesh|mesh.targets.as_slice()).collect();
+            let start=Instant::now();let binary=crate::mesh_wire::encode_mesh_frame(1,&slices).unwrap();binary_ms+=start.elapsed().as_secs_f64()*1000.0;binary_bytes=binary.len();
+            std::hint::black_box((encoded,binary));
         }
-        println!("native 100×100 ×20: evaluate {eval:.2} ms, JSON {json_ms:.2} ms, bytes/frame {bytes}; not IPC or WebView");
+        println!("native 100×100 ×20: evaluate {eval:.2} ms, JSON {json_ms:.2} ms ({bytes} bytes/frame), binary {binary_ms:.2} ms ({binary_bytes} bytes/frame); not IPC or WebView");
     }
 
     #[test]
