@@ -1,6 +1,6 @@
 # Native offscreen rendering probe
 
-Standalone research harness, **not used by the application**. Rust builds triangle scenes; the C bridge submits a wgpu-native render pass and reads a small offscreen texture back. It checks premultiplied alpha, texture UVs and transparent borders, order, moving geometry, invalid input, and 100 separate 10×10 grids. The texture input must already be premultiplied RGBA8; conversion from application images is not implemented. The latter expands indices into triangles and is a correctness smoke test, not a representative benchmark. Every invocation recreates the device and waits for readback.
+Standalone research harness, **not used by the application**. Rust builds triangle scenes; the C bridge submits a wgpu-native render pass and reads a small offscreen texture back. It checks premultiplied alpha, texture UVs and transparent borders, order, moving geometry, invalid input, and 100 separate 10×10 grids. The texture input must already be premultiplied RGBA8; conversion from application images is not implemented. The grid scene expands indices into triangles. Each invocation creates a device, reuses its pipeline, texture, vertex buffer and readback buffer for a prepacked sequence of equal-sized frames, synchronously reads every frame back, and then destroys the resources. This is not an interactive rendering loop.
 
 Linux x86-64 requirements: rustc, gcc, ar, a working Vulkan implementation, and the extracted npm package `@wgpu-bun/linux-x64@29.1.0` (wgpu-native **v29.0.1.1**). This exact version is required: the bridge relies on its synchronous adapter/device callbacks and `wgpuDevicePoll` for mapping; `wgpuInstanceWaitAny` is unimplemented in that version. Do not substitute a different WebGPU implementation. Example:
 
@@ -21,4 +21,12 @@ npx playwright test tests/e2e/native-gpu-texture-parity.spec.ts
 
 The test compares premultiplied RGBA with tolerance 3/255, since Canvas `getImageData` returns straight alpha. It skips without the environment variable. It covers only this simple static rectangle; this is not general pixel parity. Browser and native adapters may differ. 
 
-Output identifies the adapter and backend; SwiftShader is software rendering, not evidence of a physical GPU test. This deliberately does not implement general Canvas/WebGL parity, masks, blend modes beyond source-over, clipping, persistent resources, native window presentation, loss recovery, application fallback, Windows, IPC, or OBS. No user-facing native viewport has been implemented. Never enable this probe in production.
+To run an optional synthetic timing including scene generation, device setup and 30 synchronously read-back frames:
+
+```sh
+NATIVE_GPU_BENCH=1 WGPU_SDK="$PWD/.cache/wgpu-probe/package" bash experiments/native-gpu/run-linux.sh
+```
+
+It builds all 30 expanded-vertex frames in memory first (about 47 MB of vertex data), uses one 1×1 texture and a 64×64 offscreen target, and alternates vertex positions. The setup and frames are timed together, with scene construction timed separately. It is not representative of real application rendering, GPU timing, display presentation, IPC, or FPS; results from software Vulkan are not hardware results.
+
+Output identifies the adapter and backend; SwiftShader is software rendering, not evidence of a physical GPU test. This deliberately does not implement general Canvas/WebGL parity, masks, blend modes beyond source-over, clipping, reusable resources across separate calls, native window presentation, loss recovery, application fallback, Windows, IPC, or OBS. No user-facing native viewport has been implemented. Never enable this probe in production.

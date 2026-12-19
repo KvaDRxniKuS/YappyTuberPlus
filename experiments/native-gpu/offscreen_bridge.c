@@ -1,6 +1,6 @@
 /* Offscreen research harness for wgpu-native v29.0.1.1 C ABI.
  * Not linked into the application. The Rust side owns and validates scene data.
- * A full renderer still needs textures, clipping, masks, device-loss handling,
+ * A full renderer still needs image loading, clipping, masks, device-loss handling,
  * surfaces, presentation, threading, and Windows integration. */
 #include <webgpu.h>
 #include <wgpu.h>
@@ -35,10 +35,11 @@ static const char *shader =
   /* Input texture is already premultiplied, as in the current WebGL upload. */
   "@fragment fn fs(i:VOut)->@location(0) vec4<f32> {let size=vec2<f32>(textureDimensions(image)); let coverage=clamp(i.uv*size+vec2<f32>(0.5),vec2<f32>(0.0),vec2<f32>(1.0))*clamp((vec2<f32>(1.0)-i.uv)*size+vec2<f32>(0.5),vec2<f32>(0.0),vec2<f32>(1.0)); let t=textureSample(image,image_sampler,clamp(i.uv,vec2<f32>(0.0),vec2<f32>(1.0)))*coverage.x*coverage.y; return vec4<f32>(t.rgb*i.color.rgb*i.color.a,t.a*i.color.a);}";
 
-/* One invocation creates and disposes a device. This is a correctness probe,
- * NOT a frame loop or performance benchmark. out has width*height*4 bytes. */
-int native_gpu_render(const float *vertices,uint32_t count,uint8_t *out,uint32_t width,uint32_t height,const uint8_t *texels,uint32_t tex_width,uint32_t tex_height,char *name,size_t name_size) {
-  if(!vertices||!out||!name||!name_size||!count||count%3||!width||!height||width>2048||height>2048||!texels||!tex_width||!tex_height||tex_width>2048||tex_height>2048)return 0;
+/* One invocation reuses one device and its resources across `frames` packed
+ * scenes of `count` vertices each. It synchronously reads back every frame,
+ * and returns only the last image. This is not a production frame loop. */
+int native_gpu_render(const float *vertices,uint32_t count,uint32_t frames,uint8_t *out,uint32_t width,uint32_t height,const uint8_t *texels,uint32_t tex_width,uint32_t tex_height,char *name,size_t name_size) {
+  if(!vertices||!out||!name||!name_size||!count||!frames||((size_t)count>SIZE_MAX/32/frames)||count%3||!width||!height||width>2048||height>2048||!texels||!tex_width||!tex_height||tex_width>2048||tex_height>2048)return 0;
   if(wgpuGetVersion()!=0x1d000101u){fprintf(stderr,"probe requires wgpu-native v29.0.1.1\n");return 0;}
   int ok=0,mapped=0;WGPUInstance instance=NULL;WGPUAdapter adapter=NULL;WGPUDevice device=NULL;WGPUQueue queue=NULL;
   WGPUShaderModule module=NULL;WGPURenderPipeline pipeline=NULL;WGPUBuffer vb=NULL,readback=NULL;WGPUTexture texture=NULL;WGPUTextureView view=NULL;
@@ -76,12 +77,13 @@ int native_gpu_render(const float *vertices,uint32_t count,uint8_t *out,uint32_t
   WGPUBindGroupEntry entries[2]={WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT};entries[0].binding=0;entries[0].textureView=image_view;entries[1].binding=1;entries[1].sampler=sampler;
   WGPUBindGroupDescriptor bg=WGPU_BIND_GROUP_DESCRIPTOR_INIT;bg.layout=bind_layout;bg.entryCount=2;bg.entries=entries;bind_group=wgpuDeviceCreateBindGroup(device,&bg);if(!bind_group)goto cleanup;
   WGPUBufferDescriptor vd=WGPU_BUFFER_DESCRIPTOR_INIT;vd.size=(uint64_t)count*32;vd.usage=WGPUBufferUsage_Vertex|WGPUBufferUsage_CopyDst;vb=wgpuDeviceCreateBuffer(device,&vd);if(!vb)goto cleanup;
-  wgpuQueueWriteBuffer(queue,vb,0,vertices,(size_t)count*32);
   uint32_t stride=(width*4+255)&~255u;uint64_t total=(uint64_t)stride*height;
   WGPUBufferDescriptor rd=WGPU_BUFFER_DESCRIPTOR_INIT;rd.size=total;rd.usage=WGPUBufferUsage_CopyDst|WGPUBufferUsage_MapRead;readback=wgpuDeviceCreateBuffer(device,&rd);if(!readback)goto cleanup;
   WGPUExtent3D extent={.width=width,.height=height,.depthOrArrayLayers=1};WGPUTextureDescriptor td=WGPU_TEXTURE_DESCRIPTOR_INIT;
   td.size=extent;td.mipLevelCount=1;td.sampleCount=1;td.dimension=WGPUTextureDimension_2D;td.format=WGPUTextureFormat_RGBA8Unorm;td.usage=WGPUTextureUsage_RenderAttachment|WGPUTextureUsage_CopySrc;
   texture=wgpuDeviceCreateTexture(device,&td);if(!texture)goto cleanup;view=wgpuTextureCreateView(texture,NULL);if(!view)goto cleanup;
+  for(uint32_t frame=0;frame<frames;frame++){
+  wgpuQueueWriteBuffer(queue,vb,0,vertices+(size_t)frame*count*8,(size_t)count*32);
   encoder=wgpuDeviceCreateCommandEncoder(device,NULL);if(!encoder)goto cleanup;
   WGPURenderPassColorAttachment attachment=WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;attachment.view=view;attachment.loadOp=WGPULoadOp_Clear;attachment.storeOp=WGPUStoreOp_Store;attachment.depthSlice=WGPU_DEPTH_SLICE_UNDEFINED;attachment.clearValue=(WGPUColor){0,0,0,0};
   WGPURenderPassDescriptor rp=WGPU_RENDER_PASS_DESCRIPTOR_INIT;rp.colorAttachmentCount=1;rp.colorAttachments=&attachment;
@@ -95,7 +97,11 @@ int native_gpu_render(const float *vertices,uint32_t count,uint8_t *out,uint32_t
   wgpuBufferMapAsync(readback,WGPUMapMode_Read,0,total,(WGPUBufferMapCallbackInfo){.callback=on_map,.userdata1=map});wgpuDevicePoll(device,true,NULL);
   mapped=atomic_load(&map->done)&&atomic_load(&map->ok);release_map(map);
   if(!mapped)goto cleanup;const uint8_t *data=wgpuBufferGetConstMappedRange(readback,0,total);if(!data)goto cleanup;
-  for(uint32_t y=0;y<height;y++)memcpy(out+(size_t)y*width*4,data+(size_t)y*stride,(size_t)width*4);ok=1;
+  for(uint32_t y=0;y<height;y++)memcpy(out+(size_t)y*width*4,data+(size_t)y*stride,(size_t)width*4);
+  wgpuBufferUnmap(readback);mapped=0;
+  wgpuCommandBufferRelease(command);command=NULL;wgpuCommandEncoderRelease(encoder);encoder=NULL;
+  }
+  ok=1;
 cleanup:
   if(mapped)wgpuBufferUnmap(readback);if(command)wgpuCommandBufferRelease(command);if(pass)wgpuRenderPassEncoderRelease(pass);if(encoder)wgpuCommandEncoderRelease(encoder);
   if(bind_group)wgpuBindGroupRelease(bind_group);if(bind_layout)wgpuBindGroupLayoutRelease(bind_layout);if(sampler)wgpuSamplerRelease(sampler);if(image_view)wgpuTextureViewRelease(image_view);if(image)wgpuTextureRelease(image);
