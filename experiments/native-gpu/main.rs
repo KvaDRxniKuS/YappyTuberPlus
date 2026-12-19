@@ -48,6 +48,16 @@ fn main(){
  let c=v(1.0,-1.0,1.0,1.0);let d=v(-1.0,-1.0,0.0,1.0);
  let (textured,_)=render_texture(&[a,b,c,a,c,d],&tex,2,2);
  if let Ok(path)=std::env::var("NATIVE_GPU_TEXTURE_OUTPUT"){std::fs::write(path,&textured).expect("write RGBA output");}
+ if let Ok(path)=std::env::var("NATIVE_GPU_ROTATED_OUTPUT"){
+  // Match the transform and UVs in the corresponding browser test.
+  let point=|x:f32,y:f32,u:f32,v:f32|{
+   let px=0.91*x-0.26*y+12.3;let py=0.26*x+0.91*y+9.7;
+   Vertex{x:px/32.0-1.0,y:1.0-py/32.0,r:1.0,g:1.0,b:1.0,a:0.75,u,v}
+  };
+  let a=point(0.0,0.0,-0.2,0.0);let b=point(32.0,0.0,1.15,0.0);
+  let c=point(32.0,32.0,1.15,1.0);let d=point(0.0,32.0,-0.2,1.0);
+  let (rotated,_)=render_texture(&[a,b,c,a,c,d],&tex,2,2);std::fs::write(path,rotated).expect("write rotated RGBA output");
+ }
  close(pixel(&textured,8,8),[149,0,0,149]);
  close(pixel(&textured,55,8),[0,75,0,75]);
  close(pixel(&textured,8,55),[0,0,149,149]);

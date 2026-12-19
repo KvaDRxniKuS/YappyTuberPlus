@@ -42,7 +42,7 @@ int native_gpu_render(const float *vertices,uint32_t count,uint32_t frames,uint8
   if(!vertices||!out||!name||!name_size||!count||!frames||((size_t)count>SIZE_MAX/32/frames)||count%3||!width||!height||width>2048||height>2048||!texels||!tex_width||!tex_height||tex_width>2048||tex_height>2048)return 0;
   if(wgpuGetVersion()!=0x1d000101u){fprintf(stderr,"probe requires wgpu-native v29.0.1.1\n");return 0;}
   int ok=0,mapped=0;WGPUInstance instance=NULL;WGPUAdapter adapter=NULL;WGPUDevice device=NULL;WGPUQueue queue=NULL;
-  WGPUShaderModule module=NULL;WGPURenderPipeline pipeline=NULL;WGPUBuffer vb=NULL,readback=NULL;WGPUTexture texture=NULL;WGPUTextureView view=NULL;
+  WGPUShaderModule module=NULL;WGPURenderPipeline pipeline=NULL;WGPUBuffer vb=NULL,readback=NULL;WGPUTexture texture=NULL,msaa=NULL;WGPUTextureView view=NULL,msaa_view=NULL;
   WGPUTexture image=NULL;WGPUTextureView image_view=NULL;WGPUSampler sampler=NULL;WGPUBindGroupLayout bind_layout=NULL;WGPUBindGroup bind_group=NULL;
   WGPUCommandEncoder encoder=NULL;WGPURenderPassEncoder pass=NULL;WGPUCommandBuffer command=NULL;
   instance=wgpuCreateInstance(NULL);if(!instance)goto cleanup;
@@ -62,7 +62,7 @@ int native_gpu_render(const float *vertices,uint32_t count,uint32_t frames,uint8
   WGPUBlendState blend=WGPU_BLEND_STATE_INIT;blend.color.operation=blend.alpha.operation=WGPUBlendOperation_Add;blend.color.srcFactor=blend.alpha.srcFactor=WGPUBlendFactor_One;blend.color.dstFactor=blend.alpha.dstFactor=WGPUBlendFactor_OneMinusSrcAlpha;
   WGPUColorTargetState target=WGPU_COLOR_TARGET_STATE_INIT;target.format=WGPUTextureFormat_RGBA8Unorm;target.blend=&blend;target.writeMask=WGPUColorWriteMask_All;
   WGPUFragmentState fragment=WGPU_FRAGMENT_STATE_INIT;fragment.module=module;fragment.entryPoint=(WGPUStringView){"fs",WGPU_STRLEN};fragment.targetCount=1;fragment.targets=&target;
-  WGPURenderPipelineDescriptor pd=WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;pd.vertex.module=module;pd.vertex.entryPoint=(WGPUStringView){"vs",WGPU_STRLEN};pd.vertex.bufferCount=1;pd.vertex.buffers=&layout;pd.fragment=&fragment;pd.primitive.topology=WGPUPrimitiveTopology_TriangleList;pd.multisample.count=1;pd.multisample.mask=0xffffffff;
+  WGPURenderPipelineDescriptor pd=WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;pd.vertex.module=module;pd.vertex.entryPoint=(WGPUStringView){"vs",WGPU_STRLEN};pd.vertex.bufferCount=1;pd.vertex.buffers=&layout;pd.fragment=&fragment;pd.primitive.topology=WGPUPrimitiveTopology_TriangleList;pd.multisample.count=4;pd.multisample.mask=0xffffffff;
   pipeline=wgpuDeviceCreateRenderPipeline(device,&pd);if(!pipeline)goto cleanup;
   WGPUTextureDescriptor image_desc=WGPU_TEXTURE_DESCRIPTOR_INIT;
   image_desc.size=(WGPUExtent3D){tex_width,tex_height,1};image_desc.mipLevelCount=1;image_desc.sampleCount=1;image_desc.dimension=WGPUTextureDimension_2D;image_desc.format=WGPUTextureFormat_RGBA8Unorm;image_desc.usage=WGPUTextureUsage_TextureBinding|WGPUTextureUsage_CopyDst;
@@ -82,10 +82,11 @@ int native_gpu_render(const float *vertices,uint32_t count,uint32_t frames,uint8
   WGPUExtent3D extent={.width=width,.height=height,.depthOrArrayLayers=1};WGPUTextureDescriptor td=WGPU_TEXTURE_DESCRIPTOR_INIT;
   td.size=extent;td.mipLevelCount=1;td.sampleCount=1;td.dimension=WGPUTextureDimension_2D;td.format=WGPUTextureFormat_RGBA8Unorm;td.usage=WGPUTextureUsage_RenderAttachment|WGPUTextureUsage_CopySrc;
   texture=wgpuDeviceCreateTexture(device,&td);if(!texture)goto cleanup;view=wgpuTextureCreateView(texture,NULL);if(!view)goto cleanup;
+  td.sampleCount=4;td.usage=WGPUTextureUsage_RenderAttachment;msaa=wgpuDeviceCreateTexture(device,&td);if(!msaa)goto cleanup;msaa_view=wgpuTextureCreateView(msaa,NULL);if(!msaa_view)goto cleanup;
   for(uint32_t frame=0;frame<frames;frame++){
   wgpuQueueWriteBuffer(queue,vb,0,vertices+(size_t)frame*count*8,(size_t)count*32);
   encoder=wgpuDeviceCreateCommandEncoder(device,NULL);if(!encoder)goto cleanup;
-  WGPURenderPassColorAttachment attachment=WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;attachment.view=view;attachment.loadOp=WGPULoadOp_Clear;attachment.storeOp=WGPUStoreOp_Store;attachment.depthSlice=WGPU_DEPTH_SLICE_UNDEFINED;attachment.clearValue=(WGPUColor){0,0,0,0};
+  WGPURenderPassColorAttachment attachment=WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;attachment.view=msaa_view;attachment.resolveTarget=view;attachment.loadOp=WGPULoadOp_Clear;attachment.storeOp=WGPUStoreOp_Store;attachment.depthSlice=WGPU_DEPTH_SLICE_UNDEFINED;attachment.clearValue=(WGPUColor){0,0,0,0};
   WGPURenderPassDescriptor rp=WGPU_RENDER_PASS_DESCRIPTOR_INIT;rp.colorAttachmentCount=1;rp.colorAttachments=&attachment;
   pass=wgpuCommandEncoderBeginRenderPass(encoder,&rp);if(!pass)goto cleanup;
   wgpuRenderPassEncoderSetPipeline(pass,pipeline);wgpuRenderPassEncoderSetBindGroup(pass,0,bind_group,0,NULL);wgpuRenderPassEncoderSetVertexBuffer(pass,0,vb,0,(uint64_t)count*32);wgpuRenderPassEncoderDraw(pass,count,1,0,0);wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);pass=NULL;
@@ -105,7 +106,7 @@ int native_gpu_render(const float *vertices,uint32_t count,uint32_t frames,uint8
 cleanup:
   if(mapped)wgpuBufferUnmap(readback);if(command)wgpuCommandBufferRelease(command);if(pass)wgpuRenderPassEncoderRelease(pass);if(encoder)wgpuCommandEncoderRelease(encoder);
   if(bind_group)wgpuBindGroupRelease(bind_group);if(bind_layout)wgpuBindGroupLayoutRelease(bind_layout);if(sampler)wgpuSamplerRelease(sampler);if(image_view)wgpuTextureViewRelease(image_view);if(image)wgpuTextureRelease(image);
-  if(view)wgpuTextureViewRelease(view);if(texture)wgpuTextureRelease(texture);if(readback)wgpuBufferRelease(readback);if(vb)wgpuBufferRelease(vb);
+  if(msaa_view)wgpuTextureViewRelease(msaa_view);if(msaa)wgpuTextureRelease(msaa);if(view)wgpuTextureViewRelease(view);if(texture)wgpuTextureRelease(texture);if(readback)wgpuBufferRelease(readback);if(vb)wgpuBufferRelease(vb);
   if(pipeline)wgpuRenderPipelineRelease(pipeline);if(module)wgpuShaderModuleRelease(module);if(queue)wgpuQueueRelease(queue);if(device)wgpuDeviceRelease(device);if(adapter)wgpuAdapterRelease(adapter);if(instance)wgpuInstanceRelease(instance);
   return ok;
 }

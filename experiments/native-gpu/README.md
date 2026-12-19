@@ -15,11 +15,12 @@ To compare one 2×2 textured rectangle against the current browser renderer, fir
 
 ```sh
 export NATIVE_GPU_TEXTURE_OUTPUT="$PWD/.cache/native-gpu-probe/texture.rgba"
+export NATIVE_GPU_ROTATED_OUTPUT="$PWD/.cache/native-gpu-probe/rotated.rgba"
 WGPU_SDK="$PWD/.cache/wgpu-probe/package" bash experiments/native-gpu/run-linux.sh
 npx playwright test tests/e2e/native-gpu-texture-parity.spec.ts
 ```
 
-The test compares premultiplied RGBA with tolerance 3/255, since Canvas `getImageData` returns straight alpha. It skips without the environment variable. It covers only this simple static rectangle; this is not general pixel parity. Browser and native adapters may differ. 
+The test compares premultiplied RGBA with tolerance 3/255, since Canvas `getImageData` returns straight alpha. It skips without the environment variable. A second test compares a rotated, fractional-position rectangle with UVs outside the image and 0.75 opacity. Its **full-image parity assertion is expected to fail**: even with four-sample antialiasing, edge pixels differ. This is a blocker, not permission to enable the native path. Test results depend on the adapters; inspect the logged differences. Both tests skip independently without their output environment variables. They do not establish general pixel parity. 
 
 To run an optional synthetic timing including scene generation, device setup and 30 synchronously read-back frames:
 
@@ -27,6 +28,6 @@ To run an optional synthetic timing including scene generation, device setup and
 NATIVE_GPU_BENCH=1 WGPU_SDK="$PWD/.cache/wgpu-probe/package" bash experiments/native-gpu/run-linux.sh
 ```
 
-It builds all 30 expanded-vertex frames in memory first (about 47 MB of vertex data), uses one 1×1 texture and a 64×64 offscreen target, and alternates vertex positions. The setup and frames are timed together, with scene construction timed separately. It is not representative of real application rendering, GPU timing, display presentation, IPC, or FPS; results from software Vulkan are not hardware results.
+It builds all 30 expanded-vertex frames in memory first (about 47 MB of vertex data), uses one 1×1 texture and a 64×64 offscreen target with 4× MSAA, and alternates vertex positions. The setup and frames are timed together, with scene construction timed separately. It is not representative of real application rendering, GPU timing, display presentation, IPC, or FPS; results from software Vulkan are not hardware results.
 
 Output identifies the adapter and backend; SwiftShader is software rendering, not evidence of a physical GPU test. This deliberately does not implement general Canvas/WebGL parity, masks, blend modes beyond source-over, clipping, reusable resources across separate calls, native window presentation, loss recovery, application fallback, Windows, IPC, or OBS. No user-facing native viewport has been implemented. Never enable this probe in production.
