@@ -1612,13 +1612,8 @@ impl Rig {
         // general evaluator below.
         #[cfg(test)] let iterative_inheritance=!self.legacy_inheritance;
         #[cfg(not(test))] let iterative_inheritance=true;
-        if iterative_inheritance {
-            if let NodeKey::Param(id,param)=key {
-                if !param.media_only() && !self.expressions.contains_key(key)
-                    && self.object_indices.get(id).and_then(|i|self.preset.objects[*i].parent_id.as_ref()).is_some() {
-                    return self.eval_inherited_chain(key);
-                }
-            }
+        if iterative_inheritance && self.inherited_chain_step(key).is_some() {
+            return self.eval_inherited_chain(key);
         }
         self.visiting_index.insert(key.clone(), self.visiting.len());
         self.visiting.push(key.clone());
@@ -1676,23 +1671,34 @@ impl Rig {
         value
     }
 
+    /// Returns parent and whether the default X/Y follow transform is needed.
+    /// An explicit `inherit` expression is not equivalent to that default.
+    fn inherited_chain_step(&self,key:&NodeKey)->Option<(String,bool)> {
+        let NodeKey::Param(id,param)=key else {return None};
+        let parent=self.object_indices.get(id).and_then(|i|self.preset.objects[*i].parent_id.clone())?;
+        match self.expressions.get(key) {
+            None if !param.media_only()=>Some((parent,true)),
+            Some(expr) if !self.bindings.contains_key("inherit") && matches!(expr.as_ref(),Expr::Name(name) if name=="inherit")=>Some((parent,false)),
+            _=>None,
+        }
+    }
+
     fn eval_inherited_chain(&mut self,start:&NodeKey)->f64 {
-        let mut path:Vec<(NodeKey,String)>=Vec::new();
+        let mut path:Vec<(NodeKey,String,bool)>=Vec::new();
         let mut next=start.clone();
         loop {
-            if self.cache.contains_key(&next)||self.visiting_index.contains_key(&next)||self.expressions.contains_key(&next) {break;}
-            let NodeKey::Param(id,param)=&next else {break};
-            if param.media_only(){break;}
-            let Some(parent)=self.object_indices.get(id).and_then(|i|self.preset.objects[*i].parent_id.clone()) else {break};
+            if self.cache.contains_key(&next)||self.visiting_index.contains_key(&next) {break;}
+            let Some((parent,follow_default))=self.inherited_chain_step(&next) else {break};
+            let NodeKey::Param(_,param)=&next else {unreachable!()};
             let following=NodeKey::Param(parent.clone(),*param);
             self.visiting_index.insert(next.clone(),self.visiting.len());
             self.visiting.push(next.clone());
-            path.push((next,parent));next=following;
+            path.push((next,parent,follow_default));next=following;
         }
         let mut inherited=self.eval_node(&next);
-        while let Some((key,parent))=path.pop() {
+        while let Some((key,parent,follow_default))=path.pop() {
             let value=if let NodeKey::Param(id,param)=&key {
-                if matches!(param,Param::X|Param::Y) {
+                if follow_default && matches!(param,Param::X|Param::Y) {
                     let offset=self.offset_for(id);
                     let followed=self.follow_vector(offset,&parent);
                     inherited+if *param==Param::X {followed.x}else{followed.y}
@@ -4009,7 +4015,7 @@ mod tests {
 
     #[test]
     fn iterative_inheritance_matches_legacy_with_expressions_and_cycles() {
-        for (root_script,middle_script) in [("", ""), ("rotation = 30\nsizeX = 1.5", ""), ("x = leaf.x + 1", ""), ("visible = 0.5", ""), ("rotation = leaf.x", "sizeX = leaf.x + 1"), ("x = middle.y", "y = leaf.x + 1"), ("", "x = inherit + 5\nrotation = 15")] {
+        for (root_script,middle_script) in [("", ""), ("rotation = 30\nsizeX = 1.5", ""), ("x = leaf.x + 1", ""), ("visible = 0.5", ""), ("rotation = leaf.x", "sizeX = leaf.x + 1"), ("x = middle.y", "y = leaf.x + 1"), ("", "x = inherit + 5\nrotation = 15"), ("rotation = 45", "x = inherit\ny = inherit\nsizeX = inherit")] {
             let mut objects=vec![object("leaf",Some("middle"),""),object("middle",Some("root"),middle_script),object("root",None,root_script)];
             objects[0].base.x=40.0;objects[1].base.y=20.0;
             let scene=preset(objects,"");let mut old=Rig::new(scene.clone()).unwrap();old.legacy_inheritance=true;
@@ -4024,16 +4030,28 @@ mod tests {
     }
 
     #[test]
-    fn deep_default_inheritance_ticks_on_small_stack() {
+    fn inherited_chain_respects_event_binding_named_inherit() {
+        let scene=preset(vec![object("child",Some("parent"),"x = inherit"),object("parent",None,"x = 10")],"");
+        let mut old=Rig::new(scene.clone()).unwrap();old.legacy_inheritance=true;
+        let mut new=Rig::new(scene).unwrap();
+        old.bindings.insert("inherit".into(),Value::Number(42.0));new.bindings.insert("inherit".into(),Value::Number(42.0));
+        let key=NodeKey::Param("child".into(),Param::X);assert_eq!(old.eval_node(&key),42.0);assert_eq!(new.eval_node(&key),42.0);
+    }
+
+    #[test]
+    fn deep_default_and_explicit_inheritance_tick_on_small_stack() {
         let worker=std::thread::Builder::new().stack_size(512*1024).spawn(||{
             let count=8000;
             let objects:Vec<_>=(0..count).map(|i| {
                 let parent=if i+1<count {Some(format!("obj_{}",i+1))}else{None};
                 object(&format!("obj_{}",i),parent.as_deref(),"")
             }).collect();
-            let mut rig=Rig::new(preset(objects,"")).unwrap();let frame=tick(&mut rig,0.0);
-            assert_eq!(frame.objects.len(),count);assert_eq!(frame.objects["obj_0"]["sizeX"],1.0);
-            assert!(frame.diagnostics.is_empty(),"{:?}",frame.diagnostics);
+            let mut explicit=objects.clone();for object in explicit.iter_mut().take(count-1){object.script="x = inherit\nsizeX = inherit".into();}
+            for scene in [objects,explicit] {
+                let mut rig=Rig::new(preset(scene,"")).unwrap();let frame=tick(&mut rig,0.0);
+                assert_eq!(frame.objects.len(),count);assert_eq!(frame.objects["obj_0"]["sizeX"],1.0);
+                assert!(frame.diagnostics.is_empty(),"{:?}",frame.diagnostics);
+            }
         }).unwrap();worker.join().unwrap();
     }
 
