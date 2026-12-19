@@ -309,6 +309,7 @@ pub struct Rig {
     previous_locals: HashMap<(String, String), f64>,
     cache: HashMap<NodeKey, f64>,
     visiting: Vec<NodeKey>,
+    visiting_index: HashMap<NodeKey, usize>,
     cycle_nodes: BTreeSet<NodeKey>,
     diagnostics: BTreeSet<String>,
     states: HashMap<StateKey, RuntimeState>,
@@ -909,6 +910,7 @@ impl Rig {
             previous_locals: HashMap::new(),
             cache: HashMap::new(),
             visiting: Vec::new(),
+            visiting_index: HashMap::new(),
             cycle_nodes: BTreeSet::new(),
             diagnostics: BTreeSet::new(),
             states: HashMap::new(),
@@ -975,6 +977,7 @@ impl Rig {
             self.inputs = inputs;
             self.cache.clear();
             self.visiting.clear();
+            self.visiting_index.clear();
             self.diagnostics.clear();
             let mut frame = self.previous.clone();
             frame.dt = 0.0;
@@ -1052,6 +1055,7 @@ impl Rig {
         self.record_edge_marks();
         self.cache.clear();
         self.visiting.clear();
+        self.visiting_index.clear();
         self.cycle_nodes.clear();
         self.diagnostics.clear();
         // Переопределения и события уже обнулены выше, до стоп-кадра.
@@ -1565,7 +1569,7 @@ impl Rig {
         if let Some(value) = self.cache.get(key) {
             return *value;
         }
-        if let Some(position) = self.visiting.iter().position(|item| item == key) {
+        if let Some(&position) = self.visiting_index.get(key) {
             let cycle: Vec<NodeKey> = self.visiting[position..].to_vec();
             for node in &cycle {
                 self.cycle_nodes.insert(node.clone());
@@ -1587,6 +1591,7 @@ impl Rig {
             }
         }
 
+        self.visiting_index.insert(key.clone(), self.visiting.len());
         self.visiting.push(key.clone());
         let expression = self.expressions.get(key).cloned();
         let value = if let Some(expression) = expression {
@@ -1617,6 +1622,7 @@ impl Rig {
             }
         };
         self.visiting.pop();
+        self.visiting_index.remove(key);
 
         let mut value = if value.is_finite() {
             value
@@ -3938,6 +3944,16 @@ mod tests {
             .any(|message| message.contains("цикл")));
         assert_eq!(first.objects["a"]["x"], 0.0);
         assert_eq!(first.objects["a"]["y"], 0.0);
+    }
+
+    #[test]
+    fn dependency_visit_index_resets_after_cycles_pause_and_restart() {
+        let mut rig=Rig::new(preset(vec![object("a",None,"x = y + 1\ny = x + 1")],"")).unwrap();
+        for (time,paused,reset) in [(0.0,false,false),(0.1,true,false),(0.2,false,false),(0.3,false,true)] {
+            let frame=rig.tick(time,InputValues::default(),paused,reset,None);
+            assert!(rig.visiting.is_empty());assert!(rig.visiting_index.is_empty());
+            if !paused {assert!(frame.diagnostics.iter().any(|line|line.contains("цикл")));}
+        }
     }
 
     #[test]
