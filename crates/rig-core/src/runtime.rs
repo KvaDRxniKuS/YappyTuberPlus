@@ -956,11 +956,24 @@ impl Rig {
     pub fn tick(
         &mut self,
         now: f64,
-        mut inputs: InputValues,
+        inputs: InputValues,
         paused: bool,
         reset_clock: bool,
         step_dt: Option<f64>,
     ) -> Frame {
+        self.tick_ref(now,inputs,paused,reset_clock,step_dt).into_owned()
+    }
+
+    /// The native scheduler can serialize the retained frame directly. Paused
+    /// snapshots remain owned and do not overwrite the previous running frame.
+    fn tick_ref(
+        &mut self,
+        now: f64,
+        mut inputs: InputValues,
+        paused: bool,
+        reset_clock: bool,
+        step_dt: Option<f64>,
+    ) -> std::borrow::Cow<'_,Frame> {
         self.now = if now.is_finite() { now } else { self.now };
         // «Стоп» и перезапуск обнуляют события и переопределения текста ещё до
         // стоп-кадра: следующее нажатие снова первое, а текст — базовый.
@@ -997,7 +1010,7 @@ impl Rig {
             // «Стопа», а не только после «Продолжить». Переопределения из событий
             // здесь уже сняты (reset_clock), поэтому в кадре именно база.
             frame.texts = self.texts_now();
-            return frame;
+            return std::borrow::Cow::Owned(frame);
         }
 
         let actual_dt = if let Some(step) = step_dt {
@@ -1211,8 +1224,8 @@ impl Rig {
             }
         }
         self.previous_locals = locals;
-        self.previous = frame.clone();
-        frame
+        self.previous = frame;
+        std::borrow::Cow::Borrowed(&self.previous)
     }
 
     /// Отмечает входы, у которых значение поднялось с нуля.
@@ -3461,7 +3474,7 @@ impl RuntimeStore {
             if let Some(rig)=self.rigs.get_mut(&handle) {
                 #[derive(serde::Serialize)]
                 struct FrameReply<'a> {ok:bool,frame:&'a Frame}
-                let frame=rig.tick(now,inputs,paused,reset_clock,step_dt);
+                let frame=rig.tick_ref(now,inputs,paused,reset_clock,step_dt);
                 return serde_json::to_string(&FrameReply{ok:true,frame:&frame})
                     .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"serialization error\"}".into());
             }
