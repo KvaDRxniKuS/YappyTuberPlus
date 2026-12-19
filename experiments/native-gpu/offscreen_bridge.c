@@ -1,0 +1,89 @@
+/* Offscreen research harness for wgpu-native v29.0.1.1 C ABI.
+ * Not linked into the application. The Rust side owns and validates scene data.
+ * A full renderer still needs textures, clipping, masks, device-loss handling,
+ * surfaces, presentation, threading, and Windows integration. */
+#include <webgpu.h>
+#include <wgpu.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+
+static void on_adapter(WGPURequestAdapterStatus status, WGPUAdapter adapter, WGPUStringView msg, void *out, void *unused) {
+  (void)unused;if(status==WGPURequestAdapterStatus_Success) *(WGPUAdapter*)out=adapter;
+  else fprintf(stderr,"adapter: %.*s\n",(int)msg.length,msg.data?msg.data:"");
+}
+static void on_device(WGPURequestDeviceStatus status, WGPUDevice device, WGPUStringView msg, void *out, void *unused) {
+  (void)unused;if(status==WGPURequestDeviceStatus_Success) *(WGPUDevice*)out=device;
+  else fprintf(stderr,"device: %.*s\n",(int)msg.length,msg.data?msg.data:"");
+}
+typedef struct {atomic_int refs,done,ok;} MapState;
+static void release_map(MapState *state){if(atomic_fetch_sub(&state->refs,1)==1)free(state);}
+static void on_map(WGPUMapAsyncStatus status,WGPUStringView msg,void *out,void *unused) {
+  (void)unused;MapState *state=out;
+  if(status==WGPUMapAsyncStatus_Success)atomic_store(&state->ok,1);
+  else fprintf(stderr,"map: %.*s\n",(int)msg.length,msg.data?msg.data:"");
+  atomic_store(&state->done,1);release_map(state);
+}
+static const char *shader =
+  "struct VOut { @builtin(position) p:vec4<f32>, @location(0) color:vec4<f32> };\n"
+  "@vertex fn vs(@location(0) p:vec2<f32>, @location(1) c:vec4<f32>)->VOut {"
+  "var o:VOut; o.p=vec4<f32>(p,0.0,1.0); o.color=c; return o; }\n"
+  "@fragment fn fs(i:VOut)->@location(0) vec4<f32> {return vec4<f32>(i.color.rgb*i.color.a,i.color.a);}";
+
+/* One invocation creates and disposes a device. This is a correctness probe,
+ * NOT a frame loop or performance benchmark. out has width*height*4 bytes. */
+int native_gpu_render(const float *vertices,uint32_t count,uint8_t *out,uint32_t width,uint32_t height,char *name,size_t name_size) {
+  if(!vertices||!out||!name||!name_size||!count||count%3||!width||!height||width>2048||height>2048)return 0;
+  if(wgpuGetVersion()!=0x1d000101u){fprintf(stderr,"probe requires wgpu-native v29.0.1.1\n");return 0;}
+  int ok=0,mapped=0;WGPUInstance instance=NULL;WGPUAdapter adapter=NULL;WGPUDevice device=NULL;WGPUQueue queue=NULL;
+  WGPUShaderModule module=NULL;WGPURenderPipeline pipeline=NULL;WGPUBuffer vb=NULL,readback=NULL;WGPUTexture texture=NULL;WGPUTextureView view=NULL;
+  WGPUCommandEncoder encoder=NULL;WGPURenderPassEncoder pass=NULL;WGPUCommandBuffer command=NULL;
+  instance=wgpuCreateInstance(NULL);if(!instance)goto cleanup;
+  /* wgpu-native v29.0.1.1 invokes adapter/device callbacks synchronously.
+   * Its wgpuInstanceWaitAny is unimplemented. Do not generalize this bridge
+   * to other WebGPU implementations or versions. */
+  wgpuInstanceRequestAdapter(instance,NULL,(WGPURequestAdapterCallbackInfo){.callback=on_adapter,.userdata1=&adapter});
+  if(!adapter){fprintf(stderr,"adapter unavailable\n");goto cleanup;}
+  WGPUAdapterInfo info=WGPU_ADAPTER_INFO_INIT;
+  if(wgpuAdapterGetInfo(adapter,&info)==WGPUStatus_Success){snprintf(name,name_size,"%.*s (backend=%d, type=%d)",(int)info.device.length,info.device.data?info.device.data:"",(int)info.backendType,(int)info.adapterType);wgpuAdapterInfoFreeMembers(info);}
+  wgpuAdapterRequestDevice(adapter,NULL,(WGPURequestDeviceCallbackInfo){.callback=on_device,.userdata1=&device});
+  if(!device){fprintf(stderr,"device unavailable\n");goto cleanup;}queue=wgpuDeviceGetQueue(device);if(!queue)goto cleanup;
+  WGPUShaderSourceWGSL wgsl=WGPU_SHADER_SOURCE_WGSL_INIT;wgsl.code=(WGPUStringView){shader,WGPU_STRLEN};
+  WGPUShaderModuleDescriptor sd=WGPU_SHADER_MODULE_DESCRIPTOR_INIT;sd.nextInChain=&wgsl.chain;module=wgpuDeviceCreateShaderModule(device,&sd);if(!module)goto cleanup;
+  WGPUVertexAttribute attrs[2]={{.format=WGPUVertexFormat_Float32x2,.offset=0,.shaderLocation=0},{.format=WGPUVertexFormat_Float32x4,.offset=8,.shaderLocation=1}};
+  WGPUVertexBufferLayout layout=WGPU_VERTEX_BUFFER_LAYOUT_INIT;layout.stepMode=WGPUVertexStepMode_Vertex;layout.arrayStride=24;layout.attributeCount=2;layout.attributes=attrs;
+  WGPUBlendState blend=WGPU_BLEND_STATE_INIT;blend.color.operation=blend.alpha.operation=WGPUBlendOperation_Add;blend.color.srcFactor=blend.alpha.srcFactor=WGPUBlendFactor_One;blend.color.dstFactor=blend.alpha.dstFactor=WGPUBlendFactor_OneMinusSrcAlpha;
+  WGPUColorTargetState target=WGPU_COLOR_TARGET_STATE_INIT;target.format=WGPUTextureFormat_RGBA8Unorm;target.blend=&blend;target.writeMask=WGPUColorWriteMask_All;
+  WGPUFragmentState fragment=WGPU_FRAGMENT_STATE_INIT;fragment.module=module;fragment.entryPoint=(WGPUStringView){"fs",WGPU_STRLEN};fragment.targetCount=1;fragment.targets=&target;
+  WGPURenderPipelineDescriptor pd=WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;pd.vertex.module=module;pd.vertex.entryPoint=(WGPUStringView){"vs",WGPU_STRLEN};pd.vertex.bufferCount=1;pd.vertex.buffers=&layout;pd.fragment=&fragment;pd.primitive.topology=WGPUPrimitiveTopology_TriangleList;pd.multisample.count=1;pd.multisample.mask=0xffffffff;
+  pipeline=wgpuDeviceCreateRenderPipeline(device,&pd);if(!pipeline)goto cleanup;
+  WGPUBufferDescriptor vd=WGPU_BUFFER_DESCRIPTOR_INIT;vd.size=(uint64_t)count*24;vd.usage=WGPUBufferUsage_Vertex|WGPUBufferUsage_CopyDst;vb=wgpuDeviceCreateBuffer(device,&vd);if(!vb)goto cleanup;
+  wgpuQueueWriteBuffer(queue,vb,0,vertices,(size_t)count*24);
+  uint32_t stride=(width*4+255)&~255u;uint64_t total=(uint64_t)stride*height;
+  WGPUBufferDescriptor rd=WGPU_BUFFER_DESCRIPTOR_INIT;rd.size=total;rd.usage=WGPUBufferUsage_CopyDst|WGPUBufferUsage_MapRead;readback=wgpuDeviceCreateBuffer(device,&rd);if(!readback)goto cleanup;
+  WGPUExtent3D extent={.width=width,.height=height,.depthOrArrayLayers=1};WGPUTextureDescriptor td=WGPU_TEXTURE_DESCRIPTOR_INIT;
+  td.size=extent;td.mipLevelCount=1;td.sampleCount=1;td.dimension=WGPUTextureDimension_2D;td.format=WGPUTextureFormat_RGBA8Unorm;td.usage=WGPUTextureUsage_RenderAttachment|WGPUTextureUsage_CopySrc;
+  texture=wgpuDeviceCreateTexture(device,&td);if(!texture)goto cleanup;view=wgpuTextureCreateView(texture,NULL);if(!view)goto cleanup;
+  encoder=wgpuDeviceCreateCommandEncoder(device,NULL);if(!encoder)goto cleanup;
+  WGPURenderPassColorAttachment attachment=WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;attachment.view=view;attachment.loadOp=WGPULoadOp_Clear;attachment.storeOp=WGPUStoreOp_Store;attachment.depthSlice=WGPU_DEPTH_SLICE_UNDEFINED;attachment.clearValue=(WGPUColor){0,0,0,0};
+  WGPURenderPassDescriptor rp=WGPU_RENDER_PASS_DESCRIPTOR_INIT;rp.colorAttachmentCount=1;rp.colorAttachments=&attachment;
+  pass=wgpuCommandEncoderBeginRenderPass(encoder,&rp);if(!pass)goto cleanup;
+  wgpuRenderPassEncoderSetPipeline(pass,pipeline);wgpuRenderPassEncoderSetVertexBuffer(pass,0,vb,0,(uint64_t)count*24);wgpuRenderPassEncoderDraw(pass,count,1,0,0);wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);pass=NULL;
+  WGPUTexelCopyTextureInfo src=WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;src.texture=texture;src.aspect=WGPUTextureAspect_All;
+  WGPUTexelCopyBufferInfo dst=WGPU_TEXEL_COPY_BUFFER_INFO_INIT;dst.buffer=readback;dst.layout.bytesPerRow=stride;dst.layout.rowsPerImage=WGPU_COPY_STRIDE_UNDEFINED;
+  wgpuCommandEncoderCopyTextureToBuffer(encoder,&src,&dst,&extent);command=wgpuCommandEncoderFinish(encoder,NULL);if(!command)goto cleanup;
+  wgpuQueueSubmit(queue,1,&command);
+  MapState *map=calloc(1,sizeof(*map));if(!map)goto cleanup;atomic_init(&map->refs,2);atomic_init(&map->done,0);atomic_init(&map->ok,0);
+  wgpuBufferMapAsync(readback,WGPUMapMode_Read,0,total,(WGPUBufferMapCallbackInfo){.callback=on_map,.userdata1=map});wgpuDevicePoll(device,true,NULL);
+  mapped=atomic_load(&map->done)&&atomic_load(&map->ok);release_map(map);
+  if(!mapped)goto cleanup;const uint8_t *data=wgpuBufferGetConstMappedRange(readback,0,total);if(!data)goto cleanup;
+  for(uint32_t y=0;y<height;y++)memcpy(out+(size_t)y*width*4,data+(size_t)y*stride,(size_t)width*4);ok=1;
+cleanup:
+  if(mapped)wgpuBufferUnmap(readback);if(command)wgpuCommandBufferRelease(command);if(pass)wgpuRenderPassEncoderRelease(pass);if(encoder)wgpuCommandEncoderRelease(encoder);
+  if(view)wgpuTextureViewRelease(view);if(texture)wgpuTextureRelease(texture);if(readback)wgpuBufferRelease(readback);if(vb)wgpuBufferRelease(vb);
+  if(pipeline)wgpuRenderPipelineRelease(pipeline);if(module)wgpuShaderModuleRelease(module);if(queue)wgpuQueueRelease(queue);if(device)wgpuDeviceRelease(device);if(adapter)wgpuAdapterRelease(adapter);if(instance)wgpuInstanceRelease(instance);
+  return ok;
+}
