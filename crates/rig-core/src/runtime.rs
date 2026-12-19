@@ -3393,6 +3393,18 @@ impl RuntimeStore {
             .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"serialization error\"}".into())
     }
 
+    /// Native scheduler already owns a JSON value. Avoid converting the entire
+    /// request to text and parsing it again on every tick. On invalid input use
+    /// the original JSON path, preserving its diagnostics and error behavior.
+    pub fn call_value_json(&mut self, source: &JsonValue) -> String {
+        let request = match Request::deserialize(source) {
+            Ok(request) => request,
+            Err(_) => return self.call_json(&source.to_string()),
+        };
+        serde_json::to_string(&self.call(request))
+            .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"serialization error\"}".into())
+    }
+
     fn call(&mut self, request: Request) -> JsonValue {
         match request {
             Request::Create { config } => match Rig::new(config) {
@@ -3496,6 +3508,36 @@ mod tests {
 
     fn tick(rig: &mut Rig, time: f64) -> Frame {
         rig.tick(time, InputValues::default(), false, false, None)
+    }
+
+    #[test]
+    fn native_value_request_matches_json_path() {
+        let mut original=RuntimeStore::default();let mut direct=RuntimeStore::default();
+        let config=preset(vec![object("obj",None,"x = input.value * 2")],"");
+        let create=json!({"op":"create","config":config});
+        assert_eq!(original.call_json(&create.to_string()),direct.call_value_json(&create));
+        let requests=vec![
+            json!({"op":"tick","handle":1,"now":1.0,"inputs":{"values":{"input.value":3.5},"signals":{}},"paused":false,"resetClock":true}),
+            json!({"op":"tick","handle":1,"now":1.2,"inputs":{"values":{"input.value":-2.0},"signals":{}},"paused":true}),
+            json!({"op":"tick","handle":1,"now":1.5,"inputs":{"values":{"input.value":10.0}},"stepDt":0.01}),
+            json!({"op":"tick","handle":999,"inputs":{}}),
+            json!({"op":"tick","handle":1,"inputs":{"values":{"input.value":"invalid"}}}),
+        ];
+        for request in requests {
+            let a=original.call_json(&request.to_string());let b=direct.call_value_json(&request);
+            assert_eq!(serde_json::from_str::<JsonValue>(&a).unwrap(),serde_json::from_str::<JsonValue>(&b).unwrap());
+        }
+    }
+
+    #[test]
+    #[ignore = "local benchmark; no timing threshold"]
+    fn native_value_request_benchmark() {
+        use std::time::Instant;
+        let values:serde_json::Map<String,JsonValue>=(0..200).map(|i|(format!("sensor.value{i}"),json!(i as f64 / 7.0))).collect();
+        let request=json!({"op":"tick","handle":1,"now":12.5,"inputs":{"values":values,"signals":{}},"paused":false});
+        let start=Instant::now();for _ in 0..10000 {let text=request.to_string();let parsed=serde_json::from_str::<Request>(&text).unwrap();std::hint::black_box(parsed);}let text_time=start.elapsed();
+        let start=Instant::now();for _ in 0..10000 {let parsed=Request::deserialize(&request).unwrap();std::hint::black_box(parsed);}let direct_time=start.elapsed();
+        println!("10000 native request decodes: stringify + parse {text_time:?}, direct value {direct_time:?}; excludes engine, response and IPC");
     }
 
     #[test]

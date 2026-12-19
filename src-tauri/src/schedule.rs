@@ -248,7 +248,7 @@ fn run(app: AppHandle, shared: Arc<Shared>) {
                 Err(_) => break,
             };
             let started=Instant::now();
-            let response=store.call_json(&request.to_string());
+            let response=store.call_value_json(&request);
             crate::diagnostics::record_call(started);
             response
         };
