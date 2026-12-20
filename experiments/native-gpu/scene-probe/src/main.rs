@@ -65,7 +65,10 @@ fn run()->Result<(),String>{
  let setup=start.elapsed();let adapter=unsafe{CStr::from_ptr(name.as_ptr())}.to_string_lossy();
  let mut live=HashMap::new();let mut first=Vec::new();
  let frame_count=env_u32("NATIVE_GPU_SCENE_FRAMES",3)?;if frame_count<3||frame_count>1000{return Err("probe frames must be 3..1000".into());}
- let mut live_build=std::time::Duration::ZERO;let mut evaluate=std::time::Duration::ZERO;let mut gpu=std::time::Duration::ZERO;
+ // The first three frames always read back for correctness checks; the final
+ // frame also reads back after any no-readback submissions to exercise reuse.
+ let no_readback=match std::env::var("NATIVE_GPU_SCENE_SKIP_INTERMEDIATE_READBACK"){Ok(v) if v=="1"=>true,Ok(v) if v=="0"=>false,Err(std::env::VarError::NotPresent)=>false,_=>return Err("NATIVE_GPU_SCENE_SKIP_INTERMEDIATE_READBACK must be 0 or 1".into())};
+ let mut live_build=std::time::Duration::ZERO;let mut evaluate=std::time::Duration::ZERO;let mut gpu_readback=std::time::Duration::ZERO;let mut gpu_no_readback=std::time::Duration::ZERO;let mut readbacks=0u32;let mut no_readbacks=0u32;
  for seq in 1..=frame_count{
   let pose_start=Instant::now();live.clear();
   if seq%3==0{for (id,mesh) in &input{let mut offsets=MeshOffsets::new();for (i,v) in mesh.vertices.iter().enumerate(){offsets.insert(v.id.clone(),Vec2{x:(i as f64%10.-4.5)*0.6,y:((i/10) as f64-4.5)*0.4});}live.insert(id.clone(),offsets);}}
@@ -78,14 +81,18 @@ fn run()->Result<(),String>{
    }
    draws.push(Draw{first,count:u32::try_from(m.triangles.len()).map_err(|_|"draw overflow")?,texture:ctx.textures[i].as_ptr(),mask:std::ptr::null_mut(),invert:0,strength:1.,feather:0.});
   }
-  evaluate+=begin.elapsed();let mut pixels=vec![0u8;size as usize*size as usize*4];let start=Instant::now();
-  let ok=unsafe{native_gpu_frame_layers(ctx.raw.as_ptr(),vertices.as_ptr().cast(),cap,draws.as_ptr(),draws.len(),pixels.as_mut_ptr())};gpu+=start.elapsed();if ok==0{return Err("GPU draw failed".into());}
+  evaluate+=begin.elapsed();let readback=!no_readback||seq<=3||seq==frame_count;
+  let mut pixels=if readback{vec![0u8;size as usize*size as usize*4]}else{Vec::new()};let start=Instant::now();
+  let out=if readback{pixels.as_mut_ptr()}else{std::ptr::null_mut()};
+  let ok=unsafe{native_gpu_frame_layers(ctx.raw.as_ptr(),vertices.as_ptr().cast(),cap,draws.as_ptr(),draws.len(),out)};
+  if readback{gpu_readback+=start.elapsed();readbacks+=1;}else{gpu_no_readback+=start.elapsed();no_readbacks+=1;}if ok==0{return Err("GPU draw failed".into());}
+  if readback&&seq>3&&seq%3==1&&pixels!=first{return Err("rest frame changed after prior submissions".into());}
   if seq==1 {if let Ok(p)=std::env::var("NATIVE_GPU_SCENE_OUTPUT"){std::fs::write(p,&pixels).map_err(|e|e.to_string())?;}first=pixels;}
   else if seq==2 {if pixels==first{return Err("changed vertex did not alter image".into());}if let Ok(p)=std::env::var("NATIVE_GPU_SCENE_MOVED_OUTPUT"){std::fs::write(p,&pixels).map_err(|e|e.to_string())?;}}
   else if seq==3 {if pixels==first{return Err("changed mesh pose did not alter image".into());}if let Ok(p)=std::env::var("NATIVE_GPU_SCENE_FULL_OUTPUT"){std::fs::write(p,&pixels).map_err(|e|e.to_string())?;}}
  }
  let teardown=Instant::now();drop(ctx);let teardown=teardown.elapsed();
- println!("NATIVE_FIXTURE_SCENE adapter={adapter} objects={} expanded_vertices={} target={}x{} frames={} load_validate_ms={:.3} setup_texture_queue_ms={:.3} live_offset_build_ms={:.3} evaluate_pack_ms={:.3} submit_wait_readback_ms={:.3} teardown_ms={:.3} total_ms={:.3} (rest, synthetic v0 and all-vertex movement; excludes separate PNG conversion; not app FPS)",input.len(),capacity,size,size,frame_count,load_and_prepare.as_secs_f64()*1000.,setup.as_secs_f64()*1000.,live_build.as_secs_f64()*1000.,evaluate.as_secs_f64()*1000.,gpu.as_secs_f64()*1000.,teardown.as_secs_f64()*1000.,total_start.elapsed().as_secs_f64()*1000.);
+ println!("NATIVE_FIXTURE_SCENE adapter={adapter} objects={} expanded_vertices={} target={}x{} frames={} load_validate_ms={:.3} setup_texture_queue_ms={:.3} live_offset_build_ms={:.3} evaluate_pack_ms={:.3} readbacks={} submit_wait_readback_ms={:.3} no_readbacks={} submit_wait_no_readback_ms={:.3} teardown_ms={:.3} total_ms={:.3} (rest, synthetic v0 and all-vertex movement; excludes separate PNG conversion; not app FPS)",input.len(),capacity,size,size,frame_count,load_and_prepare.as_secs_f64()*1000.,setup.as_secs_f64()*1000.,live_build.as_secs_f64()*1000.,evaluate.as_secs_f64()*1000.,readbacks,gpu_readback.as_secs_f64()*1000.,no_readbacks,gpu_no_readback.as_secs_f64()*1000.,teardown.as_secs_f64()*1000.,total_start.elapsed().as_secs_f64()*1000.);
  Ok(())
 }
 fn main(){if let Err(e)=run(){eprintln!("native scene probe: {e}");std::process::exit(2);}}
