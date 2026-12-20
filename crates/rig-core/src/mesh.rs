@@ -119,8 +119,16 @@ impl MeshBindings<'_> {
     /// Applies the bound parent's current pose. Points with no containing face
     /// retain their original coordinates. Size mismatches fail without output.
     pub fn apply(&self, points:&[Vec2], base:&MeshOffsets, live:&MeshOffsets) -> Result<Vec<Vec2>,String> {
-        if points.len()!=self.bindings.len() {return Err("mesh binding size mismatch".into());}
-        let targets=self.parent.evaluate(base,live).targets;
+        let evaluated=self.parent.evaluate(base,live);
+        self.apply_evaluated(points,&evaluated)
+    }
+    /// Reuse one already evaluated parent across multiple child point sets.
+    /// The borrowed topology must belong to this binding's parent revision.
+    /// This primitive does not compute child/world transforms or a hierarchy.
+    pub fn apply_evaluated(&self,points:&[Vec2],evaluated:&EvaluatedMesh<'_>)->Result<Vec<Vec2>,String>{
+        if points.len()!=self.bindings.len()||evaluated.targets.len()!=self.parent.ids.len(){return Err("mesh binding size mismatch".into());}
+        if !std::ptr::eq(evaluated.uv,self.parent.uv.as_slice())||!std::ptr::eq(evaluated.triangles,self.parent.triangles.as_slice()) {return Err("mesh binding topology mismatch".into());}
+        let targets=&evaluated.targets;
         Ok(points.iter().zip(&self.bindings).map(|(p,binding)|match binding {
             None=>*p,
             Some(binding)=>{
@@ -268,6 +276,24 @@ mod tests {
         assert_eq!(serde_json::to_value(other_binding.apply(&f.points,&f.base,&f.live).unwrap()).unwrap(),f.expected);
     }
 
+    #[test]
+    fn mesh_binding_reuses_parent_evaluation_and_rejects_other_topology() {
+        #[derive(Deserialize)]
+        struct BindingFixture {mesh:MeshInput,points:Vec<Vec2>,base:MeshOffsets,live:MeshOffsets}
+        let f:BindingFixture=serde_json::from_str(include_str!("../../../tests/fixtures/native-mesh-binding-parity.json")).unwrap();
+        let parent=CompiledMesh::compile(&f.mesh).unwrap();let binding=parent.bind_points(&f.points);
+        let evaluated=parent.evaluate(&f.base,&f.live);
+        let reused=binding.apply_evaluated(&f.points,&evaluated).unwrap();
+        assert_eq!(serde_json::to_value(&reused).unwrap(),serde_json::to_value(binding.apply(&f.points,&f.base,&f.live).unwrap()).unwrap());
+        assert!(binding.apply_evaluated(&f.points[..1],&evaluated).is_err());
+        let other=CompiledMesh::compile(&f.mesh).unwrap();let wrong=other.evaluate(&f.base,&f.live);
+        assert!(binding.apply_evaluated(&f.points,&wrong).is_err());
+        let incomplete=EvaluatedMesh{targets:vec![],uv:evaluated.uv,triangles:evaluated.triangles};
+        assert!(binding.apply_evaluated(&f.points,&incomplete).is_err());
+        // Reuse the same parent result across independent child point bindings.
+        let second=parent.bind_points(&f.points[..1]);
+        assert_eq!(serde_json::to_value(second.apply_evaluated(&f.points[..1],&evaluated).unwrap()).unwrap(),serde_json::to_value(&reused[..1]).unwrap());
+    }
     #[test]
     fn mesh_native_bindings_skip_degenerate_faces_and_preserve_holes() {
         let v=|id:&str,x:f64,y:f64|MeshVertex{id:id.into(),rest:Vec2{x,y},uv:Vec2{x:0.0,y:0.0}};
