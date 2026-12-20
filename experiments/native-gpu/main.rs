@@ -139,6 +139,14 @@ fn main(){
  assert!(layer_context.layers(&layer_vertices,&[(0,6,red_tex),(6,6,blue_tex)],&mut layer_pixels));
  close(pixel(&layer_pixels,12,32),[128,0,0,128]);close(pixel(&layer_pixels,32,32),[64,0,128,191]);
  if let Ok(path)=std::env::var("NATIVE_GPU_LAYERS_OUTPUT"){std::fs::write(path,&layer_pixels).expect("write layers RGBA output");}
+ if let Ok(path)=std::env::var("NATIVE_GPU_ROTATED_LAYERS_OUTPUT"){
+  let make=|tx:f32,ty:f32|{
+   let v=|x:f32,y:f32|Vertex{x:(0.91*x-0.26*y+tx)/32.0-1.0,y:1.0-(0.26*x+0.91*y+ty)/32.0,r:1.,g:1.,b:1.,a:0.75,u:0.5,v:0.5};
+   let a=v(0.,0.);let b=v(32.,0.);let c=v(32.,32.);let d=v(0.,32.);[a,b,c,a,c,d]
+  };
+  let mut rotated=Vec::new();rotated.extend(make(12.3,9.7));rotated.extend(make(20.3,14.7));
+  assert!(layer_context.layers(&rotated,&[(0,6,red_tex),(6,6,blue_tex)],&mut layer_pixels));std::fs::write(path,&layer_pixels).expect("write rotated layers");
+ }
  assert!(layer_context.layers(&layer_vertices,&[(6,6,blue_tex),(0,6,red_tex)],&mut layer_pixels));close(pixel(&layer_pixels,32,32),[128,0,64,191]);
  let saved=layer_pixels.clone();
  let foreign=Draw{first:0,count:6,texture:layer_context.textures[red_tex].as_ptr()};

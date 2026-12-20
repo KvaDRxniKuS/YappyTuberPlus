@@ -17,11 +17,12 @@ To compare one 2×2 textured rectangle against the current browser renderer, fir
 export NATIVE_GPU_TEXTURE_OUTPUT="$PWD/.cache/native-gpu-probe/texture.rgba"
 export NATIVE_GPU_ROTATED_OUTPUT="$PWD/.cache/native-gpu-probe/rotated.rgba"
 export NATIVE_GPU_LAYERS_OUTPUT="$PWD/.cache/native-gpu-probe/layers.rgba"
+export NATIVE_GPU_ROTATED_LAYERS_OUTPUT="$PWD/.cache/native-gpu-probe/rotated-layers.rgba"
 WGPU_SDK="$PWD/.cache/wgpu-probe/package" bash experiments/native-gpu/run-linux.sh
 npx playwright test tests/e2e/native-gpu-texture-parity.spec.ts
 ```
 
-The test compares premultiplied RGBA with tolerance 3/255, since Canvas `getImageData` returns straight alpha. It skips without the environment variable. A second test compares a rotated, fractional-position rectangle with UVs outside the image and 0.75 opacity. The probe reflects clip-space Y and reverses the resolved image in a second GPU pass to investigate MSAA sample orientation differences with WebGL; CPU readback no longer reverses rows. On the tested SwiftShader setup both comparisons pass; this is not a presentation solution or permission to enable the native path. Test results depend on the adapters; inspect the logged differences. A third test checks two aligned translucent meshes with different textures against the existing separately composited browser meshes. All three tests skip independently without their output environment variables. They do not establish general pixel parity. 
+The test compares premultiplied RGBA with tolerance 3/255, since Canvas `getImageData` returns straight alpha. It skips without the environment variable. A second test compares a rotated, fractional-position rectangle with UVs outside the image and 0.75 opacity. The probe reflects clip-space Y and reverses the resolved image in a second GPU pass to investigate MSAA sample orientation differences with WebGL; CPU readback no longer reverses rows. On the tested SwiftShader setup both comparisons pass; this is not a presentation solution or permission to enable the native path. Test results depend on the adapters; inspect the logged differences. A third test checks two aligned translucent meshes with different textures against the existing separately composited browser meshes. A fourth checks two overlapping rotated translucent meshes at fractional coordinates. All four tests skip independently without their output environment variables. They do not establish general pixel parity. 
 
 To run an optional synthetic timing including scene generation, device setup and 30 synchronously read-back frames:
 
