@@ -136,6 +136,31 @@ mod tests {
     }
 
     #[test]
+    fn native_mesh_stream_carries_real_scene_wire_frames_across_revision() {
+        use crate::{mesh::{MeshInput,MeshOffsets},mesh_scene::NativeMeshScene};
+        use std::collections::HashMap;
+        let fixture:serde_json::Value=serde_json::from_str(include_str!("../../../tests/fixtures/native-mesh-parity.json")).unwrap();
+        let mesh:MeshInput=serde_json::from_value(fixture["mesh"].clone()).unwrap();
+        let mut scene=NativeMeshScene::new([9;16],1,&[("object".into(),mesh.clone())]).unwrap();
+        let mut stream=LatestMeshStream::new([9;16],1);
+        let offsets=HashMap::<String,MeshOffsets>::new();
+        let make=|scene:&NativeMeshScene,seq:u64|scene.frame(seq,&offsets,&offsets).unwrap();
+        let first=stream.offer(key(9,1,1),make(&scene,1)).unwrap().unwrap();
+        stream.offer(key(9,1,2),make(&scene,2)).unwrap();
+        stream.offer(key(9,1,3),make(&scene,3)).unwrap();
+        let last=stream.acknowledge(first.key).unwrap();
+        assert_eq!(&last.payload[..4],b"YMF1");assert_eq!(&last.payload[4..20],&last.key.session);
+        assert_eq!(u64::from_le_bytes(last.payload[20..28].try_into().unwrap()),last.key.revision);
+        assert_eq!(u64::from_le_bytes(last.payload[28..36].try_into().unwrap()),last.key.sequence);
+        assert_eq!(last.key.sequence,3);
+        scene.replace(2,&[("object".into(),mesh)]).unwrap();stream.replace_revision(2).unwrap();
+        let next=stream.offer(key(9,2,1),make(&scene,1)).unwrap().unwrap();
+        assert!(stream.acknowledge(last.key).is_none());
+        assert_eq!(u64::from_le_bytes(next.payload[20..28].try_into().unwrap()),2);
+        assert_eq!(u64::from_le_bytes(next.payload[28..36].try_into().unwrap()),1);
+    }
+
+    #[test]
     fn native_mesh_stream_replacement_and_reset_release_pending_payload() {
         struct Dropped(Rc<Cell<u32>>);
         impl Drop for Dropped { fn drop(&mut self) { self.0.set(self.0.get()+1); } }
