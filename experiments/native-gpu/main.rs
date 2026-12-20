@@ -9,6 +9,7 @@ unsafe extern "C" {
 fn native_gpu_create(count:u32,width:u32,height:u32,texels:*const u8,tw:u32,th:u32,name:*mut c_char,name_size:usize)->*mut c_void;
 fn native_gpu_texture_create(context:*mut c_void,pixels:*const u8,length:usize,width:u32,height:u32)->*mut c_void;
 fn native_gpu_texture_destroy(texture:*mut c_void);
+fn native_gpu_texture_update(context:*mut c_void,texture:*mut c_void,pixels:*const u8,length:usize,width:u32,height:u32)->c_int;
 fn native_gpu_frame_layers(context:*mut c_void,vertices:*const c_float,count:u32,draws:*const Draw,draw_count:usize,out:*mut u8)->c_int;
 fn native_gpu_resize(context:*mut c_void,width:u32,height:u32)->c_int;
 fn native_gpu_update_texture(context:*mut c_void,texels:*const u8,length:usize,width:u32,height:u32)->c_int;
@@ -31,6 +32,10 @@ impl Context {
  fn add_texture(&mut self,tex:&[u8],width:u32,height:u32)->Option<usize>{
   let t=unsafe{native_gpu_texture_create(self.raw.as_ptr(),tex.as_ptr(),tex.len(),width,height)};
   let t=NonNull::new(t)?;let index=self.textures.len();self.textures.push(t);Some(index)
+ }
+ fn update_texture(&mut self,index:usize,tex:&[u8],width:u32,height:u32)->bool {
+  let Some(t)=self.textures.get(index) else{return false;};
+  unsafe{native_gpu_texture_update(self.raw.as_ptr(),t.as_ptr(),tex.as_ptr(),tex.len(),width,height)!=0}
  }
  fn layers(&mut self,vertices:&[Vertex],layers:&[(u32,u32,usize)],out:&mut [u8])->bool {
   if vertices.is_empty()||vertices.len()>self.capacity||vertices.len()%3!=0||out.len()!=self.width as usize*self.height as usize*4||layers.is_empty(){return false;}
@@ -139,6 +144,10 @@ fn main(){
  assert!(layer_context.layers(&layer_vertices,&[(0,6,red_tex),(6,6,blue_tex)],&mut layer_pixels));
  close(pixel(&layer_pixels,12,32),[128,0,0,128]);close(pixel(&layer_pixels,32,32),[64,0,128,191]);
  if let Ok(path)=std::env::var("NATIVE_GPU_LAYERS_OUTPUT"){std::fs::write(path,&layer_pixels).expect("write layers RGBA output");}
+ assert!(layer_context.update_texture(red_tex,&[0,128,0,128],1,1));
+ assert!(layer_context.layers(&layer_vertices,&[(0,6,red_tex),(6,6,blue_tex)],&mut layer_pixels));close(pixel(&layer_pixels,32,32),[0,64,128,191]);
+ assert!(!layer_context.update_texture(red_tex,&[0;3],1,1));assert!(!layer_context.update_texture(999,&[0;4],1,1));
+ assert!(layer_context.update_texture(red_tex,&[128,0,0,128],1,1));
  if let Ok(path)=std::env::var("NATIVE_GPU_ROTATED_LAYERS_OUTPUT"){
   let make=|tx:f32,ty:f32|{
    let v=|x:f32,y:f32|Vertex{x:(0.91*x-0.26*y+tx)/32.0-1.0,y:1.0-(0.26*x+0.91*y+ty)/32.0,r:1.,g:1.,b:1.,a:0.75,u:0.5,v:0.5};
@@ -174,6 +183,14 @@ fn main(){
  draw.strength=0.;assert_eq!(render_mask(&mut layer_context,&draw,&mut layer_pixels),1);close(pixel(&layer_pixels,12,32),[128,0,0,128]);close(pixel(&layer_pixels,24,32),[128,0,0,128]);
  draw.strength=1.0;
  draw.mask=layer_context.textures[mask_index].as_ptr();draw.invert=2;let untouched=layer_pixels.clone();assert_eq!(render_mask(&mut layer_context,&draw,&mut layer_pixels),0);assert_eq!(untouched,layer_pixels);
+ // Animate a retained mask in place, reject bad updates, and restore it.
+ draw.mask=layer_context.textures[mask_index].as_ptr();draw.invert=0;draw.strength=1.;
+ let mut opaque=vec![0u8;64*64*4];for pixel in opaque.chunks_exact_mut(4){pixel[3]=255;}
+ assert!(layer_context.update_texture(mask_index,&opaque,64,64));assert_eq!(render_mask(&mut layer_context,&draw,&mut layer_pixels),1);
+ close(pixel(&layer_pixels,12,32),[128,0,0,128]);close(pixel(&layer_pixels,24,20),[128,0,0,128]);
+ assert!(!layer_context.update_texture(mask_index,&opaque[..4],64,64));assert!(!layer_context.update_texture(mask_index,&opaque,32,128));
+ assert_eq!(render_mask(&mut layer_context,&draw,&mut layer_pixels),1);close(pixel(&layer_pixels,12,32),[128,0,0,128]);
+ assert!(layer_context.update_texture(mask_index,&mask,64,64));assert_eq!(render_mask(&mut layer_context,&draw,&mut layer_pixels),1);close(pixel(&layer_pixels,12,32),[0,0,0,0]);
  if let Ok(path)=std::env::var("NATIVE_GPU_MASK_ROTATED_OUTPUT"){
   let v=|x:f32,y:f32|Vertex{x:(0.91*x-0.26*y+12.3)/32.0-1.0,y:1.0-(0.26*x+0.91*y+9.7)/32.0,r:1.,g:1.,b:1.,a:0.75,u:0.5,v:0.5};
   let a=v(0.,0.);let b=v(32.,0.);let c=v(32.,32.);let d=v(0.,32.);

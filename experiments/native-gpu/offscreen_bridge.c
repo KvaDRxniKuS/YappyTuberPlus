@@ -195,6 +195,15 @@ NativeGpuTexture *native_gpu_texture_create(NativeGpuContext *c,const uint8_t *p
 fail:native_gpu_texture_destroy(t);return NULL;
 }
 
+/* Update an existing layer or mask texture without rebuilding its bind group.
+ * Caller owns straight validation and must supply premultiplied RGBA8. */
+int native_gpu_texture_update(NativeGpuContext *c,NativeGpuTexture *t,const uint8_t *pixels,size_t length,uint32_t width,uint32_t height){
+ if(!c||!t||t->owner!=c||!pixels||width!=t->width||height!=t->height||length!=(size_t)width*height*4)return 0;
+ WGPUTexelCopyTextureInfo dst=WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;dst.texture=t->image;dst.aspect=WGPUTextureAspect_All;
+ WGPUTexelCopyBufferLayout layout=WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;layout.bytesPerRow=width*4;layout.rowsPerImage=height;
+ WGPUExtent3D extent={width,height,1};wgpuQueueWriteTexture(c->queue,&dst,pixels,length,&layout,&extent);return 1;
+}
+
 /* Test-only resize: recreate size-dependent offscreen targets and readback.
  * Frames are already synchronously drained. Commit only after all handles exist. */
 int native_gpu_resize(NativeGpuContext *c,uint32_t width,uint32_t height) {
