@@ -3949,7 +3949,7 @@ mod tests {
 
     #[test]
     fn unknown_input_field_is_reported() {
-        let mut label = object("label", None, "text = twitch.chat.нет_такого(-1)");
+        let mut label = object("label", None, "text = twitch.chat.unknown_field(-1)");
         label.kind = ObjectKind::Text;
         let mut rig = Rig::new(preset(vec![label], "")).unwrap();
         let frame = rig.tick(0.0, chat_inputs(&[("ада", "привет")]), false, false, None);
@@ -3957,7 +3957,7 @@ mod tests {
             frame
                 .diagnostics
                 .iter()
-                .any(|line| line.contains("нет поля 'нет_такого'")),
+                .any(|line| line.contains("нет поля 'unknown_field'")),
             "диагностика: {:?}",
             frame.diagnostics
         );
@@ -4498,6 +4498,14 @@ mod tests {
     }
 
     #[test]
+    fn cyrillic_input_field_reports_identifier_error() {
+        let mut label=object("label",None,"text = twitch.chat.нет_такого(-1)");label.kind=ObjectKind::Text;
+        let mut rig=Rig::new(preset(vec![label],"")).unwrap();
+        let frame=rig.tick(0.0,chat_inputs(&[("ада","привет")]),false,false,None);
+        assert!(frame.diagnostics.iter().any(|line|line.contains("имена в скрипте — латиница")),"диагностика: {:?}",frame.diagnostics);
+    }
+
+    #[test]
     fn input_direction_fields_are_numbers() {
         let mut rig = Rig::new(preset(
             vec![object("o", None, "rotation = mouse.x.up\ny = mouse.x.down\nlayer = mouse.x.change")],
@@ -4777,9 +4785,12 @@ mod tests {
         tick_with(&mut rig, 0.0, &[("mouse.right", 1.0)]);
         let release = tick_with(&mut rig, 0.033, &[("mouse.right", 0.0)]);
         assert_eq!(release.objects["o"]["x"], 10.0);
-        // Обычная формула побеждает на следующем кадре: событие живёт кадр.
+        // При cd=0 истинное условие срабатывает каждый кадр (см. README).
         let next = tick_with(&mut rig, 0.066, &[("mouse.right", 0.0)]);
-        assert_eq!(next.objects["o"]["x"], 0.0);
+        assert_eq!(next.objects["o"]["x"], 10.0);
+        // Когда условие ложно, обычная формула снова задаёт параметр.
+        let pressed = tick_with(&mut rig, 0.099, &[("mouse.right", 1.0)]);
+        assert_eq!(pressed.objects["o"]["x"], 0.0);
     }
 
     #[test]
