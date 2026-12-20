@@ -12,7 +12,7 @@ for(const pose of ['rest','one','all','resized','resized-one','resized-all'] as 
   const images=await Promise.all(preset.objects.map(async(o:any)=>{const image=new Image();image.src=o.image;await image.decode();return image;}));
   const c=document.createElement('canvas');c.width=c.height=size;const ctx=c.getContext('2d')!;
   for(let i=0;i<preset.objects.length;i++){
-   const o=preset.objects[i];ctx.save();ctx.scale(size/preset.canvas.width,size/preset.canvas.height);
+   const o=preset.objects[i];ctx.save();ctx.globalAlpha=o.base.opacity;ctx.scale(size/preset.canvas.width,size/preset.canvas.height);
    const matrix=objectMatrix(o,{x:0,y:0,rotation:0,sizeX:1,sizeY:1,skewX:0,skewY:0});ctx.transform(matrix.a,matrix.b,matrix.c,matrix.d,matrix.e,matrix.f);ctx.translate(-o.width*o.pivot.x,-o.height*o.pivot.y);
    const offsets={...o.artPose};
    if(pose==='one'||pose==='resized-one'){const v0=offsets.v0??{x:0,y:0};offsets.v0={x:v0.x+12,y:v0.y+7};}
@@ -26,5 +26,8 @@ for(const pose of ['rest','one','all','resized','resized-one','resized-all'] as 
   const delta=Math.abs(native[i]-a);max=Math.max(max,delta);total+=delta;if(delta>3)changed++;
  }
  console.log('NATIVE_STRESS_PIXEL_DIFF',JSON.stringify({size,pose,max,changed,mean:total/native.length,backend:browser.backend}));
- expect(browser.backend).toContain('WebGL2');expect(changed).toBe(0);
+ expect(browser.backend).toContain('WebGL2');
+ // Explicit diagnostic mode verifies the known mismatch, not arbitrary errors.
+ if(process.env.NATIVE_GPU_SCENE_EXPECT_OVERLAP_FAILURE==='1'&&(pose==='rest'||pose==='one'))expect(changed).toBeGreaterThan(0);
+ else expect(changed).toBe(0);
 });
