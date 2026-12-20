@@ -16,6 +16,21 @@ pub struct MeshManifestEntry<'a> {
     pub uv: &'a [Vec2],
     pub triangles: &'a [usize],
 }
+/// One fully evaluated mesh with topology borrowed from the scene revision.
+/// This avoids the wire encoding/decoding round trip for an in-process consumer.
+pub struct EvaluatedSceneMesh<'a> {
+    pub id: &'a str,
+    pub targets: Vec<Vec2>,
+    pub uv: &'a [Vec2],
+    pub triangles: &'a [usize],
+}
+/// A borrow prevents the scene being replaced while its topology is in use.
+pub struct EvaluatedMeshFrame<'a> {
+    pub session: [u8;16],
+    pub revision: u64,
+    pub sequence: u64,
+    pub meshes: Vec<EvaluatedSceneMesh<'a>>,
+}
 impl NativeMeshScene {
     pub fn new(session:[u8;16],revision:u64, meshes:&[(String,MeshInput)])->Result<Self,String> {
         Ok(Self{session,revision,meshes:Self::compile(meshes)?})
@@ -38,13 +53,24 @@ impl NativeMeshScene {
     pub fn manifest(&self)->Vec<MeshManifestEntry<'_>> {
         self.meshes.iter().map(|(id,mesh)|{let (uv,triangles)=mesh.topology();MeshManifestEntry{id,uv,triangles}}).collect()
     }
-    /// A complete snapshot in manifest order. Extra offset IDs are ignored,
-    /// absent objects have zero offsets. No old scene or frames are retained.
+    /// Evaluate in manifest order without a wire roundtrip. A frame is published
+    /// only when every coordinate is finite. Unknown offset IDs are ignored.
+    pub fn evaluate(&self,sequence:u64,base:&HashMap<String,MeshOffsets>,live:&HashMap<String,MeshOffsets>)->Result<EvaluatedMeshFrame<'_>,String> {
+        if sequence==0{return Err("frame sequence must be positive".into());}
+        let empty=MeshOffsets::new();let mut meshes=Vec::with_capacity(self.meshes.len());
+        for (id,mesh) in &self.meshes {
+            let result=mesh.evaluate(base.get(id).unwrap_or(&empty),live.get(id).unwrap_or(&empty));
+            if result.targets.iter().any(|p|!p.x.is_finite()||!p.y.is_finite()) {return Err("non-finite frame vertex".into());}
+            meshes.push(EvaluatedSceneMesh{id,targets:result.targets,uv:result.uv,triangles:result.triangles});
+        }
+        Ok(EvaluatedMeshFrame{session:self.session,revision:self.revision,sequence,meshes})
+    }
+    /// A complete binary snapshot in manifest order; its size/representability
+    /// limits are wire-format constraints, not limits on the in-process scene.
     pub fn frame(&self,sequence:u64,base:&HashMap<String,MeshOffsets>,live:&HashMap<String,MeshOffsets>)->Result<Vec<u8>,String> {
-        let empty=MeshOffsets::new();
-        let evaluated:Vec<_>=self.meshes.iter().map(|(id,mesh)|mesh.evaluate(base.get(id).unwrap_or(&empty),live.get(id).unwrap_or(&empty))).collect();
-        let slices:Vec<&[Vec2]>=evaluated.iter().map(|mesh|mesh.targets.as_slice()).collect();
-        encode_mesh_frame(&self.session,self.revision,sequence,&slices)
+        let evaluated=self.evaluate(sequence,base,live)?;
+        let slices:Vec<&[Vec2]>=evaluated.meshes.iter().map(|mesh|mesh.targets.as_slice()).collect();
+        encode_mesh_frame(&evaluated.session,evaluated.revision,evaluated.sequence,&slices)
     }
 }
 
@@ -72,6 +98,25 @@ mod tests {
         let frame=scene.frame(1,&base,&live).unwrap();assert_eq!(u64::from_le_bytes(frame[20..28].try_into().unwrap()),5);
         assert_eq!(f64::from_le_bytes(frame[44..52].try_into().unwrap()),0.0);
         assert_eq!(f64::from_le_bytes(frame[96..104].try_into().unwrap()),106.0);
+    }
+    #[test]
+    fn native_mesh_scene_evaluation_matches_wire_and_preserves_topology() {
+        let f=fixture();let scene=NativeMeshScene::new([7;16],12,&[("one".into(),f.mesh.clone()),("two".into(),f.mesh)]).unwrap();
+        let base=HashMap::from([("one".to_string(),f.base)]);let live=HashMap::from([("one".to_string(),f.live)]);
+        let frame=scene.evaluate(2,&base,&live).unwrap();let manifest=scene.manifest();
+        assert_eq!((frame.session,frame.revision,frame.sequence),([7;16],12,2));
+        assert_eq!(frame.meshes.iter().map(|x|x.id).collect::<Vec<_>>(),vec!["one","two"]);
+        for (mesh,meta) in frame.meshes.iter().zip(manifest.iter()) {
+            assert_eq!(mesh.targets.len(),mesh.uv.len());assert_eq!(mesh.triangles,meta.triangles);
+            assert!(std::ptr::eq(mesh.uv,meta.uv));assert!(std::ptr::eq(mesh.triangles,meta.triangles));
+        }
+        assert_eq!(frame.meshes[0].targets[0].x,6.0);
+        let slices:Vec<&[Vec2]>=frame.meshes.iter().map(|mesh|mesh.targets.as_slice()).collect();
+        assert_eq!(encode_mesh_frame(&frame.session,frame.revision,frame.sequence,&slices).unwrap(),scene.frame(2,&base,&live).unwrap());
+        assert!(scene.evaluate(0,&base,&live).is_err());
+        let mut bad=MeshOffsets::new();bad.insert("v0".into(),Vec2{x:f64::INFINITY,y:0.});
+        assert!(scene.evaluate(3,&base,&HashMap::from([("two".into(),bad)])).is_err());
+        assert_eq!(scene.revision(),12);
     }
     #[test]
     fn native_mesh_scene_bad_frame_does_not_change_scene() {
