@@ -209,6 +209,7 @@ fn main(){
  }
  // Resizing invalidates the old screen-sized mask; a new correctly sized
  // mask works, and returning to the old target can reuse the original.
+ draw.feather=2.;assert_eq!(render_mask(&mut layer_context,&draw,&mut layer_pixels),1);let before_resize_blur=layer_pixels.clone();
  assert!(layer_context.resize(96,48));let mut resized_mask_out=vec![0xabu8;96*48*4];
  assert_eq!(unsafe{native_gpu_frame_layers(layer_context.raw.as_ptr(),layer_vertices.as_ptr().cast(),12,&draw,1,resized_mask_out.as_mut_ptr())},0);
  assert!(resized_mask_out.iter().all(|&v|v==0xab));
@@ -216,7 +217,8 @@ fn main(){
  let new_mask_index=layer_context.add_texture(&new_mask,96,48).unwrap();draw.mask=layer_context.textures[new_mask_index].as_ptr();draw.invert=0;draw.strength=1.;
  assert_eq!(unsafe{native_gpu_frame_layers(layer_context.raw.as_ptr(),layer_vertices.as_ptr().cast(),12,&draw,1,resized_mask_out.as_mut_ptr())},1);
  close(&resized_mask_out[(24*96+18)*4..(24*96+18)*4+4],[128,0,0,128]);
- assert!(layer_context.resize(64,64));draw.mask=layer_context.textures[mask_index].as_ptr();assert_eq!(render_mask(&mut layer_context,&draw,&mut layer_pixels),1);close(pixel(&layer_pixels,12,32),[0,0,0,0]);
+ assert!(layer_context.resize(64,64));draw.mask=layer_context.textures[mask_index].as_ptr();assert_eq!(render_mask(&mut layer_context,&draw,&mut layer_pixels),1);assert_eq!(layer_pixels,before_resize_blur);
+ draw.feather=0.;assert_eq!(render_mask(&mut layer_context,&draw,&mut layer_pixels),1);close(pixel(&layer_pixels,12,32),[0,0,0,0]);
  if let Ok(path)=std::env::var("NATIVE_GPU_MASK_ROTATED_OUTPUT"){
   let v=|x:f32,y:f32|Vertex{x:(0.91*x-0.26*y+12.3)/32.0-1.0,y:1.0-(0.26*x+0.91*y+9.7)/32.0,r:1.,g:1.,b:1.,a:0.75,u:0.5,v:0.5};
   let a=v(0.,0.);let b=v(32.,0.);let c=v(32.,32.);let d=v(0.,32.);
