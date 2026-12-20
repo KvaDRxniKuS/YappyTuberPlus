@@ -147,6 +147,11 @@ fn main(){
   let mut rotated=Vec::new();rotated.extend(make(12.3,9.7));rotated.extend(make(20.3,14.7));
   assert!(layer_context.layers(&rotated,&[(0,6,red_tex),(6,6,blue_tex)],&mut layer_pixels));std::fs::write(path,&layer_pixels).expect("write rotated layers");
  }
+ if let Ok(path)=std::env::var("NATIVE_GPU_COINCIDENT_LAYERS_OUTPUT"){
+  let make=||{let v=|x:f32,y:f32|Vertex{x:(0.91*x-0.26*y+12.3)/32.0-1.0,y:1.0-(0.26*x+0.91*y+9.7)/32.0,r:1.,g:1.,b:1.,a:0.75,u:0.5,v:0.5};let a=v(0.,0.);let b=v(32.,0.);let c=v(32.,32.);let d=v(0.,32.);[a,b,c,a,c,d]};
+  let mut rotated=Vec::new();rotated.extend(make());rotated.extend(make());
+  assert!(layer_context.layers(&rotated,&[(0,6,red_tex),(6,6,blue_tex)],&mut layer_pixels));std::fs::write(path,&layer_pixels).expect("write coincident layers");
+ }
  assert!(layer_context.layers(&layer_vertices,&[(6,6,blue_tex),(0,6,red_tex)],&mut layer_pixels));close(pixel(&layer_pixels,32,32),[128,0,64,191]);
  let saved=layer_pixels.clone();
  let foreign=Draw{first:0,count:6,texture:layer_context.textures[red_tex].as_ptr()};
@@ -172,6 +177,12 @@ fn main(){
  let px=|x:usize,y:usize|&resized[(y*96+x)*4..(y*96+x+1)*4];close(px(18,24),[128,0,0,128]);close(px(78,24),[0,0,0,0]);
  assert!(context.resize(64,64));assert!(context.frame(&stress,Some(&mut out)));assert_eq!(out,model);
  if std::env::var_os("NATIVE_GPU_BENCH").is_some(){
+  let tex=context.add_texture(&[255,255,255,255],1,1).expect("benchmark texture");
+  let layers:Vec<Draw>=(0..100).map(|i|Draw{first:i*486,count:486,texture:context.textures[tex].as_ptr()}).collect();
+  let started=std::time::Instant::now();for _ in 0..10 {
+   assert_eq!(unsafe{native_gpu_frame_layers(context.raw.as_ptr(),stress.as_ptr().cast(),stress.len() as u32,layers.as_ptr(),layers.len(),std::ptr::null_mut())},1);
+  }
+  println!("NATIVE_GPU_LAYER_TIMING frames=10 layers/frame=100 per_layer_resolve_and_composite_ms={:.3} (no readback or presentation)",started.elapsed().as_secs_f64()*1000.);
   let no_readback=std::time::Instant::now();
   for i in 0..30 {assert!(context.frame(if i%2==0{&stress}else{&changed},None));}
   println!("NATIVE_GPU_NO_READBACK_TIMING frames=30 upload_draw_wait_ms={:.3} (device already created; no presentation)",no_readback.elapsed().as_secs_f64()*1000.);

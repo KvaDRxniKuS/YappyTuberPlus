@@ -93,3 +93,21 @@ test('rotated overlapping textures compare to browser compositing',async({page})
  }
  console.log('NATIVE_ROTATED_LAYERS_DIFF',JSON.stringify({max,changed}));expect(changed).toBe(0);
 });
+test('coincident rotated layers compare to browser compositing',async({page})=>{
+ const path=process.env.NATIVE_GPU_COINCIDENT_LAYERS_OUTPUT;test.skip(!path,'Run the native GPU probe with NATIVE_GPU_COINCIDENT_LAYERS_OUTPUT first');
+ const native=readFileSync(path!);expect(native.length).toBe(64*64*4);await page.goto('/');
+ const browser=await page.evaluate(async()=>{
+  const m='/src/render/mesh.ts',r='/src/engine/artMeshRuntime.ts',d='/src/engine/artDeformation.ts';
+  const {drawArtMesh}=await import(/* @vite-ignore */ m),{compileArtMesh}=await import(/* @vite-ignore */ r),{generateRegularArt}=await import(/* @vite-ignore */ d);
+  const make=(rgba:number[])=>{const c=document.createElement('canvas');c.width=c.height=1;c.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(rgba),1,1),0,0);return c;};
+  const red=make([255,0,0,128]),blue=make([0,0,255,128]);const mesh=compileArtMesh(generateRegularArt(2,2,32,32));for(const uv of mesh.uv){uv.x=.5;uv.y=.5;}
+  const target=document.createElement('canvas');target.width=target.height=64;const ctx=target.getContext('2d')!;ctx.globalAlpha=.75;
+  ctx.setTransform(.91,.26,-.26,.91,12.3,9.7);drawArtMesh(ctx,red,mesh);
+  ctx.setTransform(.91,.26,-.26,.91,12.3,9.7);drawArtMesh(ctx,blue,mesh);
+  return Array.from(ctx.getImageData(0,0,64,64).data);
+ });
+ let max=0,changed=0;for(let i=0;i<native.length;i++){
+  const actual=i%4===3?browser[i]:browser[i]*browser[i-i%4+3]/255;const delta=Math.abs(native[i]-actual);max=Math.max(max,delta);if(delta>3)changed++;
+ }
+ console.log('NATIVE_COINCIDENT_LAYERS_DIFF',JSON.stringify({max,changed}));expect(changed).toBe(0);
+});
