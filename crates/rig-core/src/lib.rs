@@ -1,3 +1,4 @@
+pub mod mesh_coordinator;
 pub mod mesh;
 pub mod mesh_wire;
 pub mod mesh_scene;
