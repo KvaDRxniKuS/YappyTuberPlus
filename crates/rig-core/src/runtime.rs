@@ -859,7 +859,10 @@ impl Rig {
         for (index,event) in events.iter().enumerate() {
             if let CompiledSource::Named(target)=event.source {by_target[target].push(index);}
         }
-        let event_handlers:Vec<Arc<[usize]>>=by_target.into_iter().map(Arc::from).collect();
+        let empty_handlers:Arc<[usize]>=Arc::from([]);
+        let event_handlers:Vec<Arc<[usize]>>=by_target.into_iter().map(|indices|{
+            if indices.is_empty(){Arc::clone(&empty_handlers)}else{Arc::from(indices)}
+        }).collect();
 
         let mut previous = Frame::default();
         let mut media = BTreeMap::new();
@@ -3613,6 +3616,16 @@ mod tests {
 
     fn tick(rig: &mut Rig, time: f64) -> Frame {
         rig.tick(time, InputValues::default(), false, false, None)
+    }
+
+    #[test]
+    fn indexed_event_definitions_share_empty_handler_storage() {
+        let rig=Rig::new(preset(vec![],"event a() { 0 }\nevent b() { 0 }\nevent c() { 0 }\non c {\n flag = 1\n}")).unwrap();
+        let a=rig.definitions.iter().position(|d|d.name=="a").unwrap();
+        let b=rig.definitions.iter().position(|d|d.name=="b").unwrap();
+        let c=rig.definitions.iter().position(|d|d.name=="c").unwrap();
+        assert!(Arc::ptr_eq(&rig.event_handlers[a],&rig.event_handlers[b]));
+        assert!(rig.event_handlers[a].is_empty());assert_eq!(rig.event_handlers[c].len(),1);
     }
 
     #[test]
