@@ -119,6 +119,7 @@ impl MeshBindings<'_> {
     /// Applies the bound parent's current pose. Points with no containing face
     /// retain their original coordinates. Size mismatches fail without output.
     pub fn apply(&self, points:&[Vec2], base:&MeshOffsets, live:&MeshOffsets) -> Result<Vec<Vec2>,String> {
+        if points.len()!=self.bindings.len() {return Err("mesh binding size mismatch".into());}
         let evaluated=self.parent.evaluate(base,live);
         self.apply_evaluated(points,&evaluated)
     }
