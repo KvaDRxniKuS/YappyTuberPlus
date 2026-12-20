@@ -7,13 +7,18 @@ use std::ptr::NonNull;
 struct Vertex {x:f32,y:f32,r:f32,g:f32,b:f32,a:f32,u:f32,v:f32}
 unsafe extern "C" {
 fn native_gpu_create(count:u32,width:u32,height:u32,texels:*const u8,tw:u32,th:u32,name:*mut c_char,name_size:usize)->*mut c_void;
+fn native_gpu_texture_create(context:*mut c_void,pixels:*const u8,length:usize,width:u32,height:u32)->*mut c_void;
+fn native_gpu_texture_destroy(texture:*mut c_void);
+fn native_gpu_frame_layers(context:*mut c_void,vertices:*const c_float,count:u32,draws:*const Draw,draw_count:usize,out:*mut u8)->c_int;
 fn native_gpu_resize(context:*mut c_void,width:u32,height:u32)->c_int;
 fn native_gpu_update_texture(context:*mut c_void,texels:*const u8,length:usize,width:u32,height:u32)->c_int;
 fn native_gpu_frame(context:*mut c_void,vertices:*const c_float,count:u32,out:*mut u8)->c_int;
 fn native_gpu_destroy(context:*mut c_void);
 fn native_gpu_render(vertices:*const c_float,count:u32,frames:u32,out:*mut u8,width:u32,height:u32,texels:*const u8,tex_width:u32,tex_height:u32,name:*mut c_char,name_size:usize)->c_int;}
+#[repr(C)]
+struct Draw {first:u32,count:u32,texture:*mut c_void}
 // Owns one experimental offscreen device; do not send it across threads.
-struct Context { raw:NonNull<c_void>, capacity:usize, width:u32, height:u32, _single_thread:std::marker::PhantomData<std::rc::Rc<()>> }
+struct Context { raw:NonNull<c_void>, capacity:usize, width:u32, height:u32, textures:Vec<NonNull<c_void>>, _single_thread:std::marker::PhantomData<std::rc::Rc<()>> }
 impl Context {
  fn new(capacity:usize)->Option<Self>{Self::with_texture(capacity,&[255u8;4],1,1)}
  fn with_texture(capacity:usize,tex:&[u8],width:u32,height:u32)->Option<Self>{
@@ -21,7 +26,17 @@ impl Context {
   if tex.len()!=bytes{return None;}
   let capacity_u32=u32::try_from(capacity).ok()?;let mut name=[0 as c_char;512];
   let raw=unsafe{native_gpu_create(capacity_u32,64,64,tex.as_ptr(),width,height,name.as_mut_ptr(),name.len())};
-  Some(Self{raw:NonNull::new(raw)?,capacity,width:64,height:64,_single_thread:std::marker::PhantomData})
+  Some(Self{raw:NonNull::new(raw)?,capacity,width:64,height:64,textures:Vec::new(),_single_thread:std::marker::PhantomData})
+ }
+ fn add_texture(&mut self,tex:&[u8],width:u32,height:u32)->Option<usize>{
+  let t=unsafe{native_gpu_texture_create(self.raw.as_ptr(),tex.as_ptr(),tex.len(),width,height)};
+  let t=NonNull::new(t)?;let index=self.textures.len();self.textures.push(t);Some(index)
+ }
+ fn layers(&mut self,vertices:&[Vertex],layers:&[(u32,u32,usize)],out:&mut [u8])->bool {
+  if vertices.is_empty()||vertices.len()>self.capacity||vertices.len()%3!=0||out.len()!=self.width as usize*self.height as usize*4||layers.is_empty(){return false;}
+  let mut draws=Vec::with_capacity(layers.len());
+  for &(first,count,index) in layers {let Some(texture)=self.textures.get(index) else{return false;};draws.push(Draw{first,count,texture:texture.as_ptr()});}
+  unsafe{native_gpu_frame_layers(self.raw.as_ptr(),vertices.as_ptr().cast(),vertices.len() as u32,draws.as_ptr(),draws.len(),out.as_mut_ptr())!=0}
  }
  fn resize(&mut self,width:u32,height:u32)->bool {
   if unsafe{native_gpu_resize(self.raw.as_ptr(),width,height)}==0{return false;}
@@ -36,7 +51,7 @@ impl Context {
   unsafe{native_gpu_frame(self.raw.as_ptr(),vertices.as_ptr().cast(),vertices.len() as u32,out_ptr)!=0}
  }
 }
-impl Drop for Context {fn drop(&mut self){unsafe{native_gpu_destroy(self.raw.as_ptr());}}}
+impl Drop for Context {fn drop(&mut self){unsafe{for t in self.textures.drain(..){native_gpu_texture_destroy(t.as_ptr());}native_gpu_destroy(self.raw.as_ptr());}}}
 fn quad(left:f32,right:f32,color:[f32;4])->[Vertex;6]{
  let v=|x,y|Vertex{x,y,r:color[0],g:color[1],b:color[2],a:color[3],u:0.5,v:0.5};
  [v(left,-0.5),v(right,-0.5),v(right,0.5),v(left,-0.5),v(right,0.5),v(left,0.5)]
@@ -115,6 +130,22 @@ fn main(){
  let (reused,_)=render_frames(&frames,stress.len(),&[255,255,255,255],1,1);
  assert_eq!(reused,shifted,"reused resources must show the final updated frame without stale pixels");
  frames.truncate(stress.len()*3);let (restored,_)=render_frames(&frames,stress.len(),&[255,255,255,255],1,1);assert_eq!(restored,model,"moving back must clear the prior frame");
+ // Different retained textures in one ordered render pass.
+ let mut layer_context=Context::new(12).expect("layer context");
+ let red_tex=layer_context.add_texture(&[128,0,0,128],1,1).unwrap();
+ let blue_tex=layer_context.add_texture(&[0,0,128,128],1,1).unwrap();
+ let mut layer_vertices=Vec::new();layer_vertices.extend(quad(-0.75,0.25,[1.,1.,1.,1.]));layer_vertices.extend(quad(-0.25,0.75,[1.,1.,1.,1.]));
+ let mut layer_pixels=vec![0u8;64*64*4];
+ assert!(layer_context.layers(&layer_vertices,&[(0,6,red_tex),(6,6,blue_tex)],&mut layer_pixels));
+ close(pixel(&layer_pixels,12,32),[128,0,0,128]);close(pixel(&layer_pixels,32,32),[64,0,128,191]);
+ if let Ok(path)=std::env::var("NATIVE_GPU_LAYERS_OUTPUT"){std::fs::write(path,&layer_pixels).expect("write layers RGBA output");}
+ assert!(layer_context.layers(&layer_vertices,&[(6,6,blue_tex),(0,6,red_tex)],&mut layer_pixels));close(pixel(&layer_pixels,32,32),[128,0,64,191]);
+ let saved=layer_pixels.clone();
+ let foreign=Draw{first:0,count:6,texture:layer_context.textures[red_tex].as_ptr()};
+ let rejected=unsafe{native_gpu_frame_layers(texture_context.raw.as_ptr(),layer_vertices.as_ptr().cast(),6,&foreign,1,layer_pixels.as_mut_ptr())};assert_eq!(rejected,0);assert_eq!(saved,layer_pixels);
+ assert!(!layer_context.layers(&layer_vertices,&[(9,6,red_tex)],&mut layer_pixels));assert_eq!(saved,layer_pixels);
+ assert!(!layer_context.layers(&layer_vertices,&[(0,6,99)],&mut layer_pixels));assert_eq!(saved,layer_pixels);
+ assert!(layer_context.layers(&layer_vertices,&[(0,6,red_tex)],&mut layer_pixels));close(pixel(&layer_pixels,52,32),[0,0,0,0]);
  // Resources survive distinct calls; count may change within capacity.
  let mut context=Context::new(stress.len()).expect("offscreen context");let mut out=vec![0;64*64*4];
  assert!(context.frame(&stress,Some(&mut out)));assert_eq!(out,model);

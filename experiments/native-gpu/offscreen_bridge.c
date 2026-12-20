@@ -131,6 +131,25 @@ fail:
   native_gpu_destroy(c);return NULL;
 }
 
+/* Additional fixed-size texture objects for ordered layer experiments.
+ * Must be destroyed by the owner before destroying the context. */
+typedef struct NativeGpuTexture {NativeGpuContext *owner;WGPUTexture image;WGPUTextureView view;WGPUBindGroup group;} NativeGpuTexture;
+typedef struct NativeGpuDraw {uint32_t first,count;NativeGpuTexture *texture;} NativeGpuDraw;
+void native_gpu_texture_destroy(NativeGpuTexture *t){if(!t)return;if(t->group)wgpuBindGroupRelease(t->group);if(t->view)wgpuTextureViewRelease(t->view);if(t->image)wgpuTextureRelease(t->image);free(t);}
+NativeGpuTexture *native_gpu_texture_create(NativeGpuContext *c,const uint8_t *pixels,size_t length,uint32_t width,uint32_t height){
+ if(!c||!pixels||!width||!height||width>2048||height>2048||length!=(size_t)width*height*4)return NULL;
+ NativeGpuTexture *t=calloc(1,sizeof(*t));if(!t)return NULL;t->owner=c;
+ WGPUTextureDescriptor td=WGPU_TEXTURE_DESCRIPTOR_INIT;td.size=(WGPUExtent3D){width,height,1};td.mipLevelCount=1;td.sampleCount=1;td.dimension=WGPUTextureDimension_2D;td.format=WGPUTextureFormat_RGBA8Unorm;td.usage=WGPUTextureUsage_TextureBinding|WGPUTextureUsage_CopyDst;
+ t->image=wgpuDeviceCreateTexture(c->device,&td);if(!t->image)goto fail;
+ WGPUTexelCopyTextureInfo dst=WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;dst.texture=t->image;dst.aspect=WGPUTextureAspect_All;
+ WGPUTexelCopyBufferLayout layout=WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;layout.bytesPerRow=width*4;layout.rowsPerImage=height;wgpuQueueWriteTexture(c->queue,&dst,pixels,length,&layout,&td.size);
+ t->view=wgpuTextureCreateView(t->image,NULL);if(!t->view)goto fail;
+ WGPUBindGroupEntry entries[2]={WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT};entries[0].binding=0;entries[0].textureView=t->view;entries[1].binding=1;entries[1].sampler=c->sampler;
+ WGPUBindGroupDescriptor bg=WGPU_BIND_GROUP_DESCRIPTOR_INIT;bg.layout=c->bind_layout;bg.entryCount=2;bg.entries=entries;t->group=wgpuDeviceCreateBindGroup(c->device,&bg);if(!t->group)goto fail;
+ return t;
+fail:native_gpu_texture_destroy(t);return NULL;
+}
+
 /* Test-only resize: recreate size-dependent offscreen targets and readback.
  * Frames are already synchronously drained. Commit only after all handles exist. */
 int native_gpu_resize(NativeGpuContext *c,uint32_t width,uint32_t height) {
@@ -165,8 +184,9 @@ int native_gpu_update_texture(NativeGpuContext *c,const uint8_t *texels,size_t l
 
 /* Submit one scene and wait for completion, with optional synchronous
  * readback. The wait bounds in-flight work; it is not presentation. */
-int native_gpu_frame(NativeGpuContext *c,const float *vertices,uint32_t count,uint8_t *out) {
- if(!c||!vertices||!count||count%3||count>c->capacity)return 0;
+int native_gpu_frame_layers(NativeGpuContext *c,const float *vertices,uint32_t count,const NativeGpuDraw *draws,size_t draw_count,uint8_t *out) {
+ if(!c||!vertices||!count||count%3||count>c->capacity||(!draws&&draw_count))return 0;
+ for(size_t i=0;i<draw_count;i++)if(!draws[i].texture||draws[i].texture->owner!=c||!draws[i].count||draws[i].first%3||draws[i].count%3||draws[i].first>count||draws[i].count>count-draws[i].first)return 0;
  uint32_t width=c->width,height=c->height,stride=c->stride;uint64_t total=c->total;
  WGPUExtent3D extent={.width=width,.height=height,.depthOrArrayLayers=1};
  WGPUCommandEncoder encoder=NULL;WGPURenderPassEncoder pass=NULL;WGPUCommandBuffer command=NULL;
@@ -176,7 +196,10 @@ int native_gpu_frame(NativeGpuContext *c,const float *vertices,uint32_t count,ui
   WGPURenderPassColorAttachment attachment=WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;attachment.view=c->msaa_view;attachment.resolveTarget=c->view;attachment.loadOp=WGPULoadOp_Clear;attachment.storeOp=WGPUStoreOp_Store;attachment.depthSlice=WGPU_DEPTH_SLICE_UNDEFINED;attachment.clearValue=(WGPUColor){0,0,0,0};
   WGPURenderPassDescriptor rp=WGPU_RENDER_PASS_DESCRIPTOR_INIT;rp.colorAttachmentCount=1;rp.colorAttachments=&attachment;
   pass=wgpuCommandEncoderBeginRenderPass(encoder,&rp);if(!pass)goto cleanup;
-  wgpuRenderPassEncoderSetPipeline(pass,c->pipeline);wgpuRenderPassEncoderSetBindGroup(pass,0,c->bind_group,0,NULL);wgpuRenderPassEncoderSetVertexBuffer(pass,0,c->vb,0,(uint64_t)count*32);wgpuRenderPassEncoderDraw(pass,count,1,0,0);wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);pass=NULL;
+  wgpuRenderPassEncoderSetPipeline(pass,c->pipeline);wgpuRenderPassEncoderSetVertexBuffer(pass,0,c->vb,0,(uint64_t)count*32);
+  if(draws){for(size_t i=0;i<draw_count;i++){wgpuRenderPassEncoderSetBindGroup(pass,0,draws[i].texture->group,0,NULL);wgpuRenderPassEncoderDraw(pass,draws[i].count,1,draws[i].first,0);}}
+  else{wgpuRenderPassEncoderSetBindGroup(pass,0,c->bind_group,0,NULL);wgpuRenderPassEncoderDraw(pass,count,1,0,0);}
+  wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);pass=NULL;
   WGPURenderPassColorAttachment flip_attachment=WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;flip_attachment.view=c->flipped_view;flip_attachment.loadOp=WGPULoadOp_Clear;flip_attachment.storeOp=WGPUStoreOp_Store;flip_attachment.depthSlice=WGPU_DEPTH_SLICE_UNDEFINED;
   WGPURenderPassDescriptor flip_pass=WGPU_RENDER_PASS_DESCRIPTOR_INIT;flip_pass.colorAttachmentCount=1;flip_pass.colorAttachments=&flip_attachment;
   pass=wgpuCommandEncoderBeginRenderPass(encoder,&flip_pass);if(!pass)goto cleanup;
@@ -203,6 +226,8 @@ cleanup:
   if(mapped)wgpuBufferUnmap(c->readback);if(command)wgpuCommandBufferRelease(command);if(pass)wgpuRenderPassEncoderRelease(pass);if(encoder)wgpuCommandEncoderRelease(encoder);
   return ok;
 }
+
+int native_gpu_frame(NativeGpuContext *c,const float *vertices,uint32_t count,uint8_t *out){return native_gpu_frame_layers(c,vertices,count,NULL,0,out);}
 
 int native_gpu_render(const float *vertices,uint32_t count,uint32_t frames,uint8_t *out,uint32_t width,uint32_t height,const uint8_t *texels,uint32_t tex_width,uint32_t tex_height,char *name,size_t name_size) {
  if(!vertices||!out||!frames||(size_t)count>SIZE_MAX/32/frames)return 0;
