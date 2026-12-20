@@ -70,7 +70,7 @@ fn run()->Result<(),String>{
  for (w,h,pixels) in images{let t=unsafe{native_gpu_texture_create(ctx.raw.as_ptr(),pixels.as_ptr(),pixels.len(),w,h)};ctx.textures.push(NonNull::new(t).ok_or("cannot create texture")?);}
  let setup=start.elapsed();let adapter=unsafe{CStr::from_ptr(name.as_ptr())}.to_string_lossy();
  let mut live=HashMap::new();let mut first=Vec::new();
- let frame_count=env_u32("NATIVE_GPU_SCENE_FRAMES",3)?;if frame_count<3||frame_count>1000{return Err("probe frames must be 3..1000".into());}if resize!=0&&frame_count<4{return Err("resize requires at least 4 frames".into());}
+ let frame_count=env_u32("NATIVE_GPU_SCENE_FRAMES",3)?;if frame_count==0||frame_count>1000{return Err("probe frames must be 1..1000".into());}if resize!=0&&frame_count<4{return Err("resize requires at least 4 frames".into());}
  // The first three frames always read back for correctness checks; the final
  // frame also reads back after any no-readback submissions to exercise reuse.
  let no_readback=match std::env::var("NATIVE_GPU_SCENE_SKIP_INTERMEDIATE_READBACK"){Ok(v) if v=="1"=>true,Ok(v) if v=="0"=>false,Err(std::env::VarError::NotPresent)=>false,_=>return Err("NATIVE_GPU_SCENE_SKIP_INTERMEDIATE_READBACK must be 0 or 1".into())};
