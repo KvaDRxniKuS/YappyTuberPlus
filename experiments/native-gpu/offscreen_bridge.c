@@ -6,6 +6,7 @@
 #include <wgpu.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <math.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -58,11 +59,13 @@ static const char *composite_shader =
  * mask, but the per-layer intermediate is vertically reflected. */
 static const char *mask_shader =
  "@group(0) @binding(0) var src:texture_2d<f32>; @group(0) @binding(1) var mask:texture_2d<f32>;"
+ "struct Options { strength:f32 }; @group(0) @binding(2) var<uniform> options:Options;"
  "@vertex fn vs(@builtin(vertex_index) n:u32)->@builtin(position) vec4<f32> {"
  "var p=array<vec2<f32>,3>(vec2<f32>(-1.,-1.),vec2<f32>(3.,-1.),vec2<f32>(-1.,3.));return vec4<f32>(p[n],0.,1.); }"
  "fn factor(p:vec4<f32>)->f32 {let size=textureDimensions(mask);return textureLoad(mask,vec2<i32>(i32(p.x),i32(size.y)-1-i32(p.y)),0).a;}"
- "@fragment fn normal(@builtin(position) p:vec4<f32>)->@location(0) vec4<f32> {return textureLoad(src,vec2<i32>(i32(p.x),i32(p.y)),0)*factor(p);}"
- "@fragment fn inverse(@builtin(position) p:vec4<f32>)->@location(0) vec4<f32> {return textureLoad(src,vec2<i32>(i32(p.x),i32(p.y)),0)*(1.-factor(p));}";
+ "fn composite(p:vec4<f32>,coverage:f32)->vec4<f32> {let a=textureLoad(src,vec2<i32>(i32(p.x),i32(p.y)),0);let masked=a*coverage*options.strength;let plain=a*(1.-options.strength);return plain+masked*(1.-plain.a);}"
+ "@fragment fn normal(@builtin(position) p:vec4<f32>)->@location(0) vec4<f32> {return composite(p,factor(p));}"
+ "@fragment fn inverse(@builtin(position) p:vec4<f32>)->@location(0) vec4<f32> {return composite(p,1.-factor(p));}";
 
 /* Experimental context: single owner/thread, fixed texture and dimensions.
  * It is not a surface renderer and is not used by the application. */
@@ -176,7 +179,7 @@ fail:
 /* Additional fixed-size texture objects for ordered layer experiments.
  * Must be destroyed by the owner before destroying the context. */
 typedef struct NativeGpuTexture {NativeGpuContext *owner;WGPUTexture image;WGPUTextureView view;WGPUBindGroup group;uint32_t width,height;} NativeGpuTexture;
-typedef struct NativeGpuDraw {uint32_t first,count;NativeGpuTexture *texture,*mask;uint32_t invert;} NativeGpuDraw;
+typedef struct NativeGpuDraw {uint32_t first,count;NativeGpuTexture *texture,*mask;uint32_t invert;float strength;} NativeGpuDraw;
 void native_gpu_texture_destroy(NativeGpuTexture *t){if(!t)return;if(t->group)wgpuBindGroupRelease(t->group);if(t->view)wgpuTextureViewRelease(t->view);if(t->image)wgpuTextureRelease(t->image);free(t);}
 NativeGpuTexture *native_gpu_texture_create(NativeGpuContext *c,const uint8_t *pixels,size_t length,uint32_t width,uint32_t height){
  if(!c||!pixels||!width||!height||width>2048||height>2048||length!=(size_t)width*height*4)return NULL;
@@ -231,7 +234,7 @@ int native_gpu_update_texture(NativeGpuContext *c,const uint8_t *texels,size_t l
  * readback. The wait bounds in-flight work; it is not presentation. */
 int native_gpu_frame_layers(NativeGpuContext *c,const float *vertices,uint32_t count,const NativeGpuDraw *draws,size_t draw_count,uint8_t *out) {
  if(!c||!vertices||!count||count%3||count>c->capacity||(!draws&&draw_count)||(draws&&!draw_count))return 0;
- for(size_t i=0;i<draw_count;i++)if(!draws[i].texture||draws[i].texture->owner!=c||!draws[i].count||draws[i].first%3||draws[i].count%3||draws[i].first>count||draws[i].count>count-draws[i].first||draws[i].invert>1||(draws[i].mask&&(draws[i].mask->owner!=c||draws[i].mask->width!=c->width||draws[i].mask->height!=c->height)))return 0;
+ for(size_t i=0;i<draw_count;i++)if(!draws[i].texture||draws[i].texture->owner!=c||!draws[i].count||draws[i].first%3||draws[i].count%3||draws[i].first>count||draws[i].count>count-draws[i].first||draws[i].invert>1||(draws[i].mask&&(!isfinite(draws[i].strength)||draws[i].strength<0||draws[i].strength>1||draws[i].mask->owner!=c||draws[i].mask->width!=c->width||draws[i].mask->height!=c->height)))return 0;
  uint32_t width=c->width,height=c->height,stride=c->stride;uint64_t total=c->total;
  WGPUExtent3D extent={.width=width,.height=height,.depthOrArrayLayers=1};
  WGPUCommandEncoder encoder=NULL;WGPURenderPassEncoder pass=NULL;WGPUCommandBuffer command=NULL;
@@ -249,14 +252,17 @@ int native_gpu_frame_layers(NativeGpuContext *c,const float *vertices,uint32_t c
    WGPURenderPassColorAttachment comp_attachment=WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;comp_attachment.view=c->scene_view;comp_attachment.loadOp=i?WGPULoadOp_Load:WGPULoadOp_Clear;comp_attachment.storeOp=WGPUStoreOp_Store;comp_attachment.depthSlice=WGPU_DEPTH_SLICE_UNDEFINED;comp_attachment.clearValue=(WGPUColor){0,0,0,0};
    WGPURenderPassDescriptor comp_pass=WGPU_RENDER_PASS_DESCRIPTOR_INIT;comp_pass.colorAttachmentCount=1;comp_pass.colorAttachments=&comp_attachment;
    pass=wgpuCommandEncoderBeginRenderPass(encoder,&comp_pass);if(!pass)goto cleanup;
-   WGPUBindGroup mask_group=NULL;
+   WGPUBindGroup mask_group=NULL;WGPUBuffer mask_options=NULL;
    if(draws&&draws[i].mask){
-    WGPUBindGroupEntry mask_entries[2]={WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT};mask_entries[0].binding=0;mask_entries[0].textureView=c->view;mask_entries[1].binding=1;mask_entries[1].textureView=draws[i].mask->view;
-    WGPUBindGroupDescriptor mask_bg=WGPU_BIND_GROUP_DESCRIPTOR_INIT;mask_bg.layout=c->mask_layout[draws[i].invert];mask_bg.entryCount=2;mask_bg.entries=mask_entries;
-    mask_group=wgpuDeviceCreateBindGroup(c->device,&mask_bg);if(!mask_group)goto cleanup;
+    WGPUBufferDescriptor uniform=WGPU_BUFFER_DESCRIPTOR_INIT;uniform.size=16;uniform.usage=WGPUBufferUsage_Uniform|WGPUBufferUsage_CopyDst;
+    mask_options=wgpuDeviceCreateBuffer(c->device,&uniform);if(!mask_options)goto cleanup;
+    float data[4]={draws[i].strength,0,0,0};wgpuQueueWriteBuffer(c->queue,mask_options,0,data,sizeof(data));
+    WGPUBindGroupEntry mask_entries[3]={WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT};mask_entries[0].binding=0;mask_entries[0].textureView=c->view;mask_entries[1].binding=1;mask_entries[1].textureView=draws[i].mask->view;mask_entries[2].binding=2;mask_entries[2].buffer=mask_options;mask_entries[2].size=16;
+    WGPUBindGroupDescriptor mask_bg=WGPU_BIND_GROUP_DESCRIPTOR_INIT;mask_bg.layout=c->mask_layout[draws[i].invert];mask_bg.entryCount=3;mask_bg.entries=mask_entries;
+    mask_group=wgpuDeviceCreateBindGroup(c->device,&mask_bg);if(!mask_group){wgpuBufferRelease(mask_options);goto cleanup;}
    }
    wgpuRenderPassEncoderSetPipeline(pass,mask_group?c->mask_pipeline[draws[i].invert]:c->composite_pipeline);wgpuRenderPassEncoderSetBindGroup(pass,0,mask_group?mask_group:c->composite_group,0,NULL);wgpuRenderPassEncoderDraw(pass,3,1,0,0);
-   wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);pass=NULL;if(mask_group)wgpuBindGroupRelease(mask_group);
+   wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);pass=NULL;if(mask_group)wgpuBindGroupRelease(mask_group);if(mask_options)wgpuBufferRelease(mask_options);
   }
   WGPURenderPassColorAttachment flip_attachment=WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;flip_attachment.view=c->flipped_view;flip_attachment.loadOp=WGPULoadOp_Clear;flip_attachment.storeOp=WGPUStoreOp_Store;flip_attachment.depthSlice=WGPU_DEPTH_SLICE_UNDEFINED;
   WGPURenderPassDescriptor flip_pass=WGPU_RENDER_PASS_DESCRIPTOR_INIT;flip_pass.colorAttachmentCount=1;flip_pass.colorAttachments=&flip_attachment;

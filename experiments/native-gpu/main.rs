@@ -16,7 +16,7 @@ fn native_gpu_frame(context:*mut c_void,vertices:*const c_float,count:u32,out:*m
 fn native_gpu_destroy(context:*mut c_void);
 fn native_gpu_render(vertices:*const c_float,count:u32,frames:u32,out:*mut u8,width:u32,height:u32,texels:*const u8,tex_width:u32,tex_height:u32,name:*mut c_char,name_size:usize)->c_int;}
 #[repr(C)]
-struct Draw {first:u32,count:u32,texture:*mut c_void,mask:*mut c_void,invert:u32}
+struct Draw {first:u32,count:u32,texture:*mut c_void,mask:*mut c_void,invert:u32,strength:f32}
 // Owns one experimental offscreen device; do not send it across threads.
 struct Context { raw:NonNull<c_void>, capacity:usize, width:u32, height:u32, textures:Vec<NonNull<c_void>>, _single_thread:std::marker::PhantomData<std::rc::Rc<()>> }
 impl Context {
@@ -35,7 +35,7 @@ impl Context {
  fn layers(&mut self,vertices:&[Vertex],layers:&[(u32,u32,usize)],out:&mut [u8])->bool {
   if vertices.is_empty()||vertices.len()>self.capacity||vertices.len()%3!=0||out.len()!=self.width as usize*self.height as usize*4||layers.is_empty(){return false;}
   let mut draws=Vec::with_capacity(layers.len());
-  for &(first,count,index) in layers {let Some(texture)=self.textures.get(index) else{return false;};draws.push(Draw{first,count,texture:texture.as_ptr(),mask:std::ptr::null_mut(),invert:0});}
+  for &(first,count,index) in layers {let Some(texture)=self.textures.get(index) else{return false;};draws.push(Draw{first,count,texture:texture.as_ptr(),mask:std::ptr::null_mut(),invert:0,strength:1.0});}
   unsafe{native_gpu_frame_layers(self.raw.as_ptr(),vertices.as_ptr().cast(),vertices.len() as u32,draws.as_ptr(),draws.len(),out.as_mut_ptr())!=0}
  }
  fn resize(&mut self,width:u32,height:u32)->bool {
@@ -157,7 +157,7 @@ fn main(){
  // masks; exercise destination-in and destination-out including fractional alpha.
  let mut mask=vec![0u8;64*64*4];for y in 0..64 {for x in 0..64 {mask[(y*64+x)*4+3]=if y<24 {0} else if (16..32).contains(&x) {128} else if (32..48).contains(&x) {255} else {0};}}
  let mask_index=layer_context.add_texture(&mask,64,64).expect("mask texture");
- let mut draw=Draw{first:0,count:6,texture:layer_context.textures[red_tex].as_ptr(),mask:layer_context.textures[mask_index].as_ptr(),invert:0};
+ let mut draw=Draw{first:0,count:6,texture:layer_context.textures[red_tex].as_ptr(),mask:layer_context.textures[mask_index].as_ptr(),invert:0,strength:1.0};
  let render_mask=|ctx:&mut Context,draw:&Draw,out:&mut [u8]|unsafe{native_gpu_frame_layers(ctx.raw.as_ptr(),layer_vertices.as_ptr().cast(),12,draw,1,out.as_mut_ptr())};
  assert_eq!(render_mask(&mut layer_context,&draw,&mut layer_pixels),1);
  close(pixel(&layer_pixels,24,20),[0,0,0,0]);close(pixel(&layer_pixels,12,32),[0,0,0,0]);close(pixel(&layer_pixels,24,32),[64,0,0,64]);close(pixel(&layer_pixels,36,32),[128,0,0,128]);
@@ -166,10 +166,17 @@ fn main(){
  close(pixel(&layer_pixels,24,20),[128,0,0,128]);close(pixel(&layer_pixels,12,32),[128,0,0,128]);close(pixel(&layer_pixels,24,32),[64,0,0,64]);close(pixel(&layer_pixels,36,32),[0,0,0,0]);
  if let Ok(path)=std::env::var("NATIVE_GPU_MASK_INVERSE_OUTPUT"){std::fs::write(path,&layer_pixels).expect("write inverse mask output");}
  let untouched=layer_pixels.clone();draw.mask=layer_context.textures[red_tex].as_ptr();assert_eq!(render_mask(&mut layer_context,&draw,&mut layer_pixels),0);assert_eq!(untouched,layer_pixels);
+ draw.mask=layer_context.textures[mask_index].as_ptr();draw.invert=0;draw.strength=0.5;assert_eq!(render_mask(&mut layer_context,&draw,&mut layer_pixels),1);
+ if let Ok(path)=std::env::var("NATIVE_GPU_MASK_HALF_OUTPUT"){std::fs::write(path,&layer_pixels).expect("write half mask output");}
+ draw.invert=1;assert_eq!(render_mask(&mut layer_context,&draw,&mut layer_pixels),1);
+ if let Ok(path)=std::env::var("NATIVE_GPU_MASK_HALF_INVERSE_OUTPUT"){std::fs::write(path,&layer_pixels).expect("write inverse half mask output");}
+ let before=layer_pixels.clone();for invalid in [f32::NAN,-0.1,1.1]{draw.strength=invalid;assert_eq!(render_mask(&mut layer_context,&draw,&mut layer_pixels),0);assert_eq!(before,layer_pixels);}
+ draw.strength=0.;assert_eq!(render_mask(&mut layer_context,&draw,&mut layer_pixels),1);close(pixel(&layer_pixels,12,32),[128,0,0,128]);close(pixel(&layer_pixels,24,32),[128,0,0,128]);
+ draw.strength=1.0;
  draw.mask=layer_context.textures[mask_index].as_ptr();draw.invert=2;let untouched=layer_pixels.clone();assert_eq!(render_mask(&mut layer_context,&draw,&mut layer_pixels),0);assert_eq!(untouched,layer_pixels);
  let saved=layer_pixels.clone();
 
- let foreign=Draw{first:0,count:6,texture:layer_context.textures[red_tex].as_ptr(),mask:std::ptr::null_mut(),invert:0};
+ let foreign=Draw{first:0,count:6,texture:layer_context.textures[red_tex].as_ptr(),mask:std::ptr::null_mut(),invert:0,strength:1.0};
  let rejected=unsafe{native_gpu_frame_layers(texture_context.raw.as_ptr(),layer_vertices.as_ptr().cast(),6,&foreign,1,layer_pixels.as_mut_ptr())};assert_eq!(rejected,0);assert_eq!(saved,layer_pixels);
  assert!(!layer_context.layers(&layer_vertices,&[(9,6,red_tex)],&mut layer_pixels));assert_eq!(saved,layer_pixels);
  assert!(!layer_context.layers(&layer_vertices,&[(0,6,99)],&mut layer_pixels));assert_eq!(saved,layer_pixels);
@@ -193,7 +200,7 @@ fn main(){
  assert!(context.resize(64,64));assert!(context.frame(&stress,Some(&mut out)));assert_eq!(out,model);
  if std::env::var_os("NATIVE_GPU_BENCH").is_some(){
   let tex=context.add_texture(&[255,255,255,255],1,1).expect("benchmark texture");
-  let layers:Vec<Draw>=(0..100).map(|i|Draw{first:i*486,count:486,texture:context.textures[tex].as_ptr(),mask:std::ptr::null_mut(),invert:0}).collect();
+  let layers:Vec<Draw>=(0..100).map(|i|Draw{first:i*486,count:486,texture:context.textures[tex].as_ptr(),mask:std::ptr::null_mut(),invert:0,strength:1.0}).collect();
   let started=std::time::Instant::now();for _ in 0..10 {
    assert_eq!(unsafe{native_gpu_frame_layers(context.raw.as_ptr(),stress.as_ptr().cast(),stress.len() as u32,layers.as_ptr(),layers.len(),std::ptr::null_mut())},1);
   }
