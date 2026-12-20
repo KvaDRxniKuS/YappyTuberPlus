@@ -125,8 +125,8 @@ export interface ProjectVersion {
  */
 export const VERSION: ProjectVersion = {
   release: [1, 1],
-  // Ядро 36: явное родство и расчёт деревьев физики.
-  core: 36,
+  // Ядро 37: символьные логические операторы и пустая история чата.
+  core: 37,
   format: PRESET_FORMAT,
   bridge: 2,
   modules: MODULE_FORMAT,

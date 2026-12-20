@@ -2080,10 +2080,18 @@ impl Rig {
             || self.inputs.meta.contains_key(&key)
             || self.inputs.values.contains_key(&key)
             || self.inputs.marks.contains_key(&key);
+        let name = field.to_ascii_lowercase();
+        // Chat is a built-in text input even before its provider has sent data.
+        // Limit this exception to text fields so unknown objects/inputs keep
+        // their ordinary diagnostics and member-resolution behaviour.
         if !known {
+            if key == "twitch.chat"
+                && matches!(name.as_str(), "message" | "text" | "chat" | "user" | "author" | "name")
+            {
+                return Some(Value::Text(String::new()));
+            }
             return None;
         }
-        let name = field.to_ascii_lowercase();
         // Направление уровня сигнала: `up` — вырос, `down` — упал, `change` —
         // отличается от прошлого кадра. Это обычные числа 0/1, а не события.
         if matches!(name.as_str(), "up" | "down" | "change") {

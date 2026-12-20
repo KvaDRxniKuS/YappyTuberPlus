@@ -184,6 +184,14 @@ fn lex(source: &str) -> Result<Vec<Token>, String> {
                     TokenKind::Greater
                 }
             }
+            '&' if chars.get(i + 1) == Some(&'&') => {
+                i += 2;
+                TokenKind::And
+            }
+            '|' if chars.get(i + 1) == Some(&'|') => {
+                i += 2;
+                TokenKind::Or
+            }
             '=' => {
                 if i + 1 < chars.len() && chars[i + 1] == '=' {
                     i += 2;
@@ -1513,6 +1521,13 @@ mod tests {
         assert_eq!(script.events.len(), 1);
         assert!(matches!(&script.events[0].source, EventSource::Named(name) if name == "click"));
         assert_eq!(script.events[0].body.len(), 2);
+    }
+
+    #[test]
+    fn symbolic_logical_operators_match_word_operators() {
+        assert_eq!(format!("{:?}", parse_expression("a && b || c").unwrap()), format!("{:?}", parse_expression("a and b or c").unwrap()));
+        assert!(parse_expression("a & b").is_err());
+        assert!(parse_expression("a | b").is_err());
     }
 
     #[test]
