@@ -11,10 +11,11 @@ export WGPU_SDK="$PWD/.cache/wgpu-probe/package"
 export LD_LIBRARY_PATH="$WGPU_SDK/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 node experiments/native-gpu/scene-probe/prepare-stress.mjs
 export NATIVE_GPU_SCENE_OUTPUT="$PWD/.cache/native-gpu-probe/scene.rgba"
+export NATIVE_GPU_SCENE_MOVED_OUTPUT="$PWD/.cache/native-gpu-probe/scene-moved.rgba"
 cargo run --release --manifest-path experiments/native-gpu/scene-probe/Cargo.toml
 npx playwright test tests/e2e/native-gpu-scene-probe.spec.ts
 ```
 
-The optional `NATIVE_GPU_SCENE_SIZE` (default 128, experimental maximum 2048) and `NATIVE_GPU_SCENE_FRAMES` (default 2) configure this standalone harness, not project limits. Set the same size for the Playwright comparison. The test independently draws the fixture **rest pose**, using the existing browser `drawArtMesh` implementation; it skips if no output path is supplied. It does not execute the app's scene compositor or runtime scripts. The output is premultiplied RGBA8.
+The optional `NATIVE_GPU_SCENE_SIZE` (default 128, experimental maximum 2048) and `NATIVE_GPU_SCENE_FRAMES` (default 2) configure this standalone harness, not project limits. Set the same size for the Playwright comparison. The two tests independently draw the fixture **rest pose** and a synthetic v0 offset, using the existing browser `drawArtMesh` implementation; it skips if no output path is supplied. It does not execute the app's scene compositor or runtime scripts. The output is premultiplied RGBA8.
 
 Timing reports fixture loading/mesh validation, device setup/texture writes, geometry evaluation/expansion, GPU submission plus synchronous readback, teardown and total; total includes optional output-file writing. PNG decoding/preparation is a separate Node step and is **excluded**. Timings do not include a native window, actual input/editing, project persistence, scripting, IPC, app compositing, Tauri, OBS or game contention. SwiftShader is software Vulkan and does not measure physical GPU performance or app FPS.

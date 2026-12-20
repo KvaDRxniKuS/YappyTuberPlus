@@ -79,7 +79,7 @@ fn run()->Result<(),String>{
   evaluate+=begin.elapsed();let mut pixels=vec![0u8;size as usize*size as usize*4];let start=Instant::now();
   let ok=unsafe{native_gpu_frame_layers(ctx.raw.as_ptr(),vertices.as_ptr().cast(),cap,draws.as_ptr(),draws.len(),pixels.as_mut_ptr())};gpu+=start.elapsed();if ok==0{return Err("GPU draw failed".into());}
   if seq==1 {if let Ok(p)=std::env::var("NATIVE_GPU_SCENE_OUTPUT"){std::fs::write(p,&pixels).map_err(|e|e.to_string())?;}first=pixels;}
-  else if seq==2&&pixels==first{return Err("changed vertices did not alter image".into());}
+  else if seq==2 {if pixels==first{return Err("changed vertices did not alter image".into());}if let Ok(p)=std::env::var("NATIVE_GPU_SCENE_MOVED_OUTPUT"){std::fs::write(p,&pixels).map_err(|e|e.to_string())?;}}
  }
  let teardown=Instant::now();drop(ctx);let teardown=teardown.elapsed();
  println!("NATIVE_FIXTURE_SCENE adapter={adapter} objects={} expanded_vertices={} target={}x{} frames={} load_validate_ms={:.3} setup_texture_queue_ms={:.3} evaluate_pack_ms={:.3} submit_wait_readback_ms={:.3} teardown_ms={:.3} total_ms={:.3} (static fixture and synthetic v0 movement; excludes separate PNG conversion; not app FPS)",input.len(),capacity,size,size,frame_count,load_and_prepare.as_secs_f64()*1000.,setup.as_secs_f64()*1000.,evaluate.as_secs_f64()*1000.,gpu.as_secs_f64()*1000.,teardown.as_secs_f64()*1000.,total_start.elapsed().as_secs_f64()*1000.);
