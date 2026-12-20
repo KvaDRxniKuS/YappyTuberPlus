@@ -5,6 +5,11 @@ for(const pose of ['rest','one','all','resized','resized-one','resized-all'] as 
  const key=pose==='rest'?'NATIVE_GPU_SCENE_OUTPUT':pose==='one'?'NATIVE_GPU_SCENE_MOVED_OUTPUT':pose==='all'?'NATIVE_GPU_SCENE_FULL_OUTPUT':pose==='resized'?'NATIVE_GPU_SCENE_RESIZED_OUTPUT':pose==='resized-one'?'NATIVE_GPU_SCENE_RESIZED_MOVED_OUTPUT':'NATIVE_GPU_SCENE_RESIZED_FULL_OUTPUT';const path=process.env[key];test.skip(!path,`Run native GPU scene probe with ${key} first`);
  const size=Number(pose.startsWith('resized')?process.env.NATIVE_GPU_SCENE_RESIZE_SIZE:process.env.NATIVE_GPU_SCENE_SIZE??128);const native=readFileSync(path!);expect(native.length).toBe(size*size*4);
  const preset=JSON.parse(readFileSync(process.env.NATIVE_GPU_SCENE_FIXTURE??'benchmarks/mesh-stress-100x100.yappy.json','utf8'));
+ if(process.env.NATIVE_GPU_SCENE_VISUALIZE_UV==='1')await page.route('**/src/render/mesh.ts*',async route=>{
+  const response=await route.fetch(),body=await response.text(),original='outColor = sampleImage(u_image, v_uv);';
+  if(!body.includes(original))throw new Error('UV diagnostic could not find the expected shader');
+  await route.fulfill({response,body:body.replace(original,'outColor = vec4(fract(v_uv * 64.0), 0.0, 1.0) + sampleImage(u_image, v_uv) * 0.00000001;')});
+ });
  await page.goto('/');
  const browser=await page.evaluate(async({preset,size,pose})=>{
   const m='/src/render/mesh.ts',r='/src/engine/artMeshRuntime.ts',rig='/src/render/rigCanvas.ts';

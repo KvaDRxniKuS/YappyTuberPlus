@@ -38,6 +38,18 @@ static const char *shader =
   /* Input texture is already premultiplied, as in the current WebGL upload. */
   "@fragment fn fs(i:VOut)->@location(0) vec4<f32> {let size=vec2<f32>(textureDimensions(image)); let coverage=clamp(i.uv*size+vec2<f32>(0.5),vec2<f32>(0.0),vec2<f32>(1.0))*clamp((vec2<f32>(1.0)-i.uv)*size+vec2<f32>(0.5),vec2<f32>(0.0),vec2<f32>(1.0)); let t=textureSample(image,image_sampler,clamp(i.uv,vec2<f32>(0.0),vec2<f32>(1.0)))*coverage.x*coverage.y; return vec4<f32>(t.rgb*i.color.rgb*i.color.a,t.a*i.color.a);}";
 
+/* Opt-in diagnostic only: visualize the fractional texel coordinates so that
+ * small interpolation differences are not rounded away in RGBA8. Keep the
+ * texture bindings alive; this output is not a renderable scene. */
+static const char *uv_diagnostic_shader =
+ "struct VOut { @builtin(position) p:vec4<f32>, @location(0) color:vec4<f32>, @location(1) uv:vec2<f32> };"
+ "@group(0) @binding(0) var image:texture_2d<f32>; @group(0) @binding(1) var image_sampler:sampler;"
+ "@vertex fn vs(@location(0) p:vec2<f32>, @location(1) c:vec4<f32>, @location(2) uv:vec2<f32>)->VOut {"
+ "var o:VOut; o.p=vec4<f32>(p.x,-p.y,0.0,1.0); o.color=c; o.uv=uv; return o; }"
+ "@fragment fn fs(i:VOut)->@location(0) vec4<f32> {"
+ "let t=textureSample(image,image_sampler,clamp(i.uv,vec2<f32>(0.0),vec2<f32>(1.0)));"
+ "return vec4<f32>(fract(i.uv*64.),0.,1.)+t*0.00000001;}";
+
 /* Integer-coordinate blit avoids filtering and reverses the framebuffer on
  * GPU. A real surface may require another format or color conversion. */
 static const char *flip_shader =
@@ -126,7 +138,9 @@ NativeGpuContext *native_gpu_create(uint32_t count,uint32_t width,uint32_t heigh
   if(wgpuAdapterGetInfo(c->adapter,&info)==WGPUStatus_Success){snprintf(name,name_size,"%.*s (backend=%d, type=%d)",(int)info.device.length,info.device.data?info.device.data:"",(int)info.backendType,(int)info.adapterType);wgpuAdapterInfoFreeMembers(info);}
   wgpuAdapterRequestDevice(c->adapter,NULL,(WGPURequestDeviceCallbackInfo){.callback=on_device,.userdata1=&c->device});
   if(!c->device){fprintf(stderr,"device unavailable\n");goto fail;}c->queue=wgpuDeviceGetQueue(c->device);if(!c->queue)goto fail;
-  WGPUShaderSourceWGSL wgsl=WGPU_SHADER_SOURCE_WGSL_INIT;wgsl.code=(WGPUStringView){shader,WGPU_STRLEN};
+  const char *visualize_uv=getenv("NATIVE_GPU_SCENE_VISUALIZE_UV");
+  const char *selected_shader=visualize_uv&&strcmp(visualize_uv,"1")==0?uv_diagnostic_shader:shader;
+  WGPUShaderSourceWGSL wgsl=WGPU_SHADER_SOURCE_WGSL_INIT;wgsl.code=(WGPUStringView){selected_shader,WGPU_STRLEN};
   WGPUShaderModuleDescriptor sd=WGPU_SHADER_MODULE_DESCRIPTOR_INIT;sd.nextInChain=&wgsl.chain;c->module=wgpuDeviceCreateShaderModule(c->device,&sd);if(!c->module)goto fail;
   WGPUVertexAttribute attrs[3]={{.format=WGPUVertexFormat_Float32x2,.offset=0,.shaderLocation=0},{.format=WGPUVertexFormat_Float32x4,.offset=8,.shaderLocation=1},{.format=WGPUVertexFormat_Float32x2,.offset=24,.shaderLocation=2}};
   WGPUVertexBufferLayout layout=WGPU_VERTEX_BUFFER_LAYOUT_INIT;layout.stepMode=WGPUVertexStepMode_Vertex;layout.arrayStride=32;layout.attributeCount=3;layout.attributes=attrs;
