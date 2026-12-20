@@ -1,4 +1,5 @@
 import {setLinkedFrame} from './linkedFrame';
+import {LinkedFrameOrder} from './linkedFrameOrder';
 import {commandMatches} from '../engine/commandBindings';
 import {useScrollMotion} from './useScrollMotion';
 import {useEditorPreferences} from "./useEditorPreferences";
@@ -43,7 +44,7 @@ export function LinkedPanelWindow({session,host}:{session:string;host:string}){
   };
   window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);
  });
- useLayoutEffect(()=>{let bootstrapLayout:Workspace|null=null;const bootstrapPanels=new Set<string>();
+ useLayoutEffect(()=>{let bootstrapLayout:Workspace|null=null;const bootstrapPanels=new Set<string>(),frameOrder=new LinkedFrameOrder();
   const hello=()=>bus.current?.send({session,host,type:'hello',needsSnapshot:!bootstrapLayout||dockLeaves(bootstrapLayout.root).some(leaf=>!bootstrapPanels.has(leaf.active))||Date.now()-lastOwnerMessage.current>6000});
   let disposed=false,stopPlacement:(()=>void)|undefined,stopClose:(()=>void)|undefined;
   const call=(panel:string,epoch:number,callback:string,args:unknown[])=>{
@@ -55,7 +56,11 @@ export function LinkedPanelWindow({session,host}:{session:string;host:string}){
    if(['snapshot','frame','layout','result','heartbeat'].includes(message.type)){lastOwnerMessage.current=Date.now();setConnected(true);}
    if(message.type==='layout'&&(!layout.current||message.ack===layout.current.request)){if(layout.current){clearTimeout(layout.current.timer);layout.current.resolve();layout.current=null;}const next=readWorkspace(message.workspace),ids=new Set(next.panels.map(p=>p.id));bootstrapLayout=next;for(const id of bootstrapPanels)if(!ids.has(id))bootstrapPanels.delete(id);setWorkspace(next);
     setViews(old=>Object.fromEntries(Object.entries(old).filter(([id])=>ids.has(id))));for(const id of frameRefs.current.keys())if(!ids.has(id))frameRefs.current.delete(id);for(const id of wireCallbacks.current.keys())if(!ids.has(id))wireCallbacks.current.delete(id);}
-   if(message.type==='frame'){setLinkedFrame(message.frame??null);if(message.frame)readPhysicsFrame(message.frame);for(const refs of frameRefs.current.values())for(const ref of refs.values())ref.current=message.frame;frameProduced();if(typeof message.sequence==='number')bus.current?.send({session,host,type:'frame-ack',sequence:message.sequence});}
+   if(message.type==='frame'){
+    if(frameOrder.accept(message.endpoint,message.sequence)){setLinkedFrame(message.frame??null);if(message.frame)readPhysicsFrame(message.frame);for(const refs of frameRefs.current.values())for(const ref of refs.values())ref.current=message.frame;frameProduced();}
+    // A stale frame still receives an ACK; sender validates the exact sequence.
+    if(typeof message.sequence==='number'&&Number.isSafeInteger(message.sequence)&&message.sequence>0)bus.current?.send({session,host,type:'frame-ack',sequence:message.sequence});
+   }
    if(message.type==='drag-state')setDrag(message.drag??null);
    if(message.type==='flush')void flush().then(()=>bus.current?.send({session,host,type:'flush-result',request:message.request})).catch(e=>bus.current?.send({session,host,type:'flush-result',request:message.request,error:String(e)}));
    if(message.type==='snapshot')try{panelUiStore(message.panel).replace(message.ui??{});if(Array.isArray(message.physicsTests))replacePhysicsTests(message.physicsTests);let refs=frameRefs.current.get(message.panel);if(!refs){refs=new Map();frameRefs.current.set(message.panel,refs);}const panelId=message.panel as string,revision=message.epoch as number;let registry=wireCallbacks.current.get(panelId);if(!registry){registry={current:()=>{},values:new Map()};wireCallbacks.current.set(panelId,registry);}registry.current=(path,args)=>call(panelId,revision,path,args);const view=decodePanel(message.tree,registry.current,0,refs,registry);bootstrapPanels.add(panelId);setViews(old=>({...old,[message.panel]:view}));}catch(e){setError(String(e));}
