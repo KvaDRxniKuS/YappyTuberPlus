@@ -11,7 +11,7 @@ for(const pose of ['rest','one','all','resized','resized-one','resized-all'] as 
   await route.fulfill({response,body:body.replace(original,'outColor = vec4(fract(v_uv * 64.0), 0.0, 1.0) + sampleImage(u_image, v_uv) * 0.00000001;')});
  });
  await page.goto('/');
- const browser=await page.evaluate(async({preset,size,pose})=>{
+ const browser=await page.evaluate(async({preset,size,pose,pretransform})=>{
   const m='/src/render/mesh.ts',r='/src/engine/artMeshRuntime.ts',rig='/src/render/rigCanvas.ts';
   const {drawArtMesh,meshRenderBackend}=await import(/* @vite-ignore */ m),{compileArtMesh}=await import(/* @vite-ignore */ r),{objectMatrix}=await import(/* @vite-ignore */ rig);
   const images=await Promise.all(preset.objects.map(async(o:any)=>{const image=new Image();image.src=o.image;await image.decode();return image;}));
@@ -22,17 +22,29 @@ for(const pose of ['rest','one','all','resized','resized-one','resized-all'] as 
    const offsets={...o.artPose};
    if(pose==='one'||pose==='resized-one'){const v0=offsets.v0??{x:0,y:0};offsets.v0={x:v0.x+12,y:v0.y+7};}
    if(pose==='all'||pose==='resized-all')o.artMesh.vertices.forEach((v:any,index:number)=>{const before=offsets[v.id]??{x:0,y:0};offsets[v.id]={x:before.x+(index%10-4.5)*.6,y:before.y+(Math.floor(index/10)-4.5)*.4};});
-   drawArtMesh(ctx,images[i],compileArtMesh(o.artMesh),offsets);ctx.restore();
+   if(pretransform){
+    // Diagnostic only: emulate the probe's CPU conversion before WebGL upload.
+    // This changes the reference implementation and cannot establish parity.
+    const copy=structuredClone(o.artMesh);copy.vertices.forEach((v:any)=>{
+     const t=offsets[v.id]??{x:0,y:0},lx=v.rest.x+t.x-o.width*o.pivot.x,ly=v.rest.y+t.y-o.height*o.pivot.y;
+     const gx=Math.fround(((matrix.a*lx+matrix.c*ly+matrix.e)/preset.canvas.width)*2-1);
+     const gy=Math.fround(1-((matrix.b*lx+matrix.d*ly+matrix.f)/preset.canvas.height)*2);
+     v.rest={x:Math.fround((gx+1)*size/2),y:Math.fround((1-gy)*size/2)};
+    });
+    ctx.setTransform(1,0,0,1,0,0);drawArtMesh(ctx,images[i],compileArtMesh(copy),{});
+   }else drawArtMesh(ctx,images[i],compileArtMesh(o.artMesh),offsets);ctx.restore();
   }
   return {pixels:Array.from(ctx.getImageData(0,0,size,size).data),backend:meshRenderBackend()};
- },{preset,size,pose});
+ },{preset,size,pose,pretransform:process.env.NATIVE_GPU_SCENE_PRETRANSFORM_REF==='1'});
  let max=0,changed=0,total=0;const differences:{x:number;y:number;channel:number;native:number;browser:number}[]=[];for(let i=0;i<native.length;i++){
   const a=i%4===3?browser.pixels[i]:browser.pixels[i]*browser.pixels[i-i%4+3]/255;
   const delta=Math.abs(native[i]-a);max=Math.max(max,delta);total+=delta;if(delta>3){changed++;if(differences.length<20)differences.push({x:Math.floor(i/4)%size,y:Math.floor(i/4/size),channel:i%4,native:native[i],browser:a});}
  }
- console.log('NATIVE_STRESS_PIXEL_DIFF',JSON.stringify({size,pose,max,changed,mean:total/native.length,backend:browser.backend,...(process.env.NATIVE_GPU_SCENE_PIXEL_DETAILS==='1'?{differences}:{})}));
+ console.log('NATIVE_STRESS_PIXEL_DIFF',JSON.stringify({size,pose,pretransform:process.env.NATIVE_GPU_SCENE_PRETRANSFORM_REF==='1',max,changed,mean:total/native.length,backend:browser.backend,...(process.env.NATIVE_GPU_SCENE_PIXEL_DETAILS==='1'?{differences}:{})}));
  expect(browser.backend).toContain('WebGL2');
  // Explicit diagnostic mode verifies the known mismatch, not arbitrary errors.
- if(process.env.NATIVE_GPU_SCENE_EXPECT_OVERLAP_FAILURE==='1'&&(pose==='rest'||pose==='one'))expect(changed).toBeGreaterThan(0);
+ if(process.env.NATIVE_GPU_SCENE_PRETRANSFORM_REF==='1'){
+  expect(process.env.NATIVE_GPU_SCENE_VISUALIZE_UV).toBe('1');expect(pose).toBe('rest');expect(changed).toBeLessThanOrEqual(1);
+ }else if(process.env.NATIVE_GPU_SCENE_EXPECT_OVERLAP_FAILURE==='1'&&(pose==='rest'||pose==='one'))expect(changed).toBeGreaterThan(0);
  else expect(changed).toBe(0);
 });
