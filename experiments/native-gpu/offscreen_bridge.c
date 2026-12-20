@@ -131,6 +131,29 @@ fail:
   native_gpu_destroy(c);return NULL;
 }
 
+/* Test-only resize: recreate size-dependent offscreen targets and readback.
+ * Frames are already synchronously drained. Commit only after all handles exist. */
+int native_gpu_resize(NativeGpuContext *c,uint32_t width,uint32_t height) {
+ if(!c||!width||!height||width>2048||height>2048)return 0;
+ if(width==c->width&&height==c->height)return 1;
+ WGPUTexture texture=NULL,msaa=NULL,flipped=NULL;WGPUTextureView view=NULL,msaa_view=NULL,flipped_view=NULL;WGPUBuffer readback=NULL;WGPUBindGroup group=NULL;int ok=0;
+ uint32_t stride=(width*4+255)&~255u;uint64_t total=(uint64_t)stride*height;
+ WGPUTextureDescriptor td=WGPU_TEXTURE_DESCRIPTOR_INIT;td.size=(WGPUExtent3D){width,height,1};td.dimension=WGPUTextureDimension_2D;td.format=WGPUTextureFormat_RGBA8Unorm;td.mipLevelCount=1;td.sampleCount=1;
+ td.usage=WGPUTextureUsage_RenderAttachment|WGPUTextureUsage_TextureBinding;texture=wgpuDeviceCreateTexture(c->device,&td);if(!texture)goto done;view=wgpuTextureCreateView(texture,NULL);if(!view)goto done;
+ td.usage=WGPUTextureUsage_RenderAttachment|WGPUTextureUsage_CopySrc;flipped=wgpuDeviceCreateTexture(c->device,&td);if(!flipped)goto done;flipped_view=wgpuTextureCreateView(flipped,NULL);if(!flipped_view)goto done;
+ td.usage=WGPUTextureUsage_RenderAttachment;td.sampleCount=4;msaa=wgpuDeviceCreateTexture(c->device,&td);if(!msaa)goto done;msaa_view=wgpuTextureCreateView(msaa,NULL);if(!msaa_view)goto done;
+ WGPUBufferDescriptor rd=WGPU_BUFFER_DESCRIPTOR_INIT;rd.size=total;rd.usage=WGPUBufferUsage_CopyDst|WGPUBufferUsage_MapRead;readback=wgpuDeviceCreateBuffer(c->device,&rd);if(!readback)goto done;
+ WGPUBindGroupEntry entry=WGPU_BIND_GROUP_ENTRY_INIT;entry.binding=0;entry.textureView=view;
+ WGPUBindGroupDescriptor bg=WGPU_BIND_GROUP_DESCRIPTOR_INIT;bg.layout=c->flip_layout;bg.entryCount=1;bg.entries=&entry;group=wgpuDeviceCreateBindGroup(c->device,&bg);if(!group)goto done;
+ wgpuBindGroupRelease(c->flip_group);wgpuTextureViewRelease(c->view);wgpuTextureRelease(c->texture);
+ wgpuTextureViewRelease(c->flipped_view);wgpuTextureRelease(c->flipped);wgpuTextureViewRelease(c->msaa_view);wgpuTextureRelease(c->msaa);wgpuBufferRelease(c->readback);
+ c->texture=texture;c->view=view;c->flipped=flipped;c->flipped_view=flipped_view;c->msaa=msaa;c->msaa_view=msaa_view;c->readback=readback;c->flip_group=group;
+ c->width=width;c->height=height;c->stride=stride;c->total=total;return 1;
+done:
+ if(group)wgpuBindGroupRelease(group);if(readback)wgpuBufferRelease(readback);if(msaa_view)wgpuTextureViewRelease(msaa_view);if(msaa)wgpuTextureRelease(msaa);
+ if(flipped_view)wgpuTextureViewRelease(flipped_view);if(flipped)wgpuTextureRelease(flipped);if(view)wgpuTextureViewRelease(view);if(texture)wgpuTextureRelease(texture);return ok;
+}
+
 /* Replace image contents only when size and byte length match exactly. */
 int native_gpu_update_texture(NativeGpuContext *c,const uint8_t *texels,size_t length,uint32_t width,uint32_t height) {
  if(!c||!texels||width!=c->tex_width||height!=c->tex_height||length!=(size_t)width*height*4)return 0;

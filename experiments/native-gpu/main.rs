@@ -7,12 +7,13 @@ use std::ptr::NonNull;
 struct Vertex {x:f32,y:f32,r:f32,g:f32,b:f32,a:f32,u:f32,v:f32}
 unsafe extern "C" {
 fn native_gpu_create(count:u32,width:u32,height:u32,texels:*const u8,tw:u32,th:u32,name:*mut c_char,name_size:usize)->*mut c_void;
+fn native_gpu_resize(context:*mut c_void,width:u32,height:u32)->c_int;
 fn native_gpu_update_texture(context:*mut c_void,texels:*const u8,length:usize,width:u32,height:u32)->c_int;
 fn native_gpu_frame(context:*mut c_void,vertices:*const c_float,count:u32,out:*mut u8)->c_int;
 fn native_gpu_destroy(context:*mut c_void);
 fn native_gpu_render(vertices:*const c_float,count:u32,frames:u32,out:*mut u8,width:u32,height:u32,texels:*const u8,tex_width:u32,tex_height:u32,name:*mut c_char,name_size:usize)->c_int;}
 // Owns one experimental offscreen device; do not send it across threads.
-struct Context { raw:NonNull<c_void>, capacity:usize, _single_thread:std::marker::PhantomData<std::rc::Rc<()>> }
+struct Context { raw:NonNull<c_void>, capacity:usize, width:u32, height:u32, _single_thread:std::marker::PhantomData<std::rc::Rc<()>> }
 impl Context {
  fn new(capacity:usize)->Option<Self>{Self::with_texture(capacity,&[255u8;4],1,1)}
  fn with_texture(capacity:usize,tex:&[u8],width:u32,height:u32)->Option<Self>{
@@ -20,14 +21,18 @@ impl Context {
   if tex.len()!=bytes{return None;}
   let capacity_u32=u32::try_from(capacity).ok()?;let mut name=[0 as c_char;512];
   let raw=unsafe{native_gpu_create(capacity_u32,64,64,tex.as_ptr(),width,height,name.as_mut_ptr(),name.len())};
-  Some(Self{raw:NonNull::new(raw)?,capacity,_single_thread:std::marker::PhantomData})
+  Some(Self{raw:NonNull::new(raw)?,capacity,width:64,height:64,_single_thread:std::marker::PhantomData})
+ }
+ fn resize(&mut self,width:u32,height:u32)->bool {
+  if unsafe{native_gpu_resize(self.raw.as_ptr(),width,height)}==0{return false;}
+  self.width=width;self.height=height;true
  }
  fn texture(&mut self,tex:&[u8],width:u32,height:u32)->bool {
   unsafe{native_gpu_update_texture(self.raw.as_ptr(),tex.as_ptr(),tex.len(),width,height)!=0}
  }
  fn frame(&mut self,vertices:&[Vertex],out:Option<&mut [u8]>)->bool {
   if vertices.is_empty()||vertices.len()>self.capacity||vertices.len()%3!=0{return false;}
-  let out_ptr=match out {Some(bytes) if bytes.len()==64*64*4=>bytes.as_mut_ptr(),Some(_)=>return false,None=>std::ptr::null_mut()};
+  let out_ptr=match out {Some(bytes) if bytes.len()==self.width as usize*self.height as usize*4=>bytes.as_mut_ptr(),Some(_)=>return false,None=>std::ptr::null_mut()};
   unsafe{native_gpu_frame(self.raw.as_ptr(),vertices.as_ptr().cast(),vertices.len() as u32,out_ptr)!=0}
  }
 }
@@ -121,6 +126,12 @@ fn main(){
  let before=out.clone();assert!(!context.frame(&oversized,Some(&mut out)));assert!(!context.frame(&[],Some(&mut out)));assert!(!context.frame(&stress[..2],Some(&mut out)));assert_eq!(out,before);
  assert!(!context.frame(&stress,Some(&mut [0u8;2])));
  assert!(context.frame(&stress,Some(&mut out)));assert_eq!(out,model);
+ assert!(!context.resize(0,48));assert!(!context.resize(2049,48));
+ assert!(context.frame(&stress,Some(&mut out)));assert_eq!(out,model);
+ assert!(context.resize(96,48));assert!(!context.frame(&stress,Some(&mut out)));
+ let mut resized=vec![0;96*48*4];assert!(context.frame(&only_red,Some(&mut resized)));
+ let px=|x:usize,y:usize|&resized[(y*96+x)*4..(y*96+x+1)*4];close(px(18,24),[128,0,0,128]);close(px(78,24),[0,0,0,0]);
+ assert!(context.resize(64,64));assert!(context.frame(&stress,Some(&mut out)));assert_eq!(out,model);
  if std::env::var_os("NATIVE_GPU_BENCH").is_some(){
   let no_readback=std::time::Instant::now();
   for i in 0..30 {assert!(context.frame(if i%2==0{&stress}else{&changed},None));}
