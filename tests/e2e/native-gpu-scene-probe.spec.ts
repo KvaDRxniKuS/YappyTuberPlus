@@ -1,9 +1,9 @@
 import {test,expect} from '@playwright/test';
 import {readFileSync} from 'node:fs';
 
-for(const pose of ['rest','one','all','resized'] as const) test(`native stress fixture ${pose} scene compares with existing mesh renderer`,async({page})=>{
- const key=pose==='rest'?'NATIVE_GPU_SCENE_OUTPUT':pose==='one'?'NATIVE_GPU_SCENE_MOVED_OUTPUT':pose==='all'?'NATIVE_GPU_SCENE_FULL_OUTPUT':'NATIVE_GPU_SCENE_RESIZED_OUTPUT';const path=process.env[key];test.skip(!path,`Run native GPU scene probe with ${key} first`);
- const size=Number(pose==='resized'?process.env.NATIVE_GPU_SCENE_RESIZE_SIZE:process.env.NATIVE_GPU_SCENE_SIZE??128);const native=readFileSync(path!);expect(native.length).toBe(size*size*4);
+for(const pose of ['rest','one','all','resized','resized-one','resized-all'] as const) test(`native stress fixture ${pose} scene compares with existing mesh renderer`,async({page})=>{
+ const key=pose==='rest'?'NATIVE_GPU_SCENE_OUTPUT':pose==='one'?'NATIVE_GPU_SCENE_MOVED_OUTPUT':pose==='all'?'NATIVE_GPU_SCENE_FULL_OUTPUT':pose==='resized'?'NATIVE_GPU_SCENE_RESIZED_OUTPUT':pose==='resized-one'?'NATIVE_GPU_SCENE_RESIZED_MOVED_OUTPUT':'NATIVE_GPU_SCENE_RESIZED_FULL_OUTPUT';const path=process.env[key];test.skip(!path,`Run native GPU scene probe with ${key} first`);
+ const size=Number(pose.startsWith('resized')?process.env.NATIVE_GPU_SCENE_RESIZE_SIZE:process.env.NATIVE_GPU_SCENE_SIZE??128);const native=readFileSync(path!);expect(native.length).toBe(size*size*4);
  const preset=JSON.parse(readFileSync(process.env.NATIVE_GPU_SCENE_FIXTURE??'benchmarks/mesh-stress-100x100.yappy.json','utf8'));
  await page.goto('/');
  const browser=await page.evaluate(async({preset,size,pose})=>{
@@ -15,8 +15,8 @@ for(const pose of ['rest','one','all','resized'] as const) test(`native stress f
    const o=preset.objects[i];ctx.save();ctx.scale(size/preset.canvas.width,size/preset.canvas.height);
    ctx.translate(o.base.x-o.width*o.pivot.x,o.base.y-o.height*o.pivot.y);
    const offsets={...o.artPose};
-   if(pose==='one'){const v0=offsets.v0??{x:0,y:0};offsets.v0={x:v0.x+12,y:v0.y+7};}
-   if(pose==='all')o.artMesh.vertices.forEach((v:any,index:number)=>{const before=offsets[v.id]??{x:0,y:0};offsets[v.id]={x:before.x+(index%10-4.5)*.6,y:before.y+(Math.floor(index/10)-4.5)*.4};});
+   if(pose==='one'||pose==='resized-one'){const v0=offsets.v0??{x:0,y:0};offsets.v0={x:v0.x+12,y:v0.y+7};}
+   if(pose==='all'||pose==='resized-all')o.artMesh.vertices.forEach((v:any,index:number)=>{const before=offsets[v.id]??{x:0,y:0};offsets[v.id]={x:before.x+(index%10-4.5)*.6,y:before.y+(Math.floor(index/10)-4.5)*.4};});
    drawArtMesh(ctx,images[i],compileArtMesh(o.artMesh),offsets);ctx.restore();
   }
   return {pixels:Array.from(ctx.getImageData(0,0,size,size).data),backend:meshRenderBackend()};

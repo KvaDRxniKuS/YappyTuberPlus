@@ -84,13 +84,16 @@ fn run()->Result<(),String>{
    }
    draws.push(Draw{first,count:u32::try_from(m.triangles.len()).map_err(|_|"draw overflow")?,texture:ctx.textures[i].as_ptr(),mask:std::ptr::null_mut(),invert:0,strength:1.,feather:0.});
   }
-  evaluate+=begin.elapsed();let readback=!no_readback||seq<=3||seq==frame_count||(seq==4&&resize!=0);
+  evaluate+=begin.elapsed();let readback=!no_readback||seq<=3||seq==frame_count||(seq<=6&&resize!=0);
   let mut pixels=if readback{vec![0u8;size as usize*size as usize*4]}else{Vec::new()};let start=Instant::now();
   let out=if readback{pixels.as_mut_ptr()}else{std::ptr::null_mut()};
   let ok=unsafe{native_gpu_frame_layers(ctx.raw.as_ptr(),vertices.as_ptr().cast(),cap,draws.as_ptr(),draws.len(),out)};
   if readback{gpu_readback+=start.elapsed();readbacks+=1;}else{gpu_no_readback+=start.elapsed();no_readbacks+=1;}if ok==0{return Err("GPU draw failed".into());}
   if readback&&seq>3&&seq%3==1&&pixels.len()==first.len()&&pixels!=first{return Err("rest frame changed after prior submissions".into());}
-  if seq==4&&resize!=0 {if let Ok(p)=std::env::var("NATIVE_GPU_SCENE_RESIZED_OUTPUT"){std::fs::write(p,&pixels).map_err(|e|e.to_string())?;}}
+  if resize!=0&&seq>=4&&seq<=6 {
+   let key=match seq{4=>"NATIVE_GPU_SCENE_RESIZED_OUTPUT",5=>"NATIVE_GPU_SCENE_RESIZED_MOVED_OUTPUT",_=>"NATIVE_GPU_SCENE_RESIZED_FULL_OUTPUT"};
+   if let Ok(p)=std::env::var(key){std::fs::write(p,&pixels).map_err(|e|e.to_string())?;}
+  }
   if seq==1 {if let Ok(p)=std::env::var("NATIVE_GPU_SCENE_OUTPUT"){std::fs::write(p,&pixels).map_err(|e|e.to_string())?;}first=pixels;}
   else if seq==2 {if pixels==first{return Err("changed vertex did not alter image".into());}if let Ok(p)=std::env::var("NATIVE_GPU_SCENE_MOVED_OUTPUT"){std::fs::write(p,&pixels).map_err(|e|e.to_string())?;}}
   else if seq==3 {if pixels==first{return Err("changed mesh pose did not alter image".into());}if let Ok(p)=std::env::var("NATIVE_GPU_SCENE_FULL_OUTPUT"){std::fs::write(p,&pixels).map_err(|e|e.to_string())?;}}
