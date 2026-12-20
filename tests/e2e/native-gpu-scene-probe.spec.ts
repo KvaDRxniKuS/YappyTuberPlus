@@ -7,13 +7,13 @@ for(const pose of ['rest','one','all','resized','resized-one','resized-all'] as 
  const preset=JSON.parse(readFileSync(process.env.NATIVE_GPU_SCENE_FIXTURE??'benchmarks/mesh-stress-100x100.yappy.json','utf8'));
  await page.goto('/');
  const browser=await page.evaluate(async({preset,size,pose})=>{
-  const m='/src/render/mesh.ts',r='/src/engine/artMeshRuntime.ts';
-  const {drawArtMesh,meshRenderBackend}=await import(/* @vite-ignore */ m),{compileArtMesh}=await import(/* @vite-ignore */ r);
+  const m='/src/render/mesh.ts',r='/src/engine/artMeshRuntime.ts',rig='/src/render/rigCanvas.ts';
+  const {drawArtMesh,meshRenderBackend}=await import(/* @vite-ignore */ m),{compileArtMesh}=await import(/* @vite-ignore */ r),{objectMatrix}=await import(/* @vite-ignore */ rig);
   const images=await Promise.all(preset.objects.map(async(o:any)=>{const image=new Image();image.src=o.image;await image.decode();return image;}));
   const c=document.createElement('canvas');c.width=c.height=size;const ctx=c.getContext('2d')!;
   for(let i=0;i<preset.objects.length;i++){
    const o=preset.objects[i];ctx.save();ctx.scale(size/preset.canvas.width,size/preset.canvas.height);
-   ctx.translate(o.base.x-o.width*o.pivot.x,o.base.y-o.height*o.pivot.y);
+   const matrix=objectMatrix(o,{x:0,y:0,rotation:0,sizeX:1,sizeY:1,skewX:0,skewY:0});ctx.transform(matrix.a,matrix.b,matrix.c,matrix.d,matrix.e,matrix.f);ctx.translate(-o.width*o.pivot.x,-o.height*o.pivot.y);
    const offsets={...o.artPose};
    if(pose==='one'||pose==='resized-one'){const v0=offsets.v0??{x:0,y:0};offsets.v0={x:v0.x+12,y:v0.y+7};}
    if(pose==='all'||pose==='resized-all')o.artMesh.vertices.forEach((v:any,index:number)=>{const before=offsets[v.id]??{x:0,y:0};offsets[v.id]={x:before.x+(index%10-4.5)*.6,y:before.y+(Math.floor(index/10)-4.5)*.4};});

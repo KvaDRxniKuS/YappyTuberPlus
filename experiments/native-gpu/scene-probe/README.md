@@ -2,7 +2,7 @@
 
 This is a separate research executable, **not used by the app**. It loads the checked-in `benchmarks/mesh-stress-100x100.yappy.json`, compiles its `artMesh` through `rig-core::NativeMeshScene`, evaluates the rest pose in memory, expands indices to triangles and sends each object and its own texture to the offscreen GPU harness. Frames cycle through rest, a synthetic offset to `v0`, and synthetic offsets to every vertex of each object. This is not the fixture's scripted animation or the editor's continuous editing workload.
 
-The deliberately narrow loader supports the checked-in fixture's flat sprites, base positions, pivot, and `artPose`; it ignores scripts/states and rejects masks, parents, non-default rotation/scale/skew, opacity, visibility and layer. It is **not** a general project loader. The texture preparation script only accepts this fixture's 8-bit RGBA PNGs with unfiltered rows; it is not a general PNG decoder. Generated texture data includes the exact object ID and original image string, so a stale or reordered cache is rejected. Do not use this for arbitrary user projects.
+The deliberately narrow loader supports the checked-in fixture's flat sprites, base position/rotation/scale/skew, pivot, and `artPose`; it ignores scripts/states and rejects masks, parents, non-default opacity, visibility and layer. It is **not** a general project loader. The texture preparation script only accepts this fixture's 8-bit RGBA PNGs with unfiltered rows; it is not a general PNG decoder. Generated texture data includes the exact object ID and original image string, so a stale or reordered cache is rejected. Do not use this for arbitrary user projects.
 
 Requirements: Linux, Node, Rust/Cargo, gcc/ar and extracted `@wgpu-bun/linux-x64@29.1.0` SDK; correct Vulkan driver as in the parent README. From repository root:
 
@@ -17,7 +17,7 @@ cargo run --release --manifest-path experiments/native-gpu/scene-probe/Cargo.tom
 npx playwright test tests/e2e/native-gpu-scene-probe.spec.ts
 ```
 
-The optional `NATIVE_GPU_SCENE_SIZE` (default 128, experimental maximum 2048) and `NATIVE_GPU_SCENE_FRAMES` (default 3) configure this standalone harness, not project limits. Set the same size for the Playwright comparison. The three tests independently draw the fixture **rest pose**, a synthetic v0 offset, and a synthetic all-vertex offset, using the existing browser `drawArtMesh` implementation; it skips if no output path is supplied. It does not execute the app's scene compositor or runtime scripts. The output is premultiplied RGBA8.
+The optional `NATIVE_GPU_SCENE_SIZE` (default 128, experimental maximum 2048) and `NATIVE_GPU_SCENE_FRAMES` (default 3) configure this standalone harness, not project limits. Set the same size for the Playwright comparison. The tests independently draw the fixture **rest pose**, a synthetic v0 offset, and a synthetic all-vertex offset, using the existing browser `drawArtMesh` implementation; it skips if no output path is supplied. It does not execute the app's scene compositor or runtime scripts. The output is premultiplied RGBA8.
 
 For the checked-in 200-object fixture, pass its path and a separate texture-cache path to `prepare-stress.mjs` and the Rust executable, and set `NATIVE_GPU_SCENE_FIXTURE` to the same fixture for Playwright.
 
@@ -28,3 +28,5 @@ To distinguish the synchronous GPU readback cost from submission plus blocking d
 To test an actual offscreen resource resize while retaining the same device, textures and mesh scene, set `NATIVE_GPU_SCENE_FRAMES=4`, `NATIVE_GPU_SCENE_RESIZE_SIZE=256` and `NATIVE_GPU_SCENE_RESIZED_OUTPUT` to an output file. After the first three poses the context resizes and renders a rest frame; the fourth Playwright case compares that file at the resized dimensions. This is not window/surface resizing or DPI handling. The resize timing only covers the API call, not necessarily deferred GPU allocation or the subsequent frame.
 
 With `NATIVE_GPU_SCENE_FRAMES=6`, also set `NATIVE_GPU_SCENE_RESIZED_MOVED_OUTPUT` and `NATIVE_GPU_SCENE_RESIZED_FULL_OUTPUT` to compare both changed poses after the resize.
+
+To reproduce a synthetic fixture with static rotation, nonuniform scale and skew, run `node experiments/native-gpu/scene-probe/prepare-transforms.mjs`, pass `.cache/native-gpu-probe/stress-transforms.json` as the Rust fixture argument, and set `NATIVE_GPU_SCENE_FIXTURE` to that same path for Playwright. It shares the original fixture texture data. Dynamic transform scripts and hierarchy are not evaluated.

@@ -16,7 +16,7 @@ unsafe extern "C" {
 }
 struct Context{raw:NonNull<c_void>,textures:Vec<NonNull<c_void>>}
 impl Drop for Context{fn drop(&mut self){unsafe{for t in self.textures.drain(..){native_gpu_texture_destroy(t.as_ptr());}native_gpu_destroy(self.raw.as_ptr());}}}
-struct Placement{x:f64,y:f64,width:f64,height:f64,pivot_x:f64,pivot_y:f64}
+struct Placement{x:f64,y:f64,width:f64,height:f64,pivot_x:f64,pivot_y:f64,a:f64,b:f64,c:f64,d:f64}
 fn number(v:&Value,key:&str)->Result<f64,String>{v.get(key).and_then(Value::as_f64).filter(|n|n.is_finite()).ok_or_else(||format!("missing or invalid {key}"))}
 fn take_u32(bytes:&[u8],p:&mut usize)->Result<u32,String>{let end=p.checked_add(4).ok_or("overflow")?;let n=u32::from_le_bytes(bytes.get(*p..end).ok_or("truncated texture data")?.try_into().unwrap());*p=end;Ok(n)}
 fn take_bytes<'a>(bytes:&'a [u8],p:&mut usize,n:usize)->Result<&'a [u8],String>{let end=p.checked_add(n).ok_or("overflow")?;let result=bytes.get(*p..end).ok_or("truncated texture data")?;*p=end;Ok(result)}
@@ -47,8 +47,12 @@ fn run()->Result<(),String>{
   // scripts/states, dynamic transforms, clips, lighting, or non-sprite types.
   if object["kind"]!="sprite"||object["enabled"]!=true||!object["parentId"].is_null()||!object["mask"].is_null(){return Err("unsupported fixture object".into());}
   let id=object["id"].as_str().filter(|id|!id.is_empty()).ok_or("invalid id")?.to_owned();let b=&object["base"];
-  if number(b,"rotation")?!=0.||number(b,"sizeX")?!=1.||number(b,"sizeY")?!=1.||number(b,"skewX")?!=0.||number(b,"skewY")?!=0.||number(b,"opacity")?!=1.||number(b,"visible")?!=1.||number(b,"layer")?!=0.{return Err("unsupported fixture transform".into());}
-  let p=Placement{x:number(b,"x")?,y:number(b,"y")?,width:number(object,"width")?,height:number(object,"height")?,pivot_x:number(&object["pivot"],"x")?,pivot_y:number(&object["pivot"],"y")?};
+  if number(b,"opacity")?!=1.||number(b,"visible")?!=1.||number(b,"layer")?!=0.{return Err("unsupported fixture opacity, visibility or layer".into());}
+  let angle=number(b,"rotation")?.to_radians();let sx=number(b,"sizeX")?;let sy=number(b,"sizeY")?;
+  let kx=number(b,"skewX")?.to_radians().tan();let ky=number(b,"skewY")?.to_radians().tan();let (sin,cos)=angle.sin_cos();
+  let (a,b0,c,d)=(cos*sx,sin*sx,-sin*sy,cos*sy);
+  let p=Placement{x:number(b,"x")?,y:number(b,"y")?,width:number(object,"width")?,height:number(object,"height")?,pivot_x:number(&object["pivot"],"x")?,pivot_y:number(&object["pivot"],"y")?,a:a+c*ky,b:b0+d*ky,c:a*kx+c,d:b0*kx+d};
+  if [p.a,p.b,p.c,p.d].iter().any(|v|!v.is_finite()){return Err("unsupported fixture transform".into());}
   let mesh:MeshInput=serde_json::from_value(object["artMesh"].clone()).map_err(|e|e.to_string())?;
   let offsets:MeshOffsets=serde_json::from_value(object["artPose"].clone()).map_err(|e|e.to_string())?;
   let image=object["image"].as_str().ok_or("missing image")?.to_owned();texture_sources.push((id.clone(),image));
@@ -78,7 +82,8 @@ fn run()->Result<(),String>{
   else if seq%3==2{for (id,_) in &input{let mut offsets=MeshOffsets::new();offsets.insert("v0".into(),Vec2{x:12.,y:7.});live.insert(id.clone(),offsets);}}
   live_build+=pose_start.elapsed();let begin=Instant::now();let frame=scene.evaluate(seq as u64,&base,&live)?;let mut vertices=Vec::with_capacity(capacity);let mut draws=Vec::with_capacity(frame.meshes.len());
   for (i,m) in frame.meshes.iter().enumerate(){let p=&placements[i];let first=u32::try_from(vertices.len()).map_err(|_|"vertex overflow")?;
-   for &index in m.triangles{let point=m.targets.get(index).ok_or("invalid index")?;let uv=m.uv.get(index).ok_or("invalid UV")?;let x=(point.x+p.x-p.width*p.pivot_x)/canvas_w*2.-1.;let y=1.-(point.y+p.y-p.height*p.pivot_y)/canvas_h*2.;
+   for &index in m.triangles{let point=m.targets.get(index).ok_or("invalid index")?;let uv=m.uv.get(index).ok_or("invalid UV")?;let lx=point.x-p.width*p.pivot_x;let ly=point.y-p.height*p.pivot_y;
+    let x=(p.a*lx+p.c*ly+p.x)/canvas_w*2.-1.;let y=1.-(p.b*lx+p.d*ly+p.y)/canvas_h*2.;
     let vals=[x as f32,y as f32,uv.x as f32,uv.y as f32];if vals.iter().any(|v|!v.is_finite()){return Err("vertex outside GPU numeric range".into());}
     vertices.push(Vertex{x:vals[0],y:vals[1],r:1.,g:1.,b:1.,a:1.,u:vals[2],v:vals[3]});
    }
