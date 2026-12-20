@@ -16,6 +16,13 @@ export class LatestFrameStream<T>{
   if(!state.inFlight||expired)this.deliver(host,state);
  }
  acknowledge(host:string,sequence:number){const state=this.hosts.get(host);if(!state||state.inFlight!==sequence)return;state.inFlight=0;if(state.pending!==null)this.deliver(host,state);}
+ /** Called by the owner's existing maintenance timer. A lost ACK must not
+  * strand the final pending frame when animation stops producing new offers.
+  * Do not retry without a pending frame or create a timer per window. */
+ flushExpired(){
+  const now=this.now();
+  for(const [host,state] of this.hosts)if(state.pending!==null&&state.inFlight&&now-state.sentAt>=this.timeoutMs)this.deliver(host,state);
+ }
  reset(host:string){this.hosts.delete(host);}
  retain(hosts:Set<string>){for(const host of this.hosts.keys())if(!hosts.has(host))this.hosts.delete(host);}
  clear(){this.hosts.clear();}
