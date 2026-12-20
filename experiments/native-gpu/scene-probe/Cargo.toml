@@ -1,0 +1,11 @@
+[package]
+name = "native-gpu-scene-probe"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+rig-core = { path = "../../../crates/rig-core" }
+serde_json = "1"

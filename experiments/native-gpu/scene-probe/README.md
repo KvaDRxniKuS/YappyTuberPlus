@@ -1,0 +1,20 @@
+# Stress fixture → Rust scene → offscreen GPU
+
+This is a separate research executable, **not used by the app**. It loads the checked-in `benchmarks/mesh-stress-100x100.yappy.json`, compiles its `artMesh` through `rig-core::NativeMeshScene`, evaluates the rest pose in memory, expands indices to triangles and sends each object and its own texture to the offscreen GPU harness. The second and subsequent frames alternately add a synthetic offset to `v0` of each object. This is not the fixture's scripted animation or the editor's continuous editing workload.
+
+The deliberately narrow loader supports the checked-in fixture's flat sprites, base positions, pivot, and `artPose`; it ignores scripts/states and rejects masks, parents, non-default rotation/scale/skew, opacity, visibility and layer. It is **not** a general project loader. The texture preparation script only accepts this fixture's 8-bit RGBA PNGs with unfiltered rows; it is not a general PNG decoder. Generated texture data includes the exact object ID and original image string, so a stale or reordered cache is rejected. Do not use this for arbitrary user projects.
+
+Requirements: Linux, Node, Rust/Cargo, gcc/ar and extracted `@wgpu-bun/linux-x64@29.1.0` SDK; correct Vulkan driver as in the parent README. From repository root:
+
+```sh
+export WGPU_SDK="$PWD/.cache/wgpu-probe/package"
+export LD_LIBRARY_PATH="$WGPU_SDK/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+node experiments/native-gpu/scene-probe/prepare-stress.mjs
+export NATIVE_GPU_SCENE_OUTPUT="$PWD/.cache/native-gpu-probe/scene.rgba"
+cargo run --release --manifest-path experiments/native-gpu/scene-probe/Cargo.toml
+npx playwright test tests/e2e/native-gpu-scene-probe.spec.ts
+```
+
+The optional `NATIVE_GPU_SCENE_SIZE` (default 128, experimental maximum 2048) and `NATIVE_GPU_SCENE_FRAMES` (default 2) configure this standalone harness, not project limits. Set the same size for the Playwright comparison. The test independently draws the fixture **rest pose**, using the existing browser `drawArtMesh` implementation; it skips if no output path is supplied. It does not execute the app's scene compositor or runtime scripts. The output is premultiplied RGBA8.
+
+Timing reports fixture loading/mesh validation, device setup/texture writes, geometry evaluation/expansion, GPU submission plus synchronous readback, teardown and total; total includes optional output-file writing. PNG decoding/preparation is a separate Node step and is **excluded**. Timings do not include a native window, actual input/editing, project persistence, scripting, IPC, app compositing, Tauri, OBS or game contention. SwiftShader is software Vulkan and does not measure physical GPU performance or app FPS.
