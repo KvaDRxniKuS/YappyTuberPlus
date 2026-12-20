@@ -155,3 +155,23 @@ test('rotated half-strength raster mask over a translucent layer matches Canvas'
  }
  console.log('NATIVE_ROTATED_MASK_DIFF',JSON.stringify({max,changed}));expect(changed).toBe(0);
 });
+
+for(const [key,feather,inverse,strength] of [['NATIVE_GPU_MASK_BLUR_05_OUTPUT',.5,false,1],['NATIVE_GPU_MASK_BLUR_1_OUTPUT',1,false,1],['NATIVE_GPU_MASK_BLUR_OUTPUT',2,false,1],['NATIVE_GPU_MASK_BLUR_4_OUTPUT',4,false,1],['NATIVE_GPU_MASK_BLUR_8_OUTPUT',8,false,1],['NATIVE_GPU_MASK_BLUR_INVERSE_OUTPUT',2,true,.5]] as const) test(`GPU raster feather ${feather} inverse ${inverse} strength ${strength}`,async({page})=>{
+ const path=process.env[key];test.skip(!path,`Run the native probe with ${key} first`);
+ const native=readFileSync(path!);expect(native.length).toBe(64*64*4);await page.goto('/');
+ const browser=await page.evaluate(async({feather,inverse,strength})=>{
+  const m='/src/render/mesh.ts',r='/src/engine/artMeshRuntime.ts',d='/src/engine/artDeformation.ts';
+  const {drawArtMesh}=await import(/* @vite-ignore */ m),{compileArtMesh}=await import(/* @vite-ignore */ r),{generateRegularArt}=await import(/* @vite-ignore */ d);
+  const red=document.createElement('canvas');red.width=red.height=1;red.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray([255,0,0,128]),1,1),0,0);
+  const mesh=compileArtMesh(generateRegularArt(2,2,32,32));for(const uv of mesh.uv){uv.x=.5;uv.y=.5;}
+  const target=document.createElement('canvas');target.width=target.height=64;const ctx=target.getContext('2d')!;ctx.globalAlpha=strength;ctx.translate(8,16);drawArtMesh(ctx,red,mesh);ctx.resetTransform();ctx.globalAlpha=1;
+  const mask=document.createElement('canvas');mask.width=mask.height=64;const image=new ImageData(64,64);for(let y=0;y<64;y++)for(let x=0;x<64;x++)image.data[(y*64+x)*4+3]=y<24?0:x>=16&&x<32?128:x>=32&&x<48?255:0;mask.getContext('2d')!.putImageData(image,0,0);
+  ctx.globalCompositeOperation=inverse?'destination-out':'destination-in';ctx.filter=`blur(${feather}px)`;ctx.drawImage(mask,0,0);
+  if(strength<1){ctx.filter='none';ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1-strength;ctx.translate(8,16);drawArtMesh(ctx,red,mesh);ctx.resetTransform();}
+  return Array.from(ctx.getImageData(0,0,64,64).data);
+ },{feather,inverse,strength});
+ let max=0,changed=0;for(let i=0;i<native.length;i++){
+  const actual=i%4===3?browser[i]:browser[i]*browser[i-i%4+3]/255;const delta=Math.abs(native[i]-actual);max=Math.max(max,delta);if(delta>3)changed++;
+ }
+ console.log('NATIVE_MASK_BLUR_DIFF',JSON.stringify({feather,inverse,strength,max,changed}));expect(changed).toBe(0);
+});
