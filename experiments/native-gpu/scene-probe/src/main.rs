@@ -64,11 +64,13 @@ fn run()->Result<(),String>{
  for (w,h,pixels) in images{let t=unsafe{native_gpu_texture_create(ctx.raw.as_ptr(),pixels.as_ptr(),pixels.len(),w,h)};ctx.textures.push(NonNull::new(t).ok_or("cannot create texture")?);}
  let setup=start.elapsed();let adapter=unsafe{CStr::from_ptr(name.as_ptr())}.to_string_lossy();
  let mut live=HashMap::new();let mut first=Vec::new();
- let frame_count=env_u32("NATIVE_GPU_SCENE_FRAMES",2)?;if frame_count<2||frame_count>1000{return Err("probe frames must be 2..1000".into());}
- let mut evaluate=std::time::Duration::ZERO;let mut gpu=std::time::Duration::ZERO;
+ let frame_count=env_u32("NATIVE_GPU_SCENE_FRAMES",3)?;if frame_count<3||frame_count>1000{return Err("probe frames must be 3..1000".into());}
+ let mut live_build=std::time::Duration::ZERO;let mut evaluate=std::time::Duration::ZERO;let mut gpu=std::time::Duration::ZERO;
  for seq in 1..=frame_count{
-  live.clear();if seq%2==0{for (id,_) in &input{let mut offsets=MeshOffsets::new();offsets.insert("v0".into(),Vec2{x:12.,y:7.});live.insert(id.clone(),offsets);}}
-  let begin=Instant::now();let frame=scene.evaluate(seq as u64,&base,&live)?;let mut vertices=Vec::with_capacity(capacity);let mut draws=Vec::with_capacity(frame.meshes.len());
+  let pose_start=Instant::now();live.clear();
+  if seq%3==0{for (id,mesh) in &input{let mut offsets=MeshOffsets::new();for (i,v) in mesh.vertices.iter().enumerate(){offsets.insert(v.id.clone(),Vec2{x:(i as f64%10.-4.5)*0.6,y:((i/10) as f64-4.5)*0.4});}live.insert(id.clone(),offsets);}}
+  else if seq%3==2{for (id,_) in &input{let mut offsets=MeshOffsets::new();offsets.insert("v0".into(),Vec2{x:12.,y:7.});live.insert(id.clone(),offsets);}}
+  live_build+=pose_start.elapsed();let begin=Instant::now();let frame=scene.evaluate(seq as u64,&base,&live)?;let mut vertices=Vec::with_capacity(capacity);let mut draws=Vec::with_capacity(frame.meshes.len());
   for (i,m) in frame.meshes.iter().enumerate(){let p=&placements[i];let first=u32::try_from(vertices.len()).map_err(|_|"vertex overflow")?;
    for &index in m.triangles{let point=m.targets.get(index).ok_or("invalid index")?;let uv=m.uv.get(index).ok_or("invalid UV")?;let x=(point.x+p.x-p.width*p.pivot_x)/canvas_w*2.-1.;let y=1.-(point.y+p.y-p.height*p.pivot_y)/canvas_h*2.;
     let vals=[x as f32,y as f32,uv.x as f32,uv.y as f32];if vals.iter().any(|v|!v.is_finite()){return Err("vertex outside GPU numeric range".into());}
@@ -79,10 +81,11 @@ fn run()->Result<(),String>{
   evaluate+=begin.elapsed();let mut pixels=vec![0u8;size as usize*size as usize*4];let start=Instant::now();
   let ok=unsafe{native_gpu_frame_layers(ctx.raw.as_ptr(),vertices.as_ptr().cast(),cap,draws.as_ptr(),draws.len(),pixels.as_mut_ptr())};gpu+=start.elapsed();if ok==0{return Err("GPU draw failed".into());}
   if seq==1 {if let Ok(p)=std::env::var("NATIVE_GPU_SCENE_OUTPUT"){std::fs::write(p,&pixels).map_err(|e|e.to_string())?;}first=pixels;}
-  else if seq==2 {if pixels==first{return Err("changed vertices did not alter image".into());}if let Ok(p)=std::env::var("NATIVE_GPU_SCENE_MOVED_OUTPUT"){std::fs::write(p,&pixels).map_err(|e|e.to_string())?;}}
+  else if seq==2 {if pixels==first{return Err("changed vertex did not alter image".into());}if let Ok(p)=std::env::var("NATIVE_GPU_SCENE_MOVED_OUTPUT"){std::fs::write(p,&pixels).map_err(|e|e.to_string())?;}}
+  else if seq==3 {if pixels==first{return Err("changed mesh pose did not alter image".into());}if let Ok(p)=std::env::var("NATIVE_GPU_SCENE_FULL_OUTPUT"){std::fs::write(p,&pixels).map_err(|e|e.to_string())?;}}
  }
  let teardown=Instant::now();drop(ctx);let teardown=teardown.elapsed();
- println!("NATIVE_FIXTURE_SCENE adapter={adapter} objects={} expanded_vertices={} target={}x{} frames={} load_validate_ms={:.3} setup_texture_queue_ms={:.3} evaluate_pack_ms={:.3} submit_wait_readback_ms={:.3} teardown_ms={:.3} total_ms={:.3} (static fixture and synthetic v0 movement; excludes separate PNG conversion; not app FPS)",input.len(),capacity,size,size,frame_count,load_and_prepare.as_secs_f64()*1000.,setup.as_secs_f64()*1000.,evaluate.as_secs_f64()*1000.,gpu.as_secs_f64()*1000.,teardown.as_secs_f64()*1000.,total_start.elapsed().as_secs_f64()*1000.);
+ println!("NATIVE_FIXTURE_SCENE adapter={adapter} objects={} expanded_vertices={} target={}x{} frames={} load_validate_ms={:.3} setup_texture_queue_ms={:.3} live_offset_build_ms={:.3} evaluate_pack_ms={:.3} submit_wait_readback_ms={:.3} teardown_ms={:.3} total_ms={:.3} (rest, synthetic v0 and all-vertex movement; excludes separate PNG conversion; not app FPS)",input.len(),capacity,size,size,frame_count,load_and_prepare.as_secs_f64()*1000.,setup.as_secs_f64()*1000.,live_build.as_secs_f64()*1000.,evaluate.as_secs_f64()*1000.,gpu.as_secs_f64()*1000.,teardown.as_secs_f64()*1000.,total_start.elapsed().as_secs_f64()*1000.);
  Ok(())
 }
 fn main(){if let Err(e)=run(){eprintln!("native scene probe: {e}");std::process::exit(2);}}
