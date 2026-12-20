@@ -21,11 +21,11 @@ for(const pose of ['rest','one','all','resized','resized-one','resized-all'] as 
   }
   return {pixels:Array.from(ctx.getImageData(0,0,size,size).data),backend:meshRenderBackend()};
  },{preset,size,pose});
- let max=0,changed=0,total=0;for(let i=0;i<native.length;i++){
+ let max=0,changed=0,total=0;const differences:{x:number;y:number;channel:number;native:number;browser:number}[]=[];for(let i=0;i<native.length;i++){
   const a=i%4===3?browser.pixels[i]:browser.pixels[i]*browser.pixels[i-i%4+3]/255;
-  const delta=Math.abs(native[i]-a);max=Math.max(max,delta);total+=delta;if(delta>3)changed++;
+  const delta=Math.abs(native[i]-a);max=Math.max(max,delta);total+=delta;if(delta>3){changed++;if(differences.length<20)differences.push({x:Math.floor(i/4)%size,y:Math.floor(i/4/size),channel:i%4,native:native[i],browser:a});}
  }
- console.log('NATIVE_STRESS_PIXEL_DIFF',JSON.stringify({size,pose,max,changed,mean:total/native.length,backend:browser.backend}));
+ console.log('NATIVE_STRESS_PIXEL_DIFF',JSON.stringify({size,pose,max,changed,mean:total/native.length,backend:browser.backend,...(process.env.NATIVE_GPU_SCENE_PIXEL_DETAILS==='1'?{differences}:{})}));
  expect(browser.backend).toContain('WebGL2');
  // Explicit diagnostic mode verifies the known mismatch, not arbitrary errors.
  if(process.env.NATIVE_GPU_SCENE_EXPECT_OVERLAP_FAILURE==='1'&&(pose==='rest'||pose==='one'))expect(changed).toBeGreaterThan(0);
