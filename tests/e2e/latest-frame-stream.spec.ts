@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {LatestFrameStream} from '../../src/workspace/latestFrameStream';
+import {LatestFrameStream,frameAckMatchesEndpoint} from '../../src/workspace/latestFrameStream';
 test('slow hosts retain only latest visual frame; acks release one frame and stale acks cannot release another',()=>{
  const sent:{host:string;frame:number;sequence:number}[]=[];const stream=new LatestFrameStream<number>((host,frame,sequence)=>sent.push({host,frame,sequence}));
  for(let i=0;i<10000;i++)stream.offer('slow',i);
@@ -30,4 +30,15 @@ test('pending final frame is released after a lost ACK even without another offe
  stream.acknowledge('slow',replacement);expect(sent.at(-1)?.frame).toBe(4);
  now=9000;stream.flushExpired();expect(sent).toHaveLength(4); // no pending frame: no unbounded retries
  stream.offer('remove',5);stream.offer('remove',6);stream.retain(new Set(['slow']));now=15000;stream.flushExpired();expect(sent.map(x=>x.frame)).toEqual([1,7,3,4,5]);
+});
+
+test('frame ACKs with old transport identities do not release a restarted stream',()=>{
+ const sent:{frame:number;sequence:number}[]=[];
+ const stream=new LatestFrameStream<number>((_,frame,sequence)=>sent.push({frame,sequence}));
+ stream.offer('child',1);stream.offer('child',2);
+ const deliverAck=(endpoint:unknown)=>{if(frameAckMatchesEndpoint(endpoint,'new-owner'))stream.acknowledge('child',1);};
+ deliverAck('old-owner');expect(sent.map(x=>x.frame)).toEqual([1]);
+ expect(frameAckMatchesEndpoint(null,'new-owner')).toBe(false);expect(frameAckMatchesEndpoint('new-owner',undefined)).toBe(false);
+ deliverAck('new-owner');expect(sent.map(x=>x.frame)).toEqual([1,2]);
+ expect(frameAckMatchesEndpoint(undefined,'new-owner')).toBe(true); // compatibility with older children
 });

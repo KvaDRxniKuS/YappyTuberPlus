@@ -4,6 +4,7 @@ import type {LinkMessage} from './linkBus';
 export function createLinkEndpoint(session:string,receive:(message:LinkMessage)=>void,id=crypto.randomUUID()){
  let closed=false;
  return {
+  id,
   encode:(message:LinkMessage)=>({...message,endpoint:id}),
   accept:(message:unknown)=>{
    if(closed||!message||typeof message!=='object')return;

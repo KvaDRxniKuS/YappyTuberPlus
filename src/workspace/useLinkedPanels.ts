@@ -1,7 +1,7 @@
 import {panelSnapshotKey} from './panelSnapshotKey';
 import {linkedHostNeedsFrames} from './linkedFrameDemand';
 import {recordPanelEncode,recordFrameAck,recordSnapshotPreparation} from './linkMetrics';
-import {LatestFrameStream} from './latestFrameStream';
+import {LatestFrameStream,frameAckMatchesEndpoint} from './latestFrameStream';
 import {SnapshotCache} from './snapshotCache';
 import {PanelSnapshotCache} from './panelSnapshotCache';
 import {ImmutableWireCache} from './immutableWireCache';
@@ -72,7 +72,7 @@ export function useLinkedPanels(value:Workspace,onChange:(v:Workspace)=>void,ren
   };
   void createLinkBus(session,message=>{
    const current=latest.current.value,host=message.host;if(!current.panels.some(p=>p.window==='open'&&panelHost(p)===host))return;
-   if(message.type==='frame-ack'&&typeof message.sequence==='number'){recordFrameAck();if(linkedHostNeedsFrames(current,host))frames.acknowledge(host,message.sequence);else frames.reset(host);}
+   if(message.type==='frame-ack'&&typeof message.sequence==='number'&&frameAckMatchesEndpoint(message.frameEndpoint,bus.current?.endpointId)){recordFrameAck();if(linkedHostNeedsFrames(current,host))frames.acknowledge(host,message.sequence);else frames.reset(host);}
    if(message.type==='physics-test'&&typeof message.key==='string'){
     const preset=(latest.current.context as {preset?:RigPreset}|undefined)?.preset;
     if(preset&&physicsConfig(preset.modules).some(chain=>chain.name===message.key)){

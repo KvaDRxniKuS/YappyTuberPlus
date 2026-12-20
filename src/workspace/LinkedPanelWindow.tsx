@@ -59,7 +59,7 @@ export function LinkedPanelWindow({session,host}:{session:string;host:string}){
    if(message.type==='frame'){
     if(frameOrder.accept(message.endpoint,message.sequence)){setLinkedFrame(message.frame??null);if(message.frame)readPhysicsFrame(message.frame);for(const refs of frameRefs.current.values())for(const ref of refs.values())ref.current=message.frame;frameProduced();}
     // A stale frame still receives an ACK; sender validates the exact sequence.
-    if(typeof message.sequence==='number'&&Number.isSafeInteger(message.sequence)&&message.sequence>0)bus.current?.send({session,host,type:'frame-ack',sequence:message.sequence});
+    if(typeof message.sequence==='number'&&Number.isSafeInteger(message.sequence)&&message.sequence>0)bus.current?.send({session,host,type:'frame-ack',sequence:message.sequence,frameEndpoint:message.endpoint});
    }
    if(message.type==='drag-state')setDrag(message.drag??null);
    if(message.type==='flush')void flush().then(()=>bus.current?.send({session,host,type:'flush-result',request:message.request})).catch(e=>bus.current?.send({session,host,type:'flush-result',request:message.request,error:String(e)}));

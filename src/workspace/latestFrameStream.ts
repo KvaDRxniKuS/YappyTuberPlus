@@ -29,3 +29,9 @@ export class LatestFrameStream<T>{
  get size(){return this.hosts.size;}
  private deliver(host:string,state:FrameState<T>){if(state.pending===null)return;const {frame}=state.pending;state.pending=null;state.lastSent=frame;state.inFlight=++this.sequence;state.sentAt=this.now();this.send(host,frame,state.inFlight);}
 }
+
+/** New children echo the sender transport. Older children omit the field;
+ * keep compatibility, but only the echoed form protects transport restarts. */
+export function frameAckMatchesEndpoint(ack:unknown,current:string|undefined):boolean{
+ return ack===undefined||(typeof ack==='string'&&current!==undefined&&ack===current);
+}
