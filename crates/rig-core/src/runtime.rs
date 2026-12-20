@@ -325,6 +325,9 @@ pub struct Rig {
     in_state: HashMap<usize, f64>,
     /// Блоки `on …` из глобального скрипта и скриптов объектов.
     events: Vec<CompiledEvent>,
+    /// Handler indices in original compilation order, grouped by definition.
+    event_handlers: Vec<Arc<[usize]>>,
+    #[cfg(test)] legacy_event_scan: bool,
     /// Значения входов в прошлом кадре: по ним считаются `.up/.down/.change`.
     previous_inputs: BTreeMap<String, f64>,
     /// Отметки активности, выведенные из самих значений входов: (время, вес).
@@ -852,6 +855,11 @@ impl Rig {
         check_recursion(&definitions, &events, &mut compile_diagnostics);
         check_duplicate_handlers(&definitions, &events, &mut compile_diagnostics);
         let definition_state = vec![DefinitionState::default(); definitions.len()];
+        let mut by_target=vec![Vec::new();definitions.len()];
+        for (index,event) in events.iter().enumerate() {
+            if let CompiledSource::Named(target)=event.source {by_target[target].push(index);}
+        }
+        let event_handlers:Vec<Arc<[usize]>>=by_target.into_iter().map(Arc::from).collect();
 
         let mut previous = Frame::default();
         let mut media = BTreeMap::new();
@@ -920,6 +928,8 @@ impl Rig {
             definition_state,
             in_state: HashMap::new(),
             events,
+            event_handlers,
+            #[cfg(test)] legacy_event_scan: false,
             previous_inputs: BTreeMap::new(),
             edge_marks: HashMap::new(),
             bindings: BTreeMap::new(),
@@ -1437,18 +1447,27 @@ impl Rig {
         }
         let bindings = self.bind_params(&params, &values, &context);
         let saved = std::mem::replace(&mut self.bindings, bindings);
-        for index in 0..self.events.len() {
-            let target = match &self.events[index].source {
-                CompiledSource::Named(target) => *target,
-                CompiledSource::Start => continue,
-            };
-            if target != call.target {
-                continue;
+        #[cfg(test)]
+        if self.legacy_event_scan {
+            // Unmodified previous scan, retained solely for parity/timing tests.
+            for index in 0..self.events.len() {
+                let target=match self.events[index].source {CompiledSource::Named(target)=>target,CompiledSource::Start=>continue};
+                if target!=call.target {continue;}
+                let snapshot=self.bindings.clone();self.run_handler(index,snapshot,depth+1);
             }
-            let snapshot = self.bindings.clone();
-            self.run_handler(index, snapshot, depth + 1);
-        }
+        } else {self.run_indexed_handlers(call.target,depth);}
+        #[cfg(not(test))]
+        self.run_indexed_handlers(call.target,depth);
         self.bindings = saved;
+    }
+
+    fn run_indexed_handlers(&mut self,target:usize,depth:usize) {
+        // Recursive calls can borrow the engine again; keep the list alive
+        // independently without rebuilding it for each call.
+        let handlers=Arc::clone(&self.event_handlers[target]);
+        for &index in handlers.iter() {
+            let snapshot=self.bindings.clone();self.run_handler(index,snapshot,depth+1);
+        }
     }
 
     /// Значения переменных: аргумент вызова по порядку, иначе выражение объявления.
@@ -3594,6 +3613,34 @@ mod tests {
 
     fn tick(rig: &mut Rig, time: f64) -> Frame {
         rig.tick(time, InputValues::default(), false, false, None)
+    }
+
+    #[test]
+    fn indexed_event_calls_match_original_scan() {
+        let mut globals=String::from("event first(v = 1) { 0 }\nevent second(v = 2) { 0 }\non start {\n call first(3)\n}\non first {\n held = v\n call second(v + 4)\n}\non second {\n result = v\n}\n");
+        for i in 0..200 {globals.push_str(&format!("event unused{i}() {{ 0 }}\non unused{i} {{\n dummy{i} = {i}\n}}\n"));}
+        let build=||preset(vec![object("a",None,"x = held\non first {\n x = v * 2\n}"),object("b",None,"y = result\non second {\n y = v * 3\n}")],&globals);
+        let mut fast=Rig::new(build()).unwrap();let mut old=Rig::new(build()).unwrap();old.legacy_event_scan=true;
+        for i in 0..5 {
+            let reset=i==3;let a=fast.tick(i as f64,InputValues::default(),false,reset,None);let b=old.tick(i as f64,InputValues::default(),false,reset,None);
+            if i==0 {assert!(a.diagnostics.is_empty(),"{:?}",a.diagnostics);assert_eq!(a.globals["held"],3.0);assert_eq!(a.globals["result"],7.0);assert_eq!(a.objects["a"]["x"],6.0);assert_eq!(a.objects["b"]["y"],21.0);}
+            assert_eq!(serde_json::to_value(a).unwrap(),serde_json::to_value(b).unwrap());
+        }
+    }
+
+    #[test]
+    #[ignore = "synthetic timing, not an application performance threshold"]
+    fn indexed_event_dispatch_benchmark() {
+        let mut script=String::from("event target() { 0 }\non target {\n value = 1\n}\n");
+        for i in 0..500 {script.push_str(&format!("event unused{i}() {{ 0 }}\non unused{i} {{\n dummy{i} = 0\n}}\n"));}
+        let build=||Rig::new(preset(vec![],&script)).unwrap();
+        let mut fast=build();let mut old=build();old.legacy_event_scan=true;
+        let target=fast.definitions.iter().position(|definition|definition.name=="target").unwrap();
+        let call=CompiledCall{target,name:"target".into(),args:vec![]};let caller=NodeKey::Global(String::new());
+        let start=std::time::Instant::now();for _ in 0..2000{old.emit_event(&call,&caller,0);}let previous=start.elapsed();
+        let start=std::time::Instant::now();for _ in 0..2000{fast.emit_event(&call,&caller,0);}let indexed=start.elapsed();
+        assert_eq!(old.cache,fast.cache);assert_eq!(old.diagnostics,fast.diagnostics);
+        eprintln!("event dispatch 2000 calls / 501 handlers: scan={previous:?} indexed={indexed:?}; excludes compile, full frame and IPC");
     }
 
     #[test]
