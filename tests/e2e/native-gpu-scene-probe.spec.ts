@@ -1,9 +1,9 @@
 import {test,expect} from '@playwright/test';
 import {readFileSync} from 'node:fs';
 
-for(const pose of ['rest','one','all'] as const) test(`native stress fixture ${pose} scene compares with existing mesh renderer`,async({page})=>{
- const key=pose==='rest'?'NATIVE_GPU_SCENE_OUTPUT':pose==='one'?'NATIVE_GPU_SCENE_MOVED_OUTPUT':'NATIVE_GPU_SCENE_FULL_OUTPUT';const path=process.env[key];test.skip(!path,`Run native GPU scene probe with ${key} first`);
- const size=Number(process.env.NATIVE_GPU_SCENE_SIZE??128);const native=readFileSync(path!);expect(native.length).toBe(size*size*4);
+for(const pose of ['rest','one','all','resized'] as const) test(`native stress fixture ${pose} scene compares with existing mesh renderer`,async({page})=>{
+ const key=pose==='rest'?'NATIVE_GPU_SCENE_OUTPUT':pose==='one'?'NATIVE_GPU_SCENE_MOVED_OUTPUT':pose==='all'?'NATIVE_GPU_SCENE_FULL_OUTPUT':'NATIVE_GPU_SCENE_RESIZED_OUTPUT';const path=process.env[key];test.skip(!path,`Run native GPU scene probe with ${key} first`);
+ const size=Number(pose==='resized'?process.env.NATIVE_GPU_SCENE_RESIZE_SIZE:process.env.NATIVE_GPU_SCENE_SIZE??128);const native=readFileSync(path!);expect(native.length).toBe(size*size*4);
  const preset=JSON.parse(readFileSync(process.env.NATIVE_GPU_SCENE_FIXTURE??'benchmarks/mesh-stress-100x100.yappy.json','utf8'));
  await page.goto('/');
  const browser=await page.evaluate(async({preset,size,pose})=>{
