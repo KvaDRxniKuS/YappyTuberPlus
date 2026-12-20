@@ -174,6 +174,14 @@ fn main(){
  draw.strength=0.;assert_eq!(render_mask(&mut layer_context,&draw,&mut layer_pixels),1);close(pixel(&layer_pixels,12,32),[128,0,0,128]);close(pixel(&layer_pixels,24,32),[128,0,0,128]);
  draw.strength=1.0;
  draw.mask=layer_context.textures[mask_index].as_ptr();draw.invert=2;let untouched=layer_pixels.clone();assert_eq!(render_mask(&mut layer_context,&draw,&mut layer_pixels),0);assert_eq!(untouched,layer_pixels);
+ if let Ok(path)=std::env::var("NATIVE_GPU_MASK_ROTATED_OUTPUT"){
+  let v=|x:f32,y:f32|Vertex{x:(0.91*x-0.26*y+12.3)/32.0-1.0,y:1.0-(0.26*x+0.91*y+9.7)/32.0,r:1.,g:1.,b:1.,a:0.75,u:0.5,v:0.5};
+  let a=v(0.,0.);let b=v(32.,0.);let c=v(32.,32.);let d=v(0.,32.);
+  let mut verts=Vec::new();verts.extend(quad(-0.25,0.75,[1.,1.,1.,1.]));verts.extend([a,b,c,a,c,d]);
+  let draws=[Draw{first:0,count:6,texture:layer_context.textures[blue_tex].as_ptr(),mask:std::ptr::null_mut(),invert:0,strength:1.},Draw{first:6,count:6,texture:layer_context.textures[red_tex].as_ptr(),mask:layer_context.textures[mask_index].as_ptr(),invert:0,strength:0.5}];
+  assert_eq!(unsafe{native_gpu_frame_layers(layer_context.raw.as_ptr(),verts.as_ptr().cast(),12,draws.as_ptr(),2,layer_pixels.as_mut_ptr())},1);
+  std::fs::write(path,&layer_pixels).expect("write rotated masked layers");
+ }
  let saved=layer_pixels.clone();
 
  let foreign=Draw{first:0,count:6,texture:layer_context.textures[red_tex].as_ptr(),mask:std::ptr::null_mut(),invert:0,strength:1.0};
