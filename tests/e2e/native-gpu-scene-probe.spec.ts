@@ -5,10 +5,11 @@ for(const pose of ['rest','one','all','resized','resized-one','resized-all'] as 
  const key=pose==='rest'?'NATIVE_GPU_SCENE_OUTPUT':pose==='one'?'NATIVE_GPU_SCENE_MOVED_OUTPUT':pose==='all'?'NATIVE_GPU_SCENE_FULL_OUTPUT':pose==='resized'?'NATIVE_GPU_SCENE_RESIZED_OUTPUT':pose==='resized-one'?'NATIVE_GPU_SCENE_RESIZED_MOVED_OUTPUT':'NATIVE_GPU_SCENE_RESIZED_FULL_OUTPUT';const path=process.env[key];test.skip(!path,`Run native GPU scene probe with ${key} first`);
  const size=Number(pose.startsWith('resized')?process.env.NATIVE_GPU_SCENE_RESIZE_SIZE:process.env.NATIVE_GPU_SCENE_SIZE??128);const native=readFileSync(path!);expect(native.length).toBe(size*size*4);
  const preset=JSON.parse(readFileSync(process.env.NATIVE_GPU_SCENE_FIXTURE??'benchmarks/mesh-stress-100x100.yappy.json','utf8'));
- if(process.env.NATIVE_GPU_SCENE_VISUALIZE_UV==='1')await page.route('**/src/render/mesh.ts*',async route=>{
+ if(process.env.NATIVE_GPU_SCENE_VISUALIZE_UV==='1'||process.env.NATIVE_GPU_SCENE_PACK_UV==='1')await page.route('**/src/render/mesh.ts*',async route=>{
   const response=await route.fetch(),body=await response.text(),original='outColor = sampleImage(u_image, v_uv);';
   if(!body.includes(original))throw new Error('UV diagnostic could not find the expected shader');
-  await route.fulfill({response,body:body.replace(original,'outColor = vec4(fract(v_uv * 64.0), 0.0, 1.0) + sampleImage(u_image, v_uv) * 0.00000001;')});
+  const diagnostic=process.env.NATIVE_GPU_SCENE_PACK_UV==='1'?'outColor = vec4(floor(v_uv.x*256.0)/255.0, fract(v_uv.x*256.0), fract(v_uv.y*256.0), 1.0) + sampleImage(u_image, v_uv) * 0.00000001;':'outColor = vec4(fract(v_uv * 64.0), 0.0, 1.0) + sampleImage(u_image, v_uv) * 0.00000001;';
+  await route.fulfill({response,body:body.replace(original,diagnostic)});
  });
  await page.goto('/');
  const browser=await page.evaluate(async({preset,size,pose,pretransform})=>{
@@ -43,7 +44,18 @@ for(const pose of ['rest','one','all','resized','resized-one','resized-all'] as 
  console.log('NATIVE_STRESS_PIXEL_DIFF',JSON.stringify({size,pose,pretransform:process.env.NATIVE_GPU_SCENE_PRETRANSFORM_REF==='1',max,changed,mean:total/native.length,backend:browser.backend,...(process.env.NATIVE_GPU_SCENE_PIXEL_DETAILS==='1'?{differences}:{})}));
  expect(browser.backend).toContain('WebGL2');
  // Explicit diagnostic mode verifies the known mismatch, not arbitrary errors.
- if(process.env.NATIVE_GPU_SCENE_EXPECT_TRIANGLE_MISMATCH==='1'){
+ if(process.env.NATIVE_GPU_SCENE_PACK_UV==='1'){
+  // Only this known fully covered pixel can be decoded without MSAA/Canvas
+  // blending corrupting the packed bytes. This checks a diagnostic difference,
+  // not image parity or a general upper bound on UV error.
+  expect(size).toBe(256);expect(pose).toBe('rest');expect(preset.objects).toHaveLength(1);
+  expect(preset.objects[0].id).toBe('detail_18');expect(preset.objects[0].artMesh.triangles).toEqual([['v17','v28','v27']]);
+  const i=(31*size+225)*4,n=[...native.subarray(i,i+4)],b=browser.pixels.slice(i,i+4);
+  expect(n[3]).toBe(255);expect(b[3]).toBe(255);
+  const nu=(n[0]+n[1]/255)/256,bu=(b[0]+b[1]/255)/256;
+  console.log('NATIVE_PACKED_U_FOCUS',JSON.stringify({x:225,y:31,native:n,browser:b,nativeU:nu,browserU:bu,delta:nu-bu}));
+  expect(Math.abs(nu-bu)).toBeGreaterThan(.0003);
+ }else if(process.env.NATIVE_GPU_SCENE_EXPECT_TRIANGLE_MISMATCH==='1'){
   // Pin the original failing pixel, not new antialiased boundaries introduced
   // by deleting faces. This is a diagnostic failure assertion, not parity.
   expect(size).toBe(256);expect(pose).toBe('rest');expect(preset.objects).toHaveLength(1);

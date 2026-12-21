@@ -88,3 +88,19 @@ pixel `[114.4,88.8,112.8,204]`. The white-texture native control at the pixel
 was fully opaque. This is evidence consistent with a small coordinate/sampling
 difference, not a measurement of the browser's actual UV or a valid fixed bias.
 Never apply that trial offset as a fix; it was chosen only to illustrate sensitivity.
+
+For a more direct diagnostic of the U varying in the fully covered pixel,
+set `NATIVE_GPU_SCENE_PACK_UV=1` for **both** the native probe and the browser
+comparison, use the one-face fixture and a separate output file, then run the
+`fixture rest` test. The diagnostic shaders encode `floor(u*256)` and
+`fract(u*256)` in R and G; the test verifies alpha 255 and decodes only pixel
+`(225,31)`. This packing is not valid for partially covered pixels, out-of-range
+U, or as a general image error metric. It replaces the normal fragment shader
+and therefore measures the diagnostic shader's interpolant rather than proving
+identical interpolation in the unmodified program. At the selected SwiftShader
+setup the encoded samples were native `[211,12,251,255]` and browser
+`[210,205,2,255]`, giving U ≈ 0.824403 versus 0.823453 (difference ≈ 0.000950;
+8-bit quantization applies). This supports a differing interpolant in this
+experiment, but does not identify whether the cause is coordinate transforms,
+rasterization, interpolation rules, or an implementation-specific difference.
+Do not apply a fixed offset to production rendering.
