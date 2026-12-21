@@ -14,18 +14,28 @@
 
 type Listener = () => void;
 
-const listeners = new Set<Listener>();
-
-/** Подписка на новые кадры. Возвращает функцию отписки. */
-export function onFrameProduced(listener: Listener): () => void {
-  listeners.add(listener);
-  return () => { listeners.delete(listener); };
+/** Independent notification domains prevent an output frame from waking editor views. */
+export function createFrameSignal() {
+  const listeners = new Set<Listener>();
+  return {
+    subscribe(listener: Listener): () => void {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    emit(): void {
+      for (const listener of listeners) listener();
+    },
+  };
 }
 
-/** Вызывается движком один раз на каждый готовый кадр. */
-export function frameProduced(): void {
-  for (const listener of listeners) listener();
-}
+// Existing editor and linked-window callers share this domain by default.
+const editorFrames = createFrameSignal();
+
+/** Подписка на новые кадры редактора. Возвращает функцию отписки. */
+export const onFrameProduced = editorFrames.subscribe;
+
+/** Вызывается движком редактора один раз на каждый готовый кадр. */
+export const frameProduced = editorFrames.emit;
 
 /**
  * Отрисовка по требованию: не больше одного кадра на `requestAnimationFrame`,
