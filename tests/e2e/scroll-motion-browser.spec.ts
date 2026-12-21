@@ -48,6 +48,9 @@ test('wheel over the real script editor animates its CodeMirror scroller',async(
 test('wheel over an unfocused VTube Studio port field animates its module panel',async({page})=>{
  await page.goto('/');await expect(page.locator('.tree-row')).toHaveCount(10);await page.getByRole('tab',{name:'Модули',exact:true}).click();await page.getByRole('button',{name:'Добавить модуль'}).click();
  await page.getByPlaceholder('Поиск по библиотеке шаблонов').fill('VTube Studio');await page.locator('.module-palette-item').filter({hasText:'VTube Studio'}).click();
+ // The tracker deliberately shows a narrow-space warning below its declared
+ // minimum; provide enough width for this scroll-specific test.
+ await page.locator('.modules-panel').evaluate(el=>{(el as HTMLElement).style.width='700px';});
  const field=page.getByTitle('Порт приложения на телефоне',{exact:true});await expect(field).toBeVisible();
  const result=await field.evaluate(async(el)=>{const parent=el.closest<HTMLElement>('.modules-panel')!;parent.scrollTop=0;document.documentElement.style.setProperty('--editor-motion-scroll-duration','400ms');await new Promise(r=>setTimeout(r,80));(document.activeElement as HTMLElement)?.blur();const wheel=new WheelEvent('wheel',{deltaY:100,bubbles:true,cancelable:true});el.dispatchEvent(wheel);const initial=parent.scrollTop;await new Promise(r=>setTimeout(r,520));return {initial,end:parent.scrollTop,prevented:wheel.defaultPrevented};});
  expect(result.prevented).toBe(true);expect(result.initial).toBe(0);expect(result.end).toBeGreaterThan(0);

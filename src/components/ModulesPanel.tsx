@@ -2,11 +2,11 @@ import {usePanelState,usePanelScroll} from "../workspace/panelUi";
 import {ScalarField} from "./ScalarField";
 import {moduleConfigRange,setModuleConfigValue} from "../modules/configBindings";
 import {ParamPicker} from "./ParamPicker";
-import {useModuleMasonry} from "./useModuleMasonry";
-import {moveItem,MODULE_DRAG} from "./orderedLayout";
+import {MODULE_DRAG} from "./orderedLayout";
+import {moduleColumns,moveModuleColumn,type ModuleDrop} from "./moduleColumns";
 import {SignalPreview} from "./SignalPreview";
 import {PhysicsEditor} from "./PhysicsEditor";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown, Copy, Keyboard, Mic, MonitorSmartphone, MousePointerClick, Palette, Plus, RefreshCw, Search,
   SlidersHorizontal, Trash2, Wifi, X,
@@ -217,7 +217,31 @@ export function ModulesPanel(props: ModulesPanelProps) {
       [definition.title, definition.id, definition.description].join(" ").toLowerCase().includes(paletteNeedle));
   }, [library.definitions, paletteQuery]);
 
-  const masonryRef=useModuleMasonry(visibleModules.map(m=>`${m.name}:${!!m.layout?.collapsed}:${!!m.layout?.fullWidth}:${moduleDefinition(m.type).editor?.cardMinWidth??480}`).join('|'));
+  // Explicit project-owned columns: never sort by height or choose a column
+  // count based on available width. Filtering is a view, not a layout edit.
+  const visibleNames=new Set(visibleModules.map(module=>module.name));
+  const columns=moduleColumns(props.modules).map(column=>column.filter(module=>visibleNames.has(module.name))).filter(column=>column.length);
+  const columnRoot=useRef<HTMLDivElement>(null);
+  const [columnAreaWidth,setColumnAreaWidth]=useState(0);
+  const [dropHint,setDropHint]=useState<{name:string;zone:ModuleDrop}|null>(null);
+  useLayoutEffect(()=>{
+    const root=columnRoot.current;if(!root)return;
+    const update=()=>setColumnAreaWidth(root.clientWidth);update();
+    const observer=new ResizeObserver(update);observer.observe(root);return()=>observer.disconnect();
+  },[]);
+  const columnWidth=columns.length?Math.max(0,(columnAreaWidth-8*(columns.length-1))/columns.length):0;
+  const dropZone=(event:React.DragEvent<HTMLElement>):ModuleDrop=>{
+    const rect=event.currentTarget.getBoundingClientRect(),x=(event.clientX-rect.left)/Math.max(1,rect.width);
+    return x<.25?"left":x>.75?"right":event.clientY<rect.top+rect.height/2?"before":"after";
+  };
+  const applyDrop=(target:string,zone:ModuleDrop)=>{
+    const source=dragModule.current;dragModule.current=null;setDropHint(null);
+    if(!source)return;
+    const next=moveModuleColumn(props.modules,source,target,zone);
+    const signature=(items:ModuleInstance[])=>JSON.stringify(moduleColumns(items).map(column=>column.map(item=>item.name)));
+    const unchanged=signature(next)===signature(props.modules);
+    if(!unchanged)props.onChange(next,"Раскладка модулей");
+  };
   return (
     <div ref={panelScroll} className={`modules-panel ${paletteOpen ? "palette-open" : ""}`}>
       <div className="module-add module-add-top">
@@ -242,30 +266,42 @@ export function ModulesPanel(props: ModulesPanelProps) {
       {props.error && <div className="inline-error">{props.error}</div>}
       {problems.length > 0 && <div className="inline-error">{problems.join(" · ")}</div>}
 
-      <div className="module-list" ref={masonryRef}>
+      <div className="module-list manual-module-grid" ref={columnRoot} style={{gridTemplateColumns:`repeat(${Math.max(1,columns.length)}, minmax(0, 1fr))`}}>
         {props.modules.length === 0 && (
           <p className="muted">Модулей нет. Добавьте шаблон из библиотеки — входы появятся во вкладке «Входы».</p>
         )}
         {props.modules.length > 0 && visibleModules.length === 0 && (
           <p className="muted">Ничего не нашлось по запросу «{query}».</p>
         )}
-        {visibleModules.map((module) => {
+        {columns.map((column,columnIndex)=><div className="manual-module-column" key={columnIndex} data-module-column={columnIndex}
+          onDragOver={event=>{if(event.dataTransfer.types.includes(MODULE_DRAG)){event.preventDefault();event.dataTransfer.dropEffect="move";const zone=dropZone(event),last=column[column.length-1].name;const target=zone==="left"||zone==="right"?zone:"after";setDropHint(previous=>previous?.name===last&&previous.zone===target?previous:{name:last,zone:target});}}}
+          onDrop={event=>{if(!event.dataTransfer.types.includes(MODULE_DRAG)||!dragModule.current)return;event.preventDefault();event.stopPropagation();const zone=dropZone(event);applyDrop(column[column.length-1].name,zone==="left"||zone==="right"?zone:"after");}}>
+        {column.map((module) => {
           const definition = moduleDefinition(module.type);
           const live = module.enabled && definition.audio === true && module.source === "live";
           const open = !isCollapsed(module.name);
           const fields = definition.fields.filter((field) => fieldVisible(field, module.config));
+          const minimum=open?(definition.editor?.cardMinWidth??260):260;
+          const tooNarrow=columnAreaWidth>0&&columnWidth+0.5<minimum;
           return (
             <section
-              data-module-card data-collapsed={!open} data-full-width={!!module.layout?.fullWidth} data-min-width={open?(definition.editor?.cardMinWidth??480):260}
-              style={{flexBasis:module.layout?.fullWidth?"100%":`${open?(definition.editor?.cardMinWidth??480):260}px`,minWidth:0}}
-              className={`module-card ${module.layout?.fullWidth?"full-width":""} ${module.enabled ? "" : "disabled"} ${open ? "" : "collapsed"} ${highlight === module.name ? "focused" : ""}`}
+              data-module-card data-module-name={module.name} data-collapsed={!open} data-too-narrow={tooNarrow} data-drop-zone={dropHint?.name===module.name?dropHint.zone:undefined}
+              className={`module-card ${module.enabled ? "" : "disabled"} ${open ? "" : "collapsed"} ${highlight === module.name ? "focused" : ""}`}
               key={module.name}
-              onDragOver={e=>{if(e.dataTransfer.types.includes(MODULE_DRAG)){e.preventDefault();e.dataTransfer.dropEffect="move";}}}
-              onDrop={e=>{if(!e.dataTransfer.types.includes(MODULE_DRAG)||!dragModule.current)return;e.preventDefault();e.stopPropagation();const from=props.modules.findIndex(m=>m.name===dragModule.current),to=props.modules.indexOf(module),r=e.currentTarget.getBoundingClientRect(),source=cardRefs.current[dragModule.current]?.getBoundingClientRect();const after=source&&Math.abs(source.top-r.top)<20?e.clientX>r.left+r.width/2:e.clientY>r.top+r.height/2;props.onChange(moveItem(props.modules,from,to,after),"Порядок модулей");dragModule.current=null;}}
+              onDragOver={event=>{if(event.dataTransfer.types.includes(MODULE_DRAG)){event.preventDefault();event.stopPropagation();event.dataTransfer.dropEffect="move";const zone=dropZone(event);setDropHint(previous=>previous?.name===module.name&&previous.zone===zone?previous:{name:module.name,zone});}}}
+              onDragLeave={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node|null))setDropHint(null);}}
+              onDrop={event=>{if(!event.dataTransfer.types.includes(MODULE_DRAG)||!dragModule.current)return;event.preventDefault();event.stopPropagation();applyDrop(module.name,dropZone(event));}}
               ref={(element) => { cardRefs.current[module.name] = element; }}
             >
+              {tooNarrow&&<div className="module-too-narrow" role="status">
+                <button type="button" className="icon-button order-handle" draggable title="Перетащить модуль" aria-label={`Перетащить модуль ${module.name}`} onDragStart={e=>{dragModule.current=module.name;e.dataTransfer.setData(MODULE_DRAG,module.name);e.dataTransfer.effectAllowed="move";}} onDragEnd={()=>{dragModule.current=null;setDropHint(null);}}>⠿</button>
+                <span><strong>{module.name}</strong><br/>Недостаточно места. Расширьте панель или переместите модуль.</span>
+              </div>}
+              {/* Hiding must not commit an unfinished field when the browser
+                  blurs focus due to resize; keep the editors mounted. */}
+              <div className="module-card-content" hidden={tooNarrow} onBlurCapture={event=>{if(tooNarrow)event.stopPropagation();}}>
               <header>
-                <button type="button" className="icon-button order-handle" draggable title="Перетащить модуль" onDragStart={e=>{dragModule.current=module.name;e.dataTransfer.setData(MODULE_DRAG,module.name);e.dataTransfer.effectAllowed="move";}} onDragEnd={()=>{dragModule.current=null;}}>⠿</button>
+                <button type="button" className="icon-button order-handle" draggable title="Перетащить модуль" aria-label={`Перетащить модуль ${module.name}`} onDragStart={e=>{dragModule.current=module.name;e.dataTransfer.setData(MODULE_DRAG,module.name);e.dataTransfer.effectAllowed="move";}} onDragEnd={()=>{dragModule.current=null;setDropHint(null);}}>⠿</button>
                 <Switch
                   checked={module.enabled}
                   title={module.enabled ? "Выключить модуль" : "Включить модуль"}
@@ -284,7 +320,6 @@ export function ModulesPanel(props: ModulesPanelProps) {
                 {/* Кнопки стоят до сводки: сводка уходит на свою строку и не
                     сдвигает их при сворачивании карточки. */}
                 <div className="module-actions">
-                  <button className={`icon-button ${module.layout?.fullWidth?"active":""}`} title={module.layout?.fullWidth?"Автоматическая ширина модуля":"Модуль на полную ширину"} onClick={()=>patch(module.name,{layout:{...module.layout,fullWidth:!module.layout?.fullWidth}},"Ширина модуля")}>↔</button>
                   <button
                     className={`icon-button module-collapse ${open ? "open" : ""}`}
                     title={open ? "Свернуть модуль" : "Развернуть модуль"}
@@ -520,9 +555,11 @@ export function ModulesPanel(props: ModulesPanelProps) {
                   </footer>
                 </>
               )}
+              </div>
             </section>
           );
         })}
+        </div>)}
       </div>
 
       {paletteOpen && (

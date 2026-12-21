@@ -602,7 +602,7 @@ export function normalizeModules(value: unknown): ModuleInstance[] {
     const layout=item.layout&&typeof item.layout==="object"?item.layout as Record<string,unknown>:null;
     const normalized: ModuleInstance = {
       configBindings:normalizeConfigBindings(item.configBindings),
-      ...(layout?{layout:{collapsed:layout.collapsed===true,inputsCollapsed:layout.inputsCollapsed===true,fullWidth:layout.fullWidth===true}}:{}),
+      ...(layout?{layout:{collapsed:layout.collapsed===true,inputsCollapsed:layout.inputsCollapsed===true,fullWidth:layout.fullWidth===true,...(typeof layout.column==="number"&&Number.isSafeInteger(layout.column)&&layout.column>=0?{column:layout.column}:{}),...(typeof layout.columnOrder==="number"&&Number.isSafeInteger(layout.columnOrder)&&layout.columnOrder>=0?{columnOrder:layout.columnOrder}:{})}}:{}),
       name,
       type,
       enabled: item.enabled !== false,

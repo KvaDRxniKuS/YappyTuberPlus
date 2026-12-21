@@ -920,7 +920,7 @@ export interface BlinkOutputSpec {
 export interface ModuleInstance {
   /** Continuously adjustable config values; numeric fallbacks remain in config. */
   configBindings?: Record<string,string>;
-  layout?: {collapsed?:boolean;inputsCollapsed?:boolean;fullWidth?:boolean};
+  layout?: {collapsed?:boolean;inputsCollapsed?:boolean;fullWidth?:boolean;column?:number;columnOrder?:number};
   /** Уникальное имя латиницей: буквы, цифры и `_`; точка в скрипте. */
   name: string;
   type: ModuleType;

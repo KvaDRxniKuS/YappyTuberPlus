@@ -155,12 +155,13 @@ test("требование: файл уносит его с собой", () => {
   expect(scene.needs).toBeUndefined();
 });
 
-test("единый артмеш требует вычисляющее watch ядро 27 и сохраняется только форматом 8",async()=>{
+test("единый артмеш требует watch ядро 27, формат 8 читается и сохраняется текущим",async()=>{
  const {generateRegularArt}=await import("../../src/engine/artDeformation");
  const {PRESET_FORMAT}=await import("../../src/version");
  const scene=preset([{artMesh:generateRegularArt(2,2,100,100),artPose:{v0:{x:3,y:4}}}]);
  const stamped=stampPreset(scene);
- expect(PRESET_FORMAT).toBe(8);expect(stamped.version).toBe(8);expect(stamped.needs).toBe(27);
+ expect(stamped.version).toBe(PRESET_FORMAT);expect(stamped.needs).toBe(27);
+ expect(normalizePreset({...stamped,version:8})!.objects[0].artMesh).toEqual(scene.objects[0].artMesh);
  expect(needsReport(scene).reasons.some(r=>r.since===27)).toBe(true);
  expect(coreVerdict({core:26,acceptsFrom:16},{needs:stamped.needs!}).state).toBe("older");
  expect(normalizePreset(stamped)!.objects[0].artMesh).toEqual(scene.objects[0].artMesh);
