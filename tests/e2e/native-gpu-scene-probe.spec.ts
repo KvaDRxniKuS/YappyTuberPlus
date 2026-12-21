@@ -54,7 +54,8 @@ for(const pose of ['rest','one','all','resized','resized-one','resized-all'] as 
   expect(n[3]).toBe(255);expect(b[3]).toBe(255);
   const nu=(n[0]+n[1]/255)/256,bu=(b[0]+b[1]/255)/256;
   console.log('NATIVE_PACKED_U_FOCUS',JSON.stringify({x:225,y:31,native:n,browser:b,nativeU:nu,browserU:bu,delta:nu-bu}));
-  expect(Math.abs(nu-bu)).toBeGreaterThan(.0003);
+  if(process.env.NATIVE_GPU_SCENE_PRETRANSFORM_REF==='1')expect(Math.abs(nu-bu)).toBeLessThanOrEqual(2/(255*256));
+  else expect(Math.abs(nu-bu)).toBeGreaterThan(.0003);
  }else if(process.env.NATIVE_GPU_SCENE_EXPECT_TRIANGLE_MISMATCH==='1'){
   // Pin the original failing pixel, not new antialiased boundaries introduced
   // by deleting faces. This is a diagnostic failure assertion, not parity.

@@ -104,3 +104,11 @@ setup the encoded samples were native `[211,12,251,255]` and browser
 experiment, but does not identify whether the cause is coordinate transforms,
 rasterization, interpolation rules, or an implementation-specific difference.
 Do not apply a fixed offset to production rendering.
+
+To compare that packed-U diagnostic against the intentionally modified browser
+reference, also set `NATIVE_GPU_SCENE_PRETRANSFORM_REF=1` for Playwright. On the
+selected SwiftShader run, the focus pixel encoded the same `[211,12,251,255]`
+on both sides (difference 0 at this encoding's precision), instead of the
+~0.000950 difference with the normal reference. This is a controlled diagnostic
+showing dependence on the vertex transformation path, **not** a production
+parity pass or proof of a particular arithmetic/rasterization cause.
