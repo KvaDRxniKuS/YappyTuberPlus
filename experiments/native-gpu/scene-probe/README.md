@@ -75,3 +75,16 @@ parity. A separate copy of the one-face fixture with a solid white texture and
 newly prepared texture cache matched exactly (max 0) on that setup. This narrows
 the repro to sampling/interpolation or an interaction with the textured pixel,
 but does not establish the root cause or rule out coverage-related interaction.
+
+With those generated files, `node experiments/native-gpu/scene-probe/analyze-triangle.mjs`
+computes a simplified CPU barycentric interpolation at pixel center and a
+bilinear sample from the prepared texture. It assumes opaque output, full
+sample coverage, no border/clamp and LOD 0; it does not model float rounding,
+MSAA, implementation-specific rasterization or the browser Canvas copy. In the
+selected run its estimated `[105.81,82.14,104.33,188.69]` was close to native
+`[106,82,104,188]`; subtracting 0.001 from **u only** in the calculation gave
+`[114.97,89.24,113.36,205.01]`, numerically close to the browser's premultiplied
+pixel `[114.4,88.8,112.8,204]`. The white-texture native control at the pixel
+was fully opaque. This is evidence consistent with a small coordinate/sampling
+difference, not a measurement of the browser's actual UV or a valid fixed bias.
+Never apply that trial offset as a fix; it was chosen only to illustrate sensitivity.
