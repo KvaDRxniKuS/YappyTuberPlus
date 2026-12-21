@@ -43,7 +43,17 @@ for(const pose of ['rest','one','all','resized','resized-one','resized-all'] as 
  console.log('NATIVE_STRESS_PIXEL_DIFF',JSON.stringify({size,pose,pretransform:process.env.NATIVE_GPU_SCENE_PRETRANSFORM_REF==='1',max,changed,mean:total/native.length,backend:browser.backend,...(process.env.NATIVE_GPU_SCENE_PIXEL_DETAILS==='1'?{differences}:{})}));
  expect(browser.backend).toContain('WebGL2');
  // Explicit diagnostic mode verifies the known mismatch, not arbitrary errors.
- if(process.env.NATIVE_GPU_SCENE_PRETRANSFORM_REF==='1'){
+ if(process.env.NATIVE_GPU_SCENE_EXPECT_TRIANGLE_MISMATCH==='1'){
+  // Pin the original failing pixel, not new antialiased boundaries introduced
+  // by deleting faces. This is a diagnostic failure assertion, not parity.
+  expect(size).toBe(256);expect(pose).toBe('rest');expect(preset.objects).toHaveLength(1);
+  expect(preset.objects[0].id).toBe('detail_18');
+  expect(preset.objects[0].artMesh.triangles).toEqual([['v17','v28','v27']]);
+  expect(process.env.NATIVE_GPU_SCENE_VISUALIZE_UV).not.toBe('1');
+  const alpha=(31*size+225)*4+3;
+  console.log('NATIVE_TRIANGLE_FOCUS',JSON.stringify({x:225,y:31,nativeAlpha:native[alpha],browserAlpha:browser.pixels[alpha]}));
+  expect(Math.abs(native[alpha]-browser.pixels[alpha])).toBeGreaterThan(3);
+ }else if(process.env.NATIVE_GPU_SCENE_PRETRANSFORM_REF==='1'){
   expect(process.env.NATIVE_GPU_SCENE_VISUALIZE_UV).toBe('1');expect(pose).toBe('rest');expect(changed).toBeLessThanOrEqual(1);
  }else if(process.env.NATIVE_GPU_SCENE_EXPECT_OVERLAP_FAILURE==='1'&&(pose==='rest'||pose==='one'))expect(changed).toBeGreaterThan(0);
  else expect(changed).toBe(0);

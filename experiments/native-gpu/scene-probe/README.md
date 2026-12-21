@@ -46,3 +46,32 @@ The mismatch also reproduces with a single opaque sprite (`detail_18`): after ge
 For the isolated 64×64-texture fixture, `NATIVE_GPU_SCENE_VISUALIZE_UV=1` on both the native run and Playwright replaces texture output with `fract(uv * 64)` in their shaders. Playwright patches only the served test response; application source is unchanged. Supply a separate RGBA output and use `NATIVE_GPU_SCENE_EXPECT_OVERLAP_FAILURE=1` with the isolated rest case to assert the observed discrepancy. This diagnostic is specific to 64×64 textures; wraparound makes numerical pixel differences discontinuous, and it is not image parity or a production rendering mode.
 
 For investigation only, `NATIVE_GPU_SCENE_PRETRANSFORM_REF=1` makes the browser test pretransform positions using the probe's CPU/Float32 path. Use it only with `NATIVE_GPU_SCENE_VISUALIZE_UV=1`, the isolated 256px fixture and `--grep 'fixture rest'`. This changes the reference, so its result must never be presented as application parity. In the selected SwiftShader run the diagnostic count dropped from 19 to 1 channel above 3/255; a `fract` discontinuity makes the remaining maximum misleading.
+
+### One-face diagnostic
+
+The original mismatch at `(225,31)` can be reproduced with face 33
+`[v17,v28,v27]` alone, while **retaining all 100 vertices**. This matters:
+the browser computes mesh bounds over the vertices, including unused ones, and
+changing them changes its local offscreen viewport. Removing faces can introduce
+new edges, so the diagnostic assertion specifically checks the alpha difference
+at the original pixel, not merely any newly introduced difference.
+
+After preparing `stress-one.json` and `stress-one.bin` as described above:
+
+```sh
+node experiments/native-gpu/scene-probe/prepare-triangle.mjs
+export NATIVE_GPU_SCENE_FIXTURE="$PWD/.cache/native-gpu-probe/stress-one-triangle.json"
+export NATIVE_GPU_SCENE_OUTPUT="$PWD/.cache/native-gpu-probe/scene-one-triangle.rgba"
+export NATIVE_GPU_SCENE_SIZE=256 NATIVE_GPU_SCENE_FRAMES=1
+cargo run --release --manifest-path experiments/native-gpu/scene-probe/Cargo.toml -- "$NATIVE_GPU_SCENE_FIXTURE" .cache/native-gpu-probe/stress-one.bin
+NATIVE_GPU_SCENE_EXPECT_TRIANGLE_MISMATCH=1 NATIVE_GPU_SCENE_PIXEL_DETAILS=1 npx playwright test tests/e2e/native-gpu-scene-probe.spec.ts --grep 'fixture rest'
+```
+
+The texture cache is reusable because object ID and source image are unchanged.
+On the selected Linux SwiftShader run, native alpha at `(225,31)` was 188 and
+browser alpha was 204, the same difference as the original fixture; four channels
+were >3/255 and the maximum was 16/255. This mode **asserts a known failure**, not
+parity. A separate copy of the one-face fixture with a solid white texture and
+newly prepared texture cache matched exactly (max 0) on that setup. This narrows
+the repro to sampling/interpolation or an interaction with the textured pixel,
+but does not establish the root cause or rule out coverage-related interaction.
