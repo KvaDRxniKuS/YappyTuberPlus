@@ -112,3 +112,22 @@ on both sides (difference 0 at this encoding's precision), instead of the
 ~0.000950 difference with the normal reference. This is a controlled diagnostic
 showing dependence on the vertex transformation path, **not** a production
 parity pass or proof of a particular arithmetic/rasterization cause.
+
+To investigate **why** those transformed paths differ, set
+`NATIVE_GPU_TRANSFORM_DIAG=1` with the one-face `NATIVE_GPU_SCENE_FIXTURE` and
+run `npx playwright test tests/e2e/native-gpu-transform-diagnostic.spec.ts`.
+The test records the real browser draw's matrix, input positions and viewport;
+a separate WebGL transform-feedback program evaluates the same vertex-matrix
+expression. It compares these outputs with a CPU/Float32 reconstruction of the
+native probe transform. On the selected SwiftShader run, v27's X was about
+224.4062557 in the browser reconstruction and 224.4062424 in the native
+reconstruction. These straddle 224.40625, the midpoint between two 1/16-pixel
+positions. A hypothetical nearest-1/16 quantization of all three vertices gives
+U values 0.823454 and 0.824407 at the focus pixel, close to the independently
+packed-shader estimates 0.823453 and 0.824403. This is a **specific, testable
+hypothesis**, not proof that either driver actually snaps interpolation that way:
+the transform-feedback program is separate from the original shader, and the
+quantization is an assumed model. It explains why a tiny transform difference
+could be amplified, but does not establish general parity or justify snapping
+vertices or inserting a bias. Confirm the mechanism under controlled perturbation
+and on other drivers before choosing a fix.
