@@ -26,5 +26,13 @@ try{
  const checked=call({op:"tick",handle:regression.handle,now:0,inputs:{values:{},signals:{}},paused:false,resetClock:true});
  if(!checked.ok||checked.frame?.objects?.logic?.x!==1||(checked.frame?.texts?.label??"")!==""||checked.frame?.diagnostics?.length)
   throw new Error("WASM не поддерживает &&/|| или пустую историю чата");
- console.log(`WASM core ${expected}: версия, vertex-only watch, логика и пустой чат проверены`);
+ // Regression for the former fixed object-count limit. This fixture size is a
+ // test point, never an application limit or a benchmark of large models.
+ const manyObjects=Array.from({length:1300},(_,i)=>({id:`wasm_object_${i}`,kind:"sprite",width:1,height:1,script:i===1299?"x = 42":""}));
+ const many=call({op:"create",config:{canvas:{width:100,height:100},globals:"",objects:manyObjects}});
+ if(!many.ok)throw new Error("WASM не создаёт тестовую сцену из 1300 объектов");
+ const manyFrame=call({op:"tick",handle:many.handle,now:0,inputs:{values:{},signals:{}},paused:false,resetClock:true});
+ if(!manyFrame.ok||Object.keys(manyFrame.frame?.objects??{}).length!==manyObjects.length||manyFrame.frame?.objects?.wasm_object_1299?.x!==42||manyFrame.frame?.diagnostics?.length)
+  throw new Error("WASM неправильно рассчитывает сцену из 1300 объектов");
+ console.log(`WASM core ${expected}: версия, watch, логика, пустой чат и сцена из 1300 объектов проверены`);
 }catch(error){console.error(error instanceof Error?error.message:String(error));process.exit(1);}
