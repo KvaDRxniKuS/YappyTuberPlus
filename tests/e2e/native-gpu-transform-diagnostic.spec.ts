@@ -66,7 +66,12 @@ test('diagnostic: compare triangle vertex transforms at a subpixel rounding boun
  expect(result.viewport.slice(2)).toEqual([64,64]);expect([result.left,result.top]).toEqual([204,23]);
  // At v27, the two paths straddle the 1/16-pixel rounding midpoint. The
  // predicted U is a hypothesis for this SwiftShader setup, not a general spec.
- expect(Math.round(result.native[2].x*16)).not.toBe(Math.round(result.browser[2].x*16));
- expect(result.predictedNativeU).toBeCloseTo(0.824403,4);
- expect(result.predictedBrowserU).toBeCloseTo(0.823453,4);
+ if(process.env.NATIVE_GPU_TRANSFORM_AWAY==='1'){
+  expect(Math.round(result.native[2].x*16)).toBe(Math.round(result.browser[2].x*16));
+  expect(Math.abs(result.predictedNativeU-result.predictedBrowserU)).toBeLessThan(1e-8);
+ }else{
+  expect(Math.round(result.native[2].x*16)).not.toBe(Math.round(result.browser[2].x*16));
+  expect(result.predictedNativeU).toBeCloseTo(0.824403,4);
+  expect(result.predictedBrowserU).toBeCloseTo(0.823453,4);
+ }
 });

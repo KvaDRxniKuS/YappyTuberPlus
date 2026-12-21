@@ -131,3 +131,15 @@ quantization is an assumed model. It explains why a tiny transform difference
 could be amplified, but does not establish general parity or justify snapping
 vertices or inserting a bias. Confirm the mechanism under controlled perturbation
 and on other drivers before choosing a fix.
+
+For a controlled perturbation, run `prepare-triangle-perturb.mjs minus` and
+`prepare-triangle-perturb.mjs plus`; each changes only v27's local X by −0.01 or
++0.01 respectively. Use the generated fixture for both probe and browser, the
+same original texture cache, size 256 and one rest frame. Run the normal image
+comparison without a mismatch-expectation flag; run the transform test with
+`NATIVE_GPU_TRANSFORM_DIAG=1 NATIVE_GPU_TRANSFORM_AWAY=1`. In the selected
+SwiftShader run both directions moved the two reconstructed v27 positions to
+the same side of the midpoint; the 1/16 model then predicted equal U, and the
+normal image comparisons had zero channels >3/255 (max 0.224/255 and 0.4/255).
+These modified fixtures are controls, not a fix for the original fixture or
+proof of driver-internal rounding. Cross-driver tests remain necessary.
