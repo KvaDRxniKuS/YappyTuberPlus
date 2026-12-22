@@ -55,9 +55,10 @@ No project migration, resource loading or model rendering is performed.
 
 Optional Direct3D 12 backend for the native UI experiment (not the FIFO
 triangle probe): after updating, run START-NATIVE-DX12.bat in the bootstrap
-folder. For the initial transition from older updater versions, run
-UPDATE-NATIVE-TEST.bat a second time to create the new launcher. The updater
-never overwrites an existing file of that name. Ordinary START-NATIVE-TEST.bat
+folder. If an older updater does not create it, update once and start the
+prototype with START-NATIVE-TEST.bat; the new prototype attempts to create the
+launcher next to the updater. Neither path overwrites an existing file of that
+name. The prototype checks the updater marker and selected version first. Ordinary START-NATIVE-TEST.bat
 launches use automatic backend selection. The window title displays DX12, Vulkan, or
 GPU software/other once statistics are available. An explicit DX12 request
 will fail rather than silently select a different backend. This experiment

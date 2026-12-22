@@ -1,6 +1,8 @@
 //! SDL2 window experiment. Optional wgpu surface; never the application.
 use native_ui_core::{dock::{self,Axis}, pointer::{Input,Kind,Router}, Layout, Node, PointerBehavior, Rect};
 use std::ffi::c_int;
+#[cfg(windows)]
+#[path="updater/launcher.rs"] mod launcher;
 use native_ui_core::tabs::{Workspace,GroupKey,Target};
 use native_ui_core::motion::{Motion,Point};
 use std::time::{Duration,Instant};
@@ -467,6 +469,14 @@ fn main()->Result<(),String> {
             Some(args.get(i+1).filter(|p|!p.is_empty() && !p.to_string_lossy().starts_with("--")).ok_or("--metrics-csv requires a new output file")?.clone())
         } else {None}
     };
+    #[cfg(windows)]
+    if args.first().is_some_and(|s|s=="--launcher-migration-test") {
+        if args.len()!=1 {return Err("usage: --launcher-migration-test".into());}
+        println!("launcher migration: {:?}",launcher::migrate_current_program().map_err(|e|format!("launcher migration: {e}"))?);
+        return Ok(());
+    }
+    #[cfg(windows)]
+    if let Err(e)=launcher::migrate_current_program() {eprintln!("DX12 launcher could not be created: {e}");}
     let main_id=unsafe {host_open()};
     if main_id==0 {unsafe{host_close()};return Err("cannot open SDL window".into());}
     let _host=Host;

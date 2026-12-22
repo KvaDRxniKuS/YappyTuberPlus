@@ -150,6 +150,24 @@ jobs:
           $global:LASTEXITCODE=0
           Copy-Item experiments/native-window/WINDOWS-TEST.txt out/package/README.txt
           Copy-Item experiments/native-window/compare_metrics.py out/package/compare_metrics.py
+          $migrationRoot=Join-Path $env:RUNNER_TEMP 'ui launcher migration'
+          $migrationHome=Join-Path $migrationRoot '.yappytuber-native-test'
+          $migrationTag='native-test-e287965b-99-1'
+          $migrationVersion=Join-Path $migrationHome "versions/$migrationTag"
+          New-Item -ItemType Directory -Force $migrationVersion | Out-Null
+          foreach ($name in @('ui-surface.exe','SDL2.dll','SDL2_ttf.dll','wgpu_native.dll')) {Copy-Item "out/package/$name" $migrationVersion/}
+          [IO.File]::WriteAllText("$migrationHome/.yappytuber-native-test-owner",'YappyTuberPlus native prototype updater v1')
+          [IO.File]::WriteAllText("$migrationHome/current.txt",$migrationTag)
+          $migrationLauncher=Join-Path $migrationRoot 'START-NATIVE-DX12.bat'
+          & "$migrationVersion/ui-surface.exe" --fixture-check
+          if ($LASTEXITCODE -ne 0 -or (Test-Path $migrationLauncher)) { throw 'Read-only fixture check created a launcher' }
+          $migration=& "$migrationVersion/ui-surface.exe" --launcher-migration-test
+          if ($LASTEXITCODE -ne 0 -or ($migration -join ' ') -notmatch 'Created' -or !(Test-Path $migrationLauncher)) { throw "UI launcher migration failed: $migration" }
+          $expected=[Convert]::ToBase64String([IO.File]::ReadAllBytes('experiments/native-window/updater/START-NATIVE-DX12.bat'))
+          if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($migrationLauncher)) -cne $expected) {throw 'Migrated launcher bytes differ'}
+          [IO.File]::WriteAllText($migrationLauncher,'user file')
+          $migration=& "$migrationVersion/ui-surface.exe" --launcher-migration-test
+          if ($LASTEXITCODE -ne 0 -or ($migration -join ' ') -notmatch 'AlreadyPresent' -or [IO.File]::ReadAllText($migrationLauncher) -cne 'user file') {throw 'UI launcher migration overwrote existing file'}
           foreach ($sdk in @('sdl','ttf','wgpu')) {
             $licenseDir = "out/package/licenses/$sdk"
             New-Item -ItemType Directory -Force $licenseDir | Out-Null
