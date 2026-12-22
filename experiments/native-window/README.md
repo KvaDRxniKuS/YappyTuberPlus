@@ -8,7 +8,8 @@ project files are unaffected.
 
 The prototype includes clipped split panels and divider drag, additional views
 (`Ctrl+N`), a shared synthetic `rig-core` animation and a basic single-line text
-field. Child close hides the view without resetting its split or text. The demo
+field owned by its tab. Child close hides the view without resetting its split
+or the text-tab draft. The demo
 rig is hard-coded and does not load a project or render a real model. The GPU
 path shares an instance, adapter, device and queue across windows but keeps
 per-window surfaces, pipelines and buffers; an unsupported additional surface
@@ -91,12 +92,14 @@ readiness. Generated artifacts stay in `.cache`.
 
 ### Tab-transfer prototype
 
-Three colored **placeholder tab identities** in the main window can be dragged
-within or between views. During a drag only the hovered target shows an insertion
+Three colored tab identities in the main window can be dragged within or
+between views. One owns the experimental text field/draft; the other two are
+placeholders. During a drag only the hovered target shows an insertion
 hint; order and ownership change atomically on drop, or remain unchanged on
-cancel/invalid target. The tab model is independent of OS windows and does not
-own panel contents or drafts. The text and rig panels are not these tabs, so the
-experiment does not yet transfer real views, projects or editor state.
+cancel/invalid target. The tab membership model is independent of OS windows; a single owner retains
+the synthetic text draft across transfers and clears preedit on ownership change.
+The rig view is not a tab. Existing application panels, projects and editor
+state are not transferred by this prototype.
 
 Captured pointer coordinates are translated using SDL window rectangles; when
 multiple visible rectangles overlap the target is ambiguous and is rejected
