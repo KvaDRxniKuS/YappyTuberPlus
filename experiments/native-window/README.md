@@ -170,3 +170,9 @@ it has overhead, and it is not a measurement of GPU execution, actual displayed
 frames, capture latency or OBS output. Stop with the main window close. Compare
 with the same prototype and scene under identical capture settings; use OBS's
 own statistics independently and record its source type and configuration.
+
+For two separately recorded CSVs, `python compare_metrics.py without.csv
+with.csv` prints JSON summaries for each run and each window. IDs are not
+matched across runs. Reported p50/p95 are of interval-level summaries, **not**
+per-frame latency quantiles. Neither the CSV nor this script reads OBS stats;
+collect those independently. The script only reads inputs and prints to stdout.
