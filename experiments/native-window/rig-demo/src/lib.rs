@@ -28,6 +28,7 @@ pub mod viseme_input;
 pub mod vtube_input;
 pub mod vtube_udp;
 pub mod twitch_events;
+pub mod twitch_plan;
 pub mod preview_source;
 use rig_core::{instances::{InstanceId,Instances},InputValues,RigPreset};
 

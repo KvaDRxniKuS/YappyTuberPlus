@@ -1,13 +1,18 @@
 //! Transactional CPU preparation for the narrow animated-project experiment.
 //! This does not own a GPU, window, file, scheduler, or external input adapters.
-use crate::{mouse_input::{MouseInputs,MouseSample,Screen},vtube_input::{Endpoint,VtubeInput},viseme_input::VisemeInputs,loudness_input::LoudnessInputs,manual_input::ManualInputs,blink_input::BlinkInputs,animated_masks::{AnimatedMasks,MaskUpdate},animated_meshes::AnimatedMeshes,animated_order::AnimatedOrder,animated_scene,fixture_preview::Point,project_inspect::Inspection,project_motion::ProjectMotion,static_project::StaticProject};
+use crate::{twitch_events::TwitchEvents,mouse_input::{MouseInputs,MouseSample,Screen},vtube_input::{Endpoint,VtubeInput},viseme_input::VisemeInputs,loudness_input::LoudnessInputs,manual_input::ManualInputs,blink_input::BlinkInputs,animated_masks::{AnimatedMasks,MaskUpdate},animated_meshes::AnimatedMeshes,animated_order::AnimatedOrder,animated_scene,fixture_preview::Point,project_inspect::Inspection,project_motion::ProjectMotion,static_project::StaticProject};
 use rig_core::InputValues;
 use std::rc::Rc;
 
 pub struct PreparedFrame {pub points:Vec<Point>,pub order:Vec<u32>,pub masks:Vec<MaskUpdate>}
-pub struct ProjectPlayback {scene:Rc<StaticProject>,inspection:Inspection,meshes:AnimatedMeshes,motion:ProjectMotion,masks:AnimatedMasks,order:AnimatedOrder,blink:BlinkInputs,manual:ManualInputs,loudness:LoudnessInputs,viseme:VisemeInputs,vtube:Vec<VtubeInput>,mouse:MouseInputs,mouse_values:InputValues,last_time:Option<f64>}
+pub struct ProjectPlayback {scene:Rc<StaticProject>,inspection:Inspection,meshes:AnimatedMeshes,motion:ProjectMotion,masks:AnimatedMasks,order:AnimatedOrder,blink:BlinkInputs,manual:ManualInputs,loudness:LoudnessInputs,viseme:VisemeInputs,vtube:Vec<VtubeInput>,twitch:Vec<TwitchEvents>,mouse:MouseInputs,mouse_values:InputValues,last_time:Option<f64>}
 impl ProjectPlayback {
     pub fn new(scene:Rc<StaticProject>,inspection:Inspection)->Result<Self,String> {
+        Self::build(scene,inspection,false)
+    }
+    // Only tests can exercise unconnected synthetic Twitch events. Production
+    // must keep refusing Twitch until an authenticated transport is available.
+    fn build(scene:Rc<StaticProject>,inspection:Inspection,synthetic_twitch:bool)->Result<Self,String> {
         let objects=inspection.raw()["objects"].as_array().ok_or("missing objects")?;
         for object in objects {
             for name in ["baseBindings","dataBindings"] {if object.get(name).and_then(|v|v.as_object()).is_some_and(|v|!v.is_empty()) {return Err(format!("animation: {name} not supported"));}}
@@ -17,7 +22,7 @@ impl ProjectPlayback {
             for m in modules {
                 let enabled=m.get("enabled").and_then(|v|v.as_bool()).ok_or("animation: module enabled flag missing")?;
                 if !enabled {continue;}
-                if !matches!(m.get("type").and_then(|v|v.as_str()),Some("physics"|"oscillator"|"autoblink"|"manual"|"loudness"|"viseme"|"vtuberstudio"|"mouse")) {
+                if !matches!(m.get("type").and_then(|v|v.as_str()),Some("physics"|"oscillator"|"autoblink"|"manual"|"loudness"|"viseme"|"vtuberstudio"|"mouse")) && !(synthetic_twitch && m.get("type").and_then(|v|v.as_str())==Some("twitch")) {
                     return Err(format!("animation: input module {} not connected",m.get("type").and_then(|v|v.as_str()).unwrap_or("unknown")));
                 }
                 // General config bindings are resolved outside rig-core in the
@@ -35,12 +40,17 @@ impl ProjectPlayback {
         let mut vtube=Vec::new();if let Some(modules)=inspection.raw().get("modules").and_then(|v|v.as_array()) {for module in modules {
             if module.get("type").and_then(|v|v.as_str())==Some("vtuberstudio") && module.get("enabled").and_then(|v|v.as_bool())==Some(true){vtube.push(VtubeInput::compile(module)?);}
         }}
+        let mut twitch=Vec::new();if synthetic_twitch {if let Some(modules)=inspection.raw().get("modules").and_then(|v|v.as_array()) {for module in modules {
+            if module.get("type").and_then(|v|v.as_str())==Some("twitch") && module.get("enabled").and_then(|v|v.as_bool())==Some(true){twitch.push(TwitchEvents::compile(module)?);}
+        }}}
         let mouse=MouseInputs::compile(inspection.raw())?;let mut mouse_values=InputValues::default();mouse.apply(None,None,&mut mouse_values);
-        Ok(Self{scene,inspection,meshes,motion,masks,order,blink,manual,loudness,viseme,vtube,mouse,mouse_values,last_time:None})
+        Ok(Self{scene,inspection,meshes,motion,masks,order,blink,manual,loudness,viseme,vtube,twitch,mouse,mouse_values,last_time:None})
     }
     pub fn set_manual(&mut self,name:&str,value:f64)->Result<(),String>{self.manual.set(name,value)}
     pub fn vtube_endpoints(&self)->Vec<Endpoint>{self.vtube.iter().map(VtubeInput::endpoint).collect()}
     pub fn ingest_vtube(&mut self,index:usize,packet:&[u8],now:f64)->Result<(),String>{self.vtube.get_mut(index).ok_or("VTube Studio: unknown input")?.ingest(packet,now)}
+    #[cfg(test)]
+    fn ingest_twitch(&mut self,index:usize,payload:&serde_json::Value,now:f64)->Result<(),String>{self.twitch.get_mut(index).ok_or("Twitch: unknown input")?.ingest(payload,now)}
     pub fn needs_mouse(&self)->bool{self.mouse.needs_input()}
     pub fn sample_mouse(&mut self,sample:&MouseSample,screen:&Screen<'_>){let mut values=InputValues::default();self.mouse.apply(Some(sample),Some(screen),&mut values);self.mouse_values=values;}
     pub fn needs_microphone(&self)->bool{self.loudness.needs_capture()||self.viseme.needs_capture()}
@@ -52,7 +62,7 @@ impl ProjectPlayback {
     pub fn play(&mut self)->Result<(),String>{self.motion.play()}
     pub fn prepare(&mut self,now:f64,mut inputs:InputValues)->Result<PreparedFrame,String> {
         if !now.is_finite() || now<0. || self.last_time.is_some_and(|t|now<t) {return Err("animation: invalid or backward time".into());}
-        inputs.values.extend(self.mouse_values.values.clone());self.manual.apply(&mut inputs);self.loudness.apply(&mut inputs);self.viseme.apply(&mut inputs);for tracker in &mut self.vtube {tracker.apply(now,&mut inputs)?;}self.blink.apply(now*1000.,&mut inputs)?;
+        inputs.values.extend(self.mouse_values.values.clone());self.manual.apply(&mut inputs);self.loudness.apply(&mut inputs);self.viseme.apply(&mut inputs);for tracker in &mut self.vtube {tracker.apply(now,&mut inputs)?;}for twitch in &mut self.twitch {twitch.apply(now,&mut inputs)?;}self.blink.apply(now*1000.,&mut inputs)?;
         let frame=self.motion.tick(now,inputs)?;self.last_time=Some(now);
         if !frame.diagnostics.is_empty(){return Err(format!("animation diagnostics: {}",frame.diagnostics.join("; ")));}
         let points=animated_scene::evaluate(&self.scene,&self.inspection,&self.meshes,&frame)?;
@@ -63,6 +73,16 @@ impl ProjectPlayback {
 }
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn synthetic_twitch_reward_reaches_rig_frame_but_production_refuses(){
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=p["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="x = twitch.redeem_test * 20".into();p["objects"]=serde_json::json!([sprite]);
+    p["modules"]=serde_json::json!([{"type":"twitch","name":"twitch","enabled":true,"config":{"source":{"transport":"twitch","mapping":[{"input":"redeem_test","path":"$.payload.event.reward.title","kind":"flag","fallback":1,"holdMs":3000,"rewardMode":"timed-toggle","event":"channel.channel_points_custom_reward_redemption.add","when":{"path":"$.payload.event.reward.title","equals":"Reward"}}]}}}]);
+    let bytes=serde_json::to_vec(&p).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&data).unwrap());
+    assert!(ProjectPlayback::new(scene.clone(),crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap()).err().unwrap().contains("twitch"));
+    let mut playback=ProjectPlayback::build(scene,data,true).unwrap();let before=playback.prepare(0.,Default::default()).unwrap();
+    playback.ingest_twitch(0,&serde_json::json!({"payload":{"event":{"reward":{"title":"Reward"}}}}),1.).unwrap();let active=playback.prepare(1.,Default::default()).unwrap();assert!((active.points[0].x-before.points[0].x-20.).abs()<1e-5);
+    let expired=playback.prepare(4.,Default::default()).unwrap();assert!((expired.points[0].x-before.points[0].x).abs()<1e-5);
+ }
  #[test] fn one_frame_drives_sprite_moving_shape_and_mask_strength(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
     let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["script"]="x = time\nmask = 0.5".into();a["mask"]=serde_json::json!({"kind":"shape","shapeId":"cut","feather":0});
