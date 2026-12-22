@@ -196,7 +196,8 @@ are not implemented or verified. F10/F11/F12 remain available.
 
 Ctrl+left click inside a model view selects the topmost non-hidden sprite
 triangle under the pointer; normal clicks still reach the model mouse input.
-The hit test uses animated geometry and draw order, not texture transparency or
-masks, so transparent/masked parts may select the front sprite. F10 and canvas
+The hit test approximates the current shader on the CPU, including texture alpha,
+animated mask, inversion and strength. It uses a 1/255 alpha threshold and may
+differ at edges or semitransparent pixels; this is not a GPU pixel readback. F10 and canvas
 selection reveal the selected item in each window's list. Ctrl+click can still
 be observed by a global mouse source. No edit or save is performed.

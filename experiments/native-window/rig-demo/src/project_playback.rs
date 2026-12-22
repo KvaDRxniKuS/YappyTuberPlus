@@ -51,6 +51,7 @@ impl ProjectPlayback {
         let mouse=MouseInputs::compile(inspection.raw())?;let mut mouse_values=InputValues::default();mouse.apply(None,None,&mut mouse_values);
         Ok(Self{scene,inspection,visibility,meshes,motion,masks,order,blink,manual,loudness,viseme,vtube,twitch,mouse,mouse_values,last_time:None})
     }
+    pub fn mask_image(&self,index:u32)->Option<&crate::project_images::Image>{self.masks.image(index)}
     pub fn preview_visibility(&mut self)->&mut crate::preview_visibility::PreviewVisibility {&mut self.visibility}
     pub fn set_manual(&mut self,name:&str,value:f64)->Result<(),String>{self.manual.set(name,value)}
     pub fn vtube_endpoints(&self)->Vec<Endpoint>{self.vtube.iter().map(VtubeInput::endpoint).collect()}

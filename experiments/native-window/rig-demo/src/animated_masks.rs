@@ -22,6 +22,7 @@ impl AnimatedMasks {
         }
         Ok(Self{canvas:scene.geometry.canvas,entries:masks.into_iter().map(|(index,shape)|Entry{shape:shape.clone(),index,matrix:None,image:None}).collect()})
     }
+    pub fn image(&self,index:u32)->Option<&Image> {self.entries.iter().find(|e|e.index==index).and_then(|e|e.image.as_deref())}
     /// Returns only changed masks, in texture-index order. No GPU state changed.
     pub fn prepare(&self,frame:&Frame)->Result<Vec<MaskUpdate>,String>{
         let mut changes=Vec::new();let mut bytes=0usize;
@@ -56,10 +57,10 @@ impl AnimatedMasks {
         p["canvas"]=serde_json::json!({"width":100,"height":100});p["objects"]=serde_json::json!([a,b,shape]);
         let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&p).unwrap().as_slice()).unwrap();let scene=crate::static_project::from_inspection(&data).unwrap();
         let mut masks=AnimatedMasks::compile(&scene,&data).unwrap();let mut f=Frame::default();f.objects.insert("cut".into(),BTreeMap::new());
-        let first=masks.prepare(&f).unwrap();assert_eq!(first.len(),1);let first_image=first[0].image.clone();masks.commit(first).unwrap();assert!(masks.prepare(&f).unwrap().is_empty());
+        let first=masks.prepare(&f).unwrap();assert_eq!(first.len(),1);let index=first[0].index;assert!(masks.image(index).is_none());let first_image=first[0].image.clone();masks.commit(first).unwrap();assert!(std::ptr::eq(masks.image(index).unwrap(),first_image.as_ref()));assert!(masks.prepare(&f).unwrap().is_empty());
         f.objects.get_mut("cut").unwrap().insert("x".into(),f64::NAN);assert!(masks.prepare(&f).is_err());
         f.objects.get_mut("cut").unwrap().insert("x".into(),0.);assert!(masks.prepare(&f).unwrap().is_empty());
-        f.objects.get_mut("cut").unwrap().insert("x".into(),10.);let changed=masks.prepare(&f).unwrap();assert_eq!(changed.len(),1);
+        f.objects.get_mut("cut").unwrap().insert("x".into(),10.);let changed=masks.prepare(&f).unwrap();assert_eq!(changed.len(),1);assert!(std::ptr::eq(masks.image(index).unwrap(),first_image.as_ref()));
         let alpha=|im:&Image,x:usize|im.rgba[(10*100+x)*4+3];assert_eq!(alpha(&first_image,5),255);assert_eq!(alpha(&changed[0].image,5),0);
     }
 }
