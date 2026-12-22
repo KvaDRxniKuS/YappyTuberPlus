@@ -62,7 +62,7 @@ thread_local! {static PROJECT_SOURCE:std::cell::RefCell<native_window_rig_demo::
 #[cfg(surface)]
 #[repr(C)] struct ProjectMaskInput {index:u32,rgba:*const u8,width:u32,height:u32}
 #[cfg(surface)]
-struct ProjectAnimation {playback:native_window_rig_demo::project_playback::ProjectPlayback,frame:native_window_rig_demo::project_playback::PreparedFrame,revision:u64,running:bool,failed:bool}
+struct ProjectAnimation {playback:native_window_rig_demo::project_playback::ProjectPlayback,frame:native_window_rig_demo::project_playback::PreparedFrame,revision:u64,started:Instant,running:bool,failed:bool}
 #[cfg(surface)]
 thread_local! {
     static PROJECT_ANIMATION:std::cell::RefCell<Option<ProjectAnimation>>=const {std::cell::RefCell::new(None)};
@@ -453,7 +453,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                         let animation=native_window_rig_demo::project_playback::ProjectPlayback::new(scene.clone(),inspection).and_then(|mut playback|{
                             let frame=playback.prepare(0.,Default::default())?;
                             if frame.points.is_empty(){return Err("empty animated scene".into());}
-                            Ok(ProjectAnimation{playback,frame,revision:1,running:true,failed:false})
+                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false})
                         }).ok();
                         let animated=animation.is_some();
                         PROJECT_SOURCE.with(|s|s.borrow_mut().clear());PROJECT_STATIC.with(|s|*s.borrow_mut()=Some((revision,scene)));PROJECT_ANIMATION.with(|s|*s.borrow_mut()=animation);
@@ -582,7 +582,7 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
             if a.running && !project_active {a.playback.pause()?;a.running=false;}
             else if !a.running && project_active && !a.failed {a.playback.play()?;a.running=true;}
             if project_active && !a.failed && now>=*next_tick {
-                match a.playback.prepare(now.duration_since(started).as_secs_f64(),Default::default()) {
+                match a.playback.prepare(now.saturating_duration_since(a.started).as_secs_f64(),Default::default()) {
                     Ok(frame)=>{a.frame=frame;a.revision=a.revision.checked_add(1).ok_or("project frame revision exhausted")?;}
                     Err(e)=>{a.failed=true;PROJECT_ANIMATION_ERROR.with(|slot|*slot.borrow_mut()=Some(format!("Анимация остановлена; сохранён последний кадр. {e}")));}
                 }
