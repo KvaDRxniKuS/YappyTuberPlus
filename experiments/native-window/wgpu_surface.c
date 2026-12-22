@@ -29,6 +29,9 @@ typedef struct {
     WGPUBindGroupLayout text_layout;WGPUBindGroup text_group;WGPUTexture text_texture;WGPUTextureView text_view;
     WGPUBuffer text_vertices;uint32_t text_width,text_height;int clip_x,clip_y,clip_w,clip_h;
     double acquire_wall_ms,present_wall_ms;
+#ifdef NATIVE_PROBE_QUEUE_GATE
+    double gate_wait_wall_ms,configure_wall_ms;
+#endif
 } Gpu;
 static void adapter_cb(WGPURequestAdapterStatus status,WGPUAdapter adapter,WGPUStringView msg,void *out,void *unused) {
     (void)unused; if (status==WGPURequestAdapterStatus_Success) *(WGPUAdapter*)out=adapter;
@@ -257,21 +260,36 @@ static int encode(Gpu *g,WGPUCommandEncoder encoder,WGPUTextureView view,uint32_
     }
     wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);return 1;
 }
+#ifdef NATIVE_PROBE_QUEUE_GATE
+static int timed_probe_gate_enter(Gpu *g) {
+    Uint64 frequency=SDL_GetPerformanceFrequency(),before=SDL_GetPerformanceCounter();
+    int ok=probe_gate_enter(&g->shared->queue_gate);
+    Uint64 after=SDL_GetPerformanceCounter();
+    if(frequency && after>=before && g->gate_wait_wall_ms>=0)
+        g->gate_wait_wall_ms+=(double)(after-before)*1000.0/(double)frequency;
+    return ok;
+}
+#endif
 /* Returns 1 on success, 0 for temporary retry on a later event, -1 on fatal error. */
 static int draw_size(Gpu *g,int w,int h,const float *vertices,uint32_t count) {
     if((count && !vertices) || count%3) return -1;
     if(w<=0 || h<=0)return 0;
     if(w!=g->width || h!=g->height) {
 #ifdef NATIVE_PROBE_QUEUE_GATE
-        if(!probe_gate_enter(&g->shared->queue_gate))return -1;
+        if(!timed_probe_gate_enter(g))return -1;
+#endif
+#ifdef NATIVE_PROBE_QUEUE_GATE
+        Uint64 cfg_frequency=SDL_GetPerformanceFrequency(),cfg_start=SDL_GetPerformanceCounter();
 #endif
         configure(g,w,h);
 #ifdef NATIVE_PROBE_QUEUE_GATE
+        Uint64 cfg_end=SDL_GetPerformanceCounter();
+        if(cfg_frequency && cfg_end>=cfg_start)g->configure_wall_ms=(double)(cfg_end-cfg_start)*1000.0/(double)cfg_frequency;
         probe_gate_leave(&g->shared->queue_gate);
 #endif
     }
 #ifdef NATIVE_PROBE_QUEUE_GATE
-    if(!probe_gate_enter(&g->shared->queue_gate))return -1;
+    if(!timed_probe_gate_enter(g))return -1;
 #endif
     int uploaded=upload(g,vertices,count) && upload_text_quad(g);
 #ifdef NATIVE_PROBE_QUEUE_GATE
@@ -295,7 +313,7 @@ static int draw_size(Gpu *g,int w,int h,const float *vertices,uint32_t count) {
     WGPUCommandBuffer commands=wgpuCommandEncoderFinish(encoder,NULL);wgpuCommandEncoderRelease(encoder);
     if(!commands) {wgpuTextureViewRelease(view);wgpuTextureRelease(texture.texture);return -1;}
 #ifdef NATIVE_PROBE_QUEUE_GATE
-    if(!probe_gate_enter(&g->shared->queue_gate)) {wgpuCommandBufferRelease(commands);wgpuTextureViewRelease(view);wgpuTextureRelease(texture.texture);return -1;}
+    if(!timed_probe_gate_enter(g)) {wgpuCommandBufferRelease(commands);wgpuTextureViewRelease(view);wgpuTextureRelease(texture.texture);return -1;}
 #endif
     wgpuQueueSubmit(g->queue,1,&commands);wgpuCommandBufferRelease(commands);
 #ifdef NATIVE_PROBE_QUEUE_GATE

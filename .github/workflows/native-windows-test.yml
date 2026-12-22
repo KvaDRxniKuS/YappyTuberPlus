@@ -77,6 +77,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'updater tests failed' }
           Copy-Item experiments/native-window/updater/UPDATE-NATIVE-TEST.bat out/package/
           Copy-Item experiments/native-window/updater/START-NATIVE-TEST.bat out/package/
+          & cl.exe /nologo /std:c11 /O2 experiments/native-window/test_probe_metrics.c /Fe:out/test-probe-metrics.exe /Fo:out/test_probe_metrics.obj
+          if ($LASTEXITCODE -ne 0) { throw 'probe metrics test compilation failed' }
+          & out/test-probe-metrics.exe
+          if ($LASTEXITCODE -ne 0) { throw 'probe metrics tests failed' }
           & cl.exe /nologo /std:c11 /O2 experiments/native-window/test_probe_geometry.c /Fe:out/test-probe-geometry.exe /Fo:out/test_probe_geometry.obj
           if ($LASTEXITCODE -ne 0) { throw 'probe geometry test compilation failed' }
           & out/test-probe-geometry.exe

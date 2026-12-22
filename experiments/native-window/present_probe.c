@@ -7,14 +7,15 @@
 #include <string.h>
 #include <math.h>
 #include "probe_geometry.h"
+#include "probe_metrics.h"
 #define MAX_WINDOWS 8
 
 typedef struct {
     SDL_Window *window; Gpu gpu; SDL_Thread *thread; SDL_mutex *mutex; Uint32 gpu_window_id;
     SDL_atomic_t width,height,active,stop;
-    Uint64 frames,retries,errors; double present_sum,acquire_sum;
+    ProbeMetrics metrics,last_resize; Uint64 last_resize_at;
 } Probe;
-static SDL_atomic_t quit_flag;
+static SDL_atomic_t quit_flag,fatal_flag;
 static void tick(Probe *p) {
     if(!SDL_AtomicGet(&p->active)) {SDL_Delay(10);return;}
     int w=SDL_AtomicGet(&p->width),h=SDL_AtomicGet(&p->height);
@@ -23,11 +24,11 @@ static void tick(Probe *p) {
     float vertices[3][8];
     if(!probe_triangle(w,h,(float)sin(seconds*2.0),vertices))return;
     p->gpu.acquire_wall_ms=-1; p->gpu.present_wall_ms=-1;
+    p->gpu.gate_wait_wall_ms=SDL_GetPerformanceFrequency()?0:-1; p->gpu.configure_wall_ms=-1;
     int result=draw_size(&p->gpu,w,h,&vertices[0][0],3);
     SDL_LockMutex(p->mutex);
-    if(result>0){p->frames++;p->present_sum+=p->gpu.present_wall_ms;p->acquire_sum+=p->gpu.acquire_wall_ms;}
-    else if(result==0)p->retries++;
-    else {p->errors++;SDL_AtomicSet(&quit_flag,1);}
+    probe_metrics_record(&p->metrics,result,p->gpu.acquire_wall_ms,p->gpu.present_wall_ms,p->gpu.gate_wait_wall_ms,p->gpu.configure_wall_ms);
+    if(result<0){SDL_AtomicSet(&fatal_flag,1);SDL_AtomicSet(&quit_flag,1);}
     SDL_UnlockMutex(p->mutex);
     if(result==0)SDL_Delay(1);
 }
@@ -108,12 +109,18 @@ int main(int argc,char **argv) {
         if(now-last>=1000) {
             for(int i=0;i<count;i++) {
                 SDL_LockMutex(p[i].mutex);
-                Uint64 frames=p[i].frames,retries=p[i].retries,errors=p[i].errors;
-                double present=p[i].present_sum,acquire=p[i].acquire_sum;
-                p[i].frames=p[i].retries=p[i].errors=0;p[i].present_sum=p[i].acquire_sum=0;
+                ProbeMetrics m=p[i].metrics;p[i].metrics=(ProbeMetrics){0};
                 SDL_UnlockMutex(p[i].mutex);
-                char title[256];snprintf(title,sizeof(title),"FIFO %s %d | present %.1f/s | acquire %.2f ms | present %.2f ms | retries %llu errors %llu",
-                    parallel?"parallel":"serial",i+1,(double)frames*1000.0/(double)(now-last),frames?acquire/frames:0.,frames?present/frames:0.,(unsigned long long)retries,(unsigned long long)errors);
+                if(m.cfg_count){p[i].last_resize=m;p[i].last_resize_at=now;}
+                const ProbeMetrics *resize=(p[i].last_resize_at && now-p[i].last_resize_at<=5000)?&p[i].last_resize:NULL;
+                char info[96];
+                if(resize)snprintf(info,sizeof(info),"last resize gate max %.2f cfg avg/max %.2f/%.2fms x%llu",
+                    resize->gate_max,resize->cfg_sum/(double)resize->cfg_count,resize->cfg_max,resize->cfg_count);
+                else snprintf(info,sizeof(info),"resize n/a");
+                char title[256];snprintf(title,sizeof(title),"FIFO %s %d | %.1f/s | acq %.2f pres %.2f | gate avg/max %.2f/%.2f ms | %s | retry %llu err %llu",
+                    parallel?"parallel":"serial",i+1,(double)m.frames*1000.0/(double)(now-last),
+                    m.acq_count?m.acq_sum/(double)m.acq_count:0.,m.pres_count?m.pres_sum/(double)m.pres_count:0.,
+                    m.gate_count?m.gate_sum/(double)m.gate_count:0.,m.gate_max,info,m.retries,m.errors);
                 SDL_SetWindowTitle(p[i].window,title);
             }
             last=now;
@@ -121,11 +128,11 @@ int main(int argc,char **argv) {
         if(parallel)SDL_Delay(1);
     }
     rc=0;
-    for(int i=0;i<initialized;i++) {SDL_LockMutex(p[i].mutex);if(p[i].errors)rc=1;SDL_UnlockMutex(p[i].mutex);}
 done:
     if(initialized==(int)count) SDL_DelEventWatch(resize_watch,&watch);
     for(int i=0;i<initialized;i++)SDL_AtomicSet(&p[i].stop,1);
     for(int i=0;i<initialized;i++)if(p[i].thread)SDL_WaitThread(p[i].thread,NULL);
+    if(SDL_AtomicGet(&fatal_flag))rc=1;
     for(int i=0;i<MAX_WINDOWS;i++) {
         gpu_close(&p[i].gpu);
         if(p[i].mutex)SDL_DestroyMutex(p[i].mutex);
