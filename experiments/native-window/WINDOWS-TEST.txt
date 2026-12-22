@@ -30,12 +30,12 @@ Optional, read-only JSON/topology inspection (does not render or load assets):
 
 Updating the prototype:
 - Run UPDATE-NATIVE-TEST.bat in the extracted prototype folder. It downloads the
-  newest prerelease for the experimental branch and installs it alongside older
+  latest archive in the experimental branch and installs it alongside older
   versions under .yappytuber-native-test. No Git, Node, token, or project update
   is required. Internet access and Windows PowerShell are required.
 - Use START-NATIVE-TEST.bat to open the currently selected version. Restart a
   running old prototype after updating. Projects, CSV files and previous versions
   are not overwritten. The root bootstrap files stay in place.
-- Downloads use the repository's GitHub releases and a SHA-256 integrity check;
+- Downloads use the repository's experimental branch and a SHA-256 integrity check;
   the hash is not a signature or an antivirus verdict. This unsigned prototype
   keeps Windows security checks enabled. If antivirus blocks it, do not bypass it.

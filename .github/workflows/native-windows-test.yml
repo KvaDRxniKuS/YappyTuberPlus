@@ -122,17 +122,29 @@ jobs:
             foreach ($name in @('ui-surface.exe','SDL2.dll','SDL2_ttf.dll','wgpu_native.dll')) { if (!(Test-Path "out/package/$name")) { throw "File missing after Defender scan: $name" } }
             Write-Output '::notice title=Defender scan completed::No new detections were reported during the custom scan. This is not a guarantee of safety.'
           }
-      - name: Publish test release for updater
-        # Paused while the prototype is being tested; do not publish releases.
-        if: ${{ false }}
+      - name: Publish test archive to experimental branch
+        if: github.ref == 'refs/heads/arena/e287965b-yappytuberplus'
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag="native-test-e287965b-${{ github.run_id }}-${{ github.run_attempt }}"
-          $result = gh release create $tag out/YappyTuberPlus-native-windows-test.zip out/SHA256SUMS.txt --target '${{ github.sha }}' --prerelease --title "Native prototype test $tag" --notes "Unsigned experimental prototype. Not the application. Windows Defender availability and build status: https://github.com/KvaDRxniKuS/YappyTuberPlus/actions/runs/${{ github.run_id }} . The hash is an integrity check, not an antivirus verdict." 2>&1
-          if ($LASTEXITCODE -ne 0) { Write-Output "::error title=Release publication failed::$result"; throw 'Test release publication failed' }
-          Write-Output $result
+          $ErrorActionPreference='Stop'
+          # Never publish an older source build over a newer branch head.
+          git fetch origin arena/e287965b-yappytuberplus
+          if ($LASTEXITCODE -ne 0) { throw 'Fetch failed' }
+          $head=git rev-parse refs/remotes/origin/arena/e287965b-yappytuberplus
+          if ($head -ne '${{ github.sha }}') { throw 'Branch moved since build started; refusing stale publication.' }
+          New-Item -ItemType Directory -Force native-test-build | Out-Null
+          Copy-Item out/YappyTuberPlus-native-windows-test.zip native-test-build/
+          $file=Get-Item native-test-build/YappyTuberPlus-native-windows-test.zip
+          $hash=(Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $manifest=@{version="native-test-e287965b-${{ github.run_id }}-${{ github.run_attempt }}";sha256=$hash;size=$file.Length;source_commit='${{ github.sha }}'} | ConvertTo-Json -Compress
+          [IO.File]::WriteAllText("$pwd/native-test-build/manifest.json",$manifest,[Text.Encoding]::ASCII)
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add native-test-build/YappyTuberPlus-native-windows-test.zip native-test-build/manifest.json
+          git commit -m 'Update experimental Windows test build'
+          if ($LASTEXITCODE -ne 0) { throw 'Build commit failed' }
+          git push origin HEAD:refs/heads/arena/e287965b-yappytuberplus
+          if ($LASTEXITCODE -ne 0) { throw 'Branch moved or build publication failed; no force push attempted.' }
       - name: Upload test archive
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

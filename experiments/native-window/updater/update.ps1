@@ -67,17 +67,20 @@ function Install-Archive([string]$archive,[string]$destination) {
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $headers=@{'User-Agent'='YappyTuberPlus-native-test-updater';'Accept'='application/vnd.github+json'}
-    Write-Host 'Checking the experimental test releases on GitHub...'
-    $releases=Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases?per_page=100" -Headers $headers
-    $candidates=@($releases | Where-Object { $_.prerelease -and !$_.draft -and $_.tag_name -match ('^'+[regex]::Escape($prefix)+'[0-9]+-[0-9]+$') } | Sort-Object published_at -Descending)
-    if (!$candidates.Count) { Fail 'No published prototype test release found.' }
-    $release=$candidates[0];$tag=[string]$release.tag_name
-    $zipAsset=@($release.assets | Where-Object { $_.name -ceq $zipName })
-    $hashAsset=@($release.assets | Where-Object { $_.name -ceq $hashName })
-    if ($zipAsset.Count -ne 1 -or $hashAsset.Count -ne 1) { Fail 'Release is incomplete or has duplicate assets.' }
-    $expectedBase="https://github.com/$repo/releases/download/$tag/"
-    if ($zipAsset[0].browser_download_url -cne ($expectedBase+$zipName) -or $hashAsset[0].browser_download_url -cne ($expectedBase+$hashName)) { Fail 'Unexpected release asset URL.' }
-    if ([long]$zipAsset[0].size -le 0 -or [long]$zipAsset[0].size -gt 67108864 -or [long]$hashAsset[0].size -gt 1024) { Fail 'Unexpected download size.' }
+    Write-Host 'Checking the experimental test build in the repository...'
+    $branch='arena/e287965b-yappytuberplus'
+    $branchInfo=Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/branches/$branch" -Headers $headers
+    $commit=[string]$branchInfo.commit.sha
+    if ($commit -cnotmatch '^[a-f0-9]{40}$') { Fail 'Invalid repository commit identifier.' }
+    # Resolve the branch once: manifest and archive must come from the same commit.
+    $base="https://github.com/$repo/raw/$commit/native-test-build"
+    $manifest=Invoke-RestMethod -Uri "$base/manifest.json" -Headers $headers
+    $tag=[string]$manifest.version
+    if ($tag -cnotmatch ('^'+[regex]::Escape($prefix)+'[0-9]+-[0-9]+$')) { Fail 'Invalid build version.' }
+    $expected=[string]$manifest.sha256
+    if ($expected -cnotmatch '^[a-f0-9]{64}$') { Fail 'Invalid archive hash.' }
+    $size=[long]$manifest.size
+    if ($size -le 0 -or $size -gt 67108864) { Fail 'Unexpected archive size.' }
     Ensure-NotReparse $homeDir
     if (Test-Path -LiteralPath $homeDir) {
         $marker=Join-Path $homeDir $ownerName
@@ -92,15 +95,10 @@ try {
     [IO.Directory]::CreateDirectory($versions) | Out-Null
     $stage=Join-Path $homeDir ('stage-'+[guid]::NewGuid().ToString('N'))
     [IO.Directory]::CreateDirectory($stage) | Out-Null
-    $archive=Join-Path $stage $zipName;$hashFile=Join-Path $stage $hashName
+    $archive=Join-Path $stage $zipName
     Write-Host "Downloading $tag ..."
-    Invoke-WebRequest -Uri $hashAsset[0].browser_download_url -Headers $headers -OutFile $hashFile
-    if ((Get-Item -LiteralPath $hashFile).Length -gt 1024) { Fail 'Hash manifest too large.' }
-    $hashText=[IO.File]::ReadAllText($hashFile).Trim()
-    if ($hashText -cnotmatch '^([a-f0-9]{64})  YappyTuberPlus-native-windows-test\.zip$') { Fail 'Invalid hash manifest.' }
-    $expected=$Matches[1]
-    Invoke-WebRequest -Uri $zipAsset[0].browser_download_url -Headers $headers -OutFile $archive
-    if ((Get-Item -LiteralPath $archive).Length -ne [long]$zipAsset[0].size) { Fail 'Downloaded archive size mismatch.' }
+    Invoke-WebRequest -Uri "$base/$zipName" -Headers $headers -OutFile $archive
+    if ((Get-Item -LiteralPath $archive).Length -ne $size) { Fail 'Downloaded archive size mismatch.' }
     $hasher=[Security.Cryptography.SHA256]::Create()
     $stream=[IO.File]::OpenRead($archive)
     try { $digest=$hasher.ComputeHash($stream) } finally { $stream.Dispose();$hasher.Dispose() }
