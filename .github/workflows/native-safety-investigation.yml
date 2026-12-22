@@ -53,6 +53,12 @@ jobs:
         shell: pwsh
         run: |
           try { $s=Get-MpComputerStatus -ErrorAction Stop } catch { Write-Output '::error title=Defender unavailable::Cannot obtain Defender status. No scan or clean verdict is claimed.'; exit 1 }
+          if ($s.AntivirusEnabled -and !$s.RealTimeProtectionEnabled) {
+            # Only attempt to enable protection on this ephemeral hosted runner.
+            # Never turn it off or create exclusions.
+            try { Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop } catch { Write-Output "::warning title=Could not enable Defender:: $($_.Exception.Message)" }
+            $s=Get-MpComputerStatus
+          }
           Write-Output "AntivirusEnabled=$($s.AntivirusEnabled); RealTimeProtectionEnabled=$($s.RealTimeProtectionEnabled); AntivirusSignatureVersion=$($s.AntivirusSignatureVersion)"
           if (!$s.AntivirusEnabled -or !$s.RealTimeProtectionEnabled) {
             Write-Output '::error title=Defender unavailable::This runner has antivirus or real-time protection disabled. No scan or clean verdict is claimed.'
