@@ -66,3 +66,11 @@ still renders multiple windows serially on one shared device; it does not yet
 incorporate the independent parallel-device probe architecture, and is not the
 application. Actual Windows resize, multiple windows, CPU/GPU use and OBS need
 separate real-PC testing. No projects are loaded or saved.
+
+Moving or resizing a native UI prototype window: during the SDL/Windows modal
+move/resize loop, an expose watch attempts to update the same simulation and
+redraw active windows on the main thread. It is reentrancy-guarded, applies
+only while waiting for SDL events, and uses the ordinary rendering path. It is
+not an independent rendering thread and may still stall on a slow present or
+configure. Check move, resize, minimized/hidden windows, input and tab dragging
+on a real Windows desktop; automated dummy tests do not exercise modal loops.

@@ -107,6 +107,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'probe resize test compilation failed' }
           & out/test-probe-resize.exe
           if ($LASTEXITCODE -ne 0) { throw 'probe resize test failed' }
+          & cl.exe /nologo /std:c11 /O2 /DSDL_MAIN_HANDLED "/I$($sdl.DirectoryName)" "/I$($ttf.DirectoryName)" experiments/native-window/test_host_live_watch.c /Fe:out/test-host-live-watch.exe /Fo:out/test_host_live_watch.obj /link "$($sdlLib.FullName)" "$($ttfLib.FullName)"
+          if ($LASTEXITCODE -ne 0) { throw 'live watch test compilation failed' }
+          Copy-Item out/package/SDL2_ttf.dll out/SDL2_ttf.dll
+          & out/test-host-live-watch.exe
+          if ($LASTEXITCODE -ne 0) { throw 'live watch test failed' }
           Copy-Item out/package/SDL2.dll out/present-probe/
           Copy-Item out/package/wgpu_native.dll out/present-probe/
           & cl.exe /nologo /std:c11 /O2 /DSDL_MAIN_HANDLED "/I$($sdl.DirectoryName)" "/I$($wgpu.DirectoryName)" experiments/native-window/test_probe_device_ownership.c /Fe:out/test-probe-device-ownership.exe /Fo:out/test_probe_device_ownership.obj /link "$($sdlLib.FullName)" "$($wgpuLib.FullName)"

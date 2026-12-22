@@ -15,7 +15,10 @@ unsafe extern "C" {
     fn host_open()->u32; fn host_open_child()->u32; fn host_open_child_at(id:u32,x:c_int,y:c_int)->u32; fn host_destroy_window(id:u32); fn host_drop_outside(id:u32,x:c_int,y:c_int)->c_int; fn host_select(id:u32)->c_int; fn host_hide(); fn host_show(); fn host_close(); fn host_size(w:*mut c_int,h:*mut c_int);
     #[cfg(surface)] fn host_set_title(title:*const i8);
     #[cfg(surface)] fn host_gpu_backend()->*const i8;
-    fn host_event(event:*mut Event,timeout:c_int)->c_int; fn host_capture(enabled:c_int)->c_int; fn host_window_position(id:u32,x:*mut c_int,y:*mut c_int)->c_int; fn host_tab_target(id:*mut u32,x:*mut c_int,y:*mut c_int)->c_int; fn host_text_focus(enabled:c_int);
+    fn host_event(event:*mut Event,timeout:c_int)->c_int;
+    #[cfg(surface)] fn host_event_live(event:*mut Event,timeout:c_int,callback:extern "C" fn(*mut std::ffi::c_void,u32),userdata:*mut std::ffi::c_void)->c_int;
+    #[cfg(not(surface))] fn host_test_live_watch()->c_int;
+    fn host_capture(enabled:c_int)->c_int; fn host_window_position(id:u32,x:*mut c_int,y:*mut c_int)->c_int; fn host_tab_target(id:*mut u32,x:*mut c_int,y:*mut c_int)->c_int; fn host_text_focus(enabled:c_int);
     fn host_text_measure(text:*const i8)->c_int; fn host_ime_rect(x:c_int,y:c_int,w:c_int,h:c_int);
     fn host_begin(w:c_int,h:c_int)->c_int; fn host_rect(x:f32,y:f32,w:f32,h:f32,r:u8,g:u8,b:u8)->c_int;
     fn host_text(text:*const i8,x:c_int,y:c_int,w:c_int,h:c_int)->c_int;
@@ -323,6 +326,64 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
     }
     let w=&mut windows[index];w.dirty |= w.view.event(e);true
 }
+#[cfg(surface)]
+type UiMetrics=native_window_rig_demo::diagnostic_log::CsvLog<std::io::BufWriter<std::fs::File>>;
+
+/* Called only from the main loop or, while it waits in SDL, from the guarded
+ * main-thread expose watch. Never pump or dispatch SDL events here. */
+#[cfg(surface)]
+fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Demo,started:Instant,
+                 next_tick:&mut Instant,sim_active:bool,metrics:&mut Option<UiMetrics>)->Result<bool,String> {
+    let now=Instant::now();let mut animating=false;
+    for w in windows.iter_mut().filter(|w|w.active()) {
+        if let Some(start)=w.view.motion_start {
+            w.dirty=true;
+            if now.saturating_duration_since(start)>=TAB_MOTION {w.view.reset_motion();}else{animating=true;}
+        }
+    }
+    if sim_active && now>=*next_tick {
+        let pose=demo.tick(now.duration_since(started).as_secs_f64())?;
+        for w in windows.iter_mut().filter(|w|w.active()) {w.view.pose_x=pose;w.dirty=true;}
+        *next_tick=now+Duration::from_nanos(16_666_667);
+    }
+    for w in windows.iter_mut().filter(|w|w.active() && w.dirty) {
+        if unsafe{host_select(w.id)}==0 {return Err("window disappeared".into());}
+        unsafe{host_gpu_reset_timings()};
+        let draw_start=Instant::now();let drawn=w.view.draw()?;
+        let end=Instant::now();
+        let(mut acquire,mut present)=(-1.,-1.);unsafe{host_gpu_timings(&mut acquire,&mut present)};
+        w.api_timings.record(acquire,present);
+        if let Some(report)=w.stats.record(end.duration_since(started),end.duration_since(draw_start),drawn) {
+            if let Some(log)=metrics.as_mut() {log.sample(end.duration_since(started).as_secs_f64(),w.id,report).map_err(|e|format!("metrics write failed: {e}"))?;}
+            let(a,p)=w.api_timings.take();
+            let value=|v:Option<f64>|v.map(|x|format!("{x:.2}")).unwrap_or_else(||"n/a".into());
+            let backend=unsafe{std::ffi::CStr::from_ptr(host_gpu_backend())}.to_string_lossy();
+            let title=format!("{} | Window {} | present {:.1}/s | draw avg/max {:.2}/{:.2} ms | acquire {} ms | present {} ms | retries {}",backend,w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,value(a),value(p),report.retries);
+            if let Ok(title)=std::ffi::CString::new(title) {unsafe{host_set_title(title.as_ptr())};}
+        }
+        w.dirty=!drawn;
+    }
+    Ok(animating)
+}
+#[cfg(surface)]
+struct LiveFrame<'a> {
+    windows:&'a mut [WindowView],demo:&'a mut native_window_rig_demo::Demo,started:Instant,
+    next_tick:&'a mut Instant,sim_active:bool,metrics:&'a mut Option<UiMetrics>,error:Option<String>,
+}
+#[cfg(surface)]
+extern "C" fn live_frame_callback(userdata:*mut std::ffi::c_void,id:u32) {
+    // C guards recursion and thread identity. The state lives only during the
+    // synchronous host_event_live call; do not unwind through the C boundary.
+    let state=unsafe{&mut *(userdata.cast::<LiveFrame<'_>>())};
+    if state.error.is_some() || !state.sim_active || Instant::now()<*state.next_tick {return;}
+    let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if let Some(w)=state.windows.iter_mut().find(|w|w.id==id && w.active()) {
+            if unsafe{host_select(w.id)}!=0 {w.view.refresh_size();w.dirty=true;}
+        }
+        surface_frame(state.windows,state.demo,state.started,state.next_tick,state.sim_active,state.metrics).map(|_|())
+    }));
+    state.error=match result {Ok(Ok(()))=>None,Ok(Err(e))=>Some(e),Err(_)=>Some("panic in live window redraw".into())};
+}
 fn main()->Result<(),String> {
     // This path does not initialize SDL, GPU, or any project-saving subsystem.
     let args:Vec<_>=std::env::args_os().skip(1).collect();
@@ -382,48 +443,41 @@ fn main()->Result<(),String> {
     #[cfg(surface)]
     let mut sim_active=true;
     loop {
-        let now=Instant::now();let mut animating=false;
-        for w in windows.iter_mut().filter(|w|w.active()) {
-            if let Some(start)=w.view.motion_start {
-                w.dirty=true;
-                if now.saturating_duration_since(start)>=TAB_MOTION {w.view.reset_motion();}else{animating=true;}
-            }
-        }
         #[cfg(surface)]
-        if sim_active && std::time::Instant::now()>=next_tick {
-            let now=std::time::Instant::now();let pose=demo.tick(now.duration_since(started).as_secs_f64())?;
-            for w in windows.iter_mut().filter(|w|w.active()) {w.view.pose_x=pose;w.dirty=true;}
-            next_tick=now+std::time::Duration::from_nanos(16_666_667);
-        }
-        for w in windows.iter_mut().filter(|w|w.active() && w.dirty) {
-            if unsafe{host_select(w.id)}==0 {return Err("window disappeared".into());}
-            #[cfg(surface)] unsafe{host_gpu_reset_timings()};
-            let draw_start=Instant::now();
-            let drawn=w.view.draw()?;
-            #[cfg(not(surface))] if drawn {unsafe{host_present()};}
-            #[cfg(surface)] {
-                let end=Instant::now();
-                let(mut acquire,mut present)=(-1.,-1.);unsafe{host_gpu_timings(&mut acquire,&mut present)};
-                w.api_timings.record(acquire,present);
-                if let Some(report)=w.stats.record(end.duration_since(started),end.duration_since(draw_start),drawn) {
-                    if let Some(log)=metrics.as_mut() {log.sample(end.duration_since(started).as_secs_f64(),w.id,report).map_err(|e|format!("metrics write failed: {e}"))?;}
-                    let(a,p)=w.api_timings.take();
-                    let value=|v:Option<f64>|v.map(|x|format!("{x:.2}")).unwrap_or_else(||"n/a".into());
-                    let backend=unsafe{std::ffi::CStr::from_ptr(host_gpu_backend())}.to_string_lossy();
-                    let title=format!("{} | Window {} | present {:.1}/s | draw avg/max {:.2}/{:.2} ms | acquire {} ms | present {} ms | retries {}",backend,w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,value(a),value(p),report.retries);
-                    if let Ok(title)=std::ffi::CString::new(title) {unsafe{host_set_title(title.as_ptr())};}
+        let animating=surface_frame(&mut windows,&mut demo,started,&mut next_tick,sim_active,&mut metrics)?;
+        #[cfg(not(surface))]
+        let animating={
+            let now=Instant::now();let mut animating=false;
+            for w in windows.iter_mut().filter(|w|w.active()) {
+                if let Some(start)=w.view.motion_start {
+                    w.dirty=true;
+                    if now.saturating_duration_since(start)>=TAB_MOTION {w.view.reset_motion();}else{animating=true;}
                 }
             }
-            #[cfg(not(surface))] let _=draw_start;
-            w.dirty=!drawn;
-        }
+            for w in windows.iter_mut().filter(|w|w.active() && w.dirty) {
+                if unsafe{host_select(w.id)}==0 {return Err("window disappeared".into());}
+                let drawn=w.view.draw()?;
+                if drawn {unsafe{host_present()};}
+                w.dirty=!drawn;
+            }
+            animating
+        };
         #[cfg(not(surface))]
         let timeout=if animating {16} else if windows.iter().any(|w|w.active() && w.dirty){100}else{1000};
         #[cfg(surface)]
         let timeout=if !sim_active {1000} else {let remaining=next_tick.saturating_duration_since(std::time::Instant::now());
             (remaining.as_millis().saturating_add(1).min(if animating {16}else{1000})) as i32};
         let mut event=Event::default();
-        if unsafe{host_event(&mut event,timeout)}!=0 {
+        #[cfg(not(surface))]
+        let received=unsafe{host_event(&mut event,timeout)};
+        #[cfg(surface)]
+        let received={
+            let mut frame=LiveFrame{windows:&mut windows,demo:&mut demo,started,next_tick:&mut next_tick,sim_active,metrics:&mut metrics,error:None};
+            let received=unsafe{host_event_live(&mut event,timeout,live_frame_callback,(&mut frame as *mut LiveFrame<'_>).cast())};
+            if let Some(error)=frame.error.take() {return Err(error);}
+            received
+        };
+        if received!=0 {
             if !dispatch(&mut windows,&mut workspace,main_id,&event) {break;}
             #[cfg(surface)]
             {
@@ -506,6 +560,7 @@ fn multi_smoke(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32
         }
         Err(format!("event {kind} for window {id} missing"))
     }
+    if unsafe{host_test_live_watch()}==0 {return Err("live watch guard failed".into());}
     assert_ne!(unsafe{host_test_key_n()},0);pump(windows,workspace,main_id,9,main_id)?;
     if windows.len()!=2 {return Err("child not created".into());}
     let child_id=windows[1].id;

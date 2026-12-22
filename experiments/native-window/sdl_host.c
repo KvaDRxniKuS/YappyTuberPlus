@@ -99,6 +99,18 @@ void host_close(void) {
 }
 void host_size(int *w,int *h) {SDL_GetWindowSize(selected->window,w,h);}
 void host_set_title(const char *title) {if(selected && title) SDL_SetWindowTitle(selected->window,title);}
+/* Watch only while host_event is on the main thread's stack. SDL invokes event
+ * watches under its watcher lock, including from other threads. Never render
+ * off-thread or recursively, never poll events from this callback. */
+typedef void (*HostLiveCallback)(void *userdata, uint32_t window_id);
+typedef struct {HostLiveCallback callback;void *userdata;SDL_threadID thread;int in_callback;} HostLiveWatch;
+static int SDLCALL host_live_watch(void *userdata,SDL_Event *event) {
+    HostLiveWatch *watch=userdata;
+    if(SDL_ThreadID()!=watch->thread || watch->in_callback || event->type!=SDL_WINDOWEVENT ||
+       event->window.event!=SDL_WINDOWEVENT_EXPOSED || !find_window(event->window.windowID))return 1;
+    watch->in_callback=1;watch->callback(watch->userdata,event->window.windowID);watch->in_callback=0;
+    return 1;
+}
 /* Events carry their window identity; routing and per-window capture live in Rust. */
 int host_event(HostEvent *out,int timeout) {
     SDL_Event e;if(!SDL_WaitEventTimeout(&e,timeout))return 0;
@@ -135,6 +147,39 @@ int host_event(HostEvent *out,int timeout) {
     } else if(e.type==SDL_TEXTINPUT) {out->kind=10;memcpy(out->text,e.text.text,sizeof(out->text));}
     else if(e.type==SDL_TEXTEDITING) {out->kind=11;memcpy(out->text,e.edit.text,sizeof(out->text));out->start=e.edit.start;out->length=e.edit.length;}
     return 1;
+}
+/* Stack-owned callback state is registered for the duration of the wait only.
+ * SDL_DelEventWatch synchronizes with the watcher dispatch lock. */
+int host_event_live(HostEvent *out,int timeout,HostLiveCallback callback,void *userdata) {
+    if(!callback)return host_event(out,timeout);
+    HostLiveWatch watch={callback,userdata,SDL_ThreadID(),0};
+    SDL_AddEventWatch(host_live_watch,&watch);
+    int result=host_event(out,timeout);
+    SDL_DelEventWatch(host_live_watch,&watch);
+    return result;
+}
+/* Directly test the same guard, including recursive and off-thread delivery. */
+typedef struct {HostLiveWatch *watch;SDL_Event event;int calls;} HostLiveTest;
+static void host_live_test_callback(void *userdata,uint32_t id) {
+    HostLiveTest *test=userdata;(void)id;test->calls++;
+    host_live_watch(test->watch,&test->event);
+}
+static int host_live_test_thread(void *userdata) {
+    HostLiveTest *test=userdata;return SDL_PushEvent(&test->event)<0;
+}
+int host_test_live_watch(void) {
+    if(!selected)return 0;
+    HostLiveTest test={0};HostLiveWatch watch={host_live_test_callback,&test,SDL_ThreadID(),0};
+    test.watch=&watch;test.event.type=SDL_WINDOWEVENT;test.event.window.windowID=selected->id;test.event.window.event=SDL_WINDOWEVENT_EXPOSED;
+    SDL_AddEventWatch(host_live_watch,&watch);
+    int ok=SDL_PushEvent(&test.event)>0 && test.calls==1 && !watch.in_callback;
+    SDL_Thread *thread=ok?SDL_CreateThread(host_live_test_thread,"watch-test",&test):NULL;
+    int code=1;if(thread)SDL_WaitThread(thread,&code);
+    ok=ok && thread && !code && test.calls==1;
+    if(ok)ok=SDL_PushEvent(&test.event)>0 && test.calls==2 && !watch.in_callback;
+    SDL_DelEventWatch(host_live_watch,&watch);
+    if(ok)ok=SDL_PushEvent(&test.event)>0 && test.calls==2;
+    return ok;
 }
 int host_text_measure(const char *text) {
     if(!font || !text)return -1;
