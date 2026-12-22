@@ -123,7 +123,8 @@ jobs:
             Write-Output '::notice title=Defender scan completed::No new detections were reported during the custom scan. This is not a guarantee of safety.'
           }
       - name: Publish test release for updater
-        if: github.ref == 'refs/heads/arena/e287965b-yappytuberplus'
+        # Paused while the prototype is being tested; do not publish releases.
+        if: ${{ false }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
