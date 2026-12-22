@@ -30,8 +30,8 @@ are averages of observed API calls, not GPU time or displayed/OBS FPS. `G`
 shows average and maximum total wait for the shared queue gate per draw attempt.
 `RG` and `C` retain, for thirty seconds, the gate maximum over the last reporting
 interval containing a surface configuration and the mean/max configuration call
-wall time plus its count. The interval may also include ordinary frames. No values
-are written to disk. During Windows modal resize title updates can pause; release
+wall time plus its count. The interval may also include ordinary frames. These
+metrics are not written to disk. During Windows modal resize title updates can pause; release
 the border to see the retained interval. This instrumentation has overhead.
 
 Parallel experiment: press F2 while a test window is focused to toggle resize
@@ -65,3 +65,14 @@ YappyTuberPlus-probe-*.log. It contains startup stages, native error output,
 first draw stages and exit status (if reached), not project data. It persists
 until manually deleted or the system cleans temporary files. If the probe crashes,
 send the newest log; review it first if desired. Logs are not uploaded by us.
+
+F3 experiment (Parallel only): toggle trailing resize debounce, marked ID in
+the independent-device mode or PD in shared-device mode. F3 and F2 are mutually
+exclusive. The changed window pauses drawing while its size keeps changing and
+resumes at the latest size 150 ms after the last size change. Windows may show
+a frozen, stretched or clipped image while dragging; other windows continue.
+An already-started draw can race a size event; brief pauses in dragging can
+also trigger a configuration. This isolates a possible resize contribution, not
+a production resize solution, and still shares the physical GPU/compositor.
+Press F3 again to return to normal. Turn it on before beginning to drag, since
+Windows may delay keyboard handling inside its modal resize loop.
