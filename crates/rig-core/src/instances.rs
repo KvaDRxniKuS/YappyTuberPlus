@@ -4,7 +4,7 @@
 //! scheduler, deliver frames, render, own project files, or replace the current
 //! native scheduler. Event queues and marks must be scoped by the caller: this
 //! primitive cannot distinguish an old event from a new event in those channels.
-use crate::{runtime::Rig, BaseUpdate, Frame, InputValues, RigPreset};
+use crate::{runtime::Rig, BasePose, BaseUpdate, Frame, InputValues, RigPreset};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -22,6 +22,7 @@ pub enum Error {
     IdExhausted,
     InvalidPreset(String),
     InvalidBaseUpdate(String),
+    StaleBaseUpdate(String),
 }
 
 struct Instance {
@@ -33,6 +34,9 @@ struct Instance {
     // pause. Do not use reset_clock: it resets more than just elapsed time.
     rebase: bool,
 }
+
+/// Expected and desired bases for a compare-and-apply operation.
+#[derive(Clone,Debug)] pub struct BaseChange {pub id:String,pub before:BasePose,pub after:BasePose}
 
 #[derive(Default)]
 pub struct Instances {
@@ -81,6 +85,20 @@ impl Instances {
         }
         for (index,update) in targets.into_iter().zip(updates) {item.preset.objects[index].base=update.base.clone();}
         item.rig.update_base(updates);Ok(())
+    }
+    /// Reject stale or invalid batches before touching the current rig. This
+    /// guards against out-of-order edit preparation; it is still rig-only.
+    pub fn compare_and_update_bases(&mut self,id:InstanceId,changes:&[BaseChange])->Result<(),Error> {
+        let item=self.items.get(&id).ok_or(Error::MissingInstance)?;
+        let by_id:HashMap<&str,&BasePose>=item.preset.objects.iter().map(|o|(o.id.as_str(),&o.base)).collect();
+        let mut seen=std::collections::HashSet::new();let mut updates=Vec::with_capacity(changes.len());
+        for c in changes {
+            if !seen.insert(c.id.as_str()){return Err(Error::InvalidBaseUpdate("duplicate object".into()));}
+            let current=by_id.get(c.id.as_str()).ok_or_else(||Error::InvalidBaseUpdate("unknown object".into()))?;
+            if **current!=c.before{return Err(Error::StaleBaseUpdate(c.id.clone()));}
+            updates.push(BaseUpdate{id:c.id.clone(),base:c.after.clone()});
+        }
+        self.update_bases(id,&updates)
     }
     /// Recreate only this rig, with no frame emitted. The caller supplies any
     /// desired neutral frame and delivery sequence. Other instances are intact.
@@ -176,6 +194,19 @@ mod tests {
         s.pause(id).unwrap();s.update_bases(id,&[BaseUpdate{id:"o".into(),base:crate::BasePose{x:37.,..Default::default()}}]).unwrap();
         assert_eq!(s.mode(id),Ok(Mode::Paused));s.play(id).unwrap();let resumed=s.tick(id,5.,values(1.)).unwrap().unwrap();assert_eq!(resumed.time,2.);assert_eq!(resumed.globals["a"],1.);
         s.stop(id).unwrap();assert_eq!(s.items[&id].preset.objects[0].base.x,37.);
+    }
+    #[test]
+    fn compare_and_update_rejects_stale_candidates_atomically(){
+        let mut cfg=preset();let mut second=cfg.objects[0].clone();second.id="other".into();cfg.objects.push(second);
+        let mut s=Instances::new();let id=s.create(cfg).unwrap();s.play(id).unwrap();s.tick(id,0.,input(0.)).unwrap();
+        let before=crate::BasePose::default();let after=crate::BasePose{x:5.,..before.clone()};
+        let first=BaseChange{id:"o".into(),before:before.clone(),after:after.clone()};s.compare_and_update_bases(id,&[first.clone()]).unwrap();
+        let stale=BaseChange{id:"o".into(),before:before.clone(),after:crate::BasePose{x:10.,..before.clone()}};
+        let other=BaseChange{id:"other".into(),before:before.clone(),after:after.clone()};
+        assert_eq!(s.compare_and_update_bases(id,&[other.clone(),stale]),Err(Error::StaleBaseUpdate("o".into())));
+        assert_eq!(s.items[&id].preset.objects[0].base,after);assert_eq!(s.items[&id].preset.objects[1].base,before);
+        assert!(s.compare_and_update_bases(id,&[other.clone(),other]).is_err());
+        assert_eq!(s.tick(id,1.,input(0.)).unwrap().unwrap().time,1.);
     }
     #[test]
     fn base_update_does_not_reset_physics_or_perturb_other_instances(){

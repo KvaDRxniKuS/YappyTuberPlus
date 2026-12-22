@@ -1,0 +1,62 @@
+//! Builds conservative, compare-and-apply base updates for an existing rig.
+//! It does not commit a draft, change a scene, upload GPU data or write files.
+use rig_core::{BasePose,instances::BaseChange};
+use serde_json::{Map,Value};
+use std::collections::HashSet;
+
+fn same_except(a:&Map<String,Value>,b:&Map<String,Value>,skip:&str)->bool {
+    a.iter().filter(|(k,_)|k.as_str()!=skip).all(|(k,v)|b.get(k)==Some(v)) &&
+    b.iter().filter(|(k,_)|k.as_str()!=skip).all(|(k,v)|a.get(k)==Some(v))
+}
+/// Reject changes outside numeric base transform fields. Object order, IDs,
+/// bindings, scripts and every unknown field must remain untouched; this is
+/// intentionally stricter than the general editor. The caller must compare
+/// the entire project revision and stage rendering separately before commit.
+pub fn plan(before:&Value,after:&Value)->Result<Vec<BaseChange>,String>{
+    let a=before.as_object().ok_or("invalid previous project")?;let b=after.as_object().ok_or("invalid candidate project")?;
+    if !same_except(a,b,"objects"){return Err("project metadata changed".into());}
+    let old=a.get("objects").and_then(Value::as_array).ok_or("missing previous objects")?;
+    let new=b.get("objects").and_then(Value::as_array).ok_or("missing candidate objects")?;
+    if old.len()!=new.len(){return Err("object count changed".into());}
+    let mut ids=HashSet::new();let mut updates=Vec::new();
+    for (left,right) in old.iter().zip(new) {
+        let left=left.as_object().ok_or("invalid object")?;let right=right.as_object().ok_or("invalid object")?;
+        let id=left.get("id").and_then(Value::as_str).filter(|s|!s.is_empty()).ok_or("invalid object id")?;
+        if !ids.insert(id){return Err("duplicate object id".into());}
+        if !same_except(left,right,"base"){return Err(format!("object {id}: non-base data changed"));}
+        let prev=left.get("base").and_then(Value::as_object).ok_or("missing old base")?;
+        let next=right.get("base").and_then(Value::as_object).ok_or("missing new base")?;
+        if prev.len()!=next.len() || prev.keys().any(|k|!next.contains_key(k)){return Err(format!("object {id}: base fields changed"));}
+        for (key,value) in prev {
+            let new_value=&next[key];if value==new_value {continue;}
+            if !["x","y","rotation","sizeX","sizeY"].contains(&key.as_str()){return Err(format!("object {id}: unsupported base field"));}
+            if !value.as_f64().is_some_and(f64::is_finite) || !new_value.as_f64().is_some_and(|v|v.is_finite()&&v.abs()<=1_000_000.) {return Err(format!("object {id}: invalid base value"));}
+        }
+        let before:BasePose=serde_json::from_value(Value::Object(prev.clone())).map_err(|_|"invalid previous base")?;
+        let after:BasePose=serde_json::from_value(Value::Object(next.clone())).map_err(|_|"invalid candidate base")?;
+        if before!=after {updates.push(BaseChange{id:id.to_owned(),before,after});}
+    }
+    Ok(updates)
+}
+#[cfg(test)] mod tests {
+ use super::*;
+ use crate::project_properties::{Draft,Field};
+ #[test] fn plans_real_draft_and_rejects_non_base_edits(){
+    let original=serde_json::json!({"objects":[{"id":"g","base":{"x":1,"y":2,"rotation":0,"sizeX":1,"sizeY":1},"unknown":{"a":1}},
+      {"id":"c","parentId":"g","base":{"x":3,"y":4,"rotation":0,"sizeX":1,"sizeY":1}}],"future":"kept"});
+    let mut draft=Draft::new(&original).unwrap();draft.set("g",Field::X,11.).unwrap();let changes=plan(&original,draft.raw()).unwrap();assert_eq!(changes.len(),2);
+    assert_eq!(changes[0].before.x,1.);assert_eq!(changes[0].after.x,11.);assert_eq!(changes[1].after.x,13.);
+    let mut bad=draft.raw().clone();bad["objects"][0]["unknown"]["a"]=2.into();assert!(plan(&original,&bad).is_err());
+    let mut bad=draft.raw().clone();bad["objects"][0]["baseBindings"]=serde_json::json!({"x":"mouse.x"});assert!(plan(&original,&bad).is_err());
+    let mut bad=draft.raw().clone();bad["objects"][0]["base"]["opacity"]=0.into();assert!(plan(&original,&bad).is_err());
+    let mut bad=draft.raw().clone();bad["future"]="changed".into();assert!(plan(&original,&bad).is_err());
+    let mut bad=draft.raw().clone();bad["objects"].as_array_mut().unwrap().swap(0,1);assert!(plan(&original,&bad).is_err());
+ }
+ #[test] fn original_rig_keeps_time_and_rejects_replayed_plan(){
+    let mut p:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    p["objects"]=serde_json::json!([p["objects"][0].clone()]);let id=p["objects"][0]["id"].as_str().unwrap().to_owned();let x=p["objects"][0]["base"]["x"].as_f64().unwrap();
+    let bytes=serde_json::to_vec(&p).unwrap();let inspection=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let mut motion=crate::project_motion::ProjectMotion::from_inspection(&inspection).unwrap();
+    motion.tick(0.,Default::default()).unwrap();let prior=motion.tick(1.,Default::default()).unwrap();let mut d=Draft::new(&p).unwrap();d.set(&id,Field::X,x+8.).unwrap();let changes=plan(&p,d.raw()).unwrap();
+    motion.compare_and_update_bases(&changes).unwrap();assert!(motion.compare_and_update_bases(&changes).is_err());let next=motion.tick(2.,Default::default()).unwrap();assert_eq!(next.time,2.);assert_eq!(next.seq,prior.seq+1);assert_eq!(p["objects"][0]["base"]["x"].as_f64(),Some(x));
+ }
+}

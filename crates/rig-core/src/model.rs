@@ -24,7 +24,7 @@ fn default_canvas_height() -> f64 {
     600.0
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BasePose {
     #[serde(default)]
