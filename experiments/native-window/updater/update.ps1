@@ -27,14 +27,14 @@ function Install-Archive([string]$archive,[string]$destination) {
             $name = $entry.FullName.Replace('\','/')
             if ($name.EndsWith('/')) { continue }
             if (-not $seen.Add($name)) { Fail "Duplicate archive entry: $name" }
-            $valid = ($name -match '^(?i:ui-surface\.exe|present-probe\.exe|native-test-manager\.exe|UPDATE-NATIVE-TEST\.bat|START-NATIVE-TEST\.bat|PRESENT-SERIAL\.bat|PRESENT-PARALLEL\.bat|PRESENT-PROBE\.txt|updater-protocol-2\.txt|README\.txt|compare_metrics\.py|[a-z0-9_.-]+\.dll)$') -or
+            $valid = ($name -match '^(?i:ui-surface\.exe|present-probe\.exe|native-test-manager\.exe|UPDATE-NATIVE-TEST\.bat|START-NATIVE-TEST\.bat|START-NATIVE-DX12\.bat|PRESENT-SERIAL\.bat|PRESENT-PARALLEL\.bat|PRESENT-PROBE\.txt|updater-protocol-2\.txt|updater-protocol-3\.txt|README\.txt|compare_metrics\.py|[a-z0-9_.-]+\.dll)$') -or
                      ($name -match '^(?i:licenses)/(sdl|ttf|wgpu)/[a-zA-Z0-9_.-]+$')
             if (!$valid -or $name.Contains('..')) { Fail "Unexpected archive entry: $name" }
             if ($entry.Length -gt 67108864) { Fail 'Archive member is too large.' }
             $total += $entry.Length
             if ($total -gt 201326592) { Fail 'Archive contents are too large.' }
         }
-        foreach ($required in @('ui-surface.exe','native-test-manager.exe','SDL2.dll','SDL2_ttf.dll','wgpu_native.dll')) {
+        foreach ($required in @('ui-surface.exe','native-test-manager.exe','START-NATIVE-DX12.bat','SDL2.dll','SDL2_ttf.dll','wgpu_native.dll')) {
             if (-not $seen.Contains($required)) { Fail "Missing required archive entry: $required" }
         }
         foreach ($entry in $zip.Entries) {

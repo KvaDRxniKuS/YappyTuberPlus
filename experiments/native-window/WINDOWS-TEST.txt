@@ -90,3 +90,7 @@ The selected version also gets START-NATIVE-DX12.bat next to ui-surface.exe.
 It starts that exact version with DX12. Existing files are never overwritten.
 With an older root updater, start the newly updated prototype once normally to
 create this version-local launcher. The launcher remains in that version folder.
+
+Protocol 3: START-NATIVE-DX12.bat is included in each version archive and is
+installed alongside ui-surface.exe during update; no UI launch is required.
+Older root managers must first be replaced using the bootstrap migration kit.

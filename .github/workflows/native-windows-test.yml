@@ -103,6 +103,7 @@ jobs:
           } finally {$env:NATIVE_WGPU_BACKEND=$oldBackend;$env:YAPPY_LAUNCH_TEST_OUT=$oldMarker}
           Copy-Item experiments/native-window/updater/UPDATE-NATIVE-TEST.bat out/package/
           Copy-Item experiments/native-window/updater/START-NATIVE-TEST.bat out/package/
+          Copy-Item experiments/native-window/updater/START-LOCAL-DX12.bat out/package/START-NATIVE-DX12.bat
           & cl.exe /nologo /std:c11 /O2 experiments/native-window/test_probe_metrics.c /Fe:out/test-probe-metrics.exe /Fo:out/test_probe_metrics.obj
           if ($LASTEXITCODE -ne 0) { throw 'probe metrics test compilation failed' }
           & out/test-probe-metrics.exe
@@ -119,6 +120,7 @@ jobs:
           Copy-Item experiments/native-window/PRESENT-PARALLEL.bat out/package/
           Copy-Item experiments/native-window/PRESENT-PROBE.txt out/package/
           [IO.File]::WriteAllText("$pwd/out/package/updater-protocol-2.txt",'2',[Text.Encoding]::ASCII)
+          [IO.File]::WriteAllText("$pwd/out/package/updater-protocol-3.txt",'3',[Text.Encoding]::ASCII)
           Copy-Item out/ui-surface.exe out/package/
           Get-ChildItem $sdlLib.DirectoryName -Filter '*.dll' | Copy-Item -Destination out/package/
           Get-ChildItem $ttfLib.DirectoryName -Filter '*.dll' | Copy-Item -Destination out/package/

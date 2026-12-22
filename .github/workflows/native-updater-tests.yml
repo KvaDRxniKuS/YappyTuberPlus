@@ -1,9 +1,6 @@
 name: Windows prototype updater tests
 on:
   workflow_dispatch:
-  push:
-    branches: ["arena/e287965b-yappytuberplus"]
-    paths: ['.github/workflows/native-updater-tests.yml']
 permissions:
   contents: read
 jobs:
@@ -64,41 +61,38 @@ jobs:
           & "$collision/native-test-manager.exe" update
           if ($LASTEXITCODE -eq 0) { throw 'Updater accepted directory without ownership marker' }
           if ([IO.File]::ReadAllText("$collision/.yappytuber-native-test/keep.txt") -cne 'keep') { throw 'Updater modified unowned directory' }
-          # Exercise a real older bootstrap and installed manager. The old
-          # package cannot create the new launcher; after the first update the
-          # new delegated manager creates it on the next update.
+          # Replace the legacy root bootstrap, while leaving an older selected
+          # version in place. The new root must not delegate to protocol 2.
           $legacyCommit='8781eecf4fbb956b0474f0ae549872513247f372'
           git fetch --no-tags --depth=1 origin $legacyCommit
-          if ($LASTEXITCODE -ne 0) { throw 'Could not fetch legacy bootstrap fixture' }
+          if ($LASTEXITCODE -ne 0) { throw 'Could not fetch legacy fixture' }
           $legacyManifest=(& git show "${legacyCommit}:native-test-build/manifest.json" | ConvertFrom-Json)
           $legacy=Join-Path $env:RUNNER_TEMP 'native-legacy-updater-test'
           $legacyVersion=Join-Path $legacy ('.yappytuber-native-test/versions/'+$legacyManifest.version)
           New-Item -ItemType Directory -Force $legacyVersion | Out-Null
           $env:YAPPY_LEGACY_ZIP=Join-Path $env:RUNNER_TEMP 'native-legacy-fixture.zip'
           python -c 'import os,pathlib,subprocess;pathlib.Path(os.environ["YAPPY_LEGACY_ZIP"]).write_bytes(subprocess.check_output(["git","show","8781eecf4fbb956b0474f0ae549872513247f372:native-test-build/YappyTuberPlus-native-windows-test.zip"]))'
-          if ($LASTEXITCODE -ne 0) { throw 'Could not extract legacy bootstrap fixture' }
+          if ($LASTEXITCODE -ne 0) { throw 'Could not extract legacy fixture' }
           Expand-Archive $env:YAPPY_LEGACY_ZIP $legacyVersion
           if ((Get-FileHash $env:YAPPY_LEGACY_ZIP -Algorithm SHA256).Hash.ToLowerInvariant() -cne $legacyManifest.sha256) { throw 'Legacy fixture hash mismatch' }
-          Copy-Item "$legacyVersion/native-test-manager.exe" "$legacy/native-test-manager.exe"
           [IO.File]::WriteAllText("$legacy/.yappytuber-native-test/.yappytuber-native-test-owner",'YappyTuberPlus native prototype updater v1')
           [IO.File]::WriteAllText("$legacy/.yappytuber-native-test/current.txt",$legacyManifest.version)
-          $legacyLauncher=Join-Path $legacy 'START-NATIVE-DX12.bat'
+          [IO.File]::WriteAllText("$legacy/project.yappy.json",'{"keep":true}')
+          Copy-Item "$test/native-test-manager.exe" "$legacy/native-test-manager.exe"
           $legacyOut=Join-Path $legacy 'update-stdout.txt';$legacyErr=Join-Path $legacy 'update-stderr.txt'
-          for($i=1;$i -le 2;$i++) {
-            $p=Start-Process -FilePath "$legacy/native-test-manager.exe" -ArgumentList 'update' -Wait -PassThru -NoNewWindow -RedirectStandardOutput $legacyOut -RedirectStandardError $legacyErr
-            if ($p.ExitCode -ne 0) {
-              $detail=((Get-Content $legacyOut -Raw)+' '+(Get-Content $legacyErr -Raw)).Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')
-              Write-Output "::error title=Legacy updater output::$detail";throw "Legacy update $i failed"
-            }
-            if ($i -eq 1 -and (Test-Path $legacyLauncher)) { throw 'Legacy manager unexpectedly created launcher on first update' }
-          }
-          if (!(Test-Path -LiteralPath $legacyLauncher -PathType Leaf)) { throw 'Second legacy update did not create launcher' }
-          if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($legacyLauncher)) -cne [Convert]::ToBase64String($expected)) { throw 'Legacy migration launcher differs from source' }
-          $launcherZone=Get-Content -LiteralPath $legacyLauncher -Stream Zone.Identifier -Raw
-          if ($launcherZone -notmatch 'ZoneId=3') { throw 'Launcher Internet origin mark missing' }
-          [IO.File]::WriteAllText($legacyLauncher,'user existing file')
           $p=Start-Process -FilePath "$legacy/native-test-manager.exe" -ArgumentList 'update' -Wait -PassThru -NoNewWindow -RedirectStandardOutput $legacyOut -RedirectStandardError $legacyErr
-          if ($p.ExitCode -ne 0 -or [IO.File]::ReadAllText($legacyLauncher) -cne 'user existing file') { throw 'Repeat update overwrote existing launcher' }
+          if ($p.ExitCode -ne 0) {
+            $detail=((Get-Content $legacyOut -Raw)+' '+(Get-Content $legacyErr -Raw)).Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')
+            Write-Output "::error title=Replaced bootstrap output::$detail";throw 'Replaced bootstrap update failed'
+          }
+          $newTag=[IO.File]::ReadAllText("$legacy/.yappytuber-native-test/current.txt")
+          $newVersion=Join-Path $legacy ".yappytuber-native-test/versions/$newTag"
+          $local=Join-Path $newVersion 'START-NATIVE-DX12.bat'
+          if (!(Test-Path $local -PathType Leaf)) {throw 'DX12 launcher missing after replacing root bootstrap'}
+          if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($local)) -cne [Convert]::ToBase64String([IO.File]::ReadAllBytes('experiments/native-window/updater/START-LOCAL-DX12.bat'))) {throw 'Installed launcher differs'}
+          if ([IO.File]::ReadAllText("$legacy/project.yappy.json") -cne '{"keep":true}' -or !(Test-Path "$legacyVersion/ui-surface.exe")) {throw 'Replacement changed previous data'}
+          $localZone=Get-Content -LiteralPath $local -Stream Zone.Identifier -Raw
+          if ($localZone -notmatch 'ZoneId=3') {throw 'Installed launcher Internet origin mark missing'}
           Remove-Item Env:YAPPY_LEGACY_ZIP
           $global:LASTEXITCODE=0
           Write-Output '::notice title=Updater integration passed::Repository download, digest, install, repeat update, Internet marking, user file preservation and unowned directory refusal passed on Windows CI. No GPU or OBS was tested.'
