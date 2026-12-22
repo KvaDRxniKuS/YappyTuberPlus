@@ -25,6 +25,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          trap { Write-Output ('::error title=Build failed::' + $_.Exception.Message + ' | ' + $_.InvocationInfo.PositionMessage.Replace("`n", ' ')); exit 1 }
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           if (!$vs) { throw 'MSVC not found' }
