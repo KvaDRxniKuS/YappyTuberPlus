@@ -9,17 +9,12 @@ $root=Join-Path $env:RUNNER_TEMP ('archive-validation-'+[guid]::NewGuid().ToStri
 [IO.Directory]::CreateDirectory($root) | Out-Null
 $required=@('ui-surface.exe','native-test-manager.exe','START-NATIVE-DX12.bat','SDL2.dll','SDL2_ttf.dll','wgpu_native.dll')
 function Make-Zip([string]$path,[string[]]$entries,[string]$linked='') {
-    $z=[IO.Compression.ZipFile]::Open($path,[IO.Compression.ZipArchiveMode]::Create)
-    try {
-        foreach($name in $entries) {
-            $entry=$z.CreateEntry($name)
-            if ($name -eq $linked) { $entry.ExternalAttributes=-1577058304 } # Unix symlink mode 0120000
-            if (!$name.EndsWith('/')) {
-                $stream=$entry.Open()
-                try { $stream.WriteByte(65) } finally { $stream.Dispose() }
-            }
-        }
-    } finally { $z.Dispose() }
+    $env:YAPPY_TEST_ZIP=$path
+    $env:YAPPY_TEST_ENTRIES=ConvertTo-Json -InputObject @($entries) -Compress
+    $env:YAPPY_TEST_LINKED=$linked
+    python -c 'import json,os,zipfile; z=zipfile.ZipFile(os.environ["YAPPY_TEST_ZIP"],"w"); names=json.loads(os.environ["YAPPY_TEST_ENTRIES"]); [(lambda i: (setattr(i,"create_system",3),setattr(i,"external_attr",0xa2000000 if n==os.environ["YAPPY_TEST_LINKED"] else 0x01800000),z.writestr(i,b"" if n.endswith("/") else b"A")))(zipfile.ZipInfo(n)) for n in names]; z.close()'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create test ZIP' }
+
 }
 try {
     $valid=Join-Path $root 'valid.zip';$dest=Join-Path $root 'valid'
