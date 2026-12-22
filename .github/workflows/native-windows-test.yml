@@ -66,6 +66,7 @@ jobs:
           New-Item -ItemType Directory -Force out/package | Out-Null
           rustc --edition=2021 --target x86_64-pc-windows-msvc experiments/native-window/updater/manager.rs -o out/package/native-test-manager.exe
           if ($LASTEXITCODE -ne 0) { throw 'updater compile failed' }
+          Remove-Item out/package/native-test-manager.pdb -ErrorAction SilentlyContinue
           rustc --edition=2021 --target x86_64-pc-windows-msvc --test experiments/native-window/updater/manager.rs -o out/updater-tests.exe
           if ($LASTEXITCODE -ne 0) { throw 'updater tests did not compile' }
           & out/updater-tests.exe
