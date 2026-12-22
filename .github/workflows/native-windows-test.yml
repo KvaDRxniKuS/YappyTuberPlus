@@ -75,6 +75,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'optimized rig demo tests failed' }
           cargo build --release --manifest-path experiments/native-window/rig-demo/Cargo.toml --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'cargo failed' }
+          rustc --target x86_64-pc-windows-msvc --edition=2021 --test crates/native-ui-core/src/lib.rs -o out/native-ui-tests.exe
+          if ($LASTEXITCODE -ne 0) { throw 'native UI tests did not compile' }
+          & out/native-ui-tests.exe
+          if ($LASTEXITCODE -ne 0) { throw 'native UI tests failed' }
           rustc --target x86_64-pc-windows-msvc --edition=2021 --crate-name native_ui_core --crate-type rlib -C opt-level=3 crates/native-ui-core/src/lib.rs -o out/libnative_ui_core.rlib
           if ($LASTEXITCODE -ne 0) { throw 'UI core failed' }
           $search = @()

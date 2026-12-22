@@ -13,4 +13,9 @@ static int scene_clip_rect(int x,int y,int w,int h,int width,int height,SceneCli
     if(right<=left || bottom<=top)return 0;
     out->x=(uint32_t)left;out->y=(uint32_t)top;out->w=(uint32_t)(right-left);out->h=(uint32_t)(bottom-top);return 1;
 }
+/* UI vertices, scene vertices (if not shared), then a scene-clipped overlay. */
+static int scene_vertex_ranges(uint32_t count,uint32_t first,uint32_t overlay,uint32_t *scene_end) {
+    if(!scene_end || count%3 || first%3 || overlay%3 || overlay>count || first>count-overlay)return 0;
+    *scene_end=count-overlay;return 1;
+}
 #endif

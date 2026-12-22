@@ -47,7 +47,7 @@ unsafe extern "C" {
     fn host_test_text(text:*const i8,editing:c_int,start:c_int,length:c_int)->c_int; fn host_test_backspace()->c_int;
     fn host_test_text_pixels()->c_int; fn host_test_measure_count()->u64; fn host_test_raster_count()->u64; fn host_test_position(x:c_int,y:c_int); fn host_test_fail_window();
     #[cfg(surface)] fn host_gpu_draw(vertices:*const f32,count:u32)->c_int;
-    #[cfg(surface)] fn host_gpu_scene_clip(first:u32,x:c_int,y:c_int,w:c_int,h:c_int);
+    #[cfg(surface)] fn host_gpu_scene_clip(first:u32,overlay_count:u32,x:c_int,y:c_int,w:c_int,h:c_int);
     #[cfg(surface)] fn host_gpu_fixture_frame(points:*const f32,count:u32,revision:u64,transform:*const f32)->c_int;
     #[cfg(surface)] fn host_gpu_project(images:*const ProjectImageInput,count:u32,revision:u64,draws:*const native_window_rig_demo::static_project::Draw,draw_count:u32)->c_int;
     #[cfg(surface)] fn host_gpu_project_frame(points:*const f32,count:u32,revision:u64,transform:*const f32)->c_int;
@@ -305,6 +305,7 @@ impl View {
         let mut vertices=rectangles(&layout,&commands).map_err(|e|format!("invalid UI geometry: {e:?}"))?;
         let scene_first=u32::try_from(vertices.len()).map_err(|_|"too many UI vertices")?;
         let mut scene_clip=(0,0,0,0);
+        let mut scene_overlay=Vec::new();
         let static_project=if self.fixture_mode {PROJECT_STATIC.with(|p|p.borrow().clone())} else {None};
         if let Some((revision,ref project))=static_project {
             prepare_project_gpu(revision,project)?;
@@ -341,7 +342,25 @@ impl View {
                     })?
                 } else {false};
                 if project_animated {
-                    // Scene vertices are already shared on the device.
+                    // Compute only the selected draw's AABB from the same shared,
+                    // deformed frame. Each window applies its own projection.
+                    if let Some((_,ref scene))=static_project {
+                        let selected_bounds=PROJECT_ANIMATION.with(|slot| {
+                            let mut slot=slot.borrow_mut();let a=slot.as_mut()?;
+                            a.playback.preview_visibility().selected_bounds(scene,&a.frame.points)
+                        });
+                        if let Some([x0,y0,x1,y1])=selected_bounds {
+                            let tr=fixture_preview::clip_transform(fixture,viewport,panel,scale)?;
+                            let x=|v:f32| (v*tr[0]+tr[2]+1.)*viewport[0]*0.5;
+                            let y=|v:f32| (1.-(v*tr[1]+tr[3]))*viewport[1]*0.5;
+                            let (l,r,t,b)=(x(x0),x(x1),y(y0),y(y1));
+                            if [l,r,t,b].iter().all(|v|v.is_finite()) {
+                                let area=rect(l.min(r),t.min(b),(r-l).abs(),(b-t).abs());
+                                // The outline is an approximation, never a fatal scene error.
+                                scene_overlay=native_ui_core::selection::outline(rect(0.,0.,viewport[0],viewport[1]),bounds,area).unwrap_or_default();
+                            }
+                        }
+                    }
                 } else if PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {
                     let mut cache=self.fixture_cache.borrow_mut();
                     if !cache.as_ref().is_some_and(|v|v.viewport==viewport && v.panel==panel) {
@@ -361,13 +380,15 @@ impl View {
                 }
             }
         }
+        let overlay_count=u32::try_from(scene_overlay.len()).map_err(|_|"too many selection vertices")?;
+        vertices.extend(scene_overlay);
         let count=u32::try_from(vertices.len()).map_err(|_|"too many vertices")?;
         if let Some(b)=layout.clip(layout.len()-3) {
             let text=std::ffi::CString::new(self.text.borrow().display()).map_err(|_|"invalid text")?;
             if unsafe{host_text(text.as_ptr(),b.x as i32,b.y as i32,b.width as i32,b.height as i32)}==0{return Err("wgpu text preparation failed".into());}
         } else if unsafe{host_text(c"".as_ptr(),0,0,0,0)}==0 {return Err("wgpu text clear failed".into());}
         if let Some(c)=layout.clip(layout.len()-1) {unsafe{host_ime_rect(c.x as i32,c.y as i32,c.width.max(1.) as i32,c.height as i32)};}
-        unsafe {host_gpu_scene_clip(scene_first,scene_clip.0,scene_clip.1,scene_clip.2,scene_clip.3)};
+        unsafe {host_gpu_scene_clip(scene_first,overlay_count,scene_clip.0,scene_clip.1,scene_clip.2,scene_clip.3)};
         match unsafe {host_gpu_draw(vertices.as_ptr().cast(),count)} {
             1=>Ok(true),0=>Ok(false),_=>Err("wgpu surface draw failed".into())
         }

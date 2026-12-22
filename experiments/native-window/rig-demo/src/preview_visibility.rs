@@ -17,7 +17,17 @@ impl PreviewVisibility {
         self.selected=Some(match self.selected {None=>if backward {n-1}else{0},Some(i)=>if backward {(i+n-1)%n}else{(i+1)%n}});
     }
     pub fn toggle(&mut self) {if let Some(i)=self.selected {self.hidden[i]=!self.hidden[i];}}
-    pub fn reset(&mut self) {self.hidden.fill(false);}
+    pub fn reset(&mut self) {self.hidden.fill(false);self.selected=None;}
+    /// Canvas-space AABB of current deformed triangles, including a hidden
+    /// preview item. This is an editor aid, not an exact silhouette or hit test.
+    pub fn selected_bounds(&self,scene:&StaticProject,points:&[Point])->Option<[f32;4]> {
+        let d=scene.draws.get(self.selected?)?;let start=d.first as usize;
+        let end=start.checked_add(d.count as usize)?;let selected=points.get(start..end)?;
+        let first=selected.first()?;let mut bounds=[first.x,first.y,first.x,first.y];
+        for p in selected {if !p.x.is_finite() || !p.y.is_finite(){return None;}
+            bounds[0]=bounds[0].min(p.x);bounds[1]=bounds[1].min(p.y);bounds[2]=bounds[2].max(p.x);bounds[3]=bounds[3].max(p.y);
+        } Some(bounds)
+    }
     pub fn status(&self)->Option<String> {let i=self.selected?;Some(format!("Элемент {}/{}: {} [{}] — F10 далее, Shift+F10 назад, F11 скрыть/вернуть, F12 сброс",i+1,self.labels.len(),self.labels[i],if self.hidden[i]{"скрыт в просмотре"}else{"по модели"}))}
     pub fn apply(&self,scene:&StaticProject,points:&mut [Point])->Result<(),String> {
         if self.hidden.len()!=scene.draws.len(){return Err("preview visibility draw count mismatch".into());}
@@ -39,10 +49,10 @@ impl PreviewVisibility {
         p["objects"]=serde_json::json!([p["objects"][0].clone(),p["objects"][1].clone()]);
         let bytes=serde_json::to_vec(&p).unwrap();let inspection=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=crate::static_project::from_inspection(&inspection).unwrap();
         let mut visibility=PreviewVisibility::new(&scene,&inspection).unwrap();visibility.select(false);visibility.toggle();
-        let original=scene.geometry.triangles.clone();let mut points=original.clone();visibility.apply(&scene,&mut points).unwrap();
+        let original=scene.geometry.triangles.clone();let bounds=visibility.selected_bounds(&scene,&original).unwrap();let mut points=original.clone();visibility.apply(&scene,&mut points).unwrap();assert_eq!(visibility.selected_bounds(&scene,&points),Some(bounds));points[scene.draws[0].first as usize].x=bounds[0]-10.;assert_eq!(visibility.selected_bounds(&scene,&points).unwrap()[0],bounds[0]-10.);
         let a=scene.draws[0];let b=scene.draws[1];assert!(points[a.first as usize..(a.first+a.count) as usize].iter().all(|p|p.color[3]==0.));
         assert_eq!(points[b.first as usize].color[3],original[b.first as usize].color[3]);
-        visibility.reset();let mut next=original.clone();next[a.first as usize].color[3]=0.;visibility.apply(&scene,&mut next).unwrap();assert_eq!(next[a.first as usize].color[3],0.);
+        visibility.reset();assert!(visibility.status().is_none());let mut next=original.clone();next[a.first as usize].color[3]=0.;visibility.apply(&scene,&mut next).unwrap();assert_eq!(next[a.first as usize].color[3],0.);
         assert_eq!(serde_json::to_vec(inspection.raw()).unwrap(),bytes);
     }
     #[test] fn invalid_range_does_not_partially_modify_frame(){

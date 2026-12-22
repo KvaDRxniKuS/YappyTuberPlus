@@ -12,5 +12,13 @@ int main(void) {
     assert(!scene_clip_rect(800,0,5,5,800,600,&r));
     assert(!scene_clip_rect(0,0,0,1,800,600,&r));
     assert(!scene_clip_rect(0,0,1,1,800,600,0));
+    uint32_t end;
+    assert(scene_vertex_ranges(18,6,6,&end) && end==12);
+    assert(scene_vertex_ranges(6,6,0,&end) && end==6);
+    assert(!scene_vertex_ranges(6,6,3,&end));
+    assert(!scene_vertex_ranges(6,0,9,&end));
+    assert(!scene_vertex_ranges(7,0,0,&end));
+    assert(!scene_vertex_ranges(6,0,1,&end));
+    assert(!scene_vertex_ranges(6,0,0,0));
     return 0;
 }

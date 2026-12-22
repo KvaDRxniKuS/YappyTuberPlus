@@ -175,8 +175,11 @@ timings are not GPU timings or FPS.
 
 Experimental preview-only sprite visibility (animated project only): press F10
 to select the next drawable sprite, Shift+F10 for the previous one. Its name
-and temporary override appear at the start of the window title. F11 toggles
-hiding that sprite; F12 clears all temporary hides. The override is shared by
+and temporary override appear at the start of the window title. A yellow
+axis-aligned bounding box follows the selected sprite, including when hidden;
+it is an approximate editor overlay, not its exact silhouette. It appears in
+all model views and can be captured by OBS/window capture. F11 toggles
+hiding that sprite; F12 clears all temporary hides and selection. The override is shared by
 all views and is lost on closing/reopening the project. It does not change or
 save the project, rig, scripts or masks; returning an item to "по модели" does
 not force it visible if its animation hides it. Initially disabled/base-hidden

@@ -81,8 +81,8 @@ int surface_fixture_frame(void *ctx,const float *points,uint32_t count,uint64_t 
 int host_gpu_fixture_frame(const float *points,uint32_t count,uint64_t revision,const float *transform) {return selected?surface_fixture_frame(selected->surface,points,count,revision,transform):0;}
 int surface_fixture_textures(void *ctx,const uint8_t *rgba,size_t len,int enabled);
 int host_gpu_fixture_textures(const uint8_t *rgba,size_t len,int enabled) {return selected?surface_fixture_textures(selected->surface,rgba,len,enabled):0;}
-void surface_scene_clip(void *ctx,uint32_t first,int x,int y,int w,int h);
-void host_gpu_scene_clip(uint32_t first,int x,int y,int w,int h) {if(selected)surface_scene_clip(selected->surface,first,x,y,w,h);}
+void surface_scene_clip(void *ctx,uint32_t first,uint32_t overlay_count,int x,int y,int w,int h);
+void host_gpu_scene_clip(uint32_t first,uint32_t overlay_count,int x,int y,int w,int h) {if(selected)surface_scene_clip(selected->surface,first,overlay_count,x,y,w,h);}
 int host_gpu_draw(const float *vertices, uint32_t count) {return surface_draw(selected->surface,selected->window,vertices,count);}
 #endif
 /* One shared bounded microphone ring for all views and all loudness modules.

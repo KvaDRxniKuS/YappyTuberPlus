@@ -66,7 +66,7 @@ typedef struct {
     WGPUShaderModule text_shader;WGPURenderPipeline text_pipeline;WGPUSampler text_sampler;
     WGPUBindGroupLayout text_layout;WGPUBindGroup text_group;WGPUTexture text_texture;WGPUTextureView text_view;
     WGPUBuffer text_vertices;uint32_t text_width,text_height;int clip_x,clip_y,clip_w,clip_h;
-    int scene_clip_enabled,scene_x,scene_y,scene_w,scene_h;uint32_t scene_first;
+    int scene_clip_enabled,scene_x,scene_y,scene_w,scene_h;uint32_t scene_first,scene_overlay_count;
     int fixture_ready,fixture_enabled,fixture_has_frame;
     WGPUBuffer fixture_transform;
     WGPUShaderModule fixture_shader;WGPURenderPipeline fixture_pipeline;
@@ -583,13 +583,14 @@ static int encode(Gpu *g,WGPUCommandEncoder encoder,WGPUTextureView view,uint32_
         if(!g->scene_clip_enabled) wgpuRenderPassEncoderDraw(pass,count,1,0,0);
         else {
             uint32_t first=g->scene_first;
-            if(first>count || first%3) {wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);return 0;}
+            uint32_t scene_end;
+            if(!scene_vertex_ranges(count,first,g->scene_overlay_count,&scene_end)) {wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);return 0;}
             if(first)wgpuRenderPassEncoderDraw(pass,first,1,0,0);
             SceneClip clip;
-            if((first<count || (g->fixture_enabled && g->fixture_has_frame) || (g->project_enabled && g->project_has_frame)) && scene_clip_rect(g->scene_x,g->scene_y,g->scene_w,g->scene_h,g->width,g->height,&clip)) {
+            if((first<scene_end || g->scene_overlay_count || (g->fixture_enabled && g->fixture_has_frame) || (g->project_enabled && g->project_has_frame)) && scene_clip_rect(g->scene_x,g->scene_y,g->scene_w,g->scene_h,g->width,g->height,&clip)) {
                 wgpuRenderPassEncoderSetScissorRect(pass,clip.x,clip.y,clip.w,clip.h);
                 if(g->fixture_enabled) {
-                    if(!g->fixture_ready || !g->fixture_has_frame || first!=count || !g->shared->fixture_vertices) {wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);return 0;}
+                    if(!g->fixture_ready || !g->fixture_has_frame || first!=scene_end || !g->shared->fixture_vertices) {wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);return 0;}
                     wgpuRenderPassEncoderSetPipeline(pass,g->fixture_pipeline);
                     wgpuRenderPassEncoderSetBindGroup(pass,0,g->fixture_group,0,NULL);
                     wgpuRenderPassEncoderSetVertexBuffer(pass,0,g->shared->fixture_vertices,0,(uint64_t)FIXTURE_TEXTURES*FIXTURE_VERTICES_PER_TEXTURE*32);
@@ -597,8 +598,8 @@ static int encode(Gpu *g,WGPUCommandEncoder encoder,WGPUTextureView view,uint32_
                 } else if(g->project_enabled) {
                     wgpuRenderPassEncoderSetPipeline(pass,g->project_pipeline);
                     wgpuRenderPassEncoderSetBindGroup(pass,1,g->project_transform_group,0,NULL);
-                    if(g->project_has_frame){if(first!=count||!g->shared->project_vertices){wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);return 0;}wgpuRenderPassEncoderSetVertexBuffer(pass,0,g->shared->project_vertices,0,(uint64_t)g->project_frame_count*32);}
-                    uint32_t available=g->project_has_frame?g->project_frame_count:count-first;
+                    if(g->project_has_frame){if(first!=scene_end||!g->shared->project_vertices){wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);return 0;}wgpuRenderPassEncoderSetVertexBuffer(pass,0,g->shared->project_vertices,0,(uint64_t)g->project_frame_count*32);}
+                    uint32_t available=g->project_has_frame?g->project_frame_count:scene_end-first;
                     for(uint32_t i=0;i<g->project_draw_count;i++) {
                         uint32_t j=g->project_order?g->project_order[i]:i;
                         if(j>=g->project_draw_count){wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);return 0;}
@@ -607,7 +608,12 @@ static int encode(Gpu *g,WGPUCommandEncoder encoder,WGPUTextureView view,uint32_
                         wgpuRenderPassEncoderSetBindGroup(pass,0,g->project_groups[j],0,NULL);
                         wgpuRenderPassEncoderDraw(pass,d->count,1,(g->project_has_frame?0:first)+d->first,0);
                     }
-                } else wgpuRenderPassEncoderDraw(pass,count-first,1,first,0);
+                } else wgpuRenderPassEncoderDraw(pass,scene_end-first,1,first,0);
+                if(g->scene_overlay_count) {
+                    wgpuRenderPassEncoderSetPipeline(pass,g->pipeline);
+                    wgpuRenderPassEncoderSetVertexBuffer(pass,0,g->vertices,0,(uint64_t)count*32);
+                    wgpuRenderPassEncoderDraw(pass,g->scene_overlay_count,1,scene_end,0);
+                }
             }
         }
     }
@@ -723,9 +729,9 @@ void *surface_create(SDL_Window *window) {
 int surface_draw(void *ctx,SDL_Window *window,const float *vertices,uint32_t count) {
     return ctx && window ? draw(ctx,window,vertices,count) : -1;
 }
-void surface_scene_clip(void *ctx,uint32_t first,int x,int y,int w,int h) {
+void surface_scene_clip(void *ctx,uint32_t first,uint32_t overlay_count,int x,int y,int w,int h) {
     Gpu *g=ctx;if(!g)return;
-    g->scene_clip_enabled=1;g->scene_first=first;g->scene_x=x;g->scene_y=y;g->scene_w=w;g->scene_h=h;
+    g->scene_clip_enabled=1;g->scene_first=first;g->scene_overlay_count=overlay_count;g->scene_x=x;g->scene_y=y;g->scene_w=w;g->scene_h=h;
 }
 void surface_reset_timings(void *ctx) {Gpu *g=ctx;if(g){g->acquire_wall_ms=-1.0;g->present_wall_ms=-1.0;}}
 void surface_get_timings(void *ctx,double *acquire,double *present) {

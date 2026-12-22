@@ -9,6 +9,7 @@ pub mod paint;
 pub mod pointer;
 pub mod tabs;
 pub mod motion;
+pub mod selection;
 
 use std::collections::HashSet;
 
