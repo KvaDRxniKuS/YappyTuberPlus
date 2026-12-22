@@ -61,6 +61,11 @@ fn update(root:PathBuf)->Result<(),String>{
         Ok(false)=>println!("START-NATIVE-DX12.bat already exists; left unchanged."),
         Err(e)=>eprintln!("Warning: could not create START-NATIVE-DX12.bat: {e}"),
     }
+    match selected_dir(&root) {
+        Ok(version) if version!=root => if let Err(e)=launcher::ensure_version_launcher(&version) {eprintln!("Warning: could not install version-local DX12 launcher: {e}");},
+        Ok(_) => {},
+        Err(e) => eprintln!("Warning: could not locate installed version: {e}"),
+    }
     Ok(())
 }
 fn main()->ExitCode {

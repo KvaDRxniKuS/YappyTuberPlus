@@ -37,6 +37,9 @@ jobs:
           if ($tag -notmatch '^native-test-e287965b-[0-9]+-[0-9]+$') { throw 'Invalid selected version' }
           $program=Join-Path $test ".yappytuber-native-test/versions/$tag/ui-surface.exe"
           if (!(Test-Path -LiteralPath $program)) { throw 'Installed executable missing' }
+          $localLauncher=Join-Path (Split-Path $program) 'START-NATIVE-DX12.bat'
+          if (!(Test-Path -LiteralPath $localLauncher -PathType Leaf)) {throw 'Version-local DX12 launcher missing'}
+          if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($localLauncher)) -cne [Convert]::ToBase64String([IO.File]::ReadAllBytes('experiments/native-window/updater/START-LOCAL-DX12.bat'))) {throw 'Version-local launcher differs from source'}
           $launcher=Join-Path $test 'START-NATIVE-DX12.bat'
           if (!(Test-Path -LiteralPath $launcher -PathType Leaf)) { throw 'DX12 launcher missing' }
           $expected=[IO.File]::ReadAllBytes('experiments/native-window/updater/START-NATIVE-DX12.bat')

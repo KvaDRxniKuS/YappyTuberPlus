@@ -3,13 +3,20 @@ use std::{env,fs,io::{self,Read,Write},os::windows::fs::MetadataExt,path::{Path,
 /// Create only a missing launcher; never change a pre-existing file/link.
 /// The bytes are compiled into the selected manager, not downloaded separately.
 pub(crate) fn ensure_dx12_launcher(root:&Path)->io::Result<bool>{
+    write_launcher(root,include_bytes!("START-NATIVE-DX12.bat"))
+}
+/// Version-local launcher starts the executable in this exact directory.
+pub(crate) fn ensure_version_launcher(version:&Path)->io::Result<bool>{
+    write_launcher(version,include_bytes!("START-LOCAL-DX12.bat"))
+}
+fn write_launcher(root:&Path,bytes:&[u8])->io::Result<bool>{
     let path=root.join("START-NATIVE-DX12.bat");
     let mut file=match fs::OpenOptions::new().write(true).create_new(true).open(&path){
         Ok(file)=>file,
         Err(e) if e.kind()==io::ErrorKind::AlreadyExists=>return Ok(false),
         Err(e)=>return Err(e),
     };
-    file.write_all(include_bytes!("START-NATIVE-DX12.bat"))?;
+    file.write_all(bytes)?;
     file.flush()?;drop(file);
     // Preserve an Internet origin indication, as with installed batch files.
     // Some filesystems do not support alternate streams: report, do not bypass
@@ -54,7 +61,8 @@ pub(crate) fn migrate_for_program(exe:&Path)->io::Result<Migration>{
     if !ordinary(exe,false)? {return Ok(Migration::NotManaged);}
     if read_small(&home.join(".yappytuber-native-test-owner"),128)?.as_deref()!=Some("YappyTuberPlus native prototype updater v1") ||
        read_small(&home.join("current.txt"),128)?.as_deref()!=Some(tag) {return Ok(Migration::NotManaged);}
-    Ok(if ensure_dx12_launcher(root)? {Migration::Created}else{Migration::AlreadyPresent})
+    let local_created=ensure_version_launcher(version)?;
+    Ok(if local_created {Migration::Created}else{Migration::AlreadyPresent})
 }
 pub(crate) fn migrate_current_program()->io::Result<Migration>{migrate_for_program(&env::current_exe()?)}
 #[cfg(test)] mod tests {

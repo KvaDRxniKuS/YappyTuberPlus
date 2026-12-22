@@ -88,6 +88,19 @@ jobs:
             & cmd.exe /d /c "call `"$launcherTest/START-NATIVE-DX12.bat`" < NUL"
             if ($LASTEXITCODE -ne 0 -or !(Test-Path "$launcherTest/result.txt") -or [IO.File]::ReadAllText("$launcherTest/result.txt") -ne 'ok' -or $env:NATIVE_WGPU_BACKEND -ne 'sentinel') { throw 'DX12 batch launcher behavior failed' }
           } finally { $env:NATIVE_WGPU_BACKEND=$oldBackend;$env:YAPPY_LAUNCH_TEST_OUT=$oldMarker }
+          $localTest=Join-Path $env:RUNNER_TEMP 'native local launcher test'
+          New-Item -ItemType Directory -Force $localTest | Out-Null
+          $localStub='fn main(){use std::{env,fs,process};if env::var("NATIVE_WGPU_BACKEND").as_deref()!=Ok("dx12"){process::exit(3)}fs::write(env::var_os("YAPPY_LAUNCH_TEST_OUT").unwrap(),b"ok").unwrap();}'
+          [IO.File]::WriteAllText("$localTest/stub.rs",$localStub)
+          rustc --edition=2021 --target x86_64-pc-windows-msvc "$localTest/stub.rs" -o "$localTest/ui-surface.exe"
+          if ($LASTEXITCODE -ne 0) {throw 'local launcher stub compile failed'}
+          Copy-Item experiments/native-window/updater/START-LOCAL-DX12.bat "$localTest/START-NATIVE-DX12.bat"
+          $oldBackend=$env:NATIVE_WGPU_BACKEND;$oldMarker=$env:YAPPY_LAUNCH_TEST_OUT
+          $env:NATIVE_WGPU_BACKEND='sentinel';$env:YAPPY_LAUNCH_TEST_OUT="$localTest/result.txt"
+          try {
+            & cmd.exe /d /c "call `"$localTest/START-NATIVE-DX12.bat`" < NUL"
+            if ($LASTEXITCODE -ne 0 -or !(Test-Path "$localTest/result.txt") -or [IO.File]::ReadAllText("$localTest/result.txt") -ne 'ok' -or $env:NATIVE_WGPU_BACKEND -ne 'sentinel') {throw 'local DX12 launcher failed'}
+          } finally {$env:NATIVE_WGPU_BACKEND=$oldBackend;$env:YAPPY_LAUNCH_TEST_OUT=$oldMarker}
           Copy-Item experiments/native-window/updater/UPDATE-NATIVE-TEST.bat out/package/
           Copy-Item experiments/native-window/updater/START-NATIVE-TEST.bat out/package/
           & cl.exe /nologo /std:c11 /O2 experiments/native-window/test_probe_metrics.c /Fe:out/test-probe-metrics.exe /Fo:out/test_probe_metrics.obj
@@ -158,12 +171,12 @@ jobs:
           foreach ($name in @('ui-surface.exe','SDL2.dll','SDL2_ttf.dll','wgpu_native.dll')) {Copy-Item "out/package/$name" $migrationVersion/}
           [IO.File]::WriteAllText("$migrationHome/.yappytuber-native-test-owner",'YappyTuberPlus native prototype updater v1')
           [IO.File]::WriteAllText("$migrationHome/current.txt",$migrationTag)
-          $migrationLauncher=Join-Path $migrationRoot 'START-NATIVE-DX12.bat'
+          $migrationLauncher=Join-Path $migrationVersion 'START-NATIVE-DX12.bat'
           & "$migrationVersion/ui-surface.exe" --fixture-check
           if ($LASTEXITCODE -ne 0 -or (Test-Path $migrationLauncher)) { throw 'Read-only fixture check created a launcher' }
           $migration=& "$migrationVersion/ui-surface.exe" --launcher-migration-test
           if ($LASTEXITCODE -ne 0 -or ($migration -join ' ') -notmatch 'Created' -or !(Test-Path $migrationLauncher)) { throw "UI launcher migration failed: $migration" }
-          $expected=[Convert]::ToBase64String([IO.File]::ReadAllBytes('experiments/native-window/updater/START-NATIVE-DX12.bat'))
+          $expected=[Convert]::ToBase64String([IO.File]::ReadAllBytes('experiments/native-window/updater/START-LOCAL-DX12.bat'))
           if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($migrationLauncher)) -cne $expected) {throw 'Migrated launcher bytes differ'}
           [IO.File]::WriteAllText($migrationLauncher,'user file')
           $migration=& "$migrationVersion/ui-surface.exe" --launcher-migration-test

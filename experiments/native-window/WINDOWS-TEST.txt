@@ -85,3 +85,8 @@ title confirms it is enabled. F6 again removes it and releases per-window caches
 Start with one or two windows and stop if load or responsiveness is concerning;
 the first toggle includes JSON parsing and mesh compilation. This is a limited
 synthetic workload, not a limit on models, objects or windows.
+
+The selected version also gets START-NATIVE-DX12.bat next to ui-surface.exe.
+It starts that exact version with DX12. Existing files are never overwritten.
+With an older root updater, start the newly updated prototype once normally to
+create this version-local launcher. The launcher remains in that version folder.
