@@ -23,6 +23,7 @@ typedef struct SharedGpu {
     size_t refs;
     WGPUBackendType backend_type;WGPUAdapterType adapter_type;
     WGPUTexture fixture_texture;WGPUTextureView fixture_view;int fixture_ready;
+    WGPUBuffer fixture_vertices;uint64_t fixture_revision;
 #ifdef NATIVE_PROBE_QUEUE_GATE
     ProbeQueueGate queue_gate;
 #endif
@@ -58,7 +59,8 @@ typedef struct {
     WGPUBindGroupLayout text_layout;WGPUBindGroup text_group;WGPUTexture text_texture;WGPUTextureView text_view;
     WGPUBuffer text_vertices;uint32_t text_width,text_height;int clip_x,clip_y,clip_w,clip_h;
     int scene_clip_enabled,scene_x,scene_y,scene_w,scene_h;uint32_t scene_first;
-    int fixture_ready,fixture_enabled;
+    int fixture_ready,fixture_enabled,fixture_has_frame;
+    WGPUBuffer fixture_transform;
     WGPUShaderModule fixture_shader;WGPURenderPipeline fixture_pipeline;
     WGPUBindGroupLayout fixture_layout;WGPUBindGroup fixture_group;
     double acquire_wall_ms,present_wall_ms;
@@ -77,14 +79,18 @@ static void device_cb(WGPURequestDeviceStatus status,WGPUDevice device,WGPUStrin
 }
 static void clear_fixture(Gpu *g) {
     if(g->fixture_group)wgpuBindGroupRelease(g->fixture_group);
+    if(g->fixture_transform)wgpuBufferRelease(g->fixture_transform);
+    g->fixture_transform=NULL;
     if(g->fixture_layout)wgpuBindGroupLayoutRelease(g->fixture_layout);
     if(g->fixture_pipeline)wgpuRenderPipelineRelease(g->fixture_pipeline);
     if(g->fixture_shader)wgpuShaderModuleRelease(g->fixture_shader);
     g->fixture_group=NULL;g->fixture_layout=NULL;g->fixture_pipeline=NULL;g->fixture_shader=NULL;
-    g->fixture_ready=0;g->fixture_enabled=0;
+    g->fixture_ready=0;g->fixture_enabled=0;g->fixture_has_frame=0;
 }
 /* Separate array layers preserve independent images without atlas seams. */
 static void clear_shared_fixture(SharedGpu *s) {
+    if(s->fixture_vertices)wgpuBufferRelease(s->fixture_vertices);
+    s->fixture_vertices=NULL;s->fixture_revision=0;
     if(s->fixture_view)wgpuTextureViewRelease(s->fixture_view);
     if(s->fixture_texture)wgpuTextureRelease(s->fixture_texture);
     s->fixture_view=NULL;s->fixture_texture=NULL;s->fixture_ready=0;
@@ -335,8 +341,9 @@ static int create_fixture_pipeline(Gpu *g) {
     const char *code=
       "struct V { @builtin(position) p:vec4<f32>, @location(0) uv:vec2<f32>, @location(1) @interpolate(flat) layer:u32 };"
       "@group(0) @binding(0) var image:texture_2d_array<f32>; @group(0) @binding(1) var smp:sampler;"
+      "@group(0) @binding(2) var<uniform> transform:vec4<f32>;"
       "@vertex fn vs(@location(0) p:vec2<f32>, @location(1) uv:vec2<f32>, @builtin(vertex_index) i:u32)->V {"
-      "var o:V;o.p=vec4<f32>(p,0.,1.);o.uv=uv;o.layer=i/" STRINGIFY(FIXTURE_VERTICES_PER_TEXTURE) "u;return o;}"
+      "var o:V;o.p=vec4<f32>(p*transform.xy+transform.zw,0.,1.);o.uv=uv;o.layer=i/" STRINGIFY(FIXTURE_VERTICES_PER_TEXTURE) "u;return o;}"
       "@fragment fn fs(i:V)->@location(0) vec4<f32> {let c=textureSample(image,smp,i.uv,i32(i.layer));return vec4<f32>(c.rgb*c.a,c.a);}";
     WGPUShaderSourceWGSL wgsl=WGPU_SHADER_SOURCE_WGSL_INIT;wgsl.code=(WGPUStringView){code,WGPU_STRLEN};
     WGPUShaderModuleDescriptor sd=WGPU_SHADER_MODULE_DESCRIPTOR_INIT;sd.nextInChain=&wgsl.chain;
@@ -355,6 +362,7 @@ static int create_fixture_pipeline(Gpu *g) {
 }
 int surface_fixture_textures(void *ctx,const uint8_t *rgba,size_t len,int enabled) {
     Gpu *g=ctx;if(!g)return 0;
+    g->fixture_has_frame=0;
     if(!enabled){g->fixture_enabled=0;return 1;}
     const size_t image_bytes=(size_t)FIXTURE_SIDE*FIXTURE_SIDE*4;
     if(!g->shared || !rgba || len!=image_bytes*FIXTURE_TEXTURES)return 0;
@@ -378,9 +386,12 @@ int surface_fixture_textures(void *ctx,const uint8_t *rgba,size_t len,int enable
     }
     if(!g->fixture_ready) {
         if(!create_fixture_pipeline(g))goto fail_window;
-        WGPUBindGroupEntry entries[2]={WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT};
+        WGPUBufferDescriptor ub=WGPU_BUFFER_DESCRIPTOR_INIT;ub.size=16;ub.usage=WGPUBufferUsage_Uniform|WGPUBufferUsage_CopyDst;
+        g->fixture_transform=wgpuDeviceCreateBuffer(g->device,&ub);if(!g->fixture_transform)goto fail_window;
+        WGPUBindGroupEntry entries[3]={WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT};
         entries[0].binding=0;entries[0].textureView=s->fixture_view;entries[1].binding=1;entries[1].sampler=g->text_sampler;
-        WGPUBindGroupDescriptor bd=WGPU_BIND_GROUP_DESCRIPTOR_INIT;bd.layout=g->fixture_layout;bd.entryCount=2;bd.entries=entries;
+        entries[2].binding=2;entries[2].buffer=g->fixture_transform;entries[2].size=16;
+        WGPUBindGroupDescriptor bd=WGPU_BIND_GROUP_DESCRIPTOR_INIT;bd.layout=g->fixture_layout;bd.entryCount=3;bd.entries=entries;
         g->fixture_group=wgpuDeviceCreateBindGroup(g->device,&bd);if(!g->fixture_group)goto fail_window;
         g->fixture_ready=1;
     }
@@ -389,6 +400,18 @@ fail_window:
     clear_fixture(g);return 0;
 fail_shared:
     clear_shared_fixture(s);return 0;
+}
+/* The event thread submits each draw before the next frame upload. Queue writes
+ * therefore cannot change geometry used by previously submitted windows. */
+int surface_fixture_frame(void *ctx,const float *points,uint32_t count,uint64_t revision,const float *transform) {
+    Gpu *g=ctx;if(!g || !g->shared || !g->fixture_ready || !points || !transform || !revision || count!=FIXTURE_TEXTURES*FIXTURE_VERTICES_PER_TEXTURE)return 0;
+    SharedGpu *s=g->shared;
+    if(!s->fixture_vertices) {
+        WGPUBufferDescriptor bd=WGPU_BUFFER_DESCRIPTOR_INIT;bd.size=(uint64_t)count*32;bd.usage=WGPUBufferUsage_Vertex|WGPUBufferUsage_CopyDst;
+        s->fixture_vertices=wgpuDeviceCreateBuffer(g->device,&bd);if(!s->fixture_vertices)return 0;
+    }
+    if(s->fixture_revision!=revision) {wgpuQueueWriteBuffer(g->queue,s->fixture_vertices,0,points,(size_t)count*32);s->fixture_revision=revision;}
+    wgpuQueueWriteBuffer(g->queue,g->fixture_transform,0,transform,16);g->fixture_has_frame=1;return 1;
 }
 void surface_text_position(void *ctx,int x,int y,int w,int h) {
     Gpu *g=ctx;if(g){g->clip_x=x;g->clip_y=y;g->clip_w=w;g->clip_h=h;}
@@ -417,15 +440,14 @@ static int encode(Gpu *g,WGPUCommandEncoder encoder,WGPUTextureView view,uint32_
             if(first>count || first%3) {wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);return 0;}
             if(first)wgpuRenderPassEncoderDraw(pass,first,1,0,0);
             SceneClip clip;
-            if(first<count && scene_clip_rect(g->scene_x,g->scene_y,g->scene_w,g->scene_h,g->width,g->height,&clip)) {
+            if((first<count || (g->fixture_enabled && g->fixture_has_frame)) && scene_clip_rect(g->scene_x,g->scene_y,g->scene_w,g->scene_h,g->width,g->height,&clip)) {
                 wgpuRenderPassEncoderSetScissorRect(pass,clip.x,clip.y,clip.w,clip.h);
                 if(g->fixture_enabled) {
-                    if(!g->fixture_ready || count-first!=FIXTURE_TEXTURES*FIXTURE_VERTICES_PER_TEXTURE) {wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);return 0;}
+                    if(!g->fixture_ready || !g->fixture_has_frame || first!=count || !g->shared->fixture_vertices) {wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);return 0;}
                     wgpuRenderPassEncoderSetPipeline(pass,g->fixture_pipeline);
                     wgpuRenderPassEncoderSetBindGroup(pass,0,g->fixture_group,0,NULL);
-                    /* Slice makes builtin vertex_index start at zero for layer mapping. */
-                    wgpuRenderPassEncoderSetVertexBuffer(pass,0,g->vertices,(uint64_t)first*32,(uint64_t)(count-first)*32);
-                    wgpuRenderPassEncoderDraw(pass,count-first,1,0,0);
+                    wgpuRenderPassEncoderSetVertexBuffer(pass,0,g->shared->fixture_vertices,0,(uint64_t)FIXTURE_TEXTURES*FIXTURE_VERTICES_PER_TEXTURE*32);
+                    wgpuRenderPassEncoderDraw(pass,FIXTURE_TEXTURES*FIXTURE_VERTICES_PER_TEXTURE,1,0,0);
                 } else wgpuRenderPassEncoderDraw(pass,count-first,1,first,0);
             }
         }

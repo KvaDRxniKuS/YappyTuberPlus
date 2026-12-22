@@ -35,6 +35,7 @@ unsafe extern "C" {
     fn host_test_text_pixels()->c_int; fn host_test_measure_count()->u64; fn host_test_raster_count()->u64; fn host_test_position(x:c_int,y:c_int); fn host_test_fail_window();
     #[cfg(surface)] fn host_gpu_draw(vertices:*const f32,count:u32)->c_int;
     #[cfg(surface)] fn host_gpu_scene_clip(first:u32,x:c_int,y:c_int,w:c_int,h:c_int);
+    #[cfg(surface)] fn host_gpu_fixture_frame(points:*const f32,count:u32,revision:u64,transform:*const f32)->c_int;
     #[cfg(surface)] fn host_gpu_fixture_textures(rgba:*const u8,len:usize,enabled:c_int)->c_int;
     #[cfg(surface)] fn host_gpu_reset_timings();
     #[cfg(surface)] fn host_gpu_timings(acquire:*mut f64,present:*mut f64);
@@ -53,7 +54,7 @@ static PROJECT_PREVIEW:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBo
 #[cfg(surface)]
 thread_local! {static PROJECT_SOURCE:std::cell::RefCell<native_window_rig_demo::preview_source::PreviewSource>=std::cell::RefCell::new(Default::default());}
 #[cfg(surface)]
-struct FixtureAnimation {rig:native_window_rig_demo::fixture_motion::FixtureMotion,deltas:std::rc::Rc<Vec<[f32;2]>>,running:bool}
+struct FixtureAnimation {rig:native_window_rig_demo::fixture_motion::FixtureMotion,points:Vec<native_window_rig_demo::fixture_preview::Point>,revision:u64,running:bool}
 #[cfg(surface)]
 thread_local! {static FIXTURE_MOTION:std::cell::RefCell<Option<FixtureAnimation>>=const {std::cell::RefCell::new(None)};}
 #[cfg(surface)]
@@ -219,6 +220,8 @@ impl View {
         let mut vertices=rectangles(&layout,&commands).map_err(|e|format!("invalid UI geometry: {e:?}"))?;
         let scene_first=u32::try_from(vertices.len()).map_err(|_|"too many UI vertices")?;
         let mut scene_clip=(0,0,0,0);
+        let textured=self.fixture_mode && !PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed);
+        if unsafe{host_gpu_fixture_textures(FIXTURE_RGBA.as_ptr(),FIXTURE_RGBA.len(),textured as c_int)}==0 {return Err("fixture texture initialization failed".into());}
         if self.fixture_mode {
             use native_window_rig_demo::fixture_preview::{self,Panel};
             use native_ui_core::paint::Vertex;
@@ -230,23 +233,26 @@ impl View {
                 let left=bounds.x.floor() as i32;let top=bounds.y.floor() as i32;
                 let right=(bounds.x+bounds.width).ceil() as i32;let bottom=(bounds.y+bounds.height).ceil() as i32;
                 scene_clip=(left,top,right-left,bottom-top);
-                let mut cache=self.fixture_cache.borrow_mut();
-                if !cache.as_ref().is_some_and(|v|v.viewport==viewport && v.panel==panel) {
-                    let scale=self.fixture_scale.get().or_else(||fixture_preview::initial_scale(fixture,panel));
-                    if let Some(scale)=scale {self.fixture_scale.set(Some(scale));}
-                    let points=fixture_preview::project_at_scale(fixture,viewport,panel,scale.unwrap_or(1.))?;
-                    *cache=Some(FixtureCache{viewport,panel,points});
+                let scale=self.fixture_scale.get().or_else(||fixture_preview::initial_scale(fixture,panel));
+                if let Some(scale)=scale {self.fixture_scale.set(Some(scale));}
+                let scale=scale.unwrap_or(1.);
+                if PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {
+                    let mut cache=self.fixture_cache.borrow_mut();
+                    if !cache.as_ref().is_some_and(|v|v.viewport==viewport && v.panel==panel) {
+                        let points=fixture_preview::project_at_scale(fixture,viewport,panel,scale)?;
+                        *cache=Some(FixtureCache{viewport,panel,points});
+                    }
+                    let points=&cache.as_ref().expect("preview cache initialized").points;
+                    vertices.try_reserve(points.len()).map_err(|_|"preview vertex allocation failed")?;
+                    vertices.extend(points.iter().map(|p|Vertex{x:p.x,y:p.y,r:p.color[0],g:p.color[1],b:p.color[2],a:p.color[3],u:p.uv[0],v:p.uv[1]}));
+                } else if panel.width>0. && panel.height>0. {
+                    let transform=fixture_preview::clip_transform(fixture,viewport,panel,scale)?;
+                    FIXTURE_MOTION.with(|slot|->Result<(),String>{
+                        let state=slot.borrow();let state=state.as_ref().ok_or("fixture animation not initialized")?;
+                        let count=u32::try_from(state.points.len()).map_err(|_|"too many fixture vertices")?;
+                        if unsafe{host_gpu_fixture_frame(state.points.as_ptr().cast(),count,state.revision,transform.as_ptr())}==0 {return Err("fixture geometry upload failed".into());}Ok(())
+                    })?;
                 }
-                let points=&cache.as_ref().expect("fixture cache initialized").points;
-                vertices.try_reserve(points.len()).map_err(|_|"fixture vertex allocation failed")?;
-                let deltas=if PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {None} else {FIXTURE_MOTION.with(|m|m.borrow().as_ref().map(|m|m.deltas.clone()))};
-                let deltas=deltas.filter(|d|!d.is_empty());
-                if let Some(ref deltas)=deltas {if deltas.len()!=points.len() {return Err("fixture frame topology mismatch".into());}}
-                let scale=self.fixture_scale.get().unwrap_or(1.) as f32;
-                vertices.extend(points.iter().enumerate().map(|(i,p)|{
-                    let delta=deltas.as_ref().map_or([0.,0.],|d|d[i]);
-                    Vertex{x:p.x+delta[0]*scale*2./viewport[0],y:p.y-delta[1]*scale*2./viewport[1],r:p.color[0],g:p.color[1],b:p.color[2],a:p.color[3],u:p.uv[0],v:p.uv[1]}
-                }));
             }
         }
         let count=u32::try_from(vertices.len()).map_err(|_|"too many vertices")?;
@@ -255,8 +261,6 @@ impl View {
             if unsafe{host_text(text.as_ptr(),b.x as i32,b.y as i32,b.width as i32,b.height as i32)}==0{return Err("wgpu text preparation failed".into());}
         } else if unsafe{host_text(c"".as_ptr(),0,0,0,0)}==0 {return Err("wgpu text clear failed".into());}
         if let Some(c)=layout.clip(layout.len()-1) {unsafe{host_ime_rect(c.x as i32,c.y as i32,c.width.max(1.) as i32,c.height as i32)};}
-        let textured=self.fixture_mode && !PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed);
-        if unsafe{host_gpu_fixture_textures(FIXTURE_RGBA.as_ptr(),FIXTURE_RGBA.len(),textured as c_int)}==0 {return Err("fixture texture initialization failed".into());}
         unsafe {host_gpu_scene_clip(scene_first,scene_clip.0,scene_clip.1,scene_clip.2,scene_clip.3)};
         match unsafe {host_gpu_draw(vertices.as_ptr().cast(),count)} {
             1=>Ok(true),0=>Ok(false),_=>Err("wgpu surface draw failed".into())
@@ -344,7 +348,9 @@ fn prepare_fixture()->Result<(),String> {
         let mut slot=slot.borrow_mut();
         if slot.is_none() {
             let rig=native_window_rig_demo::fixture_motion::FixtureMotion::bundled()?;
-            *slot=Some(FixtureAnimation{rig,deltas:std::rc::Rc::new(Vec::new()),running:true});
+            let scene=FIXTURE_GEOMETRY.get().expect("fixture loaded").as_ref().map_err(|e|e.clone())?;
+            let points=native_window_rig_demo::fixture_preview::animated_points(scene,&[])?;
+            *slot=Some(FixtureAnimation{rig,points,revision:1,running:true});
         }
         Ok(())
     })
@@ -484,7 +490,12 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
         if let Some(animation)=slot.borrow_mut().as_mut() {
             if animation.running && !fixture_active {animation.rig.pause()?;animation.running=false;}
             else if !animation.running && fixture_active {animation.rig.play()?;animation.running=true;}
-            if fixture_active && now>=*next_tick {animation.deltas=std::rc::Rc::new(animation.rig.deltas(now.duration_since(started).as_secs_f64())?);}
+            if fixture_active && now>=*next_tick {
+                let deltas=animation.rig.deltas(now.duration_since(started).as_secs_f64())?;
+                let scene=FIXTURE_GEOMETRY.get().expect("fixture loaded").as_ref().map_err(|e|e.clone())?;
+                animation.points=native_window_rig_demo::fixture_preview::animated_points(scene,&deltas)?;
+                animation.revision=animation.revision.checked_add(1).ok_or("fixture revision exhausted")?;
+            }
         }
         Ok(())
     })?;

@@ -5,6 +5,7 @@ use rig_core::{mesh::MeshInput,mesh_scene::NativeMeshScene};
 use serde_json::Value;
 use std::collections::HashMap;
 
+#[repr(C)]
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub struct Point {pub x:f32,pub y:f32,pub color:[f32;4],pub uv:[f32;2]}
 pub struct FixtureGeometry {pub canvas:[f32;2],pub triangles:Vec<Point>,pub meshes:usize}
@@ -90,6 +91,22 @@ pub fn initial_scale(scene:&FixtureGeometry,panel:Panel)->Option<f64> {
 pub fn project(scene:&FixtureGeometry,viewport:[f32;2],panel:Panel)->Result<Vec<Point>,String> {
     project_at_scale(scene,viewport,panel,initial_scale(scene,panel).unwrap_or(1.))
 }
+/// Affine clip-space transform for a window. Geometry is in canvas coordinates.
+pub fn clip_transform(scene:&FixtureGeometry,viewport:[f32;2],panel:Panel,scale:f64)->Result<[f32;4],String> {
+    let all=[viewport[0],viewport[1],panel.x,panel.y,panel.width,panel.height,scene.canvas[0],scene.canvas[1]];
+    if all.iter().any(|x|!x.is_finite()) || viewport[0]<=0. || viewport[1]<=0. || panel.width<0. || panel.height<0. || scene.canvas[0]<=0. || scene.canvas[1]<=0. || panel.x<0. || panel.y<0. || panel.x+panel.width>viewport[0] || panel.y+panel.height>viewport[1] || !scale.is_finite() || scale<=0. {return Err("invalid fixture viewport".into());}
+    let x=panel.x as f64+(panel.width as f64-scene.canvas[0] as f64*scale)*0.5;
+    let y=panel.y as f64+(panel.height as f64-scene.canvas[1] as f64*scale)*0.5;
+    let result=[(scale*2./viewport[0] as f64) as f32,(-scale*2./viewport[1] as f64) as f32,(x*2./viewport[0] as f64-1.) as f32,(1.-y*2./viewport[1] as f64) as f32];
+    if result.iter().any(|v|!v.is_finite()) {return Err("invalid fixture projection".into());} Ok(result)
+}
+/// Build one animated canvas-space frame, shared by all fixture windows.
+pub fn animated_points(scene:&FixtureGeometry,deltas:&[[f32;2]])->Result<Vec<Point>,String> {
+    if !deltas.is_empty() && deltas.len()!=scene.triangles.len() {return Err("fixture frame topology mismatch".into());}
+    let mut out=Vec::new();out.try_reserve_exact(scene.triangles.len()).map_err(|_|"fixture allocation failed")?;
+    for (i,p) in scene.triangles.iter().enumerate() {let d=if deltas.is_empty(){[0.,0.]}else{deltas[i]};let mut p=*p;p.x+=d[0];p.y+=d[1];if !p.x.is_finite()||!p.y.is_finite(){return Err("invalid fixture deformation".into());}out.push(p);}
+    Ok(out)
+}
 /// Project complete, uncut geometry at the retained scale. The GPU applies a
 /// panel scissor after animation, so moving geometry enters and leaves view
 /// without changing source topology or inventing edges.
@@ -114,6 +131,24 @@ pub fn project_at_scale(scene:&FixtureGeometry,viewport:[f32;2],panel:Panel,scal
 }
 #[cfg(test)] mod tests {
     use super::*;
+    #[test] fn shared_frame_transform_matches_per_window_projection() {
+        assert_eq!(std::mem::size_of::<Point>(),32);
+        assert_eq!(std::mem::offset_of!(Point,uv),24);
+        let scene=bundled().unwrap();let deltas=vec![[3.25,-2.5];scene.triangles.len()];
+        let frame=animated_points(&scene,&deltas).unwrap();
+        assert_eq!(frame.len(),scene.triangles.len());
+        for (viewport,panel,scale) in [([800.,600.],Panel{x:320.,y:0.,width:480.,height:600.},0.75),([1300.,730.],Panel{x:200.,y:40.,width:1100.,height:690.},0.75)] {
+            let t=clip_transform(&scene,viewport,panel,scale).unwrap();
+            let projected=project_at_scale(&scene,viewport,panel,scale).unwrap();
+            for i in [0,1,100,48599] {
+                let got=[frame[i].x*t[0]+t[2],frame[i].y*t[1]+t[3]];
+                let expected=[projected[i].x+deltas[i][0]*scale as f32*2./viewport[0],projected[i].y-deltas[i][1]*scale as f32*2./viewport[1]];
+                assert!((got[0]-expected[0]).abs()<1e-5 && (got[1]-expected[1]).abs()<1e-5);
+                assert_eq!(frame[i].uv,projected[i].uv);
+            }
+        }
+        assert!(animated_points(&scene,&deltas[..2]).is_err());
+    }
     #[test] fn bundled_fixture_is_full_validated_mesh_not_placeholder_rectangles() {
         let f=bundled().unwrap();assert_eq!(f.canvas,[1000.,1000.]);assert_eq!(f.meshes,100);assert_eq!(f.triangles.len(),16200*3);
         assert_eq!((f.triangles[0].x,f.triangles[0].y),(10.,10.));
