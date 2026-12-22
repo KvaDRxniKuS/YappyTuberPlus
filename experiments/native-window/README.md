@@ -54,7 +54,7 @@ experiment. It creates a window, requests an adapter compatible with its native
 surface, selects a reported format and alpha mode, clears and presents on expose
 or resize, and waits for events while idle. The standalone clear-only probe remains separate; an additional experimental
 executable connects the same surface implementation to Rust UI rectangles and
-the SDL input loop, but draws no model. It has no device-loss recovery,
+the SDL input loop and a synthetic animated rig-core square, but no real project. It has no device-loss recovery,
 DPI scaling, animations, multiwindow, or production error handling. A lost
 surface is fatal; timeout/outdated acquisition is retried. There is no automatic
 fallback. Never use it to replace the existing application.
@@ -83,7 +83,7 @@ Rust split layout and pointer routing, `native-ui-core` rectangle vertices,
 and the surface pipeline. It intentionally does **not** silently fall back to
 software if surface initialization fails. It is untested with a real surface:
 only compilation and the expected failure on SDL dummy have been checked.
-The GPU path has no device-loss recovery, DPI handling, text, model, docking,
+The GPU path has no device-loss recovery, DPI handling, text, real-model renderer, docking,
 multiwindow, or product integration. The first surface format is used without
 color-management comparison. It must not be presented as a usable application.
 
@@ -105,3 +105,23 @@ VK_ICD_FILENAMES=/tmp/vk_swiftshader_icd.json LD_LIBRARY_PATH=/tmp LP_NUM_THREAD
 
 These paths are examples for the ephemeral sandbox, not installation commands.
 The offscreen test is not a performance, real GPU, surface or Windows test.
+
+### Synthetic animated rig
+
+The surface executable now constructs one hard-coded rig with the existing
+`rig-core` and a `sin(time * 2)` script. Its computed X pose moves a colored
+square clipped to the right panel. It is only a placeholder for the stage-1
+vertical probe: no project, sprite, texture, mesh, media, editable scene or
+model rendering is supported. The frame loop drops missed frames rather than
+queueing them; the single demo pauses on minimize and resumes using the
+experimental instance clock's rebase. This is not the production scheduler or
+a claim about physics behavior across independent views. Real minimize and
+resume events are not verified here.
+
+The same demo rig is exercised through the GPU pipeline's offscreen readback:
+its pose moves the expected pixel between frames on SwiftShader. Local Rust
+tests also check clock and pause/resume behavior. The standalone demo Cargo
+package deliberately does not share the application's workspace or lockfile;
+it requires Cargo dependencies to be available. In this sandbox the optional
+`RIG_DEMO_OFFLINE_CONFIG` was set to a local path-patch config. This is not a
+reproducible release build and is not a Windows verification.

@@ -18,9 +18,12 @@ struct Host;
 impl Drop for Host { fn drop(&mut self) { unsafe { host_close() } } }
 fn rect(x:f32,y:f32,width:f32,height:f32)->Rect { Rect{x,y,width,height} }
 fn node(id:u64,parent:Option<usize>,bounds:Rect,pointer:PointerBehavior)->Node {Node{id,parent,bounds,pointer}}
-struct View { ratio:f32, router:Router, width:i32, height:i32 }
+struct View { ratio:f32, router:Router, width:i32, height:i32,
+    #[cfg(surface)] pose_x:f32,
+}
 impl View {
-    fn new()->Self { Self{ratio:0.4,router:Router::default(),width:800,height:600} }
+    fn new()->Self { Self{ratio:0.4,router:Router::default(),width:800,height:600,
+        #[cfg(surface)] pose_x:0.,} }
     fn refresh_size(&mut self) { unsafe { host_size(&mut self.width,&mut self.height) } }
     fn layout(&self)->(Layout,Vec<Rect>) {
         let vp=rect(0.,0.,self.width.max(0) as f32,self.height.max(0) as f32);
@@ -28,9 +31,15 @@ impl View {
           dock::Node{id:2,kind:dock::Kind::Leaf},dock::Node{id:3,kind:dock::Kind::Leaf}];
         let bounds=dock::layout(vp,&nodes,0).unwrap();
         let divider=rect(bounds[1].width-4.,0.,8.,vp.height);
-        let layout=Layout::new(vp,vec![node(1,None,vp,PointerBehavior::PassThrough),
+        let nodes=vec![node(1,None,vp,PointerBehavior::PassThrough),
           node(2,Some(0),bounds[1],PointerBehavior::Target),node(3,Some(0),bounds[2],PointerBehavior::Target),
-          node(4,Some(0),divider,PointerBehavior::Target)]).unwrap();
+          node(4,Some(0),divider,PointerBehavior::Target)];
+        #[cfg(surface)]
+        let nodes={let mut nodes=nodes;
+            let right=bounds[2];
+            let model=rect(right.x+right.width*0.5-20.+self.pose_x, right.height*0.5-20.,40.,40.);
+            nodes.push(node(5,Some(2),model,PointerBehavior::PassThrough));nodes};
+        let layout=Layout::new(vp,nodes).unwrap();
         (layout,vec![bounds[1],bounds[2],divider])
     }
     fn event(&mut self,e:&Event)->bool {
@@ -70,7 +79,8 @@ impl View {
         let (layout,_)=self.layout();
         let commands=[Rectangle{node:1,color:[115./255.,55./255.,60./255.,1.]},
             Rectangle{node:2,color:[45./255.,67./255.,115./255.,1.]},
-            Rectangle{node:3,color:[180./255.,180./255.,180./255.,1.]}];
+            Rectangle{node:3,color:[180./255.,180./255.,180./255.,1.]},
+            Rectangle{node:4,color:[0.9,0.7,0.2,1.]}];
         let vertices=rectangles(&layout,&commands).map_err(|e|format!("invalid UI geometry: {e:?}"))?;
         let count=u32::try_from(vertices.len()).map_err(|_|"too many vertices")?;
         match unsafe {host_gpu_draw(vertices.as_ptr().cast(),count)} {
@@ -85,16 +95,43 @@ fn main()->Result<(),String> {
     if std::env::args().any(|arg| arg=="--smoke") {return smoke(&mut view);}
     #[cfg(surface)]
     if std::env::args().any(|arg| arg=="--smoke") {return Err("software smoke not supported on surface".into());}
+    #[cfg(surface)]
+    let mut demo=native_window_rig_demo::Demo::new()?;
+    #[cfg(surface)]
+    let started=std::time::Instant::now();
+    #[cfg(surface)]
+    let mut next_tick=started;
+    #[cfg(surface)]
+    let mut minimized=false;
     let mut dirty=true;
     loop {
+        #[cfg(surface)]
+        if !minimized && std::time::Instant::now()>=next_tick {
+            let now=std::time::Instant::now();
+            view.pose_x=demo.tick(now.duration_since(started).as_secs_f64())?;
+            dirty=true;
+            // Drop missed frames instead of accumulating work after a stall.
+            next_tick=now+std::time::Duration::from_nanos(16_666_667);
+        }
+        #[cfg(surface)]
+        if minimized { dirty=false; }
         if dirty {
             let drawn=view.draw()?;
             #[cfg(not(surface))] if drawn {unsafe{host_present()};}
             dirty=!drawn;
         }
         let mut event=Event::default();
-        if unsafe{host_event(&mut event,if dirty {100} else {1000})}!=0 {
+        #[cfg(not(surface))]
+        let timeout=if dirty {100} else {1000};
+        #[cfg(surface)]
+        let timeout=if minimized {1000} else {let remaining=next_tick.saturating_duration_since(std::time::Instant::now());
+            (remaining.as_millis().saturating_add(1).min(1000)) as i32};
+        if unsafe{host_event(&mut event,timeout)}!=0 {
             if event.kind==1 {break;}
+            #[cfg(surface)]
+            if event.kind==7 && !minimized {demo.pause()?;minimized=true;view.router.cancel_all();unsafe{host_capture(0)};}
+            #[cfg(surface)]
+            if event.kind==8 && minimized {demo.play()?;minimized=false;next_tick=std::time::Instant::now();view.refresh_size();dirty=true;}
             dirty |= view.event(&event);
         }
     }

@@ -1,0 +1,35 @@
+//! A deliberately tiny synthetic rig, not an existing project loader.
+use rig_core::{instances::{InstanceId,Instances},InputValues,RigPreset};
+
+pub struct Demo {instances:Instances,id:InstanceId}
+impl Demo {
+    pub fn new()->Result<Self,String> {
+        let preset:RigPreset=serde_json::from_str(r#"{"objects":[{"id":"demo","script":"x = sin(time * 2) * 20"}]}"#).map_err(|e|e.to_string())?;
+        let mut instances=Instances::new();
+        let id=instances.create(preset).map_err(|e|format!("{e:?}"))?;
+        instances.play(id).map_err(|e|format!("{e:?}"))?;
+        Ok(Self{instances,id})
+    }
+    pub fn pause(&mut self)->Result<(),String> {self.instances.pause(self.id).map_err(|e|format!("{e:?}"))}
+    pub fn play(&mut self)->Result<(),String> {self.instances.play(self.id).map_err(|e|format!("{e:?}"))}
+    pub fn tick(&mut self,now:f64)->Result<f32,String> {
+        let frame=self.instances.tick(self.id,now,InputValues::default()).map_err(|e|format!("{e:?}"))?
+            .ok_or("demo rig unexpectedly stopped")?;
+        let x=*frame.objects.get("demo").and_then(|v|v.get("x")).ok_or("demo pose missing x")?;
+        if !x.is_finite() || x.abs()>20.001 {return Err("demo pose out of range".into());}
+        Ok(x as f32)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn actual_rig_script_animates_and_rejects_backwards_time() {
+        let mut demo=Demo::new().unwrap();
+        let first=demo.tick(0.).unwrap();let second=demo.tick(std::f64::consts::FRAC_PI_4).unwrap();
+        assert!(first.abs()<1e-6);assert!((second-20.).abs()<1e-4);
+        assert!(demo.tick(0.1).is_err());
+        demo.pause().unwrap();demo.play().unwrap();
+        assert!((demo.tick(10.).unwrap()-second).abs()<1e-4);
+        assert!(demo.tick(11.).unwrap()<second);
+    }
+}

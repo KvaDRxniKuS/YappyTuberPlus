@@ -8,6 +8,7 @@ typedef struct { int kind, x, y, width, height; } HostEvent;
 static SDL_Window *window;
 static SDL_Renderer *renderer;
 static Uint32 window_id;
+static int mouse_captured;
 #ifdef HOST_WGPU
 static void *surface;
 void *surface_create(SDL_Window *window);
@@ -52,7 +53,10 @@ int host_event(HostEvent *out, int timeout) {
     else if (e.type == SDL_WINDOWEVENT && e.window.windowID == window_id) {
         if (e.window.event == SDL_WINDOWEVENT_CLOSE) out->kind = 1;
         else if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED || e.window.event == SDL_WINDOWEVENT_EXPOSED) out->kind = 2;
-        else if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) out->kind = 6;
+        else if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST ||
+                 (e.window.event == SDL_WINDOWEVENT_LEAVE && !mouse_captured)) out->kind = 6;
+        else if (e.window.event == SDL_WINDOWEVENT_MINIMIZED) out->kind = 7;
+        else if (e.window.event == SDL_WINDOWEVENT_RESTORED || e.window.event == SDL_WINDOWEVENT_MAXIMIZED) out->kind = 8;
     } else if (e.type == SDL_MOUSEBUTTONDOWN && e.button.windowID == window_id && e.button.button == SDL_BUTTON_LEFT) {
         out->kind = 3; out->x = e.button.x; out->y = e.button.y;
     } else if (e.type == SDL_MOUSEMOTION && e.motion.windowID == window_id) {
@@ -63,7 +67,8 @@ int host_event(HostEvent *out, int timeout) {
     return 1;
 }
 int host_capture(int enabled) {
-    if (SDL_CaptureMouse(enabled ? SDL_TRUE : SDL_FALSE) == 0) return 1;
+    if (SDL_CaptureMouse(enabled ? SDL_TRUE : SDL_FALSE) == 0) {mouse_captured=enabled;return 1;}
+    mouse_captured=0;
     /* The dummy backend and some real backends cannot grant OS capture. */
     if (enabled) fprintf(stderr, "SDL mouse capture unavailable: %s\n", SDL_GetError());
     return 0;
