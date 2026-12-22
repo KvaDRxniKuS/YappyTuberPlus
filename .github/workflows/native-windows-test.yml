@@ -164,6 +164,10 @@ jobs:
           Copy-Item out/package/wgpu_native.dll out/wgpu_native.dll
           & out/test-probe-device-ownership.exe
           if ($LASTEXITCODE -ne 0) { throw 'probe device ownership tests failed' }
+          & cl.exe /nologo /std:c11 /O2 /DSDL_MAIN_HANDLED "/I$($sdl.DirectoryName)" "/I$($wgpu.DirectoryName)" experiments/native-window/test_shared_fixture_textures.c /Fe:out/test-shared-fixture-textures.exe /Fo:out/test_shared_fixture_textures.obj /link "$($sdlLib.FullName)" "$($wgpuLib.FullName)"
+          if ($LASTEXITCODE -ne 0) { throw 'shared fixture texture test compilation failed' }
+          & out/test-shared-fixture-textures.exe
+          if ($LASTEXITCODE -ne 0) { throw 'shared fixture texture test failed' }
           & out/present-probe/present-probe.exe --help
           if ($LASTEXITCODE -ne 0) { throw 'present probe help failed' }
           $oldTemp=$env:TEMP; $oldTmp=$env:TMP

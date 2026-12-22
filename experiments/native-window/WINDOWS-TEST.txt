@@ -77,12 +77,13 @@ on a real Windows desktop; automated dummy tests do not exercise modal loops.
 
 F6 toggles the bundled 100-object mesh fixture in all windows. Original inline
 PNGs are decoded ahead of time to embedded RGBA data; wgpu uses separate
-textures per object, not an atlas. rig-core evaluates the fixture scripts and
+textures per object, not an atlas. Windows sharing a device reuse the same
+fixture images; each window retains its own bind groups. rig-core evaluates the fixture scripts and
 state weights; the resulting vertex offsets are shared across windows. Exact
 copies of the fixture selected with Ctrl+O use the same path. There is no claim
 of visual parity or equal performance until verified on a real Windows GPU.
-The first toggle parses the fixture and creates 100 textures per window; start
-with one or two windows. These fixture-specific counts are not project limits.
+The first toggle parses the fixture and creates 100 shared device textures;
+additional windows create their own bindings. Start with one or two windows. These fixture-specific counts are not project limits.
 
 The selected version also gets START-NATIVE-DX12.bat next to ui-surface.exe.
 It starts that exact version with DX12. Existing files are never overwritten.
