@@ -1,4 +1,5 @@
 //! A deliberately tiny synthetic rig, not an existing project loader.
+pub mod text;
 use rig_core::{instances::{InstanceId,Instances},InputValues,RigPreset};
 
 pub struct Demo {instances:Instances,id:InstanceId}

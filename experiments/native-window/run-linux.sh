@@ -10,8 +10,12 @@ read -r -a cflags <<<"$("$SDL_CONFIG" --cflags)"
 read -r -a libs <<<"$("$SDL_CONFIG" --static-libs)"
 gcc -std=c11 -O2 "${cflags[@]}" -c "$ROOT/experiments/native-window/sdl_host.c" -o "$OUT/sdl_host.o"
 ar rcs "$OUT/libhost.a" "$OUT/sdl_host.o"
+export CARGO_TARGET_DIR="$ROOT/.cache/native-rig-demo"
+args=()
+if [[ -n "${RIG_DEMO_OFFLINE_CONFIG:-}" ]]; then args+=(--offline --config "$RIG_DEMO_OFFLINE_CONFIG"); fi
+cargo build --manifest-path "$ROOT/experiments/native-window/rig-demo/Cargo.toml" "${args[@]}"
 rustc --edition=2021 --crate-name native_ui_core --crate-type rlib "$ROOT/crates/native-ui-core/src/lib.rs" -o "$OUT/libnative_ui_core.rlib"
 link_args=()
 for arg in "${libs[@]}"; do link_args+=(-C "link-arg=$arg"); done
-rustc --edition=2021 "$ROOT/experiments/native-window/main.rs" --extern "native_ui_core=$OUT/libnative_ui_core.rlib" -L "native=$OUT" -l static=host "${link_args[@]}" -C link-arg=-lc -o "$OUT/native-window"
+rustc --edition=2021 "$ROOT/experiments/native-window/main.rs" --extern "native_ui_core=$OUT/libnative_ui_core.rlib" --extern "native_window_rig_demo=$CARGO_TARGET_DIR/debug/libnative_window_rig_demo.rlib" -L "dependency=$CARGO_TARGET_DIR/debug/deps" -L "native=$OUT" -l static=host "${link_args[@]}" -C link-arg=-lc -o "$OUT/native-window"
 "$OUT/native-window" "$@"

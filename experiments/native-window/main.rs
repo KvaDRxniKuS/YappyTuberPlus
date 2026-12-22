@@ -4,26 +4,28 @@ use std::ffi::c_int;
 
 #[repr(C)]
 #[derive(Default)]
-struct Event { kind:c_int, x:c_int, y:c_int, width:c_int, height:c_int, window_id:u32 }
+struct Event { kind:c_int, x:c_int, y:c_int, width:c_int, height:c_int, window_id:u32,
+    text:[u8;32],start:c_int,length:c_int,shift:c_int }
 unsafe extern "C" {
     fn host_open()->u32; fn host_open_child()->u32; fn host_select(id:u32)->c_int; fn host_hide(); fn host_show(); fn host_close(); fn host_size(w:*mut c_int,h:*mut c_int);
-    fn host_event(event:*mut Event,timeout:c_int)->c_int; fn host_capture(enabled:c_int)->c_int;
+    fn host_event(event:*mut Event,timeout:c_int)->c_int; fn host_capture(enabled:c_int)->c_int; fn host_text_focus(enabled:c_int);
     fn host_begin(w:c_int,h:c_int)->c_int; fn host_rect(x:f32,y:f32,w:f32,h:f32,r:u8,g:u8,b:u8)->c_int;
     fn host_present(); fn host_pixel(x:c_int,y:c_int,rgba:*mut u8)->c_int;
     fn host_test_mouse(kind:c_int,x:c_int,y:c_int)->c_int;
     fn host_test_focus_lost()->c_int; fn host_test_resize(width:c_int,height:c_int);
     fn host_test_key_n()->c_int; fn host_test_close()->c_int;
+    fn host_test_text(text:*const i8,editing:c_int,start:c_int,length:c_int)->c_int; fn host_test_backspace()->c_int;
     #[cfg(surface)] fn host_gpu_draw(vertices:*const f32,count:u32)->c_int;
 }
 struct Host;
 impl Drop for Host { fn drop(&mut self) { unsafe { host_close() } } }
 fn rect(x:f32,y:f32,width:f32,height:f32)->Rect { Rect{x,y,width,height} }
 fn node(id:u64,parent:Option<usize>,bounds:Rect,pointer:PointerBehavior)->Node {Node{id,parent,bounds,pointer}}
-struct View { ratio:f32, router:Router, width:i32, height:i32,
+struct View { ratio:f32, router:Router, width:i32, height:i32, text:native_window_rig_demo::text::TextField,
     #[cfg(surface)] pose_x:f32,
 }
 impl View {
-    fn new()->Self { Self{ratio:0.4,router:Router::default(),width:800,height:600,
+    fn new()->Self { Self{ratio:0.4,router:Router::default(),width:800,height:600,text:native_window_rig_demo::text::TextField::new("Привет"),
         #[cfg(surface)] pose_x:0.,} }
     fn refresh_size(&mut self) { unsafe { host_size(&mut self.width,&mut self.height) } }
     fn layout(&self)->(Layout,Vec<Rect>) {
@@ -40,12 +42,33 @@ impl View {
             let right=bounds[2];
             let model=rect(right.x+right.width*0.5-20.+self.pose_x, right.height*0.5-20.,40.,40.);
             nodes.push(node(5,Some(2),model,PointerBehavior::PassThrough));nodes};
+        let nodes={let mut nodes=nodes;let left=bounds[1];
+            nodes.push(node(6,Some(1),rect(8.,8.,(left.width-16.).max(0.),32.),PointerBehavior::Target));nodes};
         let layout=Layout::new(vp,nodes).unwrap();
         (layout,vec![bounds[1],bounds[2],divider])
     }
     fn event(&mut self,e:&Event)->bool {
-        if e.kind==6 { self.router.cancel_all(); unsafe {host_capture(0)}; return false; }
+        if e.kind==6 { self.router.cancel_all();self.text.blur();unsafe {host_capture(0);host_text_focus(0)}; return true; }
         if e.kind==2 {self.refresh_size();return true;}
+        let mut changed=false;
+        if e.kind==3 {
+            let (layout,_)=self.layout();
+            if matches!(layout.hit_test(e.x as f32,e.y as f32),Some(native_ui_core::Hit::Target(6))) {
+                self.text.focus();unsafe{host_text_focus(1)};return true;
+            }
+            if self.text.focused(){self.text.blur();unsafe{host_text_focus(0)};changed=true;}
+        }
+        if (10..=15).contains(&e.kind) {
+            if !self.text.focused(){return false;}
+            let end=e.text.iter().position(|&b|b==0).unwrap_or(e.text.len());
+            match e.kind {
+                10=>if let Ok(text)=std::str::from_utf8(&e.text[..end]){self.text.commit(text)},
+                11=>if let Ok(text)=std::str::from_utf8(&e.text[..end]){self.text.preedit(text,e.start,e.length)},
+                12=>self.text.left(e.shift!=0),13=>self.text.right(e.shift!=0),
+                14=>self.text.backspace(),15=>self.text.delete(),_=>{}
+            }
+            return true;
+        }
         let input=match e.kind {
             3=>Input::Down{pointer:1,x:e.x as f32,y:e.y as f32},
             4=>Input::Move{pointer:1,x:e.x as f32,y:e.y as f32},
@@ -59,7 +82,7 @@ impl View {
                 self.ratio=(e.x as f32/self.width as f32).clamp(0.,1.); return true;
             }
         }
-        false
+        changed
     }
     #[cfg(not(surface))]
     fn draw(&self)->Result<bool,String> {
@@ -71,6 +94,9 @@ impl View {
                 if unsafe {host_rect(b.x,b.y,b.width,b.height,color.0,color.1,color.2)}==0 {return Err("SDL rectangle failed".into());}
             }
         }
+        if let Some(b)=layout.clip(layout.len()-1) {
+            if unsafe{host_rect(b.x,b.y,b.width,b.height,if self.text.focused(){80}else{55},70,80)}==0{return Err("SDL text field failed".into());}
+        }
         Ok(true)
     }
     #[cfg(surface)]
@@ -78,10 +104,11 @@ impl View {
         use native_ui_core::paint::{Rectangle,rectangles};
         if self.width<=0 || self.height<=0 {return Ok(false);}
         let (layout,_)=self.layout();
-        let commands=[Rectangle{node:1,color:[115./255.,55./255.,60./255.,1.]},
+        let mut commands=vec![Rectangle{node:1,color:[115./255.,55./255.,60./255.,1.]},
             Rectangle{node:2,color:[45./255.,67./255.,115./255.,1.]},
             Rectangle{node:3,color:[180./255.,180./255.,180./255.,1.]},
             Rectangle{node:4,color:[0.9,0.7,0.2,1.]}];
+        commands.push(Rectangle{node:layout.len()-1,color:if self.text.focused(){[0.32,0.27,0.31,1.]}else{[0.22,0.27,0.31,1.]}});
         let vertices=rectangles(&layout,&commands).map_err(|e|format!("invalid UI geometry: {e:?}"))?;
         let count=u32::try_from(vertices.len()).map_err(|_|"too many vertices")?;
         match unsafe {host_gpu_draw(vertices.as_ptr().cast(),count)} {
@@ -109,8 +136,8 @@ fn dispatch(windows:&mut Vec<WindowView>,main_id:u32,e:&Event)->bool {
     }
     let Some(w)=windows.iter_mut().find(|w|w.id==e.window_id && w.visible) else{return true;};
     if unsafe{host_select(w.id)}==0 {return true;}
-    if e.kind==1 {w.view.router.cancel_all();unsafe{host_capture(0);host_hide()};w.visible=false;w.dirty=false;return true;}
-    if e.kind==7 {w.minimized=true;w.view.router.cancel_all();unsafe{host_capture(0)};}
+    if e.kind==1 {w.view.router.cancel_all();w.view.text.blur();unsafe{host_capture(0);host_text_focus(0);host_hide()};w.visible=false;w.dirty=false;return true;}
+    if e.kind==7 {w.minimized=true;w.view.router.cancel_all();w.view.text.blur();unsafe{host_capture(0);host_text_focus(0)};}
     if e.kind==8 {w.minimized=false;w.view.refresh_size();w.dirty=true;}
     w.dirty |= w.view.event(e);
     true
@@ -197,7 +224,25 @@ fn smoke(view:&mut View)->Result<(),String> {
     for _ in 0..20 { let mut e=Event::default(); if unsafe{host_event(&mut e,100)}==0 {continue;}
         view.event(&e); if e.kind==2 && view.width==640 && view.height==480 {resized=true;break;} }
     if !resized {return Err("resize event missing".into());}
-    view.draw()?; unsafe {host_present()};println!("SDL dummy window: event queue, split drag, focus cancellation, resize and software pixels passed; no real display or wgpu surface tested");Ok(())
+    view.draw()?; unsafe {host_present()};
+    fn until(view:&mut View,kind:i32)->Result<(),String> {
+        for _ in 0..50 {let mut e=Event::default();if unsafe{host_event(&mut e,100)}==0 {continue;}
+            view.event(&e);if e.kind==kind{return Ok(());}}
+        Err(format!("text event {kind} missing"))
+    }
+    assert_ne!(unsafe{host_test_mouse(3,20,20)},0);until(view,3)?;
+    let pre=std::ffi::CString::new("мир").unwrap();
+    assert_ne!(unsafe{host_test_text(pre.as_ptr(),1,1,0)},0);until(view,11)?;
+    if view.text.text()!="Привет" || view.text.composition().map(|c|c.text.as_str())!=Some("мир") {return Err("preedit state incorrect".into());}
+    let committed=std::ffi::CString::new(" мир").unwrap();
+    assert_ne!(unsafe{host_test_text(committed.as_ptr(),0,0,0)},0);until(view,10)?;
+    assert_ne!(unsafe{host_test_backspace()},0);until(view,14)?;
+    if view.text.text()!="Привет ми" {return Err("UTF-8 commit/backspace failed".into());}
+    assert_ne!(unsafe{host_test_text(pre.as_ptr(),1,0,0)},0);until(view,11)?;
+    assert_ne!(unsafe{host_test_focus_lost()},0);until(view,6)?;
+    assert_ne!(unsafe{host_test_text(committed.as_ptr(),0,0,0)},0);until(view,10)?;
+    if view.text.text()!="Привет ми" || view.text.composition().is_some() {return Err("late input after blur was accepted".into());}
+    println!("SDL dummy window: split, resize, UTF-8 preedit/commit and focus cancellation passed; no real display or IME tested");Ok(())
 }
 
 #[cfg(not(surface))]

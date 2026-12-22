@@ -9,3 +9,4 @@ publish = false
 [dependencies]
 rig-core = { path = "../../../crates/rig-core" }
 serde_json = "1"
+unicode-segmentation = "=1.12.0"

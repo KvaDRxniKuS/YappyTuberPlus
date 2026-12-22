@@ -5,12 +5,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct { int kind, x, y, width, height; uint32_t window_id; } HostEvent;
+typedef struct { int kind, x, y, width, height; uint32_t window_id; char text[32]; int start,length,shift; } HostEvent;
 typedef struct WindowSlot {
     SDL_Window *window; SDL_Renderer *renderer; void *surface;
     Uint32 id; int captured; struct WindowSlot *next;
 } WindowSlot;
 static WindowSlot *windows, *selected;
+static Uint32 text_owner;
 #ifdef HOST_WGPU
 void *surface_create(SDL_Window *window);
 int surface_draw(void *ctx, SDL_Window *window, const float *vertices, uint32_t count);
@@ -54,7 +55,7 @@ void host_hide(void) {SDL_HideWindow(selected->window);}
 void host_show(void) {SDL_ShowWindow(selected->window);SDL_RaiseWindow(selected->window);}
 void host_close(void) {
     while(windows){WindowSlot *next=windows->next;free_window(windows);windows=next;}
-    selected=NULL;SDL_Quit();
+    selected=NULL;text_owner=0;SDL_Quit();
 }
 void host_size(int *w,int *h) {SDL_GetWindowSize(selected->window,w,h);}
 /* Events carry their window identity; routing and per-window capture live in Rust. */
@@ -67,6 +68,8 @@ int host_event(HostEvent *out,int timeout) {
     else if(e.type==SDL_MOUSEBUTTONDOWN || e.type==SDL_MOUSEBUTTONUP)id=e.button.windowID;
     else if(e.type==SDL_MOUSEMOTION)id=e.motion.windowID;
     else if(e.type==SDL_KEYDOWN)id=e.key.windowID;
+    else if(e.type==SDL_TEXTINPUT)id=e.text.windowID;
+    else if(e.type==SDL_TEXTEDITING)id=e.edit.windowID;
     WindowSlot *p=find_window(id);if(!p)return 1;
     out->window_id=id;
     if(e.type==SDL_WINDOWEVENT) {
@@ -81,8 +84,20 @@ int host_event(HostEvent *out,int timeout) {
         out->kind=4;out->x=e.motion.x;out->y=e.motion.y;
     } else if(e.type==SDL_MOUSEBUTTONUP && e.button.button==SDL_BUTTON_LEFT) {
         out->kind=5;out->x=e.button.x;out->y=e.button.y;
-    } else if(e.type==SDL_KEYDOWN && !e.key.repeat && e.key.keysym.sym==SDLK_n)out->kind=9;
+    } else if(e.type==SDL_KEYDOWN) {
+        out->shift=(e.key.keysym.mod & KMOD_SHIFT)!=0;
+        if(!e.key.repeat && e.key.keysym.sym==SDLK_n && (e.key.keysym.mod & KMOD_CTRL))out->kind=9;
+        else if(e.key.keysym.sym==SDLK_LEFT)out->kind=12;
+        else if(e.key.keysym.sym==SDLK_RIGHT)out->kind=13;
+        else if(e.key.keysym.sym==SDLK_BACKSPACE)out->kind=14;
+        else if(e.key.keysym.sym==SDLK_DELETE)out->kind=15;
+    } else if(e.type==SDL_TEXTINPUT) {out->kind=10;memcpy(out->text,e.text.text,sizeof(out->text));}
+    else if(e.type==SDL_TEXTEDITING) {out->kind=11;memcpy(out->text,e.edit.text,sizeof(out->text));out->start=e.edit.start;out->length=e.edit.length;}
     return 1;
+}
+void host_text_focus(int enabled) {
+    if(enabled) {SDL_Rect rect={8,8,200,32};text_owner=selected->id;SDL_SetTextInputRect(&rect);SDL_StartTextInput();}
+    else if(selected && text_owner==selected->id) {SDL_StopTextInput();text_owner=0;}
 }
 int host_capture(int enabled) {
     if(SDL_CaptureMouse(enabled?SDL_TRUE:SDL_FALSE)==0){selected->captured=enabled;return 1;}
@@ -113,10 +128,20 @@ int host_test_focus_lost(void) {
 }
 void host_test_resize(int width,int height) {SDL_SetWindowSize(selected->window,width,height);}
 int host_test_key_n(void) {
-    SDL_Event e;SDL_zero(e);e.type=SDL_KEYDOWN;e.key.windowID=selected->id;e.key.keysym.sym=SDLK_n;
+    SDL_Event e;SDL_zero(e);e.type=SDL_KEYDOWN;e.key.windowID=selected->id;e.key.keysym.sym=SDLK_n;e.key.keysym.mod=KMOD_CTRL;
     return SDL_PushEvent(&e)==1;
 }
 int host_test_close(void) {
     SDL_Event e;SDL_zero(e);e.type=SDL_WINDOWEVENT;e.window.windowID=selected->id;e.window.event=SDL_WINDOWEVENT_CLOSE;
     return SDL_PushEvent(&e)==1;
+}
+
+int host_test_text(const char *text,int editing,int start,int length) {
+    SDL_Event e;SDL_zero(e);
+    if(editing) {e.type=SDL_TEXTEDITING;e.edit.windowID=selected->id;SDL_strlcpy(e.edit.text,text,sizeof(e.edit.text));e.edit.start=start;e.edit.length=length;}
+    else {e.type=SDL_TEXTINPUT;e.text.windowID=selected->id;SDL_strlcpy(e.text.text,text,sizeof(e.text.text));}
+    return SDL_PushEvent(&e)==1;
+}
+int host_test_backspace(void) {
+    SDL_Event e;SDL_zero(e);e.type=SDL_KEYDOWN;e.key.windowID=selected->id;e.key.keysym.sym=SDLK_BACKSPACE;return SDL_PushEvent(&e)==1;
 }

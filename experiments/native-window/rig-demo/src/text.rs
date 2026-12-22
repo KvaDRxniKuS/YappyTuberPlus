@@ -1,0 +1,86 @@
+//! Single-line text state for the window prototype. Glyph layout, clipboard,
+//! accessibility and platform input method behavior are deliberately external.
+use unicode_segmentation::UnicodeSegmentation;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Composition {pub text:String,pub start:i32,pub length:i32}
+#[derive(Debug, Clone, Default)]
+pub struct TextField {
+    text:String, caret:usize, anchor:usize, composition:Option<Composition>, focused:bool,
+}
+impl TextField {
+    pub fn new(text:&str)->Self {let text=text.replace(['\r','\n','\0'],"");let end=text.len();Self{text,caret:end,anchor:end,composition:None,focused:false}}
+    pub fn text(&self)->&str {&self.text}
+    pub fn composition(&self)->Option<&Composition> {self.composition.as_ref()}
+    pub fn caret(&self)->usize {self.caret}
+    pub fn focused(&self)->bool {self.focused}
+    pub fn focus(&mut self) {self.focused=true;}
+    /// Cancel only the uncommitted IME preview, not the user's committed text.
+    pub fn blur(&mut self) {self.focused=false;self.composition=None;}
+    pub fn preedit(&mut self,text:&str,start:i32,length:i32) {
+        if !self.focused{return;}
+        self.composition=if text.is_empty(){None}else{Some(Composition{text:text.to_owned(),start,length})};
+    }
+    fn selection(&self)->(usize,usize) {(self.anchor.min(self.caret),self.anchor.max(self.caret))}
+    fn normalize(&mut self) {
+        let pos=self.caret;
+        self.caret=self.text.grapheme_indices(true).map(|(i,_)|i).chain(std::iter::once(self.text.len())).find(|&i|i>=pos).unwrap_or(self.text.len());
+        self.anchor=self.caret;
+    }
+    fn replace_selection(&mut self,value:&str) {
+        let (a,b)=self.selection();self.text.replace_range(a..b,value);self.caret=a+value.len();self.normalize();
+    }
+    pub fn commit(&mut self,value:&str) {
+        if !self.focused{return;}
+        self.composition=None;
+        let value=value.replace(['\r','\n','\0'],"");
+        if !value.is_empty(){self.replace_selection(&value);}
+    }
+    pub fn left(&mut self,select:bool) {
+        if !self.focused || self.composition.is_some(){return;}
+        let (a,b)=self.selection();
+        self.caret=if !select && a!=b {a} else {self.text.grapheme_indices(true).map(|(i,_)|i).take_while(|&i|i<self.caret).last().unwrap_or(0)};
+        if !select {self.anchor=self.caret;}
+    }
+    pub fn right(&mut self,select:bool) {
+        if !self.focused || self.composition.is_some(){return;}
+        let (a,b)=self.selection();
+        self.caret=if !select && a!=b {b} else {self.text.grapheme_indices(true).map(|(i,_)|i).chain(std::iter::once(self.text.len())).find(|&i|i>self.caret).unwrap_or(self.text.len())};
+        if !select {self.anchor=self.caret;}
+    }
+    pub fn backspace(&mut self) {
+        if !self.focused || self.composition.is_some(){return;}
+        let (a,b)=self.selection();if a==b {self.left(true);}
+        self.replace_selection("");
+    }
+    pub fn delete(&mut self) {
+        if !self.focused || self.composition.is_some(){return;}
+        let (a,b)=self.selection();if a==b {self.right(true);}
+        self.replace_selection("");
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn cyrillic_composition_does_not_corrupt_committed_text() {
+        let mut t=TextField::new("Привет");t.focus();t.preedit("мир",1,0);
+        assert_eq!(t.text(),"Привет");t.backspace();assert_eq!(t.text(),"Привет");
+        t.commit(" мир");assert_eq!(t.text(),"Привет мир");assert!(t.composition().is_none());
+        t.preedit("ж",0,1);t.blur();t.commit("x");assert_eq!(t.text(),"Привет мир");assert!(t.composition().is_none());
+    }
+    #[test] fn edits_move_and_delete_whole_graphemes_and_selection() {
+        let mut t=TextField::new("аe\u{301}👩‍💻б");t.focus();
+        t.left(false);t.backspace();assert_eq!(t.text(),"аe\u{301}б");
+        t.left(true);t.commit("X");assert_eq!(t.text(),"аXб");
+        t.left(false);t.delete();assert_eq!(t.text(),"аб");
+    }
+    #[test] fn joining_graphemes_keeps_caret_on_boundary() {
+        let mut t=TextField::new("👩💻");t.focus();t.left(false);t.commit("\u{200d}");
+        assert_eq!(t.text(),"👩‍💻");assert_eq!(t.caret(),t.text().len());
+        t.backspace();assert_eq!(t.text(),"");
+    }
+    #[test] fn filters_single_line_controls_and_ignores_unfocused_input() {
+        let mut t=TextField::new("x\ny");t.commit("bad");assert_eq!(t.text(),"xy");
+        t.focus();t.commit("\r\n\0ж");assert_eq!(t.text(),"xyж");
+    }
+}

@@ -10,7 +10,7 @@ If OS mouse capture is unavailable a warning is printed; dragging outside the
 window is then not guaranteed.
 
 It does **not** use a wgpu surface, render a model, open projects, handle text,
-IME, pen, real high-DPI/multi-monitor transitions, device loss,
+real IME, pen, real high-DPI/multi-monitor transitions, device loss,
 OBS or persistence. It is not an MVP, a production fallback, a benchmark or a
 platform-library decision. The existing WebView application is unchanged.
 The software renderer is deliberately a temporary way to exercise the window
@@ -128,7 +128,7 @@ reproducible release build and is not a Windows verification.
 
 ### Experimental multiple views
 
-Press `N` in a visible experiment window to open an additional view, or reuse a
+Press `Ctrl+N` in a visible experiment window to open an additional view, or reuse a
 previously closed (hidden) view. Each has its own split and pointer router;
 closing a child hides it and preserves its split for reopening, while closing
 the first window exits the experiment. The synthetic rig belongs to the one
@@ -148,3 +148,21 @@ one and continues with the other, and simulates a failed third initialization.
 No real multiple surfaces have been created or measured here. Multiwindow GPU
 lifecycle, cross-adapter displays, device loss and memory still require testing;
 no performance claim is made.
+
+### Text input preparation — not yet a usable field
+
+A field now receives SDL UTF-8 text and composition events and keeps a separate
+preedit from committed text. Cursor movement and deletion use the established
+`unicode-segmentation` crate (MIT/Apache-2.0), not byte-wise deletion. Focus
+loss cancels preedit and ignores late text; each view has its own committed text.
+The field background is drawn but **the characters, selection, caret and IME
+candidate placement are not yet rendered correctly**. Do not use this field for
+real editing. Clipboard, undo, selection by mouse, bidi, accessibility, script
+editor features and actual platform IME behavior are not implemented/tested.
+
+The SDL dummy smoke injects Cyrillic preedit/commit and focus-loss events into
+the normal queue. Rust tests cover Unicode grapheme and emoji editing. These are
+synthetic events, not evidence of real Russian keyboard/IME support. The local
+offline config used for this step additionally points to a temporary checkout of
+`unicode-segmentation` 1.12.0; the normal Cargo dependency is pinned to that
+version. Scripts compiling either window mode now also need Cargo dependencies.
