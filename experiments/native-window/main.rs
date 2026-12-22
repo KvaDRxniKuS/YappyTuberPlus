@@ -53,12 +53,14 @@ struct View { ratio:f32, router:Router, width:i32, height:i32, text:std::rc::Rc<
     #[cfg(surface)] pose_x:f32,
     #[cfg(surface)] fixture_mode:bool,
     #[cfg(surface)] fixture_cache:std::cell::RefCell<Option<FixtureCache>>,
+    #[cfg(surface)] fixture_scale:std::cell::Cell<Option<f64>>,
 }
 impl View {
     fn new(text:std::rc::Rc<std::cell::RefCell<native_window_rig_demo::text::TextField>>)->Self { Self{ratio:0.4,router:Router::default(),width:800,height:600,text,text_metrics:std::cell::RefCell::new(None),tabs:Vec::new(),active_tab:None,hint:None,motions:std::collections::HashMap::new(),ghosts:Vec::new(),motion_start:None,
         #[cfg(surface)] pose_x:0.,
         #[cfg(surface)] fixture_mode:false,
-        #[cfg(surface)] fixture_cache:std::cell::RefCell::new(None),} }
+        #[cfg(surface)] fixture_cache:std::cell::RefCell::new(None),
+        #[cfg(surface)] fixture_scale:std::cell::Cell::new(None),} }
     fn refresh_size(&mut self) { unsafe { host_size(&mut self.width,&mut self.height) } }
     fn tab_position(&self,id:u64,index:usize,now:Instant)->Point {
         let target=Point{x:8.+index as f32*64.,y:48.};
@@ -212,7 +214,9 @@ impl View {
                 let panel=Panel{x:bounds.x,y:bounds.y,width:bounds.width,height:bounds.height};
                 let mut cache=self.fixture_cache.borrow_mut();
                 if !cache.as_ref().is_some_and(|v|v.viewport==viewport && v.panel==panel) {
-                    let points=fixture_preview::project(fixture,viewport,panel)?;
+                    let scale=self.fixture_scale.get().or_else(||fixture_preview::initial_scale(fixture,panel));
+                    if let Some(scale)=scale {self.fixture_scale.set(Some(scale));}
+                    let points=fixture_preview::project_at_scale(fixture,viewport,panel,scale.unwrap_or(1.))?;
                     *cache=Some(FixtureCache{viewport,panel,points});
                 }
                 let points=&cache.as_ref().expect("fixture cache initialized").points;
@@ -320,7 +324,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         }
         for w in windows.iter_mut() {
             w.view.fixture_mode=enabled;w.dirty=true;
-            if !enabled {*w.view.fixture_cache.borrow_mut()=None;}
+            if !enabled {*w.view.fixture_cache.borrow_mut()=None;w.view.fixture_scale.set(None);}
         }
         return true;
     }
