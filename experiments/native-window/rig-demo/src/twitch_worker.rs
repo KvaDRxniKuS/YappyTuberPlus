@@ -121,5 +121,19 @@ fn spawn<S:Service>(service:S,config:Config)->TwitchWorker{
   let fake=Fake{messages:VecDeque::from([text(welcome),text(notification.clone()),text(notification),SocketMessage::Closed])};let worker=spawn(fake,Config{plan,channel:"test".into()});
   assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::AuthorizationCode(c) if c=="ABCD-1234"));assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::Live));assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::Notification(_)));assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::Error(_)));
  }
+ #[test] fn mocked_server_reconnect_keeps_subscription_and_deduplicates(){
+  let module=serde_json::json!({"config":{"source":{"transport":"twitch","mapping":[{"event":"channel.cheer"}]}}});let plan=TwitchPlan::compile(&module).unwrap();
+  let welcome=||serde_json::json!({"metadata":{"message_type":"session_welcome"},"payload":{"session":{"id":"session","keepalive_timeout_seconds":10}}});
+  let event=|id:&str|serde_json::json!({"metadata":{"message_type":"notification","message_id":id,"subscription_type":"channel.cheer"},"payload":{"subscription":{"id":"sub","type":"channel.cheer"},"event":{"bits":5}}});
+  let reconnect=serde_json::json!({"metadata":{"message_type":"session_reconnect"},"payload":{"session":{"reconnect_url":"wss://eventsub.wss.twitch.tv/ws?opaque"}}});
+  let fake=Fake{messages:VecDeque::from([text(welcome()),text(event("1")),text(reconnect),text(welcome()),text(event("1")),text(event("2")),SocketMessage::Closed])};
+  let worker=spawn(fake,Config{plan,channel:"test".into()});assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::AuthorizationCode(_)));assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::Live));
+  for id in ["1","2"]{let WorkerEvent::Notification(bytes)=worker.rx.recv_timeout(Duration::from_secs(3)).unwrap() else{panic!("missing event")};let v:Value=serde_json::from_slice(&bytes).unwrap();assert_eq!(v["metadata"]["message_id"],id);}
+  assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::Error(_)));
+ }
+ #[test] fn cancelled_worker_does_not_continue_authentication(){
+  let module=serde_json::json!({"config":{"source":{"transport":"twitch","mapping":[{"event":"channel.cheer"}]}}});let plan=TwitchPlan::compile(&module).unwrap();let fake=Fake{messages:VecDeque::new()};let worker=spawn(fake,Config{plan,channel:"test".into()});
+  assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::AuthorizationCode(_)));worker.cancel();assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::Error(_)));
+ }
  #[test] fn queue_overflow_is_error_not_silent_drop(){let(tx,_rx)=mpsc::sync_channel(1);send(&tx,WorkerEvent::Live).unwrap();assert!(send(&tx,WorkerEvent::Live).unwrap_err().contains("очеред"));}
 }
