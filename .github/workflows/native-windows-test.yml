@@ -240,6 +240,10 @@ jobs:
               if (!(Test-Path $target)) { Copy-Item $_.FullName $target }
             }
           }
+      - name: Package legacy and full distributions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
           # Separate optional diagnostic: never add its executable to the
           # updater archive, whose installed allowlist cannot accept it.
           New-Item -ItemType Directory -Force out/gpu-diagnostic | Out-Null
