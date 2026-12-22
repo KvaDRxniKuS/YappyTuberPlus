@@ -152,3 +152,9 @@ On rejection or setup failure the scene stays static; on a later connection or
 queue failure playback stops at the last frame. Automatic reconnect after an
 ordinary disconnect, multiple Twitch modules and real-service testing remain
 open. Mouse, audio, phone, images, GUI and visual parity also require testing.
+
+Press F8 to inspect the preview mode, last preparation error, opened inputs and
+prepared frame count. If animation is running, it also compares two successive
+CPU frames once. Zero changes in one tick do not rule out occasional motion;
+it does not measure FPS, mask changes, GPU output or visual parity. The report
+does not contain Twitch codes or tokens; review it before sharing.
