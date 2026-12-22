@@ -1,4 +1,5 @@
 $ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $text=Get-Content -LiteralPath 'experiments/native-window/updater/update.ps1' -Raw -Encoding UTF8
 $match=[regex]::Match($text,'(?m)^try\s*\{\s*\r?\n\s*\[Net\.ServicePointManager\]')
