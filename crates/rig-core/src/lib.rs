@@ -1,4 +1,5 @@
 pub mod project_history;
+pub mod instances;
 pub mod mesh_coordinator;
 pub mod mesh;
 pub mod mesh_wire;
