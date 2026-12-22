@@ -14,3 +14,7 @@ simulation or project; it isolates FIFO present concurrency. There is no frame
 cap and the parallel mode may load the GPU/CPU more. Stop if performance,
 temperatures or responsiveness are concerning. Device/driver behavior can
 vary. This test has not been validated on all Windows/GPU combinations.
+
+During live window resize, the probe keeps a constant triangle aspect ratio and
+redraws through SDL resize/expose events. Very small windows shrink it uniformly.
+This behavior is experimental and must be checked on a real Windows desktop.

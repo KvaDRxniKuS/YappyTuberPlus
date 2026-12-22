@@ -75,6 +75,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'updater tests failed' }
           Copy-Item experiments/native-window/updater/UPDATE-NATIVE-TEST.bat out/package/
           Copy-Item experiments/native-window/updater/START-NATIVE-TEST.bat out/package/
+          & cl.exe /nologo /std:c11 /O2 experiments/native-window/test_probe_geometry.c /Fe:out/test-probe-geometry.exe /Fo:out/test_probe_geometry.obj
+          if ($LASTEXITCODE -ne 0) { throw 'probe geometry test compilation failed' }
+          & out/test-probe-geometry.exe
+          if ($LASTEXITCODE -ne 0) { throw 'probe geometry tests failed' }
           New-Item -ItemType Directory -Force out/present-probe | Out-Null
           & cl.exe /nologo /std:c11 /O2 /DSDL_MAIN_HANDLED "/I$($sdl.DirectoryName)" "/I$($wgpu.DirectoryName)" experiments/native-window/present_probe.c /Fe:out/present-probe/present-probe.exe /Fo:out/present_probe.obj /link "$($sdlLib.FullName)" "$($wgpuLib.FullName)"
           if ($LASTEXITCODE -ne 0) { throw 'present probe compilation failed' }

@@ -5,10 +5,11 @@
 #include "wgpu_surface.c"
 #include <string.h>
 #include <math.h>
+#include "probe_geometry.h"
 #define MAX_WINDOWS 8
 
 typedef struct {
-    SDL_Window *window; Gpu gpu; SDL_Thread *thread; SDL_mutex *mutex;
+    SDL_Window *window; Gpu gpu; SDL_Thread *thread; SDL_mutex *mutex; Uint32 gpu_window_id;
     SDL_atomic_t width,height,active,stop;
     Uint64 frames,retries,errors; double present_sum,acquire_sum;
 } Probe;
@@ -18,10 +19,8 @@ static void tick(Probe *p) {
     int w=SDL_AtomicGet(&p->width),h=SDL_AtomicGet(&p->height);
     if(w<=0 || h<=0){SDL_Delay(10);return;}
     double seconds=(double)SDL_GetTicks64()/1000.0;
-    float x=(float)(0.6*sin(seconds*2.0));
-    float vertices[3][8]={{x-0.15f,-0.2f,0.9f,0.3f,0.2f,1.f,0,0},
-                           {x+0.15f,-0.2f,0.2f,0.8f,0.4f,1.f,0,0},
-                           {x,0.2f,0.2f,0.4f,0.9f,1.f,0,0}};
+    float vertices[3][8];
+    if(!probe_triangle(w,h,(float)sin(seconds*2.0),vertices))return;
     p->gpu.acquire_wall_ms=-1; p->gpu.present_wall_ms=-1;
     int result=draw_size(&p->gpu,w,h,&vertices[0][0],3);
     SDL_LockMutex(p->mutex);
@@ -30,6 +29,32 @@ static void tick(Probe *p) {
     else {p->errors++;SDL_AtomicSet(&quit_flag,1);}
     SDL_UnlockMutex(p->mutex);
     if(result==0)SDL_Delay(1);
+}
+typedef struct {
+    Probe *probes; int count,parallel; SDL_threadID main_thread;
+    SDL_atomic_t in_callback;
+} ResizeWatch;
+/* Windows SDL sends EXPOSED from its modal live-resize timer, even while
+ * SDL_PollEvent has not returned. Do not invoke SDL window APIs here.
+ * Only the main thread may draw the serial contexts; parallel workers own
+ * their contexts and observe the dimensions through atomics. */
+static int SDLCALL resize_watch(void *userdata,SDL_Event *event) {
+    ResizeWatch *watch=userdata;
+    if(event->type!=SDL_WINDOWEVENT || SDL_ThreadID()!=watch->main_thread)return 1;
+    int kind=event->window.event;
+    if(kind!=SDL_WINDOWEVENT_RESIZED && kind!=SDL_WINDOWEVENT_SIZE_CHANGED && kind!=SDL_WINDOWEVENT_EXPOSED)return 1;
+    for(int i=0;i<watch->count;i++)if(event->window.windowID==watch->probes[i].gpu_window_id) {
+        if(kind==SDL_WINDOWEVENT_RESIZED || kind==SDL_WINDOWEVENT_SIZE_CHANGED) {
+            SDL_AtomicSet(&watch->probes[i].width,event->window.data1);
+            SDL_AtomicSet(&watch->probes[i].height,event->window.data2);
+        }
+        if(!watch->parallel && kind==SDL_WINDOWEVENT_EXPOSED && SDL_AtomicCAS(&watch->in_callback,0,1)) {
+            for(int j=0;j<watch->count && !SDL_AtomicGet(&quit_flag);j++)tick(&watch->probes[j]);
+            SDL_AtomicSet(&watch->in_callback,0);
+        }
+        break;
+    }
+    return 1;
 }
 static int worker(void *arg) {
     Probe *p=arg;
@@ -56,8 +81,11 @@ int main(int argc,char **argv) {
         p[i].mutex=SDL_CreateMutex();if(!p[i].mutex)goto done;
         if(!gpu_open(&p[i].gpu,p[i].window)){fprintf(stderr,"GPU initialization failed\n");goto done;}
         int w,h;SDL_GetWindowSize(p[i].window,&w,&h);SDL_AtomicSet(&p[i].width,w);SDL_AtomicSet(&p[i].height,h);SDL_AtomicSet(&p[i].active,1);
+        p[i].gpu_window_id=SDL_GetWindowID(p[i].window);
         initialized++;
     }
+    ResizeWatch watch={.probes=p,.count=(int)count,.parallel=parallel,.main_thread=SDL_ThreadID()};
+    SDL_AddEventWatch(resize_watch,&watch);
     if(parallel)for(int i=0;i<count;i++) {
         p[i].thread=SDL_CreateThread(worker,"present-probe",&p[i]);
         if(!p[i].thread){fprintf(stderr,"thread: %s\n",SDL_GetError());goto done;}
@@ -94,6 +122,7 @@ int main(int argc,char **argv) {
     rc=0;
     for(int i=0;i<initialized;i++) {SDL_LockMutex(p[i].mutex);if(p[i].errors)rc=1;SDL_UnlockMutex(p[i].mutex);}
 done:
+    if(initialized==(int)count) SDL_DelEventWatch(resize_watch,&watch);
     for(int i=0;i<initialized;i++)SDL_AtomicSet(&p[i].stop,1);
     for(int i=0;i<initialized;i++)if(p[i].thread)SDL_WaitThread(p[i].thread,NULL);
     for(int i=0;i<MAX_WINDOWS;i++) {
