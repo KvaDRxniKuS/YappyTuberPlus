@@ -94,3 +94,7 @@ create this version-local launcher. The launcher remains in that version folder.
 Protocol 3: START-NATIVE-DX12.bat is included in each version archive and is
 installed alongside ui-surface.exe during update; no UI launch is required.
 Older root managers must first be replaced using the bootstrap migration kit.
+
+The version-local DX12 launcher sets NATIVE_UI_FONT to Windows Arial just as the
+root manager does. F6 geometry currently auto-fits the viewport panel, so its
+visual size changes as the panel or window grows; this is a test preview policy.
