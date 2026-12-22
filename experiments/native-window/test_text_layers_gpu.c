@@ -1,5 +1,6 @@
 /* Offscreen integration check: field and list text must coexist independently.
  * Requires the pinned wgpu-native SDK and an available adapter; not a GUI test. */
+#define SDL_MAIN_HANDLED
 #define WGPU_SURFACE_LIBRARY
 #include "wgpu_surface.c"
 #include <assert.h>
