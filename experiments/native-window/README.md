@@ -145,3 +145,9 @@ and any blocking; it is neither GPU execution time nor physical display FPS.
 The simulation targets roughly 60 ticks/s; the counter is not a benchmark or an
 OBS measurement. Counters reset after hide/minimize/restore. Compare windows
 without assuming RTSS reports each surface separately.
+
+A transferred tab now leaves a non-interactive animated visual ghost in its
+source panel while the remaining tabs move to their new positions; the target
+continues its own transition. Both are clipped to existing windows, so there is
+still no continuous desktop-spanning drag overlay or full detach animation.
+Only synthetic dummy input has tested this addition, not OS windowing or DPI.

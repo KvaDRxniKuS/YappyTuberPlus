@@ -30,14 +30,15 @@ struct Host;
 impl Drop for Host { fn drop(&mut self) { unsafe { host_close() } } }
 fn rect(x:f32,y:f32,width:f32,height:f32)->Rect { Rect{x,y,width,height} }
 fn node(id:u64,parent:Option<usize>,bounds:Rect,pointer:PointerBehavior)->Node {Node{id,parent,bounds,pointer}}
+struct Ghost { id:u64, motion:Motion, active:bool }
 struct View { ratio:f32, router:Router, width:i32, height:i32, text:std::rc::Rc<std::cell::RefCell<native_window_rig_demo::text::TextField>>,
     text_metrics:std::cell::RefCell<Option<(String,usize,usize,usize,[f32;3])>>,
     tabs:Vec<u64>,active_tab:Option<u64>,hint:Option<usize>,
-    motions:std::collections::HashMap<u64,Motion>,motion_start:Option<Instant>,
+    motions:std::collections::HashMap<u64,Motion>,ghosts:Vec<Ghost>,motion_start:Option<Instant>,
     #[cfg(surface)] pose_x:f32,
 }
 impl View {
-    fn new(text:std::rc::Rc<std::cell::RefCell<native_window_rig_demo::text::TextField>>)->Self { Self{ratio:0.4,router:Router::default(),width:800,height:600,text,text_metrics:std::cell::RefCell::new(None),tabs:Vec::new(),active_tab:None,hint:None,motions:std::collections::HashMap::new(),motion_start:None,
+    fn new(text:std::rc::Rc<std::cell::RefCell<native_window_rig_demo::text::TextField>>)->Self { Self{ratio:0.4,router:Router::default(),width:800,height:600,text,text_metrics:std::cell::RefCell::new(None),tabs:Vec::new(),active_tab:None,hint:None,motions:std::collections::HashMap::new(),ghosts:Vec::new(),motion_start:None,
         #[cfg(surface)] pose_x:0.,} }
     fn refresh_size(&mut self) { unsafe { host_size(&mut self.width,&mut self.height) } }
     fn tab_position(&self,id:u64,index:usize,now:Instant)->Point {
@@ -47,7 +48,7 @@ impl View {
             _=>target,
         }
     }
-    fn reset_motion(&mut self) {self.motions.clear();self.motion_start=None;}
+    fn reset_motion(&mut self) {self.motions.clear();self.ghosts.clear();self.motion_start=None;}
     fn layout(&self)->(Layout,Vec<Rect>) {
         let vp=rect(0.,0.,self.width.max(0) as f32,self.height.max(0) as f32);
         let nodes=vec![dock::Node{id:1,kind:dock::Kind::Split{axis:Axis::Horizontal,ratio:self.ratio,first:1,second:2}},
@@ -64,6 +65,11 @@ impl View {
             nodes.push(node(5,Some(2),model,PointerBehavior::PassThrough));nodes};
         let nodes={let mut nodes=nodes;let left=bounds[1];
             let now=Instant::now();
+            let progress=self.motion_start.map(|start|now.saturating_duration_since(start).as_secs_f32()/TAB_MOTION.as_secs_f32()).unwrap_or(1.);
+            for ghost in &self.ghosts {
+                let p=ghost.motion.sample(progress);
+                nodes.push(node(ghost.id,Some(1),rect(p.x,p.y,60.,24.),PointerBehavior::PassThrough));
+            }
             for (i,id) in self.tabs.iter().enumerate() {
                 let p=self.tab_position(*id,i,now);
                 nodes.push(node(*id,Some(1),rect(p.x,p.y,60.,24.),PointerBehavior::Target));
@@ -137,6 +143,10 @@ impl View {
             }
         }
         let tab_start=layout.len()-4-self.tabs.len();
+        for (i,ghost) in self.ghosts.iter().enumerate() {if let Some(b)=layout.clip(tab_start-self.ghosts.len()+i) {
+            let color=if ghost.active {(90,130,180)}else{(55,75,100)};
+            if unsafe{host_rect(b.x,b.y,b.width,b.height,color.0,color.1,color.2)}==0{return Err("SDL ghost drawing failed".into());}
+        }}
         for (i,id) in self.tabs.iter().enumerate() {if let Some(b)=layout.clip(tab_start+i) {
             let color=if Some(*id)==self.active_tab {(90,130,180)}else{(55,75,100)};
             if unsafe{host_rect(b.x,b.y,b.width,b.height,color.0,color.1,color.2)}==0{return Err("SDL tab failed".into());}
@@ -165,6 +175,8 @@ impl View {
             Rectangle{node:3,color:[180./255.,180./255.,180./255.,1.]},
             Rectangle{node:4,color:[0.9,0.7,0.2,1.]}];
         let tab_start=layout.len()-4-self.tabs.len();
+        for (i,ghost) in self.ghosts.iter().enumerate() {commands.push(Rectangle{node:tab_start-self.ghosts.len()+i,
+            color:if ghost.active {[0.35,0.51,0.71,1.]}else{[0.22,0.29,0.39,1.]}});}
         for (i,id) in self.tabs.iter().enumerate() {commands.push(Rectangle{node:tab_start+i,
             color:if Some(*id)==self.active_tab {[0.35,0.51,0.71,1.]}else{[0.22,0.29,0.39,1.]}});}
         commands.push(Rectangle{node:layout.len()-4,color:[0.94,0.75,0.24,1.]});
@@ -207,6 +219,17 @@ fn sync_tabs(windows:&mut [WindowView],workspace:&Workspace) {
             let p=w.view.tab_position(*id,i,now);old.insert(*id,Point{x:p.x+x as f32,y:p.y+y as f32});
         }
     }
+    // New locations in screen coordinates; used only for visual ghosts.
+    let mut destinations=std::collections::HashMap::new();
+    for w in windows.iter() {
+        let(mut x,mut y)=(0,0);
+        if unsafe{host_window_position(w.id,&mut x,&mut y)}==0 {continue;}
+        if let Some(g)=workspace.group(group(w.id)) {
+            for (i,id) in g.tabs().iter().enumerate() {
+                destinations.insert(*id,Point{x:x as f32+8.+i as f32*64.,y:y as f32+48.});
+            }
+        }
+    }
     for w in windows.iter_mut() {
         if let Some(g)=workspace.group(group(w.id)) {
             if w.view.tabs!=g.tabs() {
@@ -217,7 +240,17 @@ fn sync_tabs(windows:&mut [WindowView],workspace:&Workspace) {
                     let from=old.get(id).filter(|_|positioned).map(|p|Point{x:p.x-wx as f32,y:p.y-wy as f32}).unwrap_or(to);
                     if (from.x-to.x).abs()>0.01 || (from.y-to.y).abs()>0.01 {motions.insert(*id,Motion{from,to});}
                 }
-                w.view.tabs=g.tabs().to_vec();w.view.motion_start=if motions.is_empty(){None}else{Some(now)};w.view.motions=motions;
+                let mut ghosts=Vec::new();
+                if positioned {
+                    for id in &w.view.tabs {
+                        if g.tabs().contains(id) {continue;}
+                        if let (Some(from),Some(to))=(old.get(id),destinations.get(id)) {
+                            let local=|p:&Point|Point{x:p.x-wx as f32,y:p.y-wy as f32};
+                            ghosts.push(Ghost{id:*id,motion:Motion{from:local(from),to:local(to)},active:w.view.active_tab==Some(*id)});
+                        }
+                    }
+                }
+                w.view.tabs=g.tabs().to_vec();w.view.motion_start=if motions.is_empty() && ghosts.is_empty(){None}else{Some(now)};w.view.motions=motions;w.view.ghosts=ghosts;
             }
             w.view.active_tab=g.active();w.view.hint=None;w.dirty=true;
         }
@@ -459,6 +492,9 @@ fn multi_smoke(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32
     if workspace.location(101)!=Some(group(main_id)) || windows[1].view.hint!=Some(0) || windows[0].view.hint.is_some() || windows[0].view.motion_start.is_some() {return Err("drag hint changed membership, animated or leaked".into());}
     assert_ne!(unsafe{host_test_mouse(5,12,55)},0);pump(windows,workspace,main_id,5,child_id)?;
     if workspace.location(101)!=Some(group(child_id)) || !workspace.valid() || windows[0].view.motion_start.is_none() || windows[1].view.motion_start.is_none() {return Err("cross-window tab move/animation failed".into());}
+    if windows[0].view.ghosts.len()!=1 || windows[0].view.ghosts[0].id!=101 {return Err("source tab exit animation missing".into());}
+    let (ghost_layout,_)=windows[0].view.layout();
+    if matches!(ghost_layout.hit_test(12.,55.),Some(native_ui_core::Hit::Target(101))) {return Err("transferred ghost is interactive".into());}
     if !std::rc::Rc::ptr_eq(&windows[0].view.text,&windows[1].view.text) || windows[1].view.text.borrow().text()!="Привет черновик" {return Err("draft lost during move".into());}
     let (main_layout,_)=windows[0].view.layout();let (child_layout,_)=windows[1].view.layout();
     if main_layout.clip(main_layout.len()-3).is_some() || child_layout.clip(child_layout.len()-3).is_none() {return Err("text view remained in wrong window".into());}
