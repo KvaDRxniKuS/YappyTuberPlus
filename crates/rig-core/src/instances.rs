@@ -4,7 +4,7 @@
 //! scheduler, deliver frames, render, own project files, or replace the current
 //! native scheduler. Event queues and marks must be scoped by the caller: this
 //! primitive cannot distinguish an old event from a new event in those channels.
-use crate::{runtime::Rig, Frame, InputValues, RigPreset};
+use crate::{runtime::Rig, BaseUpdate, Frame, InputValues, RigPreset};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -21,6 +21,7 @@ pub enum Error {
     TimeWentBackwards,
     IdExhausted,
     InvalidPreset(String),
+    InvalidBaseUpdate(String),
 }
 
 struct Instance {
@@ -63,6 +64,23 @@ impl Instances {
         if item.mode==Mode::Stopped { return Err(Error::CannotPauseStopped); }
         item.mode=Mode::Paused;
         Ok(())
+    }
+    /// Apply validated base poses to one existing rig without resetting its
+    /// clock, event history, physics or input edges. This is deliberately not
+    /// a renderer transaction; callers must stage scene/GPU changes separately.
+    /// Both the live rig and the preset used by `stop` are updated together.
+    pub fn update_bases(&mut self,id:InstanceId,updates:&[BaseUpdate])->Result<(),Error> {
+        let item=self.items.get_mut(&id).ok_or(Error::MissingInstance)?;
+        let indices:HashMap<&str,usize>=item.preset.objects.iter().enumerate().map(|(i,o)|(o.id.as_str(),i)).collect();
+        let mut seen=std::collections::HashSet::new();let mut targets=Vec::with_capacity(updates.len());
+        for update in updates {
+            let index=*indices.get(update.id.as_str()).ok_or_else(||Error::InvalidBaseUpdate("unknown object".into()))?;
+            if !seen.insert(update.id.as_str()){return Err(Error::InvalidBaseUpdate("duplicate object".into()));}
+            let b=&update.base;if [b.x,b.y,b.rotation,b.size_x,b.size_y,b.skew_x,b.skew_y,b.opacity,b.visible,b.layer].iter().any(|v|!v.is_finite()) {return Err(Error::InvalidBaseUpdate("nonfinite base".into()));}
+            targets.push(index);
+        }
+        for (index,update) in targets.into_iter().zip(updates) {item.preset.objects[index].base=update.base.clone();}
+        item.rig.update_base(updates);Ok(())
     }
     /// Recreate only this rig, with no frame emitted. The caller supplies any
     /// desired neutral frame and delivery sequence. Other instances are intact.
@@ -144,6 +162,41 @@ mod tests {
         s.pause(id).unwrap();s.play(id).unwrap();let after=s.tick(id,20.,input(1.)).unwrap().unwrap();
         assert_eq!(before.physics["physics.tail"][1].x,after.physics["physics.tail"][1].x);
         assert_eq!(after.dt,0.);assert_eq!(after.time,before.time);
+    }
+    #[test]
+    fn base_updates_preserve_event_history_clock_pause_and_stop_baseline() {
+        let mut cfg=preset();cfg.globals="event click() { mouse.left.up }\non click {\n a = a + 1\n}".into();
+        let mut s=Instances::new();let id=s.create(cfg).unwrap();s.play(id).unwrap();
+        let values=|n|{let mut v=input(0.);v.values.insert("mouse.left".into(),n);v};
+        s.tick(id,0.,values(0.)).unwrap();let before=s.tick(id,1.,values(1.)).unwrap().unwrap();assert_eq!(before.globals["a"],1.);
+        let base=crate::BasePose{x:25.,rotation:45.,..Default::default()};let update=BaseUpdate{id:"o".into(),base};
+        s.update_bases(id,&[update]).unwrap();let after=s.tick(id,2.,values(1.)).unwrap().unwrap();
+        assert_eq!(after.time,2.);assert_eq!(after.seq,before.seq+1);assert_eq!(after.globals["a"],1.);
+        assert_eq!(s.items[&id].preset.objects[0].base.x,25.);
+        s.pause(id).unwrap();s.update_bases(id,&[BaseUpdate{id:"o".into(),base:crate::BasePose{x:37.,..Default::default()}}]).unwrap();
+        assert_eq!(s.mode(id),Ok(Mode::Paused));s.play(id).unwrap();let resumed=s.tick(id,5.,values(1.)).unwrap().unwrap();assert_eq!(resumed.time,2.);assert_eq!(resumed.globals["a"],1.);
+        s.stop(id).unwrap();assert_eq!(s.items[&id].preset.objects[0].base.x,37.);
+    }
+    #[test]
+    fn base_update_does_not_reset_physics_or_perturb_other_instances(){
+        let mut cfg=preset();cfg.physics=serde_json::from_value(json!([{
+            "name":"physics.tail","gainX":100,"x":[{"param":"mouse.x","weight":1,"mode":"sum"}],
+            "nodes":[{"name":"tip","length":60,"rest":30,"stiffness":30,"damping":6,"output":"angle"}]
+        }])).unwrap();
+        let mut s=Instances::new();let a=s.create(cfg.clone()).unwrap();let b=s.create(cfg).unwrap();s.play(a).unwrap();s.play(b).unwrap();
+        for (t,x) in [(0.,0.),(0.1,1.),(0.2,1.)] {s.tick(a,t,input(x)).unwrap();s.tick(b,t,input(x)).unwrap();}
+        s.update_bases(a,&[BaseUpdate{id:"o".into(),base:crate::BasePose{x:25.,..Default::default()}}]).unwrap();
+        let fa=s.tick(a,0.3,input(1.)).unwrap().unwrap();let fb=s.tick(b,0.3,input(1.)).unwrap().unwrap();
+        assert_eq!(fa.time,fb.time);assert_eq!(fa.seq,fb.seq);assert_eq!(fa.physics["physics.tail"][1].x,fb.physics["physics.tail"][1].x);
+        assert_eq!(s.items[&b].preset.objects[0].base.x,0.);
+    }
+    #[test]
+    fn base_updates_reject_invalid_batch_without_partial_mutation(){
+        let mut s=Instances::new();let id=s.create(preset()).unwrap();let good=BaseUpdate{id:"o".into(),base:crate::BasePose{x:5.,..Default::default()}};
+        let unknown=BaseUpdate{id:"missing".into(),base:Default::default()};assert!(matches!(s.update_bases(id,&[good.clone(),unknown]),Err(Error::InvalidBaseUpdate(_))));
+        assert_eq!(s.items[&id].preset.objects[0].base.x,0.);assert!(s.update_bases(id,&[good.clone(),good]).is_err());
+        let bad=BaseUpdate{id:"o".into(),base:crate::BasePose{x:f64::NAN,..Default::default()}};assert!(s.update_bases(id,&[bad]).is_err());
+        assert_eq!(s.items[&id].preset.objects[0].base.x,0.);s.play(id).unwrap();assert_eq!(s.tick(id,0.,input(0.)).unwrap().unwrap().time,0.);
     }
     #[test]
     fn invalid_time_and_missing_instance_are_rejected_without_advancing() {
