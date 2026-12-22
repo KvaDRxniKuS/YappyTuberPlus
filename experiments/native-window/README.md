@@ -161,3 +161,12 @@ project, evaluate modules, render, save or establish compatibility. Unknown
 fields remain in the in-memory JSON; there is deliberately no save function.
 Do not use this as a replacement for the current application. The included
 100-object project fixture has been inspected by a unit test, not rendered.
+
+For an opt-in CSV, supply `--metrics-csv path/to/new-file.csv` to the GPU
+executable. The file must not already exist; it contains only elapsed seconds,
+window ID, successful present calls/s, draw wall mean/max and acquire retries.
+No project names, paths, image content or OBS data are recorded. Writing/flushing
+it has overhead, and it is not a measurement of GPU execution, actual displayed
+frames, capture latency or OBS output. Stop with the main window close. Compare
+with the same prototype and scene under identical capture settings; use OBS's
+own statistics independently and record its source type and configuration.

@@ -332,9 +332,22 @@ fn main()->Result<(),String> {
         println!("No assets opened, project saved, model rendered, compatibility established, or modules evaluated.");
         return Ok(());
     }
+    #[cfg(surface)]
+    let metrics_path={
+        let matches:Vec<_>=args.iter().enumerate().filter(|(_,s)|*s=="--metrics-csv").map(|(i,_)|i).collect();
+        if matches.len()>1 {return Err("--metrics-csv may be specified only once".into());}
+        if let Some(&i)=matches.first() {
+            Some(args.get(i+1).filter(|p|!p.is_empty() && !p.to_string_lossy().starts_with("--")).ok_or("--metrics-csv requires a new output file")?.clone())
+        } else {None}
+    };
     let main_id=unsafe {host_open()};
     if main_id==0 {unsafe{host_close()};return Err("cannot open SDL window".into());}
     let _host=Host;
+    #[cfg(surface)]
+    let mut metrics=if let Some(path)=metrics_path {
+        let file=std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e|format!("cannot create new metrics file: {e}"))?;
+        Some(native_window_rig_demo::diagnostic_log::CsvLog::new(std::io::BufWriter::new(file)).map_err(|e|format!("cannot write metrics header: {e}"))?)
+    } else {None};
     let text=std::rc::Rc::new(std::cell::RefCell::new(native_window_rig_demo::text::TextField::new("Привет")));
     let mut windows=vec![WindowView::new(main_id,text)];
     let mut workspace=Workspace::default();workspace.add_group(group(main_id)).map_err(|e|format!("{e:?}"))?;
@@ -376,6 +389,7 @@ fn main()->Result<(),String> {
             #[cfg(surface)] {
                 let end=Instant::now();
                 if let Some(report)=w.stats.record(end.duration_since(started),end.duration_since(draw_start),drawn) {
+                    if let Some(log)=metrics.as_mut() {log.sample(end.duration_since(started).as_secs_f64(),w.id,report).map_err(|e|format!("metrics write failed: {e}"))?;}
                     let title=format!("Window {} | present {:.1}/s | draw wall avg {:.2} max {:.2} ms | retries {}",w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,report.retries);
                     if let Ok(title)=std::ffi::CString::new(title) {unsafe{host_set_title(title.as_ptr())};}
                 }
