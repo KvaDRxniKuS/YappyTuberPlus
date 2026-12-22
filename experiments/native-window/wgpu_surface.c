@@ -6,10 +6,16 @@
 #include <wgpu.h>
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef NATIVE_PROBE_QUEUE_GATE
+#include "probe_queue_gate.h"
+#endif
 
 typedef struct SharedGpu {
     WGPUInstance instance; WGPUAdapter adapter; WGPUDevice device; WGPUQueue queue;
     size_t refs;
+#ifdef NATIVE_PROBE_QUEUE_GATE
+    ProbeQueueGate queue_gate;
+#endif
 } SharedGpu;
 /* Single event thread only. Every live surface holds one reference. */
 static SharedGpu *shared_gpu;
@@ -53,6 +59,9 @@ static void gpu_close(Gpu *g) {
             if(s->device)wgpuDeviceRelease(s->device);
             if(s->adapter)wgpuAdapterRelease(s->adapter);
             if(s->instance)wgpuInstanceRelease(s->instance);
+#ifdef NATIVE_PROBE_QUEUE_GATE
+            probe_gate_destroy(&s->queue_gate);
+#endif
             shared_gpu=NULL;free(s);
         }
     } else {
@@ -69,6 +78,9 @@ static int share_acquire(Gpu *g,int *first) {
     if(*first) {
         shared_gpu=calloc(1,sizeof(*shared_gpu));if(!shared_gpu)return 0;
         shared_gpu->refs=1;g->shared=shared_gpu;
+#ifdef NATIVE_PROBE_QUEUE_GATE
+        if(!probe_gate_init(&shared_gpu->queue_gate))return 0;
+#endif
         shared_gpu->instance=wgpuCreateInstance(NULL);if(!shared_gpu->instance)return 0;
     } else {
         if(shared_gpu->refs==SIZE_MAX)return 0;
@@ -249,8 +261,23 @@ static int encode(Gpu *g,WGPUCommandEncoder encoder,WGPUTextureView view,uint32_
 static int draw_size(Gpu *g,int w,int h,const float *vertices,uint32_t count) {
     if((count && !vertices) || count%3) return -1;
     if(w<=0 || h<=0)return 0;
-    if(w!=g->width || h!=g->height)configure(g,w,h);
-    if(!upload(g,vertices,count) || !upload_text_quad(g))return -1;
+    if(w!=g->width || h!=g->height) {
+#ifdef NATIVE_PROBE_QUEUE_GATE
+        if(!probe_gate_enter(&g->shared->queue_gate))return -1;
+#endif
+        configure(g,w,h);
+#ifdef NATIVE_PROBE_QUEUE_GATE
+        probe_gate_leave(&g->shared->queue_gate);
+#endif
+    }
+#ifdef NATIVE_PROBE_QUEUE_GATE
+    if(!probe_gate_enter(&g->shared->queue_gate))return -1;
+#endif
+    int uploaded=upload(g,vertices,count) && upload_text_quad(g);
+#ifdef NATIVE_PROBE_QUEUE_GATE
+    probe_gate_leave(&g->shared->queue_gate);
+#endif
+    if(!uploaded)return -1;
     WGPUSurfaceTexture texture=WGPU_SURFACE_TEXTURE_INIT;
     Uint64 frequency=SDL_GetPerformanceFrequency(),before=SDL_GetPerformanceCounter();
     wgpuSurfaceGetCurrentTexture(g->surface,&texture);
@@ -267,7 +294,13 @@ static int draw_size(Gpu *g,int w,int h,const float *vertices,uint32_t count) {
     if(!encode(g,encoder,view,count)) {wgpuCommandEncoderRelease(encoder);wgpuTextureViewRelease(view);wgpuTextureRelease(texture.texture);return -1;}
     WGPUCommandBuffer commands=wgpuCommandEncoderFinish(encoder,NULL);wgpuCommandEncoderRelease(encoder);
     if(!commands) {wgpuTextureViewRelease(view);wgpuTextureRelease(texture.texture);return -1;}
+#ifdef NATIVE_PROBE_QUEUE_GATE
+    if(!probe_gate_enter(&g->shared->queue_gate)) {wgpuCommandBufferRelease(commands);wgpuTextureViewRelease(view);wgpuTextureRelease(texture.texture);return -1;}
+#endif
     wgpuQueueSubmit(g->queue,1,&commands);wgpuCommandBufferRelease(commands);
+#ifdef NATIVE_PROBE_QUEUE_GATE
+    probe_gate_leave(&g->shared->queue_gate);
+#endif
     before=SDL_GetPerformanceCounter();WGPUStatus result=wgpuSurfacePresent(g->surface);after=SDL_GetPerformanceCounter();
     if(frequency && after>=before)g->present_wall_ms=(double)(after-before)*1000.0/(double)frequency;
     wgpuTextureViewRelease(view);wgpuTextureRelease(texture.texture);

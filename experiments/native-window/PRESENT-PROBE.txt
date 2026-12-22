@@ -20,3 +20,7 @@ The triangle and its horizontal travel have a fixed size in SDL logical units,
 relative to the viewport center; a small window clips the scene. No resize
 changes its simulation trajectory. Physical size across mixed DPI displays is
 not yet verified. Live resize must be checked on a real Windows desktop.
+
+The parallel test synchronizes GPU queue writes/submissions with surface resize
+configuration but leaves present calls outside the gate. This is an experimental
+race mitigation, not proof of the cause or a production-ready concurrency design.

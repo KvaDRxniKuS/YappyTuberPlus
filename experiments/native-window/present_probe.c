@@ -2,6 +2,7 @@
  * SDL windows/events stay on the main thread. Each worker owns one Gpu until
  * joined. This is NOT the editor, a GPU benchmark, or a production design. */
 #define WGPU_SURFACE_LIBRARY
+#define NATIVE_PROBE_QUEUE_GATE
 #include "wgpu_surface.c"
 #include <string.h>
 #include <math.h>

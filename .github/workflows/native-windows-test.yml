@@ -94,6 +94,11 @@ jobs:
           Get-ChildItem $ttfLib.DirectoryName -Filter '*.dll' | Copy-Item -Destination out/package/
           Get-ChildItem "$env:RUNNER_TEMP/wgpu" -Filter 'wgpu_native.dll' -Recurse | Copy-Item -Destination out/package/
           foreach ($name in @('SDL2.dll','SDL2_ttf.dll','wgpu_native.dll')) { if (!(Test-Path "out/package/$name")) { throw "Missing $name" } }
+          Copy-Item out/package/SDL2.dll out/SDL2.dll
+          & cl.exe /nologo /std:c11 /O2 /DSDL_MAIN_HANDLED "/I$($sdl.DirectoryName)" experiments/native-window/test_probe_queue_gate.c /Fe:out/test-probe-gate.exe /Fo:out/test_probe_gate.obj /link "$($sdlLib.FullName)"
+          if ($LASTEXITCODE -ne 0) { throw 'probe queue gate test compilation failed' }
+          & out/test-probe-gate.exe
+          if ($LASTEXITCODE -ne 0) { throw 'probe queue gate test failed' }
           Copy-Item out/package/SDL2.dll out/present-probe/
           Copy-Item out/package/wgpu_native.dll out/present-probe/
           & out/present-probe/present-probe.exe --help
