@@ -129,8 +129,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag="native-test-e287965b-${{ github.run_id }}-${{ github.run_attempt }}"
-          gh release create $tag out/YappyTuberPlus-native-windows-test.zip out/SHA256SUMS.txt --target '${{ github.sha }}' --prerelease --title "Native prototype test $tag" --notes "Unsigned experimental prototype. Not the application. Windows Defender availability and build status: https://github.com/KvaDRxniKuS/YappyTuberPlus/actions/runs/${{ github.run_id }} . The hash is an integrity check, not an antivirus verdict."
-          if ($LASTEXITCODE -ne 0) { throw 'Test release publication failed' }
+          $result = gh release create $tag out/YappyTuberPlus-native-windows-test.zip out/SHA256SUMS.txt --target '${{ github.sha }}' --prerelease --title "Native prototype test $tag" --notes "Unsigned experimental prototype. Not the application. Windows Defender availability and build status: https://github.com/KvaDRxniKuS/YappyTuberPlus/actions/runs/${{ github.run_id }} . The hash is an integrity check, not an antivirus verdict." 2>&1
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error title=Release publication failed::$result"; throw 'Test release publication failed' }
+          Write-Output $result
       - name: Upload test archive
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
