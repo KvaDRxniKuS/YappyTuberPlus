@@ -73,8 +73,9 @@ jobs:
           Remove-Item out/package/native-test-manager.pdb -ErrorAction SilentlyContinue
           rustc --edition=2021 --target x86_64-pc-windows-msvc --test experiments/native-window/updater/manager.rs -o out/updater-tests.exe
           if ($LASTEXITCODE -ne 0) { throw 'updater tests did not compile' }
-          & out/updater-tests.exe
-          if ($LASTEXITCODE -ne 0) { throw 'updater tests failed' }
+          $updaterTestOutput=& out/updater-tests.exe 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { Write-Output ('::error title=Updater test details::'+$updaterTestOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')); throw 'updater tests failed' }
+          Write-Output $updaterTestOutput
           $launcherTest=Join-Path $env:RUNNER_TEMP 'native launcher test'
           New-Item -ItemType Directory -Force $launcherTest | Out-Null
           $stub='fn main(){use std::{env,fs,process};if env::var("NATIVE_WGPU_BACKEND").as_deref()!=Ok("dx12") || env::args().nth(1).as_deref()!=Some("run"){process::exit(3)}fs::write(env::var_os("YAPPY_LAUNCH_TEST_OUT").unwrap(),b"ok").unwrap();}'
