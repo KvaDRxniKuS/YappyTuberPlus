@@ -25,6 +25,7 @@ pub enum Error {
     StaleBaseUpdate(String),
 }
 
+#[derive(Clone)]
 struct Instance {
     preset: RigPreset,
     rig: Rig,
@@ -53,6 +54,16 @@ impl Instances {
         self.items.insert(id, Instance { preset, rig, mode:Mode::Stopped, last_tick:None, rebase:false });
         self.next_id=next;
         Ok(id)
+    }
+    /// Create an isolated copy of one live instance, including time, physics,
+    /// event edges and runtime history. A fork is only a speculative snapshot:
+    /// publishing it requires the caller to guard against *all* live changes,
+    /// including input, time, pause/resume and project/scene revisions.
+    /// Expressions are shared immutably, while mutable state is independent.
+    pub fn fork(&self,id:InstanceId)->Result<Instances,Error> {
+        let instance=self.items.get(&id).ok_or(Error::MissingInstance)?.clone();
+        let mut items=HashMap::new();items.insert(id,instance);
+        Ok(Instances{next_id:id.0,items})
     }
     pub fn mode(&self, id: InstanceId) -> Result<Mode, Error> {
         self.items.get(&id).map(|item|item.mode).ok_or(Error::MissingInstance)
@@ -194,6 +205,34 @@ mod tests {
         s.pause(id).unwrap();s.update_bases(id,&[BaseUpdate{id:"o".into(),base:crate::BasePose{x:37.,..Default::default()}}]).unwrap();
         assert_eq!(s.mode(id),Ok(Mode::Paused));s.play(id).unwrap();let resumed=s.tick(id,5.,values(1.)).unwrap().unwrap();assert_eq!(resumed.time,2.);assert_eq!(resumed.globals["a"],1.);
         s.stop(id).unwrap();assert_eq!(s.items[&id].preset.objects[0].base.x,37.);
+    }
+    #[test]
+    fn fork_preserves_timed_event_and_physics_without_mutating_live_instance(){
+        let mut cfg=preset();
+        cfg.globals="event speak() { mic.talking > 0.5 in 0.3 }\non speak {\n ticks = ticks + 1\n}".into();
+        cfg.physics=serde_json::from_value(json!([{
+            "name":"physics.tail","gainX":100,"x":[{"param":"mouse.x","weight":1,"mode":"sum"}],
+            "nodes":[{"name":"tip","length":60,"rest":30,"stiffness":30,"damping":6,"output":"angle"}]
+        }])).unwrap();
+        let values=|x|{let mut v=input(x);v.values.insert("mic.talking".into(),1.);v};
+        let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();
+        live.tick(id,0.,values(0.)).unwrap();live.tick(id,0.2,values(1.)).unwrap();
+        let mut candidate=live.fork(id).unwrap();
+        let before=BasePose::default();let after=BasePose{x:25.,..before.clone()};
+        candidate.compare_and_update_bases(id,&[BaseChange{id:"o".into(),before:before.clone(),after:after.clone()}]).unwrap();
+        let staged=candidate.tick(id,0.4,values(1.)).unwrap().unwrap();
+        let current=live.tick(id,0.4,values(1.)).unwrap().unwrap();
+        assert_eq!(staged.time,current.time);assert_eq!(staged.seq,current.seq);
+        assert_eq!(staged.globals["ticks"],1.);assert_eq!(current.globals["ticks"],1.);
+        assert_eq!(staged.physics["physics.tail"][1].x,current.physics["physics.tail"][1].x);
+        assert_eq!(live.items[&id].preset.objects[0].base,before);assert_eq!(candidate.items[&id].preset.objects[0].base,after);
+        candidate.tick(id,0.8,values(0.)).unwrap();
+        assert!(live.tick(id,0.5,values(1.)).is_ok());
+        live.pause(id).unwrap();let mut paused=live.fork(id).unwrap();
+        assert_eq!(paused.mode(id),Ok(Mode::Paused));paused.play(id).unwrap();
+        assert_eq!(paused.tick(id,5.,values(1.)).unwrap().unwrap().dt,0.);
+        assert_eq!(live.mode(id),Ok(Mode::Paused));
+        live.remove(id).unwrap();assert!(matches!(live.fork(id),Err(Error::MissingInstance)));
     }
     #[test]
     fn compare_and_update_rejects_stale_candidates_atomically(){

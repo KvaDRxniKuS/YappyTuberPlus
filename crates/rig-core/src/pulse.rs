@@ -53,7 +53,7 @@ fn integral(p:&Pulse,time:f64)->f64 {
  }
  sum
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct PulseRuntime {cycles:BTreeMap<String,f64>}
 impl PulseRuntime {
  pub fn reset(&mut self){self.cycles.clear();}

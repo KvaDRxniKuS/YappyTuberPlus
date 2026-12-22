@@ -291,6 +291,9 @@ enum RuntimeState {
     },
 }
 
+// Compiled expressions stay in shared Arc allocations: in_state keys are
+// expression addresses, so a snapshot must not deep-clone their AST nodes.
+#[derive(Clone)]
 pub struct Rig {
     signal_runtime: crate::pulse::PulseRuntime,
     physics: crate::physics::Physics,

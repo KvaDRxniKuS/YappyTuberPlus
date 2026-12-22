@@ -47,6 +47,11 @@ impl ProjectMotion {
         instances.play(id).map_err(|e|format!("rig start: {e:?}"))?;
         Ok(Self{instances,id})
     }
+    /// Snapshot for speculative preparation only. This does not publish a
+    /// frame or prove that the original clock, inputs or project stayed current.
+    pub fn fork(&self)->Result<Self,String>{
+        Ok(Self{instances:self.instances.fork(self.id).map_err(|e|format!("rig fork: {e:?}"))?,id:self.id})
+    }
     /// Rig-only base update; this does not update scene geometry or GPU state.
     pub fn update_bases(&mut self,updates:&[rig_core::BaseUpdate])->Result<(),String>{self.instances.update_bases(self.id,updates).map_err(|e|format!("rig base update: {e:?}"))}
     pub fn compare_and_update_bases(&mut self,changes:&[rig_core::instances::BaseChange])->Result<(),String>{self.instances.compare_and_update_bases(self.id,changes).map_err(|e|format!("rig base update: {e:?}"))}
