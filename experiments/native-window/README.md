@@ -113,3 +113,25 @@ exercised with synthetic SDL dummy events. Nested docking, group transfer and a
 full detach animation remain unimplemented. A dummy multiwindow test sends synthetic drag/drop events to move
 a tab to another view and back, checks hint-only behavior, detach and simulated
 window-creation rollback, and is not an OS drag test.
+
+## Windows cross-build experiment
+
+`build-windows-cross.sh` builds the GPU prototype for `x86_64-pc-windows-gnu`
+using local SDKs; it does not download or package dependencies. Install that
+Rust target and supply absolute paths via `WINDOWS_CC`, `WINDOWS_AR`,
+`SDL_INCLUDE` (SDL2 and SDL_ttf headers), `SDL_LIB`, `SDL_TTF_LIB`,
+`WGPU_INCLUDE`, and `WGPU_LIB` (matching import library). Cargo needs its normal
+dependencies; the optional `RIG_DEMO_OFFLINE_CONFIG` is for local offline
+patches. Output is `.cache/native-window-windows/ui-surface.exe`.
+
+One Linux cross-link succeeded with Rust 1.88, Zig 0.14 dev, SDL 2.26.5 /
+SDL_ttf 2.20.2 and wgpu-native from `@wgpu-bun/win32-x64` 29.1.0. That
+local Zig setup needed a wrapper translating Rust's GNU linker flags, using
+Zig's CRT and `-lunwind`, and a generated import library for wgpu exports; it
+is not a supported or reproducible distribution toolchain as-is. Zig warned
+about a deprecated 3DNow header. The resulting PE imports SDL2, SDL2_ttf,
+wgpu-native and Windows system libraries. It was **not run on Windows**; link
+success does not verify ABI, text, GPU presentation, multiwindow, IME or
+licensing/redistribution. Before any test distribution, select and verify
+compatible official SDKs, runtime DLLs and licenses, and provide a font via
+`NATIVE_UI_FONT`. The executable is only the synthetic demo, not the product.

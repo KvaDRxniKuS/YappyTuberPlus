@@ -54,6 +54,8 @@ fail:
     fprintf(stderr,"SDL window initialization: %s\n",SDL_GetError());free_window(p);return 0;
 }
 uint32_t host_open(void) {
+    /* Rust supplies main(), so SDL's SDL_main shim is not called. */
+    SDL_SetMainReady();
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)!=0){fprintf(stderr,"SDL initialization: %s\n",SDL_GetError());return 0;}
     if(TTF_Init()!=0){fprintf(stderr,"SDL_ttf initialization: %s\n",TTF_GetError());return 0;}
     ttf_initialized=1;const char *font_path=SDL_getenv("NATIVE_UI_FONT");
