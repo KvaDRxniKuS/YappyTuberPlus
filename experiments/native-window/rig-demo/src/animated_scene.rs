@@ -32,6 +32,9 @@ pub fn evaluate(scene:&StaticProject,inspection:&Inspection,meshes:&AnimatedMesh
             }
         }
         if points.iter().any(|p|!p.x.is_finite()||!p.y.is_finite()){return Err("frame exceeds rendering range".into());}
+        // Project shader samples a canvas-space mask, independently of the
+        // window's later projection. Preserve mode and alpha in B/A.
+        for p in points {p.color[0]=p.x/scene.geometry.canvas[0].ceil();p.color[1]=p.y/scene.geometry.canvas[1].ceil();}
     }
     Ok(result)
 }

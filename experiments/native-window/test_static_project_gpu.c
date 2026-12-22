@@ -5,23 +5,26 @@ static void test_adapter_cb(WGPURequestAdapterStatus s,WGPUAdapter a,WGPUStringV
 static void test_device_cb(WGPURequestDeviceStatus s,WGPUDevice d,WGPUStringView m,void *p,void *u){(void)m;(void)u;assert(s==WGPURequestDeviceStatus_Success);*(WGPUDevice*)p=d;}
 static void map_cb(WGPUMapAsyncStatus s,WGPUStringView m,void *p,void *u){(void)m;(void)u;assert(s==WGPUMapAsyncStatus_Success);*(int*)p=1;}
 int main(int argc,char **argv){
- (void)argv;int inverted=argc>1;
+ (void)argv;int inverted=argc>1 && argv[1][0]=='i';int animated=argc>2;
  WGPUInstance instance=wgpuCreateInstance(NULL);WGPUAdapter adapter=NULL;WGPUDevice dev=NULL;
  wgpuInstanceRequestAdapter(instance,NULL,(WGPURequestAdapterCallbackInfo){.callback=test_adapter_cb,.userdata1=&adapter});assert(adapter);
  wgpuAdapterRequestDevice(adapter,NULL,(WGPURequestDeviceCallbackInfo){.callback=test_device_cb,.userdata1=&dev});assert(dev);
  SharedGpu shared={0};Gpu g={0};g.shared=&shared;g.device=dev;g.queue=wgpuDeviceGetQueue(dev);g.format=WGPUTextureFormat_RGBA8Unorm;
  assert(make_pipeline(&g));g.width=64;g.height=1;g.scene_clip_enabled=1;g.scene_first=3;g.scene_x=0;g.scene_y=0;g.scene_w=48;g.scene_h=1;
  float ui[3*8]={0};assert(upload(&g,ui,3));
- uint8_t red[4]={255,0,0,255},green[4]={0,255,0,128},mask[8]={255,255,255,255,0,0,0,0};ProjectImageInput inputs[3]={{red,1,1},{green,1,1},{mask,2,1}};ProjectDraw draws[2]={{0,3,0,0},{3,3,1,2}};
+ uint8_t red[4]={255,0,0,255},green[4]={0,255,0,128},mask[8]={255,255,255,255,0,0,0,0},empty_mask[8]={0};ProjectImageInput inputs[3]={{red,1,1},{green,1,1},{animated?empty_mask:mask,2,1}};ProjectDraw draws[2]={{0,3,0,0},{3,3,1,2}};
  assert(surface_project(&g,inputs,3,1,draws,2));
+ if(animated){ProjectMaskUpdate update={2,mask,2,1};assert(surface_project_masks(&g,&update,1,1));}
  float all[9*8]={0};float xy[6]={-1,-1,3,-1,-1,3};
  for(int layer=0;layer<2;layer++)for(int i=0;i<3;i++){float *p=all+(3+layer*3+i)*8;p[0]=xy[2*i];p[1]=xy[2*i+1];p[2]=p[0]+1;p[3]=.5f;p[4]=layer?(float)inverted:-1.f;p[5]=layer?.5f:1.f;p[6]=p[7]=.5f;}
- assert(upload(&g,all,9));WGPUBufferDescriptor bd=WGPU_BUFFER_DESCRIPTOR_INIT;
+ assert(upload(&g,all,animated?3:9));
+ if(animated){const float tr[4]={.5f,.5f,-.5f,-.5f};for(int i=3;i<9;i++){all[i*8]=(all[i*8]+.5f)*2;all[i*8+1]=(all[i*8+1]+.5f)*2;}assert(surface_project_frame(&g,all+3*8,6,1,tr));}
+ WGPUBufferDescriptor bd=WGPU_BUFFER_DESCRIPTOR_INIT;
  WGPUTextureDescriptor td=WGPU_TEXTURE_DESCRIPTOR_INIT;td.size=(WGPUExtent3D){64,1,1};td.dimension=WGPUTextureDimension_2D;td.format=g.format;td.mipLevelCount=td.sampleCount=1;td.usage=WGPUTextureUsage_RenderAttachment|WGPUTextureUsage_CopySrc;WGPUTexture t=wgpuDeviceCreateTexture(dev,&td);WGPUTextureView v=wgpuTextureCreateView(t,NULL);
  bd.size=256;bd.usage=WGPUBufferUsage_CopyDst|WGPUBufferUsage_MapRead;WGPUBuffer read=wgpuDeviceCreateBuffer(dev,&bd);
  WGPUCommandEncoder e=wgpuDeviceCreateCommandEncoder(dev,NULL);
  /* Exercise the application encoder: UI first, shared geometry and panel scissor. */
- assert(encode(&g,e,v,9));
+ assert(encode(&g,e,v,animated?3:9));
  WGPUTexelCopyTextureInfo src=WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;src.texture=t;WGPUTexelCopyBufferInfo dst=WGPU_TEXEL_COPY_BUFFER_INFO_INIT;dst.buffer=read;dst.layout.bytesPerRow=256;dst.layout.rowsPerImage=1;WGPUExtent3D extent={64,1,1};wgpuCommandEncoderCopyTextureToBuffer(e,&src,&dst,&extent);WGPUCommandBuffer cmd=wgpuCommandEncoderFinish(e,NULL);wgpuQueueSubmit(g.queue,1,&cmd);
  int done=0;wgpuBufferMapAsync(read,WGPUMapMode_Read,0,256,(WGPUBufferMapCallbackInfo){.callback=map_cb,.userdata1=&done});wgpuDevicePoll(dev,1,NULL);assert(done);const uint8_t *p=wgpuBufferGetConstMappedRange(read,0,256);fprintf(stderr,"pixel: %u %u %u %u; mask end: %u %u %u %u\n",p[0],p[1],p[2],p[3],p[31*4],p[31*4+1],p[31*4+2],p[31*4+3]);
  if(!inverted){assert(p[0]>=190&&p[0]<=192&&p[1]>=63&&p[1]<=65);assert(p[31*4]==255&&p[31*4+1]==0);}

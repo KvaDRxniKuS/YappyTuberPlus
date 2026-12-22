@@ -56,6 +56,11 @@ typedef struct {const uint8_t *rgba;uint32_t width,height;} ProjectImageInput;
 typedef struct {uint32_t first,count,image,mask;} ProjectDraw;
 int surface_project(void *ctx,const ProjectImageInput *images,uint32_t count,uint64_t revision,const ProjectDraw *draws,uint32_t draw_count);
 int host_gpu_project(const ProjectImageInput *images,uint32_t count,uint64_t revision,const ProjectDraw *draws,uint32_t draw_count){return selected?surface_project(selected->surface,images,count,revision,draws,draw_count):0;}
+typedef struct {uint32_t index;const uint8_t *rgba;uint32_t width,height;} ProjectMaskUpdate;
+int surface_project_masks(void *ctx,const ProjectMaskUpdate *updates,uint32_t count,uint64_t revision);
+int host_gpu_project_masks(const ProjectMaskUpdate *updates,uint32_t count,uint64_t revision) {return selected?surface_project_masks(selected->surface,updates,count,revision):0;}
+int surface_project_frame(void *ctx,const float *points,uint32_t count,uint64_t revision,const float *transform);
+int host_gpu_project_frame(const float *points,uint32_t count,uint64_t revision,const float *transform) {return selected?surface_project_frame(selected->surface,points,count,revision,transform):0;}
 int surface_fixture_frame(void *ctx,const float *points,uint32_t count,uint64_t revision,const float *transform);
 int host_gpu_fixture_frame(const float *points,uint32_t count,uint64_t revision,const float *transform) {return selected?surface_fixture_frame(selected->surface,points,count,revision,transform):0;}
 int surface_fixture_textures(void *ctx,const uint8_t *rgba,size_t len,int enabled);
