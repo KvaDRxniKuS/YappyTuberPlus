@@ -46,3 +46,31 @@ video backend and display may be passed to `SDL_CONFIG` and run without
 `--smoke` for manual exploration, but this has **not** been tested here. The
 script is Linux-only; no Windows build recipe or Windows result is claimed.
 Artifacts stay in `.cache/native-window` and the script downloads nothing.
+
+## Separate `wgpu` surface probe
+
+`wgpu_surface.c` is a separate, preliminary SDL + `wgpu-native` surface
+experiment. It creates a window, requests an adapter compatible with its native
+surface, selects a reported format and alpha mode, clears and presents on expose
+or resize, and waits for events while idle. It is **not connected** to the Rust
+UI experiment above, and draws no UI or model. It has no device-loss recovery,
+DPI scaling, animations, multiwindow, or production error handling. A lost
+surface is fatal; timeout/outdated acquisition is retried. There is no automatic
+fallback. Never use it to replace the existing application.
+
+For a Linux system with a real SDL X11 or Wayland development build, a display,
+a supported GPU driver and the `@wgpu-bun/linux-x64@29.1.0` SDK:
+
+```sh
+SDL_CONFIG=/path/to/sdl2-config WGPU_SDK=/path/to/sdk \
+  bash experiments/native-window/run-surface-linux.sh
+```
+
+The current sandbox has no working native display or surface-capable software
+ICD. The file compiles against the dummy SDL SDK and the pinned Linux wgpu SDK;
+the dummy backend correctly fails with an unsupported native-handle error.
+Conditional X11, Wayland and Windows branches received a synthetic-header C
+syntax check only; **none has been built with its real platform headers or run**.
+The Windows branch is preparation, not a Windows build or test. Actual surface
+creation, present, resize, visual output, DPI, device-loss and cleanup remain
+unverified. No inference about GPU performance or OBS is possible.
