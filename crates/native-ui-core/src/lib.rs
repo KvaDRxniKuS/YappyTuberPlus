@@ -5,6 +5,7 @@
 //! between a future native UI and its renderer; it does not implement a shell.
 
 pub mod dock;
+pub mod paint;
 
 use std::collections::HashSet;
 
@@ -78,6 +79,7 @@ pub enum LayoutError {
 pub struct Layout {
     nodes: Vec<Node>,
     clips: Vec<Option<Rect>>,
+    viewport: Rect,
 }
 
 impl Layout {
@@ -97,8 +99,12 @@ impl Layout {
             };
             clips.push(parent_clip.and_then(|clip| clip.intersect(node.bounds)));
         }
-        Ok(Self { nodes, clips })
+        Ok(Self { nodes, clips, viewport })
     }
+
+    pub fn viewport(&self) -> Rect { self.viewport }
+    pub fn len(&self) -> usize { self.nodes.len() }
+    pub fn is_empty(&self) -> bool { self.nodes.is_empty() }
 
     /// Visible portion of a node, useful to apply the same clip at draw time.
     pub fn clip(&self, index: usize) -> Option<Rect> {
