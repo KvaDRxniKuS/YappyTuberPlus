@@ -9,7 +9,6 @@ pub struct ProjectPlayback {scene:Rc<StaticProject>,inspection:Inspection,meshes
 impl ProjectPlayback {
     pub fn new(scene:Rc<StaticProject>,inspection:Inspection)->Result<Self,String> {
         let objects=inspection.raw()["objects"].as_array().ok_or("missing objects")?;
-        let object_ids:std::collections::HashSet<&str>=objects.iter().filter_map(|o|o.get("id").and_then(|v|v.as_str())).collect();
         for object in objects {
             for name in ["baseBindings","dataBindings"] {if object.get(name).and_then(|v|v.as_object()).is_some_and(|v|!v.is_empty()) {return Err(format!("animation: {name} not supported"));}}
             if object["kind"]=="sprite" && object["base"]["visible"].as_f64()==Some(0.) {return Err("animation: initially hidden sprites not supported".into());}
@@ -21,13 +20,11 @@ impl ProjectPlayback {
                 if !matches!(m.get("type").and_then(|v|v.as_str()),Some("physics"|"oscillator"|"autoblink"|"manual")) {
                     return Err(format!("animation: input module {} not connected",m.get("type").and_then(|v|v.as_str()).unwrap_or("unknown")));
                 }
-                // Frontend asks the core to watch locals referenced by module
-                // configs. Until that watch compilation is ported, decline
-                // rather than silently evaluating an object local as zero.
-                fn references_object(v:&serde_json::Value,ids:&std::collections::HashSet<&str>)->bool {
-                    match v {serde_json::Value::String(s)=>s.split_once('.').is_some_and(|(id,_)|ids.contains(id)),serde_json::Value::Array(a)=>a.iter().any(|v|references_object(v,ids)),serde_json::Value::Object(o)=>o.values().any(|v|references_object(v,ids)),_=>false}
+                // General config bindings are resolved outside rig-core in the
+                // original, and must not be silently ignored here.
+                if m.get("configBindings").is_some_and(|v|!v.is_null() && !v.as_object().is_some_and(|o|o.is_empty())) {
+                    return Err("animation: module config bindings not connected".into());
                 }
-                if references_object(&m["config"],&object_ids){return Err("animation: module object-local watches not connected".into());}
             }
         }
         let meshes=AnimatedMeshes::compile(&inspection)?;let motion=ProjectMotion::with_physics(&inspection)?;
@@ -68,6 +65,13 @@ impl ProjectPlayback {
     p["modules"]=serde_json::json!([{"type":"manual","name":"mode","enabled":true,"config":{"mode":"enum","states":[{"name":"idle"},{"name":"walk"}]}}]);
     let bytes=serde_json::to_vec(&p).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&data).unwrap());let mut playback=ProjectPlayback::new(scene,data).unwrap();
     let a=playback.prepare(0.,Default::default()).unwrap();playback.set_manual("mode",1.).unwrap();let b=playback.prepare(1.,Default::default()).unwrap();assert!((b.points[0].x-a.points[0].x-8.).abs()<1e-5);
+ }
+ #[test] fn physics_local_source_is_watched_and_general_config_binding_rejected(){
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["script"]="turn = 30\nx = physics.tail.tip".into();let id=a["id"].as_str().unwrap().to_owned();p["objects"]=serde_json::json!([a]);
+    p["modules"]=serde_json::json!([{"type":"physics","name":"physics","enabled":true,"config":{"chains":[{"name":"tail","x":[],"y":[],"rotation":[{"param":format!("{id}.turn"),"min":-1,"max":1,"weight":1,"invert":false,"mode":"sum"}],"gainX":100,"gainY":100,"gainRotation":45,"nodes":[{"name":"tip","parent":null,"length":60,"rest":0,"restSpace":"parent","min":-90,"max":90,"limitSpace":"parent","stiffness":30,"damping":6,"output":"angle","outputSpace":"parent"}]}]}}]);
+    let bytes=serde_json::to_vec(&p).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&data).unwrap());let mut playback=ProjectPlayback::new(scene,data).unwrap();
+    let a=playback.prepare(0.,Default::default()).unwrap();let b=playback.prepare(0.1,Default::default()).unwrap();assert!((b.points[0].x-a.points[0].x).abs()>0.01);
+    p["modules"][0]["configBindings"]=serde_json::json!({"gainX":"manual.value"});let bytes=serde_json::to_vec(&p).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&data).unwrap());assert!(ProjectPlayback::new(scene,data).is_err());
  }
  #[test] fn auto_blink_is_a_live_rig_input(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["script"]="x = auto.blink".into();p["objects"]=serde_json::json!([a]);

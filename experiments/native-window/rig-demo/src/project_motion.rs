@@ -16,12 +16,29 @@ impl ProjectMotion {
             preset.physics=crate::module_physics::extract(inspection.raw())?;preset.pulses=crate::module_pulse::extract(inspection.raw())?;
             preset.constants=crate::manual_input::ManualInputs::compile(inspection.raw())?.constants().clone();
         }
-        // The frontend canonicalizes layer/key order before generating weight
-        // names. Reuse the same compiled point states used by mesh playback.
+        // Module sources consume watched locals from the previous frame.
+        let mut module_watches:std::collections::HashMap<String,Vec<String>>=std::collections::HashMap::new();
+        let ids:std::collections::HashSet<&str>=preset.objects.iter().map(|o|o.id.as_str()).collect();
+        let mut record=|source:&str| {
+            if let Some((id,local))=source.split_once('.') {
+                let mut chars=local.bytes();
+                if ids.contains(id) && chars.next().is_some_and(|c|c.is_ascii_alphabetic()||c==b'_') && chars.all(|c|c.is_ascii_alphanumeric()||c==b'_') {
+                    module_watches.entry(id.to_owned()).or_default().push(local.to_owned());
+                }
+            }
+        };
+        for chain in &preset.physics {
+            for name in chain.bindings.values().chain(chain.nodes.iter().flat_map(|n|n.bindings.values())) {record(name);}
+            for source in chain.x.iter().chain(&chain.y).chain(&chain.rotation) {
+                record(&source.param);for name in source.bindings.values(){record(name);}
+            }
+        }
+        for pulse in &preset.pulses {for name in pulse.bindings.values(){record(name);}}
+        // Reuse canonical state weight names used by mesh playback.
         let watched=crate::animated_meshes::AnimatedMeshes::compile(inspection)?.watch_names();
         for object in &mut preset.objects {
             let mut seen:std::collections::HashSet<String>=object.watch.iter().cloned().collect();
-            if let Some(names)=watched.get(&object.id) {
+            for names in [watched.get(&object.id),module_watches.get(&object.id)].into_iter().flatten() {
                 for name in names {if seen.insert(name.clone()){object.watch.push(name.clone());}}
             }
         }
@@ -55,6 +72,12 @@ impl ProjectMotion {
         let mut motion=ProjectMotion::with_physics(&data).unwrap();let f=motion.tick(0.,Default::default()).unwrap();
         assert!((f.physics["physics.tail"][1].value-40_f64.to_radians().sin()).abs()<1e-9);
         assert!((f.objects["o"]["x"]-40_f64.to_radians().sin()).abs()<1e-9,"{:?}",f.diagnostics);
+    }
+    #[test] fn physics_reads_watched_object_local_from_previous_frame() {
+        let p=serde_json::json!({"version":9,"objects":[{"id":"driver","script":"turn = 30"}],"modules":[{"type":"physics","name":"physics","enabled":true,"config":{"chains":[{"name":"tail","x":[],"y":[],"rotation":[{"param":"driver.turn","min":-1,"max":1,"weight":1,"invert":false,"mode":"sum"}],"gainX":100,"gainY":100,"gainRotation":45,"nodes":[{"name":"tip","parent":null,"length":60,"rest":0,"restSpace":"parent","min":-90,"max":90,"limitSpace":"parent","stiffness":30,"damping":6,"output":"angle","outputSpace":"parent"}]}]}}]});
+        let bytes=serde_json::to_vec(&p).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();
+        let mut motion=ProjectMotion::with_physics(&data).unwrap();let first=motion.tick(0.,Default::default()).unwrap();assert_eq!(first.vars["driver"]["turn"],30.);
+        assert_eq!(first.physics["physics.tail"][0].angle,0.);let next=motion.tick(0.1,Default::default()).unwrap();assert_eq!(next.physics["physics.tail"][0].angle,30.);
     }
     #[test] fn oscillator_modules_advance_on_same_rig_clock() {
         let p=serde_json::json!({"version":9,"objects":[{"id":"o","script":"x = osc.value"}],"modules":[{"type":"oscillator","name":"osc","enabled":true,"config":{"frequency":1}}]});
