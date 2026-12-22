@@ -43,6 +43,8 @@ static void probe_uncaptured_error(WGPUDevice const *device,WGPUErrorType type,W
     SDL_AtomicSet(&probe_gpu_error,1);
 }
 #endif
+enum { FIXTURE_TEXTURES=100, FIXTURE_SIDE=64, FIXTURE_VERTICES_PER_TEXTURE=486 };
+typedef struct {WGPUTexture texture;WGPUTextureView view;WGPUBindGroup group;} FixtureTexture;
 typedef struct {
     SharedGpu *shared;
     WGPUInstance instance; WGPUSurface surface; WGPUAdapter adapter;
@@ -53,6 +55,7 @@ typedef struct {
     WGPUBindGroupLayout text_layout;WGPUBindGroup text_group;WGPUTexture text_texture;WGPUTextureView text_view;
     WGPUBuffer text_vertices;uint32_t text_width,text_height;int clip_x,clip_y,clip_w,clip_h;
     int scene_clip_enabled,scene_x,scene_y,scene_w,scene_h;uint32_t scene_first;
+    int fixture_ready,fixture_enabled;FixtureTexture fixture[FIXTURE_TEXTURES];
     double acquire_wall_ms,present_wall_ms;
 #ifdef NATIVE_PROBE_QUEUE_GATE
     double gate_wait_wall_ms,configure_wall_ms;
@@ -67,8 +70,19 @@ static void device_cb(WGPURequestDeviceStatus status,WGPUDevice device,WGPUStrin
     (void)unused; if (status==WGPURequestDeviceStatus_Success) *(WGPUDevice*)out=device;
     else fprintf(stderr,"device: %.*s\n",(int)msg.length,msg.data?msg.data:"");
 }
+static void clear_fixture(Gpu *g) {
+    for(int i=0;i<FIXTURE_TEXTURES;i++) {
+        FixtureTexture *t=&g->fixture[i];
+        if(t->group)wgpuBindGroupRelease(t->group);
+        if(t->view)wgpuTextureViewRelease(t->view);
+        if(t->texture)wgpuTextureRelease(t->texture);
+        *t=(FixtureTexture){0};
+    }
+    g->fixture_ready=0;g->fixture_enabled=0;
+}
 static void gpu_close(Gpu *g) {
     if(g->surface && g->configured) wgpuSurfaceUnconfigure(g->surface);
+    clear_fixture(g);
     if(g->text_vertices)wgpuBufferRelease(g->text_vertices);
     if(g->text_group)wgpuBindGroupRelease(g->text_group);
     if(g->text_view)wgpuTextureViewRelease(g->text_view);
@@ -303,6 +317,35 @@ int surface_set_text(void *ctx,const uint8_t *rgba,uint32_t width,uint32_t heigh
     wgpuQueueWriteTexture(g->queue,&dst,rgba,(size_t)width*height*4,&copy,&td.size);
     clear_text(g);g->text_texture=tex;g->text_view=view;g->text_group=group;g->text_width=width;g->text_height=height;return 1;
 }
+/* The built-in benchmark has exactly these 100 64x64 original PNGs. This is
+ * not a limit on project textures. No atlas or user asset rewriting is used. */
+int surface_fixture_textures(void *ctx,const uint8_t *rgba,size_t len,int enabled) {
+    Gpu *g=ctx;if(!g)return 0;
+    if(!enabled){g->fixture_enabled=0;return 1;}
+    const size_t image_bytes=(size_t)FIXTURE_SIDE*FIXTURE_SIDE*4;
+    if(!rgba || len!=image_bytes*FIXTURE_TEXTURES)return 0;
+    if(!g->fixture_ready) {
+        WGPUTextureDescriptor td=WGPU_TEXTURE_DESCRIPTOR_INIT;td.size=(WGPUExtent3D){FIXTURE_SIDE,FIXTURE_SIDE,1};
+        td.dimension=WGPUTextureDimension_2D;td.format=WGPUTextureFormat_RGBA8Unorm;
+        td.mipLevelCount=1;td.sampleCount=1;td.usage=WGPUTextureUsage_TextureBinding|WGPUTextureUsage_CopyDst;
+        for(int i=0;i<FIXTURE_TEXTURES;i++) {
+            FixtureTexture *t=&g->fixture[i];
+            t->texture=wgpuDeviceCreateTexture(g->device,&td);if(!t->texture)goto fail_fixture;
+            t->view=wgpuTextureCreateView(t->texture,NULL);if(!t->view)goto fail_fixture;
+            WGPUBindGroupEntry entries[2]={WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT};
+            entries[0].binding=0;entries[0].textureView=t->view;entries[1].binding=1;entries[1].sampler=g->text_sampler;
+            WGPUBindGroupDescriptor bd=WGPU_BIND_GROUP_DESCRIPTOR_INIT;bd.layout=g->text_layout;bd.entryCount=2;bd.entries=entries;
+            t->group=wgpuDeviceCreateBindGroup(g->device,&bd);if(!t->group)goto fail_fixture;
+            WGPUTexelCopyTextureInfo dst=WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;dst.texture=t->texture;dst.aspect=WGPUTextureAspect_All;
+            WGPUTexelCopyBufferLayout copy=WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;copy.bytesPerRow=FIXTURE_SIDE*4;copy.rowsPerImage=FIXTURE_SIDE;
+            wgpuQueueWriteTexture(g->queue,&dst,rgba+(size_t)i*image_bytes,image_bytes,&copy,&td.size);
+        }
+        g->fixture_ready=1;
+    }
+    g->fixture_enabled=1;return 1;
+fail_fixture:
+    clear_fixture(g);return 0;
+}
 void surface_text_position(void *ctx,int x,int y,int w,int h) {
     Gpu *g=ctx;if(g){g->clip_x=x;g->clip_y=y;g->clip_w=w;g->clip_h=h;}
 }
@@ -332,7 +375,14 @@ static int encode(Gpu *g,WGPUCommandEncoder encoder,WGPUTextureView view,uint32_
             SceneClip clip;
             if(first<count && scene_clip_rect(g->scene_x,g->scene_y,g->scene_w,g->scene_h,g->width,g->height,&clip)) {
                 wgpuRenderPassEncoderSetScissorRect(pass,clip.x,clip.y,clip.w,clip.h);
-                wgpuRenderPassEncoderDraw(pass,count-first,1,first,0);
+                if(g->fixture_enabled) {
+                    if(!g->fixture_ready || count-first!=FIXTURE_TEXTURES*FIXTURE_VERTICES_PER_TEXTURE) {wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);return 0;}
+                    wgpuRenderPassEncoderSetPipeline(pass,g->text_pipeline);
+                    for(uint32_t i=0;i<FIXTURE_TEXTURES;i++) {
+                        wgpuRenderPassEncoderSetBindGroup(pass,0,g->fixture[i].group,0,NULL);
+                        wgpuRenderPassEncoderDraw(pass,FIXTURE_VERTICES_PER_TEXTURE,1,first+i*FIXTURE_VERTICES_PER_TEXTURE,0);
+                    }
+                } else wgpuRenderPassEncoderDraw(pass,count-first,1,first,0);
             }
         }
     }

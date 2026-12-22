@@ -7,6 +7,9 @@ on:
       - 'experiments/native-window/**'
       - 'crates/native-ui-core/**'
       - 'crates/rig-core/**'
+      - 'benchmarks/mesh-stress-100x100.yappy.json'
+      - 'benchmarks/mesh-stress-100x100.rgba'
+      - 'scripts/extract-native-fixture-textures.py'
       - '.github/workflows/native-windows-test.yml'
 permissions:
   contents: write
@@ -15,6 +18,14 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Verify bundled fixture image bytes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          python -m pip install --disable-pip-version-check Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) {throw 'Pillow install failed'}
+          python scripts/extract-native-fixture-textures.py --check
+          if ($LASTEXITCODE -ne 0) {throw 'Fixture texture extraction check failed'}
       - name: Fetch upstream SDK releases
         shell: pwsh
         run: |

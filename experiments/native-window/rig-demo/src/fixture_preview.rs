@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 #[derive(Clone,Copy,Debug,PartialEq)]
-pub struct Point {pub x:f32,pub y:f32,pub color:[f32;4]}
+pub struct Point {pub x:f32,pub y:f32,pub color:[f32;4],pub uv:[f32;2]}
 pub struct FixtureGeometry {pub canvas:[f32;2],pub triangles:Vec<Point>,pub meshes:usize}
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub struct Panel {pub x:f32,pub y:f32,pub width:f32,pub height:f32}
@@ -20,6 +20,9 @@ fn must_be(value:&Value,key:&str,expected:f64)->Result<(),String> {
 /// validates the deliberately narrow subset and publishes nothing on failure.
 pub fn bundled()->Result<FixtureGeometry,String> {
     parse(&include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")[..])
+}
+pub fn from_bytes(bytes:&[u8])->Result<FixtureGeometry,String> {
+    parse(bytes)
 }
 fn parse(bytes:&[u8])->Result<FixtureGeometry,String> {
     from_inspection(inspect_reader(bytes).map_err(|e|format!("fixture inspection: {e:?}"))?)
@@ -69,7 +72,9 @@ fn from_inspection(inspection:crate::project_inspect::Inspection)->Result<Fixtur
         for &i in mesh.triangles {
             let p=mesh.targets.get(i).ok_or("fixture: invalid index")?;let x=p.x+ox;let y=p.y+oy;
             if !x.is_finite() || !y.is_finite() || !(0.0..=cw).contains(&x) || !(0.0..=ch).contains(&y) {return Err("fixture: point outside canvas".into());}
-            triangles.push(Point{x:x as f32,y:y as f32,color});
+            let uv=mesh.uv.get(i).ok_or("fixture: invalid UV index")?;
+            if !uv.x.is_finite() || !uv.y.is_finite() || uv.x.abs()>f32::MAX as f64 || uv.y.abs()>f32::MAX as f64 {return Err("fixture: invalid UV".into());}
+            triangles.push(Point{x:x as f32,y:y as f32,color,uv:[uv.x as f32,uv.y as f32]});
         }
     }
     Ok(FixtureGeometry{canvas:[cw as f32,ch as f32],triangles,meshes:frame.meshes.len()})
@@ -99,11 +104,11 @@ pub fn project_at_scale(scene:&FixtureGeometry,viewport:[f32;2],panel:Panel,scal
     if !x.is_finite() || !y.is_finite() {return Err("invalid fixture projection".into());}
     let mut out=Vec::new();out.try_reserve_exact(scene.triangles.len()).map_err(|_|"fixture allocation failed")?;
     for p in &scene.triangles {
-        if !p.x.is_finite() || !p.y.is_finite() || p.x<0. || p.y<0. || p.x>scene.canvas[0] || p.y>scene.canvas[1] || p.color.iter().any(|v|!v.is_finite() || !(0.0..=1.0).contains(v)) {return Err("invalid fixture point".into());}
+        if !p.x.is_finite() || !p.y.is_finite() || p.x<0. || p.y<0. || p.x>scene.canvas[0] || p.y>scene.canvas[1] || p.color.iter().any(|v|!v.is_finite() || !(0.0..=1.0).contains(v)) || p.uv.iter().any(|v|!v.is_finite()) {return Err("invalid fixture point".into());}
         let px=((x+p.x as f64*scale)/viewport[0] as f64*2.-1.) as f32;
         let py=(1.-(y+p.y as f64*scale)/viewport[1] as f64*2.) as f32;
         if !px.is_finite() || !py.is_finite(){return Err("invalid fixture projection".into());}
-        out.push(Point{x:px,y:py,color:p.color});
+        out.push(Point{x:px,y:py,color:p.color,uv:p.uv});
     }
     Ok(out)
 }
@@ -117,7 +122,7 @@ pub fn project_at_scale(scene:&FixtureGeometry,viewport:[f32;2],panel:Panel,scal
         assert!(project(&f,[800.,600.],Panel{x:320.,y:0.,width:0.,height:600.}).unwrap().is_empty());
         assert!(project(&f,[0.,600.],Panel{x:0.,y:0.,width:0.,height:600.}).is_err());
         assert!(project(&f,[800.,600.],Panel{x:320.,y:0.,width:f32::INFINITY,height:600.}).is_err());
-        let bad=FixtureGeometry{canvas:[1.,1.],triangles:vec![Point{x:f32::NAN,y:0.,color:[1.;4]}],meshes:1};
+        let bad=FixtureGeometry{canvas:[1.,1.],triangles:vec![Point{x:f32::NAN,y:0.,color:[1.;4],uv:[0.;2]}],meshes:1};
         assert!(project(&bad,[800.,600.],Panel{x:320.,y:0.,width:480.,height:600.}).is_err());
     }
     #[test] fn retained_zoom_keeps_geometry_whole_on_resize() {

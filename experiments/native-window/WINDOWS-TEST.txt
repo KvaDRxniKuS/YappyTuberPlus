@@ -75,16 +75,14 @@ not an independent rendering thread and may still stall on a slow present or
 configure. Check move, resize, minimized/hidden windows, input and tab dragging
 on a real Windows desktop; automated dummy tests do not exercise modal loops.
 
-F6 in the native UI prototype toggles a synthetic MESH load in all windows.
-It uses the bundled 100-object fixture's 10,000 rest vertices and 16,200
-triangles, with flat colors and a shared simple horizontal animation. It does
-NOT decode textures, run the fixture scripts, apply poses or load a user project;
-it is not a visual parity test. Geometry is projected per window and cached
-until its viewport changes; it is still submitted per frame. `MESH` in the
-title confirms it is enabled. F6 again removes it and releases per-window caches.
-Start with one or two windows and stop if load or responsiveness is concerning;
-the first toggle includes JSON parsing and mesh compilation. This is a limited
-synthetic workload, not a limit on models, objects or windows.
+F6 toggles the bundled 100-object mesh fixture in all windows. Original inline
+PNGs are decoded ahead of time to embedded RGBA data; wgpu uses separate
+textures per object, not an atlas. rig-core evaluates the fixture scripts and
+state weights; the resulting vertex offsets are shared across windows. Exact
+copies of the fixture selected with Ctrl+O use the same path. There is no claim
+of visual parity or equal performance until verified on a real Windows GPU.
+The first toggle parses the fixture and creates 100 textures per window; start
+with one or two windows. These fixture-specific counts are not project limits.
 
 The selected version also gets START-NATIVE-DX12.bat next to ui-surface.exe.
 It starts that exact version with DX12. Existing files are never overwritten.
@@ -119,7 +117,5 @@ and leaves the previous preview in place. F6 hides/shows the active preview;
 F7 clears the chosen project and returns to the bundled test mode (F6 to show).
 The dialog and parse currently run synchronously. No project save is performed.
 
-Built-in F6 test now uses rig-core to evaluate the checked-in fixture's actual
-state weights and moves its individual vertices. Textures are not drawn yet,
-so colored squares are still expected and this is NOT the original workload.
-A separately opened external project remains a static limited preview.
+A separately opened non-fixture project remains a static, untextured limited
+preview; its scripts and states are not evaluated.

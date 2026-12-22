@@ -52,6 +52,8 @@ void host_preview_notice(int failed,const char *message) {
     if(selected && message)SDL_ShowSimpleMessageBox(failed?SDL_MESSAGEBOX_ERROR:SDL_MESSAGEBOX_INFORMATION,
         failed?"Project preview unavailable":"Read-only project preview",message,selected->window);
 }
+int surface_fixture_textures(void *ctx,const uint8_t *rgba,size_t len,int enabled);
+int host_gpu_fixture_textures(const uint8_t *rgba,size_t len,int enabled) {return selected?surface_fixture_textures(selected->surface,rgba,len,enabled):0;}
 void surface_scene_clip(void *ctx,uint32_t first,int x,int y,int w,int h);
 void host_gpu_scene_clip(uint32_t first,int x,int y,int w,int h) {if(selected)surface_scene_clip(selected->surface,first,x,y,w,h);}
 int host_gpu_draw(const float *vertices, uint32_t count) {return surface_draw(selected->surface,selected->window,vertices,count);}

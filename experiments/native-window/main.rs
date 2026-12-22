@@ -35,6 +35,7 @@ unsafe extern "C" {
     fn host_test_text_pixels()->c_int; fn host_test_measure_count()->u64; fn host_test_raster_count()->u64; fn host_test_position(x:c_int,y:c_int); fn host_test_fail_window();
     #[cfg(surface)] fn host_gpu_draw(vertices:*const f32,count:u32)->c_int;
     #[cfg(surface)] fn host_gpu_scene_clip(first:u32,x:c_int,y:c_int,w:c_int,h:c_int);
+    #[cfg(surface)] fn host_gpu_fixture_textures(rgba:*const u8,len:usize,enabled:c_int)->c_int;
     #[cfg(surface)] fn host_gpu_reset_timings();
     #[cfg(surface)] fn host_gpu_timings(acquire:*mut f64,present:*mut f64);
 }
@@ -45,6 +46,8 @@ fn node(id:u64,parent:Option<usize>,bounds:Rect,pointer:PointerBehavior)->Node {
 struct Ghost { id:u64, motion:Motion, active:bool }
 #[cfg(surface)]
 static FIXTURE_GEOMETRY:std::sync::OnceLock<Result<native_window_rig_demo::fixture_preview::FixtureGeometry,String>>=std::sync::OnceLock::new();
+#[cfg(surface)]
+static FIXTURE_RGBA:&[u8]=include_bytes!("../../benchmarks/mesh-stress-100x100.rgba");
 #[cfg(surface)]
 static PROJECT_PREVIEW:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
 #[cfg(surface)]
@@ -242,7 +245,7 @@ impl View {
                 let scale=self.fixture_scale.get().unwrap_or(1.) as f32;
                 vertices.extend(points.iter().enumerate().map(|(i,p)|{
                     let delta=deltas.as_ref().map_or([0.,0.],|d|d[i]);
-                    Vertex{x:p.x+delta[0]*scale*2./viewport[0],y:p.y-delta[1]*scale*2./viewport[1],r:p.color[0],g:p.color[1],b:p.color[2],a:p.color[3],u:0.5,v:0.5}
+                    Vertex{x:p.x+delta[0]*scale*2./viewport[0],y:p.y-delta[1]*scale*2./viewport[1],r:p.color[0],g:p.color[1],b:p.color[2],a:p.color[3],u:p.uv[0],v:p.uv[1]}
                 }));
             }
         }
@@ -252,6 +255,8 @@ impl View {
             if unsafe{host_text(text.as_ptr(),b.x as i32,b.y as i32,b.width as i32,b.height as i32)}==0{return Err("wgpu text preparation failed".into());}
         } else if unsafe{host_text(c"".as_ptr(),0,0,0,0)}==0 {return Err("wgpu text clear failed".into());}
         if let Some(c)=layout.clip(layout.len()-1) {unsafe{host_ime_rect(c.x as i32,c.y as i32,c.width.max(1.) as i32,c.height as i32)};}
+        let textured=self.fixture_mode && !PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed);
+        if unsafe{host_gpu_fixture_textures(FIXTURE_RGBA.as_ptr(),FIXTURE_RGBA.len(),textured as c_int)}==0 {return Err("fixture texture initialization failed".into());}
         unsafe {host_gpu_scene_clip(scene_first,scene_clip.0,scene_clip.1,scene_clip.2,scene_clip.3)};
         match unsafe {host_gpu_draw(vertices.as_ptr().cast(),count)} {
             1=>Ok(true),0=>Ok(false),_=>Err("wgpu surface draw failed".into())
@@ -332,6 +337,18 @@ fn tab_target(windows:&[WindowView],id:u32,x:i32,y:i32)->Option<Target> {
     let index=(((x-8+32)/64) as usize).min(w.view.tabs.len());
     Some(Target{group:group(id),index})
 }
+#[cfg(surface)]
+fn prepare_fixture()->Result<(),String> {
+    FIXTURE_GEOMETRY.get_or_init(native_window_rig_demo::fixture_preview::bundled).as_ref().map_err(|e|e.clone())?;
+    FIXTURE_MOTION.with(|slot|{
+        let mut slot=slot.borrow_mut();
+        if slot.is_none() {
+            let rig=native_window_rig_demo::fixture_motion::FixtureMotion::bundled()?;
+            *slot=Some(FixtureAnimation{rig,deltas:std::rc::Rc::new(Vec::new()),running:true});
+        }
+        Ok(())
+    })
+}
 // Returns false only when the owner window or the application closes.
 fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:&Event)->bool {
     if e.kind==1 && (e.window_id==0 || e.window_id==main_id) {workspace.cancel();return false;}
@@ -356,10 +373,17 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
             }
         };
         match result {
-            Ok(())=>{
-                PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
+            Ok(is_fixture)=>{
+                if is_fixture {
+                    if let Err(e)=prepare_fixture() {
+                        if let Ok(msg)=std::ffi::CString::new(format!("Тестовый проект не загружен: {e}")) {unsafe{host_preview_notice(1,msg.as_ptr())};}
+                        return true;
+                    }
+                    PROJECT_SOURCE.with(|source|source.borrow_mut().clear());
+                }
+                PROJECT_PREVIEW.store(!is_fixture,std::sync::atomic::Ordering::Relaxed);
                 for w in windows.iter_mut() {w.view.fixture_mode=true;w.view.fixture_scale.set(None);*w.view.fixture_cache.borrow_mut()=None;w.dirty=true;}
-                let message=c"Показана только геометрия rest-мешей. Текстуры, позы, скрипты, состояния и модули не отображаются. Файл проекта не изменяется.";
+                let message=if is_fixture {c"Тестовый проект: встроенные текстуры и веса состояний. Файл не изменяется. Визуальное совпадение с текущей программой ещё не проверено."} else {c"Показана только геометрия rest-мешей. Текстуры, позы, скрипты, состояния и модули не отображаются. Файл проекта не изменяется."};
                 unsafe{host_preview_notice(0,message.as_ptr())};
             }
             Err(e)=>{
@@ -374,20 +398,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         if !windows.iter().any(|w|w.id==e.window_id && w.visible) {return true;}
         let enabled=!windows[0].view.fixture_mode;
         if enabled && !PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {
-            if let Err(e)=FIXTURE_GEOMETRY.get_or_init(native_window_rig_demo::fixture_preview::bundled) {
-                eprintln!("fixture preview unavailable: {e}");return true;
-            }
-            let initialized=FIXTURE_MOTION.with(|slot|{
-                let mut slot=slot.borrow_mut();
-                if slot.is_none() {
-                    match native_window_rig_demo::fixture_motion::FixtureMotion::bundled() {
-                        Ok(rig)=>*slot=Some(FixtureAnimation{rig,deltas:std::rc::Rc::new(Vec::new()),running:true}),
-                        Err(e)=>return Err(e),
-                    }
-                }
-                Ok(())
-            });
-            if let Err(e)=initialized {eprintln!("fixture animation unavailable: {e}");return true;}
+            if let Err(e)=prepare_fixture() {eprintln!("fixture preview unavailable: {e}");return true;}
         }
         for w in windows.iter_mut() {
             w.view.fixture_mode=enabled;w.dirty=true;
@@ -494,7 +505,7 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
             let(a,p)=w.api_timings.take();
             let value=|v:Option<f64>|v.map(|x|format!("{x:.2}")).unwrap_or_else(||"n/a".into());
             let backend=unsafe{std::ffi::CStr::from_ptr(host_gpu_backend())}.to_string_lossy();
-            let title=format!("{} | {} {}| Window {} | present {:.1}/s | draw avg/max {:.2}/{:.2} ms | acquire {} ms | present {} ms | retries {}",BUILD_VERSION,backend,if w.view.fixture_mode && PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {"PROJECT REST (NO ASSETS) "} else if w.view.fixture_mode {"MESH STATES (NO TEXTURES) "} else {""},w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,value(a),value(p),report.retries);
+            let title=format!("{} | {} {}| Window {} | present {:.1}/s | draw avg/max {:.2}/{:.2} ms | acquire {} ms | present {} ms | retries {}",BUILD_VERSION,backend,if w.view.fixture_mode && PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {"PROJECT REST (NO ASSETS) "} else if w.view.fixture_mode {"MESH STATES + TEXTURES "} else {""},w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,value(a),value(p),report.retries);
             if let Ok(title)=std::ffi::CString::new(title) {unsafe{host_set_title(title.as_ptr())};}
         }
         w.dirty=!drawn;
@@ -529,6 +540,8 @@ fn main()->Result<(),String> {
     }
     if args.first().is_some_and(|s|s=="--fixture-check") {
         if args.len()!=1 {return Err("usage: --fixture-check".into());}
+        #[cfg(surface)]
+        if FIXTURE_RGBA.len()!=100*64*64*4 || FIXTURE_RGBA[3]!=0 || FIXTURE_RGBA[(32*64+32)*4+3]!=255 {return Err("fixture texture bytes invalid".into());}
         let fixture=native_window_rig_demo::fixture_preview::bundled()?;
         let projected=native_window_rig_demo::fixture_preview::project(&fixture,[800.,600.],native_window_rig_demo::fixture_preview::Panel{x:320.,y:0.,width:480.,height:600.})?;
         println!("Fixture geometry: meshes={}, triangles={}, projected vertices={}; no textures, scripts, poses, GPU or files tested",fixture.meshes,fixture.triangles.len()/3,projected.len());
