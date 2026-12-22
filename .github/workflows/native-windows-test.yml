@@ -126,7 +126,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $status = Get-MpComputerStatus
           if (!$status.AntivirusEnabled -or !$status.RealTimeProtectionEnabled) {
-            Write-Output '::warning title=Defender scan unavailable::Windows Defender or real-time protection is not enabled on this runner; no clean result is claimed.'
+            throw 'Defender or real-time protection is unavailable; refusing to publish or upload an unscanned build.'
           } else {
             $before = @(Get-MpThreatDetection | ForEach-Object { $_.ThreatID.ToString() + ':' + $_.InitialDetectionTime.ToString('o') })
             $started = Get-Date
