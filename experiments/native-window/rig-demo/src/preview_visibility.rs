@@ -49,6 +49,8 @@ impl PreviewVisibility {
             match n.kind.as_str(){"group"=>label.push_str("[группа] "),"shape"=>label.push_str("[фигура] "),_=>{}}
             label.push_str(&n.name);if !n.enabled {label.push_str(" [отключён]");}else if !n.base_visible {label.push_str(" [скрыт в модели]");}
             if !n.mask_users.is_empty(){label.push_str(&format!(" [маска: {}]",n.mask_users.len()));}
+            if let Some(source)=n.mask_source.and_then(|i|t.tree.nodes().get(i)) {label.push_str(" [маска ← ");label.push_str(&source.name);label.push(']');}
+            else if let Some(id)=&n.missing_mask {label.push_str(" [нет маски: ");label.extend(id.chars().filter(|c|!c.is_control()).take(100));label.push(']');}
             let enabled=n.draw_index.is_some();let hidden=n.draw_index.and_then(|i|self.hidden.get(i)).copied().unwrap_or(false);
             let expand=if !r.has_children {' '}else if t.collapsed.contains(&n.id) {'>'}else{'v'};
             Some((label,hidden,t.selected_node==Some(r.node),enabled,expand))
@@ -115,10 +117,15 @@ impl PreviewVisibility {
     #[test] fn tree_selection_expansion_and_visibility_are_independent(){
         let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
         let mut a=p["objects"][0].clone();let mut b=p["objects"][1].clone();a["parentId"]="group".into();b["parentId"]="group".into();
+        a["mask"]=serde_json::json!({"kind":"shape","shapeId":"mask"});b["mask"]=serde_json::json!({"kind":"shape","shapeId":"missing"});
         let mut group=a.clone();group["id"]="group".into();group["kind"]="group".into();group["parentId"]=serde_json::Value::Null;group["image"]=serde_json::Value::Null;group.as_object_mut().unwrap().remove("artMesh");
         let mut shape=group.clone();shape["id"]="mask".into();shape["kind"]="shape".into();shape["shape"]=serde_json::json!({"draw":false,"items":[]});
-        p["objects"]=serde_json::json!([group,a,b,shape]);let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&p).unwrap().as_slice()).unwrap();let scene=crate::static_project::from_inspection(&data).unwrap();
+        p["objects"]=serde_json::json!([group,a,b,shape]);let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&p).unwrap().as_slice()).unwrap();
+        let mut scene_input=p.clone();scene_input["objects"][1].as_object_mut().unwrap().remove("mask");scene_input["objects"][2].as_object_mut().unwrap().remove("mask");
+        let scene_data=crate::project_inspect::inspect_reader(serde_json::to_vec(&scene_input).unwrap().as_slice()).unwrap();let scene=crate::static_project::from_inspection(&scene_data).unwrap();
         let mut v=PreviewVisibility::new(&scene,&data).unwrap();assert!(v.has_tree());assert_eq!(v.row_count(),4);assert!(v.row_item(0).unwrap().0.contains("[группа]"));assert!(v.row_item(3).unwrap().0.contains("[фигура]"));
+        assert!(v.row_item(3).unwrap().0.contains("[маска: 1]"));assert!(v.row_item(1).unwrap().0.contains("[маска ← "));
+        assert!(v.row_item(2).unwrap().0.contains("[нет маски: missing]"));
         assert!(v.select_row(3));assert_eq!(v.selected_row(),Some(3));assert_eq!(v.selected_index(),None);assert!(!v.toggle_row(3));assert!(v.toggle_row(1));assert_eq!(v.selected_row(),Some(3));
         let rev=v.rows_revision();assert!(v.expand_row(0));assert!(v.rows_revision()!=rev);assert_eq!(v.row_count(),2);assert_eq!(v.selected_row(),Some(1));
         let id=data.raw()["objects"][1]["id"].as_str().unwrap();let draw=scene.draw_ids.iter().position(|v|v==id).unwrap();assert!(v.select_index(draw));assert_eq!(v.row_count(),4);assert_eq!(v.selected_row(),Some(1));

@@ -217,3 +217,8 @@ restores drawable sprites only; [ ] indicates visibility is not editable for
 that row. Selecting a group or nondrawing figure does not yet show its outline
 or change its visibility. No project fields are modified or saved. If tree data
 cannot be represented, the existing flat sprite list remains available.
+
+Objects with a direct shape-mask reference show the mask name in their row.
+A missing reference is marked with its ID. This describes the project link,
+not its current animated effect, and does not change mask behavior. Long labels
+may be clipped in a narrow panel.
