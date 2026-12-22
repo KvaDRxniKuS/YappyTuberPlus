@@ -112,13 +112,13 @@ int main(int argc,char **argv) {
                 ProbeMetrics m=p[i].metrics;p[i].metrics=(ProbeMetrics){0};
                 SDL_UnlockMutex(p[i].mutex);
                 if(m.cfg_count){p[i].last_resize=m;p[i].last_resize_at=now;}
-                const ProbeMetrics *resize=(p[i].last_resize_at && now-p[i].last_resize_at<=5000)?&p[i].last_resize:NULL;
+                const ProbeMetrics *resize=(p[i].last_resize_at && now-p[i].last_resize_at<=30000)?&p[i].last_resize:NULL;
                 char info[96];
-                if(resize)snprintf(info,sizeof(info),"last resize gate max %.2f cfg avg/max %.2f/%.2fms x%llu",
+                if(resize)snprintf(info,sizeof(info),"RG%.1f C%.1f/%.1fx%llu",
                     resize->gate_max,resize->cfg_sum/(double)resize->cfg_count,resize->cfg_max,resize->cfg_count);
-                else snprintf(info,sizeof(info),"resize n/a");
-                char title[256];snprintf(title,sizeof(title),"FIFO %s %d | %.1f/s | acq %.2f pres %.2f | gate avg/max %.2f/%.2f ms | %s | retry %llu err %llu",
-                    parallel?"parallel":"serial",i+1,(double)m.frames*1000.0/(double)(now-last),
+                else snprintf(info,sizeof(info),"R--");
+                char title[256];snprintf(title,sizeof(title),"%s%d %.1f/s A%.1f P%.1f G%.1f/%.1f %s R%llu E%llu",
+                    parallel?"P":"S",i+1,(double)m.frames*1000.0/(double)(now-last),
                     m.acq_count?m.acq_sum/(double)m.acq_count:0.,m.pres_count?m.pres_sum/(double)m.pres_count:0.,
                     m.gate_count?m.gate_sum/(double)m.gate_count:0.,m.gate_max,info,m.retries,m.errors);
                 SDL_SetWindowTitle(p[i].window,title);

@@ -26,9 +26,9 @@ configuration but leaves present calls outside the gate. This is an experimental
 race mitigation, not proof of the cause or a production-ready concurrency design.
 
 The title reports per-window CPU wall timings in milliseconds. `acq` and `pres`
-are averages of observed API calls, not GPU time or displayed/OBS FPS. `gate`
+are averages of observed API calls, not GPU time or displayed/OBS FPS. `G`
 shows average and maximum total wait for the shared queue gate per draw attempt.
-`last resize` retains, for five seconds, the gate maximum over the last reporting
+`RG` and `C` retain, for thirty seconds, the gate maximum over the last reporting
 interval containing a surface configuration and the mean/max configuration call
 wall time plus its count. The interval may also include ordinary frames. No values
 are written to disk. During Windows modal resize title updates can pause; release
