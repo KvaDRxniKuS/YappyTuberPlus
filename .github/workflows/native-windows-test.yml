@@ -9,7 +9,7 @@ on:
       - 'crates/rig-core/**'
       - '.github/workflows/native-windows-test.yml'
 permissions:
-  contents: write
+  contents: read
 jobs:
   build:
     runs-on: windows-2022
@@ -138,7 +138,8 @@ jobs:
             Write-Output '::notice title=Defender scan completed::No new detections were reported during the custom scan. This is not a guarantee of safety.'
           }
       - name: Publish test archive to experimental branch
-        if: github.ref == 'refs/heads/arena/e287965b-yappytuberplus'
+        # Suspended pending investigation of antivirus detection.
+        if: ${{ false }}
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
