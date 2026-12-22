@@ -4,6 +4,8 @@
 //! crate only establishes a deterministic clipping/hit-test contract to share
 //! between a future native UI and its renderer; it does not implement a shell.
 
+pub mod dock;
+
 use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
