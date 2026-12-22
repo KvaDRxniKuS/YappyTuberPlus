@@ -36,6 +36,7 @@ unsafe extern "C" {
     #[cfg(surface)] fn host_gpu_draw(vertices:*const f32,count:u32)->c_int;
     #[cfg(surface)] fn host_gpu_scene_clip(first:u32,x:c_int,y:c_int,w:c_int,h:c_int);
     #[cfg(surface)] fn host_gpu_fixture_frame(points:*const f32,count:u32,revision:u64,transform:*const f32)->c_int;
+    #[cfg(surface)] fn host_gpu_project(images:*const ProjectImageInput,count:u32,revision:u64,draws:*const native_window_rig_demo::static_project::Draw,draw_count:u32)->c_int;
     #[cfg(surface)] fn host_gpu_fixture_textures(rgba:*const u8,len:usize,enabled:c_int)->c_int;
     #[cfg(surface)] fn host_gpu_reset_timings();
     #[cfg(surface)] fn host_gpu_timings(acquire:*mut f64,present:*mut f64);
@@ -53,6 +54,20 @@ static FIXTURE_RGBA:&[u8]=include_bytes!("../../benchmarks/mesh-stress-100x100.r
 static PROJECT_PREVIEW:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
 #[cfg(surface)]
 thread_local! {static PROJECT_SOURCE:std::cell::RefCell<native_window_rig_demo::preview_source::PreviewSource>=std::cell::RefCell::new(Default::default());}
+#[cfg(surface)]
+#[repr(C)] struct ProjectImageInput {rgba:*const u8,width:u32,height:u32}
+#[cfg(surface)]
+thread_local! {
+    static PROJECT_STATIC:std::cell::RefCell<Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>>=const {std::cell::RefCell::new(None)};
+    static PROJECT_REVISION:std::cell::Cell<u64>=const {std::cell::Cell::new(0)};
+}
+#[cfg(surface)]
+fn prepare_project_gpu(revision:u64,project:&native_window_rig_demo::static_project::StaticProject)->Result<(),String>{
+    let images:Vec<_>=project.images.iter().map(|image|ProjectImageInput{rgba:image.rgba.as_ptr(),width:image.width,height:image.height}).collect();
+    let count=u32::try_from(images.len()).map_err(|_|"too many project images")?;
+    let draw_count=u32::try_from(project.draws.len()).map_err(|_|"too many project draws")?;
+    if unsafe{host_gpu_project(images.as_ptr(),count,revision,project.draws.as_ptr(),draw_count)}==0 {return Err("GPU не поддерживает размер или количество изображений проекта".into());}Ok(())
+}
 #[cfg(surface)]
 struct FixtureAnimation {rig:native_window_rig_demo::fixture_motion::FixtureMotion,points:Vec<native_window_rig_demo::fixture_preview::Point>,revision:u64,running:bool}
 #[cfg(surface)]
@@ -220,13 +235,17 @@ impl View {
         let mut vertices=rectangles(&layout,&commands).map_err(|e|format!("invalid UI geometry: {e:?}"))?;
         let scene_first=u32::try_from(vertices.len()).map_err(|_|"too many UI vertices")?;
         let mut scene_clip=(0,0,0,0);
+        let static_project=if self.fixture_mode {PROJECT_STATIC.with(|p|p.borrow().clone())} else {None};
+        if let Some((revision,ref project))=static_project {
+            prepare_project_gpu(revision,project)?;
+        } else if unsafe{host_gpu_project(std::ptr::null(),0,0,std::ptr::null(),0)}==0{return Err("project GPU reset failed".into());}
         let textured=self.fixture_mode && !PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed);
         if unsafe{host_gpu_fixture_textures(FIXTURE_RGBA.as_ptr(),FIXTURE_RGBA.len(),textured as c_int)}==0 {return Err("fixture texture initialization failed".into());}
         if self.fixture_mode {
             use native_window_rig_demo::fixture_preview::{self,Panel};
             use native_ui_core::paint::Vertex;
             let project=PROJECT_SOURCE.with(|source|source.borrow().current());
-            let fixture=if let Some(ref project)=project {project.as_ref()} else {FIXTURE_GEOMETRY.get_or_init(fixture_preview::bundled).as_ref().map_err(|e|e.clone())?};
+            let fixture=if let Some((_,ref scene))=static_project {&scene.geometry} else if let Some(ref project)=project {project.as_ref()} else {FIXTURE_GEOMETRY.get_or_init(fixture_preview::bundled).as_ref().map_err(|e|e.clone())?};
             if let Some(bounds)=layout.clip(2) {
                 let viewport=[self.width as f32,self.height as f32];
                 let panel=Panel{x:bounds.x,y:bounds.y,width:bounds.width,height:bounds.height};
@@ -239,7 +258,7 @@ impl View {
                 if PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {
                     let mut cache=self.fixture_cache.borrow_mut();
                     if !cache.as_ref().is_some_and(|v|v.viewport==viewport && v.panel==panel) {
-                        let points=fixture_preview::project_at_scale(fixture,viewport,panel,scale)?;
+                        let points=if let Some((_,ref scene))=static_project {native_window_rig_demo::static_project::project(scene,viewport,panel,scale)?} else {fixture_preview::project_at_scale(fixture,viewport,panel,scale)?};
                         *cache=Some(FixtureCache{viewport,panel,points});
                     }
                     let points=&cache.as_ref().expect("preview cache initialized").points;
@@ -363,6 +382,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         if !windows.iter().any(|w|w.id==e.window_id && w.visible) {return true;}
         if e.kind==18 {
             PROJECT_SOURCE.with(|source|source.borrow_mut().clear());
+            PROJECT_STATIC.with(|source|*source.borrow_mut()=None);
             PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);
             for w in windows.iter_mut() {w.view.fixture_mode=false;w.view.fixture_scale.set(None);*w.view.fixture_cache.borrow_mut()=None;w.dirty=true;}
             return true;
@@ -371,25 +391,46 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         let mut path=vec![0u8;131072];
         let chosen=unsafe{host_choose_project(path.as_mut_ptr().cast(),path.len() as c_int)};
         if chosen==0 {return true;}
+        enum Loaded {Fixture,Static(native_window_rig_demo::static_project::StaticProject),Legacy(native_window_rig_demo::fixture_preview::FixtureGeometry)}
         let result=if chosen<0 {Err("Не удалось открыть системный выбор файла.".to_string())} else {
             let cpath=unsafe{std::ffi::CStr::from_ptr(path.as_ptr().cast())};
             match cpath.to_str() {
-                Ok(path)=>PROJECT_SOURCE.with(|source|source.borrow_mut().load(std::path::Path::new(path))),
+                Ok(path)=>native_window_rig_demo::preview_source::read_file(std::path::Path::new(path)).and_then(|bytes|{
+                    if bytes.as_slice()==include_bytes!("../../benchmarks/mesh-stress-100x100.yappy.json") {return Ok(Loaded::Fixture);}
+                    match native_window_rig_demo::static_project::from_bytes(&bytes) {
+                        Ok(scene)=>Ok(Loaded::Static(scene)),
+                        Err(static_error)=>native_window_rig_demo::fixture_preview::from_bytes(&bytes).map(Loaded::Legacy).map_err(|legacy|format!("Изображения: {static_error}. Геометрия: {legacy}")),
+                    }
+                }),
                 Err(_)=>Err("Недопустимый путь к файлу.".into()),
             }
         };
         match result {
-            Ok(is_fixture)=>{
-                if is_fixture {
-                    if let Err(e)=prepare_fixture() {
-                        if let Ok(msg)=std::ffi::CString::new(format!("Тестовый проект не загружен: {e}")) {unsafe{host_preview_notice(1,msg.as_ptr())};}
-                        return true;
+            Ok(loaded)=>{
+                let message=match loaded {
+                    Loaded::Fixture=>{
+                        if let Err(e)=prepare_fixture() {if let Ok(msg)=std::ffi::CString::new(format!("Тестовый проект не загружен: {e}")) {unsafe{host_preview_notice(1,msg.as_ptr())};}return true;}
+                        PROJECT_SOURCE.with(|s|s.borrow_mut().clear());PROJECT_STATIC.with(|s|*s.borrow_mut()=None);
+                        PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);
+                        c"Тестовый проект: встроенные текстуры и веса состояний. Файл не изменяется."
                     }
-                    PROJECT_SOURCE.with(|source|source.borrow_mut().clear());
-                }
-                PROJECT_PREVIEW.store(!is_fixture,std::sync::atomic::Ordering::Relaxed);
+                    Loaded::Static(scene)=>{
+                        let revision=PROJECT_REVISION.with(|r|{let n=r.get().checked_add(1).expect("project revision exhausted");r.set(n);n});
+                        if let Err(e)=prepare_project_gpu(revision,&scene) {
+                            if let Ok(msg)=std::ffi::CString::new(format!("Предыдущая сцена сохранена. Проект не загружен: {e}")) {unsafe{host_preview_notice(1,msg.as_ptr())};}
+                            return true;
+                        }
+                        PROJECT_SOURCE.with(|s|s.borrow_mut().clear());PROJECT_STATIC.with(|s|*s.borrow_mut()=Some((revision,std::rc::Rc::new(scene))));
+                        PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
+                        c"Статический просмотр спрайтов и встроенных PNG. Скрипты, состояния и модули не выполняются. Другие виды объектов и меши не поддерживаются. Файл не изменяется."
+                    }
+                    Loaded::Legacy(scene)=>{
+                        PROJECT_SOURCE.with(|s|s.borrow_mut().replace(scene));PROJECT_STATIC.with(|s|*s.borrow_mut()=None);
+                        PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
+                        c"Показана только геометрия rest-мешей. Текстуры, позы, скрипты, состояния и модули не отображаются. Файл проекта не изменяется."
+                    }
+                };
                 for w in windows.iter_mut() {w.view.fixture_mode=true;w.view.fixture_scale.set(None);*w.view.fixture_cache.borrow_mut()=None;w.dirty=true;}
-                let message=if is_fixture {c"Тестовый проект: встроенные текстуры и веса состояний. Файл не изменяется. Визуальное совпадение с текущей программой ещё не проверено."} else {c"Показана только геометрия rest-мешей. Текстуры, позы, скрипты, состояния и модули не отображаются. Файл проекта не изменяется."};
                 unsafe{host_preview_notice(0,message.as_ptr())};
             }
             Err(e)=>{
@@ -516,7 +557,7 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
             let(a,p)=w.api_timings.take();
             let value=|v:Option<f64>|v.map(|x|format!("{x:.2}")).unwrap_or_else(||"n/a".into());
             let backend=unsafe{std::ffi::CStr::from_ptr(host_gpu_backend())}.to_string_lossy();
-            let title=format!("{} | {} {}| Window {} | present {:.1}/s | draw avg/max {:.2}/{:.2} ms | acquire {} ms | present {} ms | retries {}",BUILD_VERSION,backend,if w.view.fixture_mode && PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {"PROJECT REST (NO ASSETS) "} else if w.view.fixture_mode {"MESH STATES + TEXTURES "} else {""},w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,value(a),value(p),report.retries);
+            let title=format!("{} | {} {}| Window {} | present {:.1}/s | draw avg/max {:.2}/{:.2} ms | acquire {} ms | present {} ms | retries {}",BUILD_VERSION,backend,if w.view.fixture_mode && PROJECT_STATIC.with(|p|p.borrow().is_some()) {"PROJECT STATIC (NO ANIMATION) "} else if w.view.fixture_mode && PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {"PROJECT REST (NO ASSETS) "} else if w.view.fixture_mode {"MESH STATES + TEXTURES "} else {""},w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,value(a),value(p),report.retries);
             if let Ok(title)=std::ffi::CString::new(title) {unsafe{host_set_title(title.as_ptr())};}
         }
         w.dirty=!drawn;
@@ -557,6 +598,12 @@ fn main()->Result<(),String> {
         let projected=native_window_rig_demo::fixture_preview::project(&fixture,[800.,600.],native_window_rig_demo::fixture_preview::Panel{x:320.,y:0.,width:480.,height:600.})?;
         println!("Fixture geometry: meshes={}, triangles={}, projected vertices={}; no textures, scripts, poses, GPU or files tested",fixture.meshes,fixture.triangles.len()/3,projected.len());
         return Ok(());
+    }
+    if args.first().is_some_and(|s|s=="--static-check") {
+        if args.len()!=2 {return Err("usage: --static-check <file.yappy.json>".into());}
+        let inspection=native_window_rig_demo::project_inspect::inspect_file(std::path::Path::new(&args[1])).map_err(|e|format!("project inspection: {e:?}"))?;
+        let scene=native_window_rig_demo::static_project::from_inspection(&inspection)?;
+        println!("Static sprites only: draws={}, unique images={}, vertices={}; no animation, GPU or project files modified",scene.draws.len(),scene.images.len(),scene.geometry.triangles.len());return Ok(());
     }
     if args.first().is_some_and(|s|s=="--inspect-project" || s=="--inspect-meshes" || s=="--inspect-sidecar" || s=="--inspect-images") {
         if args.len()!=2 {return Err("usage: --inspect-project|--inspect-meshes|--inspect-sidecar|--inspect-images <file.yappy.json>".into());}

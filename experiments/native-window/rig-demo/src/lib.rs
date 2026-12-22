@@ -4,6 +4,7 @@ pub mod frame_stats;
 pub mod diagnostic_log;
 pub mod project_inspect;
 pub mod project_images;
+pub mod static_project;
 pub mod fixture_preview;
 pub mod fixture_motion;
 pub mod preview_source;

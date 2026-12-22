@@ -2,22 +2,22 @@
 #define WGPU_SURFACE_LIBRARY
 #include "wgpu_surface.c"
 #include <assert.h>
-static int textures,views,groups,shaders,pipelines,layouts,writes,buffers,vertex_writes,uniform_writes,fail_view,fail_group,low_limits;
+static int textures,views,groups,shaders,pipelines,layouts,writes,buffers,vertex_writes,uniform_writes,project_writes,fail_view,fail_group,low_limits;
 static unsigned next_layer;
 #define H(T,n) ((T)(uintptr_t)(n))
 WGPUStatus wgpuDeviceGetLimits(WGPUDevice d,WGPULimits *l){(void)d;l->maxTextureDimension2D=64;l->maxTextureArrayLayers=low_limits?99:100;return WGPUStatus_Success;}
-WGPUTexture wgpuDeviceCreateTexture(WGPUDevice d,const WGPUTextureDescriptor *x){(void)d;assert(x->size.depthOrArrayLayers==100);textures++;return H(WGPUTexture,1);}
-WGPUTextureView wgpuTextureCreateView(WGPUTexture t,const WGPUTextureViewDescriptor *d){(void)t;assert(d->dimension==WGPUTextureViewDimension_2DArray && d->arrayLayerCount==100);if(fail_view)return NULL;views++;return H(WGPUTextureView,2);}
+WGPUTexture wgpuDeviceCreateTexture(WGPUDevice d,const WGPUTextureDescriptor *x){(void)d;assert(x->size.depthOrArrayLayers==100 || x->size.depthOrArrayLayers==1);textures++;return H(WGPUTexture,x->size.depthOrArrayLayers==100?1:9);}
+WGPUTextureView wgpuTextureCreateView(WGPUTexture t,const WGPUTextureViewDescriptor *d){if(t==H(WGPUTexture,1))assert(d && d->dimension==WGPUTextureViewDimension_2DArray && d->arrayLayerCount==100);else assert(!d);if(fail_view)return NULL;views++;return H(WGPUTextureView,2);}
 void wgpuTextureRelease(WGPUTexture t){(void)t;textures--;}
 void wgpuTextureViewRelease(WGPUTextureView v){(void)v;views--;}
-void wgpuQueueWriteTexture(WGPUQueue q,const WGPUTexelCopyTextureInfo *d,const void *data,size_t n,const WGPUTexelCopyBufferLayout *l,const WGPUExtent3D *e){(void)q;(void)data;assert(d->origin.z==next_layer++ && n==64*64*4 && l->bytesPerRow==256 && e->depthOrArrayLayers==1);writes++;}
+void wgpuQueueWriteTexture(WGPUQueue q,const WGPUTexelCopyTextureInfo *d,const void *data,size_t n,const WGPUTexelCopyBufferLayout *l,const WGPUExtent3D *e){(void)q;(void)data;if(d->texture==H(WGPUTexture,1)){assert(d->origin.z==next_layer++ && n==64*64*4 && l->bytesPerRow==256 && e->depthOrArrayLayers==1);writes++;}else{assert(n==16 && l->bytesPerRow==8);project_writes++;}}
 WGPUShaderModule wgpuDeviceCreateShaderModule(WGPUDevice d,const WGPUShaderModuleDescriptor *x){(void)d;(void)x;shaders++;return H(WGPUShaderModule,3);}
 void wgpuShaderModuleRelease(WGPUShaderModule s){(void)s;shaders--;}
 WGPURenderPipeline wgpuDeviceCreateRenderPipeline(WGPUDevice d,const WGPURenderPipelineDescriptor *x){(void)d;assert(x->vertex.bufferCount==1);pipelines++;return H(WGPURenderPipeline,4);}
 void wgpuRenderPipelineRelease(WGPURenderPipeline p){(void)p;pipelines--;}
 WGPUBindGroupLayout wgpuRenderPipelineGetBindGroupLayout(WGPURenderPipeline p,uint32_t i){(void)p;assert(i==0);layouts++;return H(WGPUBindGroupLayout,5);}
 void wgpuBindGroupLayoutRelease(WGPUBindGroupLayout l){(void)l;layouts--;}
-WGPUBindGroup wgpuDeviceCreateBindGroup(WGPUDevice d,const WGPUBindGroupDescriptor *x){(void)d;assert(x->entryCount==3);if(fail_group)return NULL;groups++;return H(WGPUBindGroup,6);}
+WGPUBindGroup wgpuDeviceCreateBindGroup(WGPUDevice d,const WGPUBindGroupDescriptor *x){(void)d;assert(x->entryCount==3 || x->entryCount==2);if(fail_group)return NULL;groups++;return H(WGPUBindGroup,6);}
 void wgpuBindGroupRelease(WGPUBindGroup b){(void)b;groups--;}
 WGPUBuffer wgpuDeviceCreateBuffer(WGPUDevice d,const WGPUBufferDescriptor *x){(void)d;buffers++;return H(WGPUBuffer,x->size==16?7:8);}
 void wgpuBufferRelease(WGPUBuffer b){(void)b;buffers--;}
@@ -38,5 +38,14 @@ int main(void){
  assert(surface_fixture_frame(&b,points,100*486,2,transform));assert(vertex_writes==2);
  assert(surface_fixture_textures(&a,NULL,0,0));assert(!a.fixture_enabled&&b.fixture_enabled);
  clear_fixture(&a);clear_fixture(&b);clear_shared_fixture(&s);
+ ProjectImageInput project[2]={{pixels,2,2},{pixels+16,2,2}};ProjectDraw draws[2]={{0,3,0},{3,3,1}};
+ assert(surface_project(&a,project,2,1,draws,2));assert(surface_project(&b,project,2,1,draws,2));
+ assert(textures==2&&views==2&&project_writes==2&&groups==4&&shaders==2&&pipelines==2&&layouts==2);
+ assert(surface_project(&a,project,2,1,draws,2));assert(project_writes==2);
+ ProjectImageInput bad={pixels,65,1};assert(!surface_project(&a,&bad,1,2,draws,2));assert(s.project_revision==1&&textures==2&&views==2);
+ assert(surface_project(&a,NULL,0,0,NULL,0));assert(!a.project_enabled);
+ clear_project_groups(&a);clear_project_groups(&b);wgpuBindGroupLayoutRelease(a.project_layout);wgpuBindGroupLayoutRelease(b.project_layout);
+ wgpuRenderPipelineRelease(a.project_pipeline);wgpuRenderPipelineRelease(b.project_pipeline);wgpuShaderModuleRelease(a.project_shader);wgpuShaderModuleRelease(b.project_shader);
+ release_project_images(s.project_images,s.project_count);
  assert(!textures&&!views&&!groups&&!shaders&&!pipelines&&!layouts&&!buffers);return 0;
 }

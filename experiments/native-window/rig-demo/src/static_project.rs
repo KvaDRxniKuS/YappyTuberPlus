@@ -1,0 +1,97 @@
+//! Limited static sprite preview, not project playback or editing.
+//! Matches the original renderer's neutral base pose, never interprets scripts
+//! except for its static layer/inherit ordering. Unsupported art is rejected.
+use crate::{project_images::{self,Image},project_inspect::{self,Inspection},fixture_preview::{Point,FixtureGeometry}};
+use std::{cmp::Ordering,collections::HashMap,rc::Rc};
+#[repr(C)]
+#[derive(Debug)] pub struct Draw {pub first:u32,pub count:u32,pub image:u32}
+pub struct StaticProject {pub geometry:FixtureGeometry,pub draws:Vec<Draw>,pub images:Vec<Rc<Image>>}
+fn num(v:&serde_json::Value,key:&str)->Result<f64,String>{v.get(key).and_then(|x|x.as_f64()).filter(|x|x.is_finite()).ok_or_else(||format!("invalid {key}"))}
+fn parent_index(v:&serde_json::Value,ids:&HashMap<String,usize>)->Result<Option<usize>,String>{
+    match v.get("parentId") {None|Some(serde_json::Value::Null)=>Ok(None),Some(p)=>{let id=p.as_str().ok_or("invalid parent")?;Ok(Some(*ids.get(id).ok_or("missing parent")?))}}
+}
+fn path_for(i:usize,parents:&[Option<usize>],enabled:&[bool])->Result<(Vec<usize>,bool),String>{
+    let mut path=Vec::new();let mut cursor=Some(i);let mut visible=true;
+    while let Some(n)=cursor {if path.len()>=4096{return Err("hierarchy exceeds preview memory budget".into());}if path.contains(&n){return Err("cyclic object hierarchy".into());}if path.len()>=parents.len(){return Err("cyclic object hierarchy".into());}path.push(n);visible &= enabled[n];cursor=parents[n];}
+    path.reverse();Ok((path,visible))
+}
+fn layer_for(mut i:usize,objects:&[serde_json::Value],parents:&[Option<usize>])->Result<f64,String>{
+    for _ in 0..=objects.len() {
+        let o=&objects[i];let base=num(&o["base"],"layer")?;
+        if o.get("baseBindings").and_then(|v|v.get("layer")).is_some_and(|v|!v.is_null() && v!=false) {return Ok(base);}
+        // Match resolveLayer's static behavior; formulas use base when no frame.
+        let expression=o.get("script").and_then(|s|s.as_str()).and_then(|s|s.lines().find_map(|l|{let (a,b)=l.trim().split_once('=')?;if a.trim()=="layer" {Some(b.trim())}else{None}}));
+        if expression==Some("inherit") {if let Some(p)=parents[i] {i=p;continue;}}
+        return Ok(base)
+    }
+    Err("cyclic layer inheritance".into())
+}
+fn frontness(a:&[usize],b:&[usize])->Ordering{
+    for (x,y) in a.iter().zip(b) {if x!=y{return y.cmp(x);}}
+    a.len().cmp(&b.len())
+}
+pub fn from_inspection(inspection:&Inspection)->Result<StaticProject,String>{
+    if !matches!(inspection.summary().version,Some(6|9)){return Err("static preview supports project format 6 or 9".into());}
+    let raw=inspection.raw();let cw=num(&raw["canvas"],"width")?;let ch=num(&raw["canvas"],"height")?;
+    if cw<=0.||ch<=0.||cw>f32::MAX as f64||ch>f32::MAX as f64{return Err("invalid canvas".into());}
+    let objects=raw["objects"].as_array().ok_or("missing objects")?;
+    let mut ids=HashMap::new();let mut enabled=Vec::new();
+    for (i,o) in objects.iter().enumerate(){let id=o["id"].as_str().filter(|s|!s.is_empty()).ok_or("invalid object id")?;if ids.insert(id.to_string(),i).is_some(){return Err("duplicate object id".into());}enabled.push(o["enabled"].as_bool().ok_or("invalid enabled flag")?);}
+    let parents=objects.iter().map(|o|parent_index(o,&ids)).collect::<Result<Vec<_>,_>>()?;
+    let mut paths=Vec::with_capacity(objects.len());let mut path_entries=0usize;
+    for i in 0..objects.len() {let path=path_for(i,&parents,&enabled)?;path_entries=path_entries.checked_add(path.0.len()).filter(|n|*n<=4_000_000).ok_or("hierarchy exceeds preview memory budget")?;paths.push(path);}
+    let images=project_images::embedded_pngs(inspection).map_err(|e|format!("image object {}: {}",e.object,e.reason))?;
+    let mut items=Vec::new();
+    for (i,o) in objects.iter().enumerate(){
+        let kind=o["kind"].as_str().ok_or("invalid object kind")?;
+        if kind=="group"{continue;}if kind!="sprite"{return Err(format!("object {i}: only sprites and groups supported"));}
+        if !paths[i].1 || num(&o["base"],"visible")?==0. {continue;}
+        if o.get("artMesh").is_some_and(|m|!m.is_null()) || o.get("artPose").and_then(|v|v.as_object()).is_some_and(|p|!p.is_empty()) {return Err(format!("object {i}: art mesh or pose is not yet supported"));}
+        for key in ["mask","material","normal","colors","deformParent","deformSources","effects"] {
+            if o.get(key).is_some_and(|v|!v.is_null() && v!=false && !v.as_array().is_some_and(|a|a.is_empty()) && !v.as_object().is_some_and(|o|o.is_empty())) {return Err(format!("object {i}: {key} not supported"));}
+        }
+        if images.images[i].is_none(){return Err(format!("object {i}: image missing"));}
+        items.push((i,layer_for(i,objects,&parents)?));
+    }
+    items.sort_by(|(a,la),(b,lb)|la.total_cmp(lb).then_with(||frontness(&paths[*a].0,&paths[*b].0)));
+    let mut triangles=Vec::new();let mut draws=Vec::new();let mut unique=Vec::<Rc<Image>>::new();
+    for (i,_) in items {
+        let o=&objects[i];let base=&o["base"];let pivot=&o["pivot"];let w=num(o,"width")?;let h=num(o,"height")?;
+        if w<=0.||h<=0.{return Err(format!("object {i}: invalid dimensions"));}
+        let angle=num(base,"rotation")?.to_radians();let(skx,sky)=(num(base,"skewX")?.to_radians().tan(),num(base,"skewY")?.to_radians().tan());
+        let (sx,sy)=(num(base,"sizeX")?,num(base,"sizeY")?);let (co,si)=(angle.cos(),angle.sin());
+        let(a,b,c,d)=(co*sx-si*sy*sky,si*sx+co*sy*sky,co*sx*skx-si*sy,si*sx*skx+co*sy);
+        let(x,y)=(num(base,"x")?,num(base,"y")?);let(left,top)=(-num(pivot,"x")?*w,-num(pivot,"y")?*h);let alpha=num(base,"opacity")?.clamp(0.,1.) as f32;
+        let image=images.images[i].as_ref().unwrap();let image_index=if let Some(j)=unique.iter().position(|im|Rc::ptr_eq(im,image)){j}else{unique.push(image.clone());unique.len()-1};
+        let first=u32::try_from(triangles.len()).map_err(|_|"too many preview vertices")?;
+        for (u,v) in [(0.,0.),(1.,0.),(1.,1.),(0.,0.),(1.,1.),(0.,1.)] {
+            let(px,py)=(left+u*w,top+v*h);let point=Point{x:(a*px+c*py+x) as f32,y:(b*px+d*py+y) as f32,color:[1.,1.,1.,alpha],uv:[u as f32,v as f32]};
+            if !point.x.is_finite()||!point.y.is_finite(){return Err(format!("object {i}: nonfinite transform"));}triangles.push(point);
+        }
+        draws.push(Draw{first,count:6,image:u32::try_from(image_index).map_err(|_|"too many images")?});
+    }
+    Ok(StaticProject{geometry:FixtureGeometry{canvas:[cw as f32,ch as f32],triangles,meshes:draws.len()},draws,images:unique})
+}
+pub fn project(scene:&StaticProject,viewport:[f32;2],panel:crate::fixture_preview::Panel,scale:f64)->Result<Vec<Point>,String>{
+    let t=crate::fixture_preview::clip_transform(&scene.geometry,viewport,panel,scale)?;
+    let mut out=Vec::new();out.try_reserve_exact(scene.geometry.triangles.len()).map_err(|_|"preview allocation failed")?;
+    for p in &scene.geometry.triangles {let mut p=*p;p.x=p.x*t[0]+t[2];p.y=p.y*t[1]+t[3];if !p.x.is_finite()||!p.y.is_finite(){return Err("invalid projection".into());}out.push(p);}
+    Ok(out)
+}
+pub fn from_bytes(bytes:&[u8])->Result<StaticProject,String>{let inspection=project_inspect::inspect_reader(bytes).map_err(|e|format!("project inspection: {e:?}"))?;from_inspection(&inspection)}
+#[cfg(test)] mod tests {
+ use super::*;
+ #[test] fn neutral_sprite_transform_order_and_disabled_parent(){
+    let p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let src=p["objects"][0]["image"].clone();
+    let base=|x,y,layer|serde_json::json!({"x":x,"y":y,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"visible":1,"layer":layer});
+    let sprite=|id,parent,x,layer|serde_json::json!({"id":id,"kind":"sprite","enabled":true,"parentId":parent,"image":src,"width":10,"height":20,"pivot":{"x":0.5,"y":0.5},"base":base(x,20,layer),"script":""});
+    let objs=vec![sprite("top",serde_json::Value::Null,10,1),sprite("bottom",serde_json::Value::Null,50,1),serde_json::json!({"id":"hidden","kind":"group","enabled":false,"parentId":null,"base":base(0,0,0)}),sprite("child",serde_json::json!("hidden"),30,2)];
+    let input=serde_json::to_vec(&serde_json::json!({"version":6,"canvas":{"width":100,"height":100},"objects":objs})).unwrap();let scene=from_bytes(&input).unwrap();
+    assert_eq!(scene.draws.len(),2);assert_eq!(scene.images.len(),1);assert_eq!(scene.geometry.triangles[0].x,45.);assert_eq!(scene.geometry.triangles[6].x,5.);
+    assert_eq!(scene.geometry.triangles[6].y,10.);assert_eq!(scene.geometry.triangles[6].uv,[0.,0.]);
+    let projected=project(&scene,[100.,100.],crate::fixture_preview::Panel{x:0.,y:0.,width:100.,height:100.},1.).unwrap();
+    assert!((projected[6].x+0.9).abs()<1e-5 && (projected[6].y-0.8).abs()<1e-5);
+    let mut bad:serde_json::Value=serde_json::from_slice(&input).unwrap();bad["objects"][0]["kind"]="light".into();
+    assert!(from_bytes(&serde_json::to_vec(&bad).unwrap()).err().unwrap().contains("only sprites"));
+ }
+}

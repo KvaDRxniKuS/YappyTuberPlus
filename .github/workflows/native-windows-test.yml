@@ -244,6 +244,15 @@ jobs:
           if (($output -join ' ') -notmatch 'objects=100' -or ($output -join ' ') -notmatch 'inline references=100') { throw "Unexpected inspection result: $output" }
           $meshes = & out/package/ui-surface.exe --inspect-meshes $fixture
           if ($LASTEXITCODE -ne 0 -or ($meshes -join ' ') -notmatch 'meshes=100' -or ($meshes -join ' ') -notmatch 'triangles=16200') { throw "Unexpected mesh inspection result: $meshes" }
+          $staticData=Get-Content $fixture -Raw | ConvertFrom-Json
+          $sprite=$staticData.objects[0]
+          $sprite.PSObject.Properties.Remove('artMesh')
+          $staticData.objects=@($sprite)
+          $staticPath=Join-Path $previewTemp 'static-sprite.json'
+          $staticData | ConvertTo-Json -Depth 100 -Compress | Set-Content -LiteralPath $staticPath -Encoding UTF8
+          $staticHash=(Get-FileHash $staticPath -Algorithm SHA256).Hash
+          $staticOutput=& out/package/ui-surface.exe --static-check $staticPath
+          if ($LASTEXITCODE -ne 0 -or ($staticOutput -join ' ') -notmatch 'draws=1' -or (Get-FileHash $staticPath -Algorithm SHA256).Hash -cne $staticHash) {throw "Static sprite inspection failed: $staticOutput"}
           $images = & out/package/ui-surface.exe --inspect-images $fixture
           if ($LASTEXITCODE -ne 0 -or ($images -join ' ') -notmatch 'objects with images=100') { throw "Unexpected PNG inspection result: $images" }
           if ((Get-FileHash $fixture -Algorithm SHA256).Hash -ne $before) { throw 'Project fixture was modified' }

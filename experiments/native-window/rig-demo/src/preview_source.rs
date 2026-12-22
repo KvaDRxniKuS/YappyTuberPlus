@@ -8,16 +8,21 @@ impl PreviewSource {
     /// Returns true for an exact copy of the built-in fixture. Read once so a
     /// changing file cannot be identified as one scene while rendering another.
     pub fn load(&mut self,path:&Path)->Result<bool,String> {
-        let file=File::open(path).map_err(|e|format!("project open: {:?}",e.kind()))?;
-        let mut bytes=Vec::new();file.take(64*1024*1024+1).read_to_end(&mut bytes).map_err(|e|format!("project read: {:?}",e.kind()))?;
-        if bytes.len()>64*1024*1024 {return Err("project exceeds 64 MiB read budget".into());}
-        let next=fixture_preview::from_bytes(&bytes)?;
-        let fixture=bytes.as_slice()==include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json");
+        let bytes=read_file(path)?;self.load_bytes(&bytes)
+    }
+    pub fn load_bytes(&mut self,bytes:&[u8])->Result<bool,String> {
+        let next=fixture_preview::from_bytes(bytes)?;
+        let fixture=bytes==include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json");
         if !fixture {self.project=Some(Rc::new(next));}
         Ok(fixture)
     }
     pub fn replace(&mut self,geometry:FixtureGeometry) {self.project=Some(Rc::new(geometry));}
     pub fn clear(&mut self) {self.project=None;}
+}
+pub fn read_file(path:&Path)->Result<Vec<u8>,String>{
+    let file=File::open(path).map_err(|e|format!("project open: {:?}",e.kind()))?;
+    let mut bytes=Vec::new();file.take(64*1024*1024+1).read_to_end(&mut bytes).map_err(|e|format!("project read: {:?}",e.kind()))?;
+    if bytes.len()>64*1024*1024 {return Err("project exceeds 64 MiB read budget".into());}Ok(bytes)
 }
 #[cfg(test)] mod tests {
     use super::*;

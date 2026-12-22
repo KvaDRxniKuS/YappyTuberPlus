@@ -18,12 +18,16 @@
 #define STRINGIFY_INNER(x) #x
 #define STRINGIFY(x) STRINGIFY_INNER(x)
 enum { FIXTURE_TEXTURES=100, FIXTURE_SIDE=64 };
+typedef struct {const uint8_t *rgba;uint32_t width,height;} ProjectImageInput;
+typedef struct {WGPUTexture texture;WGPUTextureView view;} ProjectImage;
+typedef struct {uint32_t first,count,image;} ProjectDraw;
 typedef struct SharedGpu {
     WGPUInstance instance; WGPUAdapter adapter; WGPUDevice device; WGPUQueue queue;
     size_t refs;
     WGPUBackendType backend_type;WGPUAdapterType adapter_type;
     WGPUTexture fixture_texture;WGPUTextureView fixture_view;int fixture_ready;
     WGPUBuffer fixture_vertices;uint64_t fixture_revision;
+    ProjectImage *project_images;uint32_t project_count;uint64_t project_revision;
 #ifdef NATIVE_PROBE_QUEUE_GATE
     ProbeQueueGate queue_gate;
 #endif
@@ -63,6 +67,9 @@ typedef struct {
     WGPUBuffer fixture_transform;
     WGPUShaderModule fixture_shader;WGPURenderPipeline fixture_pipeline;
     WGPUBindGroupLayout fixture_layout;WGPUBindGroup fixture_group;
+    WGPUShaderModule project_shader;WGPURenderPipeline project_pipeline;WGPUBindGroupLayout project_layout;
+    WGPUBindGroup *project_groups;uint32_t project_group_count;uint64_t project_revision;
+    const ProjectDraw *project_draws;uint32_t project_draw_count;int project_enabled;
     double acquire_wall_ms,present_wall_ms;
 #ifdef NATIVE_PROBE_QUEUE_GATE
     double gate_wait_wall_ms,configure_wall_ms;
@@ -95,9 +102,21 @@ static void clear_shared_fixture(SharedGpu *s) {
     if(s->fixture_texture)wgpuTextureRelease(s->fixture_texture);
     s->fixture_view=NULL;s->fixture_texture=NULL;s->fixture_ready=0;
 }
+static void release_project_images(ProjectImage *images,uint32_t count) {
+    if(!images)return;
+    for(uint32_t i=0;i<count;i++){if(images[i].view)wgpuTextureViewRelease(images[i].view);if(images[i].texture)wgpuTextureRelease(images[i].texture);}
+    free(images);
+}
+static void clear_project_groups(Gpu *g) {
+    if(g->project_groups){for(uint32_t i=0;i<g->project_group_count;i++)if(g->project_groups[i])wgpuBindGroupRelease(g->project_groups[i]);free(g->project_groups);}
+    g->project_groups=NULL;g->project_group_count=0;g->project_revision=0;
+}
 static void gpu_close(Gpu *g) {
     if(g->surface && g->configured) wgpuSurfaceUnconfigure(g->surface);
-    clear_fixture(g);
+    clear_fixture(g);clear_project_groups(g);
+    if(g->project_layout)wgpuBindGroupLayoutRelease(g->project_layout);
+    if(g->project_pipeline)wgpuRenderPipelineRelease(g->project_pipeline);
+    if(g->project_shader)wgpuShaderModuleRelease(g->project_shader);
     if(g->text_vertices)wgpuBufferRelease(g->text_vertices);
     if(g->text_group)wgpuBindGroupRelease(g->text_group);
     if(g->text_view)wgpuTextureViewRelease(g->text_view);
@@ -114,6 +133,7 @@ static void gpu_close(Gpu *g) {
         SharedGpu *s=g->shared;g->shared=NULL;
         if(--s->refs==0) {
             clear_shared_fixture(s);
+            release_project_images(s->project_images,s->project_count);
             if(s->queue)wgpuQueueRelease(s->queue);
             if(s->device)wgpuDeviceRelease(s->device);
             if(s->adapter)wgpuAdapterRelease(s->adapter);
@@ -413,6 +433,63 @@ int surface_fixture_frame(void *ctx,const float *points,uint32_t count,uint64_t 
     if(s->fixture_revision!=revision) {wgpuQueueWriteBuffer(g->queue,s->fixture_vertices,0,points,(size_t)count*32);s->fixture_revision=revision;}
     wgpuQueueWriteBuffer(g->queue,g->fixture_transform,0,transform,16);g->fixture_has_frame=1;return 1;
 }
+static int create_project_pipeline(Gpu *g) {
+    const char *code=
+      "struct V { @builtin(position) p:vec4<f32>, @location(0) uv:vec2<f32>, @location(1) alpha:f32 };"
+      "@group(0) @binding(0) var image:texture_2d<f32>; @group(0) @binding(1) var smp:sampler;"
+      "@vertex fn vs(@location(0) p:vec2<f32>, @location(1) color:vec4<f32>, @location(2) uv:vec2<f32>)->V {var o:V;o.p=vec4<f32>(p,0.,1.);o.uv=uv;o.alpha=color.a;return o;}"
+      "@fragment fn fs(i:V)->@location(0) vec4<f32> {let c=textureSample(image,smp,i.uv);let a=c.a*i.alpha;return vec4<f32>(c.rgb*a,a);}";
+    WGPUShaderSourceWGSL wgsl=WGPU_SHADER_SOURCE_WGSL_INIT;wgsl.code=(WGPUStringView){code,WGPU_STRLEN};
+    WGPUShaderModuleDescriptor sd=WGPU_SHADER_MODULE_DESCRIPTOR_INIT;sd.nextInChain=&wgsl.chain;
+    g->project_shader=wgpuDeviceCreateShaderModule(g->device,&sd);if(!g->project_shader)return 0;
+    WGPUVertexAttribute attrs[3]={{.format=WGPUVertexFormat_Float32x2,.offset=0,.shaderLocation=0},{.format=WGPUVertexFormat_Float32x4,.offset=8,.shaderLocation=1},{.format=WGPUVertexFormat_Float32x2,.offset=24,.shaderLocation=2}};
+    WGPUVertexBufferLayout layout=WGPU_VERTEX_BUFFER_LAYOUT_INIT;layout.arrayStride=32;layout.stepMode=WGPUVertexStepMode_Vertex;layout.attributeCount=3;layout.attributes=attrs;
+    WGPUBlendState blend=WGPU_BLEND_STATE_INIT;blend.color.operation=blend.alpha.operation=WGPUBlendOperation_Add;blend.color.srcFactor=blend.alpha.srcFactor=WGPUBlendFactor_One;blend.color.dstFactor=blend.alpha.dstFactor=WGPUBlendFactor_OneMinusSrcAlpha;
+    WGPUColorTargetState target=WGPU_COLOR_TARGET_STATE_INIT;target.format=g->format;target.blend=&blend;target.writeMask=WGPUColorWriteMask_All;
+    WGPUFragmentState fs=WGPU_FRAGMENT_STATE_INIT;fs.module=g->project_shader;fs.entryPoint=(WGPUStringView){"fs",WGPU_STRLEN};fs.targetCount=1;fs.targets=&target;
+    WGPURenderPipelineDescriptor pd=WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;pd.vertex.module=g->project_shader;pd.vertex.entryPoint=(WGPUStringView){"vs",WGPU_STRLEN};pd.vertex.bufferCount=1;pd.vertex.buffers=&layout;pd.fragment=&fs;pd.primitive.topology=WGPUPrimitiveTopology_TriangleList;pd.multisample.count=1;pd.multisample.mask=0xffffffff;
+    g->project_pipeline=wgpuDeviceCreateRenderPipeline(g->device,&pd);if(!g->project_pipeline)return 0;
+    g->project_layout=wgpuRenderPipelineGetBindGroupLayout(g->project_pipeline,0);return g->project_layout!=NULL;
+}
+int surface_project(void *ctx,const ProjectImageInput *images,uint32_t count,uint64_t revision,const ProjectDraw *draws,uint32_t draw_count) {
+    Gpu *g=ctx;if(!g)return 0;g->project_enabled=0;g->project_draws=NULL;g->project_draw_count=0;
+    if(!revision)return 1;
+    if(!g->shared || (count&&!images) || (draw_count&&!draws))return 0;
+    SharedGpu *s=g->shared;
+    if(s->project_revision!=revision) {
+        WGPULimits limits=WGPU_LIMITS_INIT;if(wgpuDeviceGetLimits(g->device,&limits)!=WGPUStatus_Success)return 0;
+        ProjectImage *next=count?calloc(count,sizeof(*next)):NULL;if(count&&!next)return 0;
+        for(uint32_t i=0;i<count;i++) {
+            uint32_t w=images[i].width,h=images[i].height;
+            if(!images[i].rgba||!w||!h||w>limits.maxTextureDimension2D||h>limits.maxTextureDimension2D||w>UINT32_MAX/4||(size_t)h>SIZE_MAX/(w*4)){release_project_images(next,count);return 0;}
+            WGPUTextureDescriptor td=WGPU_TEXTURE_DESCRIPTOR_INIT;td.size=(WGPUExtent3D){w,h,1};td.dimension=WGPUTextureDimension_2D;td.format=WGPUTextureFormat_RGBA8Unorm;td.mipLevelCount=1;td.sampleCount=1;td.usage=WGPUTextureUsage_TextureBinding|WGPUTextureUsage_CopyDst;
+            next[i].texture=wgpuDeviceCreateTexture(g->device,&td);if(!next[i].texture){release_project_images(next,count);return 0;}
+            next[i].view=wgpuTextureCreateView(next[i].texture,NULL);if(!next[i].view){release_project_images(next,count);return 0;}
+            WGPUTexelCopyTextureInfo dst=WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;dst.texture=next[i].texture;dst.aspect=WGPUTextureAspect_All;
+            WGPUTexelCopyBufferLayout layout=WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;layout.bytesPerRow=w*4;layout.rowsPerImage=h;WGPUExtent3D extent={w,h,1};
+            wgpuQueueWriteTexture(g->queue,&dst,images[i].rgba,(size_t)w*h*4,&layout,&extent);
+        }
+        release_project_images(s->project_images,s->project_count);s->project_images=next;s->project_count=count;s->project_revision=revision;
+    }
+    if(s->project_count!=count)return 0;
+    for(uint32_t i=0;i<draw_count;i++)if(draws[i].image>=count || draws[i].first%3 || draws[i].count%3)return 0;
+    if(g->project_revision!=revision) {
+        if(!g->project_layout && !create_project_pipeline(g)) {
+            if(g->project_layout)wgpuBindGroupLayoutRelease(g->project_layout);
+            if(g->project_pipeline)wgpuRenderPipelineRelease(g->project_pipeline);
+            if(g->project_shader)wgpuShaderModuleRelease(g->project_shader);
+            g->project_layout=NULL;g->project_pipeline=NULL;g->project_shader=NULL;return 0;
+        }
+        WGPUBindGroup *groups=count?calloc(count,sizeof(*groups)):NULL;if(count&&!groups)return 0;
+        for(uint32_t i=0;i<count;i++) {
+            WGPUBindGroupEntry entries[2]={WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT};entries[0].binding=0;entries[0].textureView=s->project_images[i].view;entries[1].binding=1;entries[1].sampler=g->text_sampler;
+            WGPUBindGroupDescriptor bd=WGPU_BIND_GROUP_DESCRIPTOR_INIT;bd.layout=g->project_layout;bd.entryCount=2;bd.entries=entries;
+            groups[i]=wgpuDeviceCreateBindGroup(g->device,&bd);if(!groups[i]){for(uint32_t j=0;j<i;j++)wgpuBindGroupRelease(groups[j]);free(groups);return 0;}
+        }
+        clear_project_groups(g);g->project_groups=groups;g->project_group_count=count;g->project_revision=revision;
+    }
+    g->project_draws=draws;g->project_draw_count=draw_count;g->project_enabled=1;return 1;
+}
 void surface_text_position(void *ctx,int x,int y,int w,int h) {
     Gpu *g=ctx;if(g){g->clip_x=x;g->clip_y=y;g->clip_w=w;g->clip_h=h;}
 }
@@ -448,6 +525,14 @@ static int encode(Gpu *g,WGPUCommandEncoder encoder,WGPUTextureView view,uint32_
                     wgpuRenderPassEncoderSetBindGroup(pass,0,g->fixture_group,0,NULL);
                     wgpuRenderPassEncoderSetVertexBuffer(pass,0,g->shared->fixture_vertices,0,(uint64_t)FIXTURE_TEXTURES*FIXTURE_VERTICES_PER_TEXTURE*32);
                     wgpuRenderPassEncoderDraw(pass,FIXTURE_TEXTURES*FIXTURE_VERTICES_PER_TEXTURE,1,0,0);
+                } else if(g->project_enabled) {
+                    wgpuRenderPassEncoderSetPipeline(pass,g->project_pipeline);
+                    for(uint32_t i=0;i<g->project_draw_count;i++) {
+                        const ProjectDraw *d=&g->project_draws[i];
+                        if(d->image>=g->project_group_count || d->first>count-first || d->count>count-first-d->first || d->first%3 || d->count%3){wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);return 0;}
+                        wgpuRenderPassEncoderSetBindGroup(pass,0,g->project_groups[d->image],0,NULL);
+                        wgpuRenderPassEncoderDraw(pass,d->count,1,first+d->first,0);
+                    }
                 } else wgpuRenderPassEncoderDraw(pass,count-first,1,first,0);
             }
         }
