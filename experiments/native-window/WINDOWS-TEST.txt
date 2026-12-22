@@ -98,3 +98,10 @@ Older root managers must first be replaced using the bootstrap migration kit.
 The version-local DX12 launcher sets NATIVE_UI_FONT to Windows Arial just as the
 root manager does. F6 geometry currently auto-fits the viewport panel, so its
 visual size changes as the panel or window grows; this is a test preview policy.
+
+Experimental command: ui-surface.exe --preview-project path/to/project.yappy.json
+opens a narrow v9 rest-mesh preview read-only. It is not a complete project
+loader: textures/assets, scripts, modules, states and poses are not shown;
+unsupported object transforms/mesh forms are rejected. Flat colors are synthetic,
+not visual parity. F6 toggles the preview. --preview-check validates the same
+subset without starting a window. Project files are never saved by these modes.

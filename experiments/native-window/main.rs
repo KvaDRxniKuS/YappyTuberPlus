@@ -42,6 +42,8 @@ struct Ghost { id:u64, motion:Motion, active:bool }
 #[cfg(surface)]
 static FIXTURE_GEOMETRY:std::sync::OnceLock<Result<native_window_rig_demo::fixture_preview::FixtureGeometry,String>>=std::sync::OnceLock::new();
 #[cfg(surface)]
+static PROJECT_PREVIEW:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+#[cfg(surface)]
 struct FixtureCache {viewport:[f32;2],panel:native_window_rig_demo::fixture_preview::Panel,points:Vec<native_window_rig_demo::fixture_preview::Point>}
 struct View { ratio:f32, router:Router, width:i32, height:i32, text:std::rc::Rc<std::cell::RefCell<native_window_rig_demo::text::TextField>>,
     text_metrics:std::cell::RefCell<Option<(String,usize,usize,usize,[f32;3])>>,
@@ -214,7 +216,7 @@ impl View {
                 }
                 let points=&cache.as_ref().expect("fixture cache initialized").points;
                 vertices.try_reserve(points.len()).map_err(|_|"fixture vertex allocation failed")?;
-                let shift=self.pose_x*2./viewport[0];
+                let shift=if PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {0.} else {self.pose_x*2./viewport[0]};
                 vertices.extend(points.iter().map(|p|Vertex{x:p.x+shift,y:p.y,r:p.color[0],g:p.color[1],b:p.color[2],a:p.color[3],u:0.5,v:0.5}));
             }
         }
@@ -405,7 +407,7 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
             let(a,p)=w.api_timings.take();
             let value=|v:Option<f64>|v.map(|x|format!("{x:.2}")).unwrap_or_else(||"n/a".into());
             let backend=unsafe{std::ffi::CStr::from_ptr(host_gpu_backend())}.to_string_lossy();
-            let title=format!("{} {}| Window {} | present {:.1}/s | draw avg/max {:.2}/{:.2} ms | acquire {} ms | present {} ms | retries {}",backend,if w.view.fixture_mode {"MESH "} else {""},w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,value(a),value(p),report.retries);
+            let title=format!("{} {}| Window {} | present {:.1}/s | draw avg/max {:.2}/{:.2} ms | acquire {} ms | present {} ms | retries {}",backend,if w.view.fixture_mode && PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {"PROJECT REST (NO ASSETS) "} else if w.view.fixture_mode {"MESH "} else {""},w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,value(a),value(p),report.retries);
             if let Ok(title)=std::ffi::CString::new(title) {unsafe{host_set_title(title.as_ptr())};}
         }
         w.dirty=!drawn;
@@ -462,6 +464,16 @@ fn main()->Result<(),String> {
         return Ok(());
     }
     #[cfg(surface)]
+    let project_preview=if args.first().is_some_and(|s|s=="--preview-project" || s=="--preview-check") {
+        if args.len()!=2 {return Err("usage: --preview-project|--preview-check <file.yappy.json>".into());}
+        let geometry=native_window_rig_demo::fixture_preview::from_file(std::path::Path::new(&args[1]))?;
+        println!("Rest geometry only: meshes={}, triangles={}; textures, poses, scripts, modules and assets are not rendered or evaluated; no project files changed",geometry.meshes,geometry.triangles.len()/3);
+        if args[0]=="--preview-check" {return Ok(());}
+        FIXTURE_GEOMETRY.set(Ok(geometry)).map_err(|_|"preview already initialized")?;
+        PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
+        true
+    } else {false};
+    #[cfg(surface)]
     let metrics_path={
         let matches:Vec<_>=args.iter().enumerate().filter(|(_,s)|*s=="--metrics-csv").map(|(i,_)|i).collect();
         if matches.len()>1 {return Err("--metrics-csv may be specified only once".into());}
@@ -475,7 +487,9 @@ fn main()->Result<(),String> {
         println!("launcher migration: {:?}",launcher::migrate_current_program().map_err(|e|format!("launcher migration: {e}"))?);
         return Ok(());
     }
-    #[cfg(windows)]
+    #[cfg(all(windows,surface))]
+    if !project_preview {if let Err(e)=launcher::migrate_current_program() {eprintln!("DX12 launcher could not be created: {e}");}}
+    #[cfg(all(windows,not(surface)))]
     if let Err(e)=launcher::migrate_current_program() {eprintln!("DX12 launcher could not be created: {e}");}
     let main_id=unsafe {host_open()};
     if main_id==0 {unsafe{host_close()};return Err("cannot open SDL window".into());}
@@ -487,6 +501,8 @@ fn main()->Result<(),String> {
     } else {None};
     let text=std::rc::Rc::new(std::cell::RefCell::new(native_window_rig_demo::text::TextField::new("Привет")));
     let mut windows=vec![WindowView::new(main_id,text)];
+    #[cfg(surface)]
+    if project_preview {windows[0].view.fixture_mode=true;}
     let mut workspace=Workspace::default();workspace.add_group(group(main_id)).map_err(|e|format!("{e:?}"))?;
     for id in [101,102,103] {workspace.add_tab(group(main_id),id).map_err(|e|format!("{e:?}"))?;}
     sync_tabs(&mut windows,&workspace);

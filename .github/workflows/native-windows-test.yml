@@ -204,6 +204,18 @@ jobs:
           $before = (Get-FileHash $fixture -Algorithm SHA256).Hash
           $embedded=& out/package/ui-surface.exe --fixture-check
           if ($LASTEXITCODE -ne 0 -or ($embedded -join ' ') -notmatch 'meshes=100' -or ($embedded -join ' ') -notmatch 'triangles=16200' -or ($embedded -join ' ') -notmatch 'projected vertices=48600') { throw "Unexpected embedded fixture result: $embedded" }
+          $fixtureHash=(Get-FileHash $fixture -Algorithm SHA256).Hash
+          $preview=& out/package/ui-surface.exe --preview-check $fixture
+          if ($LASTEXITCODE -ne 0 -or ($preview -join ' ') -notmatch 'meshes=100, triangles=16200' -or (Get-FileHash $fixture -Algorithm SHA256).Hash -cne $fixtureHash) {throw 'Read-only project preview check failed'}
+          $previewTemp=Join-Path $env:RUNNER_TEMP 'preview validation'
+          New-Item -ItemType Directory -Force $previewTemp | Out-Null
+          $badPreview=Join-Path $previewTemp 'preview-unsupported.json'
+          $badJson=Get-Content $fixture -Raw | ConvertFrom-Json
+          $badJson.objects[0].base.rotation=1
+          $badJson | ConvertTo-Json -Depth 100 -Compress | Set-Content -LiteralPath $badPreview -Encoding UTF8
+          $badHash=(Get-FileHash $badPreview -Algorithm SHA256).Hash
+          $badProcess=Start-Process -FilePath "$pwd/out/package/ui-surface.exe" -ArgumentList @('--preview-check',('"'+$badPreview+'"')) -Wait -PassThru -NoNewWindow -RedirectStandardOutput "$previewTemp/preview-out.txt" -RedirectStandardError "$previewTemp/preview-err.txt"
+          if ($badProcess.ExitCode -eq 0 -or (Get-FileHash $badPreview -Algorithm SHA256).Hash -cne $badHash) {throw 'Unsupported preview was accepted or source changed'}
           $output = & out/package/ui-surface.exe --inspect-project $fixture
           if ($LASTEXITCODE -ne 0) { throw "Read-only inspection failed: $output" }
           if (($output -join ' ') -notmatch 'objects=100' -or ($output -join ' ') -notmatch 'inline references=100') { throw "Unexpected inspection result: $output" }
