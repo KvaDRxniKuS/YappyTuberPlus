@@ -19,7 +19,7 @@ unsafe extern "C" {
     fn host_text(text:*const i8,x:c_int,y:c_int,w:c_int,h:c_int)->c_int;
     fn host_present(); fn host_pixel(x:c_int,y:c_int,rgba:*mut u8)->c_int;
     fn host_test_mouse(kind:c_int,x:c_int,y:c_int)->c_int;
-    fn host_test_focus_lost()->c_int; fn host_test_resize(width:c_int,height:c_int);
+    fn host_test_focus_lost()->c_int; fn host_test_focus_clickthrough()->c_int; fn host_test_resize(width:c_int,height:c_int);
     fn host_test_key_n()->c_int; fn host_test_close()->c_int;
     fn host_test_text(text:*const i8,editing:c_int,start:c_int,length:c_int)->c_int; fn host_test_backspace()->c_int;
     fn host_test_text_pixels()->c_int; fn host_test_measure_count()->u64; fn host_test_raster_count()->u64; fn host_test_position(x:c_int,y:c_int); fn host_test_fail_window();
@@ -352,6 +352,7 @@ fn main()->Result<(),String> {
 }
 #[cfg(not(surface))]
 fn smoke(view:&mut View)->Result<(),String> {
+    if unsafe{host_test_focus_clickthrough()}==0 {return Err("focus click-through not configured".into());}
     if view.width!=800 || view.height!=600 {return Err("unexpected test window size".into());}
     view.draw()?;
     let mut pixel=[0u8;4];

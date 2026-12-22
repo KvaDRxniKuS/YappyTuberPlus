@@ -56,6 +56,10 @@ fail:
 uint32_t host_open(void) {
     /* Rust supplies main(), so SDL's SDL_main shim is not called. */
     SDL_SetMainReady();
+    /* The click that activates an unfocused window must also reach the UI. */
+    if(!SDL_SetHintWithPriority(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH,"1",SDL_HINT_OVERRIDE)) {
+        fprintf(stderr,"could not enable mouse focus click-through\n");return 0;
+    }
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)!=0){fprintf(stderr,"SDL initialization: %s\n",SDL_GetError());return 0;}
     if(TTF_Init()!=0){fprintf(stderr,"SDL_ttf initialization: %s\n",TTF_GetError());return 0;}
     ttf_initialized=1;const char *font_path=SDL_getenv("NATIVE_UI_FONT");
@@ -277,3 +281,6 @@ int host_window_position(uint32_t id,int *x,int *y) {
 }
 
 void host_test_fail_window(void) {test_fail_next_window=1;}
+
+/* Checks configuration only; real focus-click delivery needs a window-system test. */
+int host_test_focus_clickthrough(void) {return SDL_GetHintBoolean(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH,SDL_FALSE)==SDL_TRUE;}
