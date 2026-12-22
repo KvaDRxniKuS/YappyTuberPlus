@@ -33,3 +33,11 @@ interval containing a surface configuration and the mean/max configuration call
 wall time plus its count. The interval may also include ordinary frames. No values
 are written to disk. During Windows modal resize title updates can pause; release
 the border to see the retained interval. This instrumentation has overhead.
+
+Parallel experiment: press F2 while a test window is focused to toggle resize
+coalescing. The title begins with P when off (default), PT when on. With PT,
+when the size changes, that one window can skip draws until 33 ms after the
+previous frame containing a surface configuration, then uses the latest size.
+Other windows keep rendering. This can make the resized window temporarily less
+smooth or briefly stretched; it is an optional comparison, not a general fix.
+F2 does not affect Serial, normal prototype behavior, or project files.

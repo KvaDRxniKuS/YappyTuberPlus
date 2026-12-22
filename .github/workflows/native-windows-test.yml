@@ -103,6 +103,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'probe queue gate test compilation failed' }
           & out/test-probe-gate.exe
           if ($LASTEXITCODE -ne 0) { throw 'probe queue gate test failed' }
+          & cl.exe /nologo /std:c11 /O2 /DSDL_MAIN_HANDLED "/I$($sdl.DirectoryName)" experiments/native-window/test_probe_resize.c /Fe:out/test-probe-resize.exe /Fo:out/test_probe_resize.obj /link "$($sdlLib.FullName)"
+          if ($LASTEXITCODE -ne 0) { throw 'probe resize test compilation failed' }
+          & out/test-probe-resize.exe
+          if ($LASTEXITCODE -ne 0) { throw 'probe resize test failed' }
           Copy-Item out/package/SDL2.dll out/present-probe/
           Copy-Item out/package/wgpu_native.dll out/present-probe/
           & out/present-probe/present-probe.exe --help

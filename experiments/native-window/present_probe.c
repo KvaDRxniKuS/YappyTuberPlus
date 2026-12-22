@@ -8,24 +8,30 @@
 #include <math.h>
 #include "probe_geometry.h"
 #include "probe_metrics.h"
+#include "probe_resize.h"
 #define MAX_WINDOWS 8
 
 typedef struct {
     SDL_Window *window; Gpu gpu; SDL_Thread *thread; SDL_mutex *mutex; Uint32 gpu_window_id;
-    SDL_atomic_t width,height,active,stop;
-    ProbeMetrics metrics,last_resize; Uint64 last_resize_at;
+    int width,height; SDL_atomic_t active,stop;
+    ProbeMetrics metrics,last_resize; Uint64 last_resize_at,last_config_finish;
 } Probe;
-static SDL_atomic_t quit_flag,fatal_flag;
+static SDL_atomic_t quit_flag,fatal_flag,coalesce_resize;
 static void tick(Probe *p) {
     if(!SDL_AtomicGet(&p->active)) {SDL_Delay(10);return;}
-    int w=SDL_AtomicGet(&p->width),h=SDL_AtomicGet(&p->height);
+    int w,h;
+    if(!probe_size_get(p->mutex,&p->width,&p->height,&w,&h)) {SDL_AtomicSet(&fatal_flag,1);SDL_AtomicSet(&quit_flag,1);return;}
     if(w<=0 || h<=0){SDL_Delay(10);return;}
-    double seconds=(double)SDL_GetTicks64()/1000.0;
+    Uint64 now=SDL_GetTicks64();
+    if(probe_resize_defer(SDL_AtomicGet(&coalesce_resize),p->gpu.configured,
+            w!=p->gpu.width || h!=p->gpu.height,now,p->last_config_finish)) {SDL_Delay(2);return;}
+    double seconds=(double)now/1000.0;
     float vertices[3][8];
     if(!probe_triangle(w,h,(float)sin(seconds*2.0),vertices))return;
     p->gpu.acquire_wall_ms=-1; p->gpu.present_wall_ms=-1;
     p->gpu.gate_wait_wall_ms=SDL_GetPerformanceFrequency()?0:-1; p->gpu.configure_wall_ms=-1;
     int result=draw_size(&p->gpu,w,h,&vertices[0][0],3);
+    if(p->gpu.configure_wall_ms>=0)p->last_config_finish=SDL_GetTicks64();
     SDL_LockMutex(p->mutex);
     probe_metrics_record(&p->metrics,result,p->gpu.acquire_wall_ms,p->gpu.present_wall_ms,p->gpu.gate_wait_wall_ms,p->gpu.configure_wall_ms);
     if(result<0){SDL_AtomicSet(&fatal_flag,1);SDL_AtomicSet(&quit_flag,1);}
@@ -47,8 +53,9 @@ static int SDLCALL resize_watch(void *userdata,SDL_Event *event) {
     if(kind!=SDL_WINDOWEVENT_RESIZED && kind!=SDL_WINDOWEVENT_SIZE_CHANGED && kind!=SDL_WINDOWEVENT_EXPOSED)return 1;
     for(int i=0;i<watch->count;i++)if(event->window.windowID==watch->probes[i].gpu_window_id) {
         if(kind==SDL_WINDOWEVENT_RESIZED || kind==SDL_WINDOWEVENT_SIZE_CHANGED) {
-            SDL_AtomicSet(&watch->probes[i].width,event->window.data1);
-            SDL_AtomicSet(&watch->probes[i].height,event->window.data2);
+            if(!probe_size_set(watch->probes[i].mutex,&watch->probes[i].width,&watch->probes[i].height,event->window.data1,event->window.data2)) {
+                SDL_AtomicSet(&fatal_flag,1);SDL_AtomicSet(&quit_flag,1);
+            }
         }
         if(!watch->parallel && kind==SDL_WINDOWEVENT_EXPOSED && SDL_AtomicCAS(&watch->in_callback,0,1)) {
             for(int j=0;j<watch->count && !SDL_AtomicGet(&quit_flag);j++)tick(&watch->probes[j]);
@@ -82,7 +89,9 @@ int main(int argc,char **argv) {
         if(!p[i].window){fprintf(stderr,"window: %s\n",SDL_GetError());goto done;}
         p[i].mutex=SDL_CreateMutex();if(!p[i].mutex)goto done;
         if(!gpu_open(&p[i].gpu,p[i].window)){fprintf(stderr,"GPU initialization failed\n");goto done;}
-        int w,h;SDL_GetWindowSize(p[i].window,&w,&h);SDL_AtomicSet(&p[i].width,w);SDL_AtomicSet(&p[i].height,h);SDL_AtomicSet(&p[i].active,1);
+        int w,h;SDL_GetWindowSize(p[i].window,&w,&h);
+        if(!probe_size_set(p[i].mutex,&p[i].width,&p[i].height,w,h))goto done;
+        SDL_AtomicSet(&p[i].active,1);
         p[i].gpu_window_id=SDL_GetWindowID(p[i].window);
         initialized++;
     }
@@ -97,11 +106,14 @@ int main(int argc,char **argv) {
         SDL_Event e;
         while(SDL_PollEvent(&e)) {
             if(e.type==SDL_QUIT)SDL_AtomicSet(&quit_flag,1);
+            if(parallel && e.type==SDL_KEYDOWN && !e.key.repeat && e.key.keysym.sym==SDLK_F2)
+                SDL_AtomicSet(&coalesce_resize,!SDL_AtomicGet(&coalesce_resize));
             if(e.type==SDL_WINDOWEVENT)for(int i=0;i<count;i++)if(e.window.windowID==SDL_GetWindowID(p[i].window)) {
                 if(e.window.event==SDL_WINDOWEVENT_CLOSE)SDL_AtomicSet(&quit_flag,1);
                 if(e.window.event==SDL_WINDOWEVENT_MINIMIZED)SDL_AtomicSet(&p[i].active,0);
                 if(e.window.event==SDL_WINDOWEVENT_RESTORED || e.window.event==SDL_WINDOWEVENT_MAXIMIZED)SDL_AtomicSet(&p[i].active,1);
-                int w,h;SDL_GetWindowSize(p[i].window,&w,&h);SDL_AtomicSet(&p[i].width,w);SDL_AtomicSet(&p[i].height,h);
+                int w,h;SDL_GetWindowSize(p[i].window,&w,&h);
+                if(!probe_size_set(p[i].mutex,&p[i].width,&p[i].height,w,h)){SDL_AtomicSet(&fatal_flag,1);SDL_AtomicSet(&quit_flag,1);}
             }
         }
         if(!parallel)for(int i=0;i<count && !SDL_AtomicGet(&quit_flag);i++)tick(&p[i]);
@@ -118,7 +130,7 @@ int main(int argc,char **argv) {
                     resize->gate_max,resize->cfg_sum/(double)resize->cfg_count,resize->cfg_max,resize->cfg_count);
                 else snprintf(info,sizeof(info),"R--");
                 char title[256];snprintf(title,sizeof(title),"%s%d %.1f/s A%.1f P%.1f G%.1f/%.1f %s R%llu E%llu",
-                    parallel?"P":"S",i+1,(double)m.frames*1000.0/(double)(now-last),
+                    parallel?(SDL_AtomicGet(&coalesce_resize)?"PT":"P"):"S",i+1,(double)m.frames*1000.0/(double)(now-last),
                     m.acq_count?m.acq_sum/(double)m.acq_count:0.,m.pres_count?m.pres_sum/(double)m.pres_count:0.,
                     m.gate_count?m.gate_sum/(double)m.gate_count:0.,m.gate_max,info,m.retries,m.errors);
                 SDL_SetWindowTitle(p[i].window,title);
