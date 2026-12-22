@@ -208,3 +208,12 @@ Check that the first tab shows its text alongside an open project list, includin
 after switching/detaching tabs. Click to place the caret and drag to select;
 try Cyrillic and a combining character. This is a single-line prototype, not a
 full text editor. Real IME, DPI and exact text shaping remain to be validated.
+
+Experimental object tree (animated project only): the left list includes
+groups, figures, and non-drawable/disabled objects. Click v / > to collapse or
+expand a branch and click its name to select it. A figure used as a shape mask
+shows the number of dependent objects. [+]/[-] still temporarily hides or
+restores drawable sprites only; [ ] indicates visibility is not editable for
+that row. Selecting a group or nondrawing figure does not yet show its outline
+or change its visibility. No project fields are modified or saved. If tree data
+cannot be represented, the existing flat sprite list remains available.

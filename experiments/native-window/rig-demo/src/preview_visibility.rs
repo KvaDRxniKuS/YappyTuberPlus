@@ -2,28 +2,76 @@
 //! or changes rig inputs. A visible override merely removes our hiding; it does
 //! not force an object that the project/animation hides to become visible.
 use crate::{fixture_preview::Point,project_inspect::Inspection,static_project::StaticProject};
-use std::collections::HashMap;
-
-pub struct PreviewVisibility { labels:Vec<String>, hidden:Vec<bool>, selected:Option<usize> }
+use std::collections::{HashMap,HashSet};
+use crate::object_tree::{ObjectTree,TreeRow};
+struct TreeState {tree:ObjectTree,rows:Vec<TreeRow>,collapsed:HashSet<String>,selected_node:Option<usize>,draw_nodes:Vec<usize>}
+impl TreeState {
+    fn refresh(&mut self){self.rows=self.tree.rows(&self.collapsed);}
+    fn select_draw(&mut self,index:usize) {
+        let Some(&node)=self.draw_nodes.get(index) else{return;};self.selected_node=Some(node);
+        let mut current=self.tree.nodes()[node].parent;
+        for _ in 0..self.tree.nodes().len() {let Some(i)=current else{break;};self.collapsed.remove(&self.tree.nodes()[i].id);current=self.tree.nodes()[i].parent;}
+        self.refresh();
+    }
+}
+pub struct PreviewVisibility { labels:Vec<String>, hidden:Vec<bool>, selected:Option<usize>, tree:Option<TreeState>, rows_revision:u64 }
 impl PreviewVisibility {
     pub fn new(scene:&StaticProject,inspection:&Inspection)->Result<Self,String> {
         let objects=inspection.raw()["objects"].as_array().ok_or("missing objects")?;
         let names:HashMap<&str,&str>=objects.iter().filter_map(|o|o["id"].as_str().map(|id|(id,o["name"].as_str().filter(|s|!s.is_empty()).unwrap_or(id)))).collect();
         let labels=scene.draw_ids.iter().map(|id|names.get(id.as_str()).copied().unwrap_or(id).chars().filter(|c|!c.is_control()).take(100).collect()).collect();
-        Ok(Self{labels,hidden:vec![false;scene.draws.len()],selected:None})
+        // Tree metadata is optional: if it is noncanonical, retain the already
+        // supported flat sprite preview instead of stopping animation.
+        let tree=ObjectTree::compile(inspection,scene).ok().and_then(|tree|{
+            let mut draw_nodes=vec![usize::MAX;scene.draws.len()];
+            for (node,entry) in tree.nodes().iter().enumerate(){if let Some(draw)=entry.draw_index {*draw_nodes.get_mut(draw)?=node;}}
+            if draw_nodes.contains(&usize::MAX){return None;}
+            let collapsed=HashSet::new();let rows=tree.rows(&collapsed);Some(TreeState{tree,rows,collapsed,selected_node:None,draw_nodes})
+        });
+        Ok(Self{labels,hidden:vec![false;scene.draws.len()],selected:None,tree,rows_revision:0})
     }
     pub fn select(&mut self,backward:bool) {
         let n=self.labels.len();if n==0{return;}
-        self.selected=Some(match self.selected {None=>if backward {n-1}else{0},Some(i)=>if backward {(i+n-1)%n}else{(i+1)%n}});
+        let index=match self.selected {None=>if backward {n-1}else{0},Some(i)=>if backward {(i+n-1)%n}else{(i+1)%n}};self.select_index(index);
     }
     pub fn selected_index(&self)->Option<usize> {self.selected}
     pub fn len(&self)->usize {self.labels.len()}
     pub fn item(&self,i:usize)->Option<(&str,bool,bool)> {Some((self.labels.get(i)?,*self.hidden.get(i)?,self.selected==Some(i)))}
-    pub fn select_index(&mut self,i:usize)->bool {if i>=self.labels.len(){return false;}self.selected=Some(i);true}
+    pub fn select_index(&mut self,i:usize)->bool {if i>=self.labels.len(){return false;}self.selected=Some(i);if let Some(t)=&mut self.tree {t.select_draw(i);self.rows_revision=self.rows_revision.wrapping_add(1);}true}
+    pub fn has_tree(&self)->bool {self.tree.is_some()}
+    pub fn rows_revision(&self)->u64 {self.rows_revision}
+    pub fn row_count(&self)->usize {self.tree.as_ref().map_or(self.labels.len(),|t|t.rows.len())}
+    pub fn selected_row(&self)->Option<usize> {match &self.tree {Some(t)=>t.rows.iter().position(|r|Some(r.node)==t.selected_node),None=>self.selected}}
+    /// (label, hidden, selected, supports preview toggle, expansion marker).
+    pub fn row_item(&self,row:usize)->Option<(String,bool,bool,bool,char)> {
+        if let Some(t)=&self.tree {let r=t.rows.get(row)?;let n=t.tree.nodes().get(r.node)?;
+            let mut label=String::new();for _ in 0..r.depth.min(12){label.push_str("  ");}
+            match n.kind.as_str(){"group"=>label.push_str("[группа] "),"shape"=>label.push_str("[фигура] "),_=>{}}
+            label.push_str(&n.name);if !n.enabled {label.push_str(" [отключён]");}else if !n.base_visible {label.push_str(" [скрыт в модели]");}
+            if !n.mask_users.is_empty(){label.push_str(&format!(" [маска: {}]",n.mask_users.len()));}
+            let enabled=n.draw_index.is_some();let hidden=n.draw_index.and_then(|i|self.hidden.get(i)).copied().unwrap_or(false);
+            let expand=if !r.has_children {' '}else if t.collapsed.contains(&n.id) {'>'}else{'v'};
+            Some((label,hidden,t.selected_node==Some(r.node),enabled,expand))
+        }else {let (label,hidden,selected)=self.item(row)?;Some((label.to_owned(),hidden,selected,true,' '))}
+    }
+    pub fn select_row(&mut self,row:usize)->bool {
+        if let Some(t)=&mut self.tree {let Some(r)=t.rows.get(row) else{return false;};t.selected_node=Some(r.node);self.selected=t.tree.nodes()[r.node].draw_index;true}
+        else {self.select_index(row)}
+    }
+    pub fn toggle_row(&mut self,row:usize)->bool {
+        let index=if let Some(t)=&self.tree {t.rows.get(row).and_then(|r|t.tree.nodes()[r.node].draw_index)}else{Some(row)};
+        index.is_some_and(|i|self.toggle_index(i))
+    }
+    /// Expanding/collapsing is a view-only operation shared by the windows.
+    pub fn expand_row(&mut self,row:usize)->bool {
+        let Some(t)=&mut self.tree else{return self.select_row(row);};let Some(r)=t.rows.get(row) else{return false;};
+        if !r.has_children{return self.select_row(row);}
+        let id=t.tree.nodes()[r.node].id.clone();if !t.collapsed.remove(&id){t.collapsed.insert(id);}t.refresh();self.rows_revision=self.rows_revision.wrapping_add(1);true
+    }
     pub fn toggle_index(&mut self,i:usize)->bool {if let Some(hidden)=self.hidden.get_mut(i) {*hidden=!*hidden;true}else{false}}
     pub fn toggle(&mut self) {if let Some(i)=self.selected {self.toggle_index(i);}}
-    pub fn clear_selection(&mut self) {self.selected=None;}
-    pub fn reset(&mut self) {self.hidden.fill(false);self.selected=None;}
+    pub fn clear_selection(&mut self) {self.selected=None;if let Some(t)=&mut self.tree {t.selected_node=None;}}
+    pub fn reset(&mut self) {self.hidden.fill(false);self.clear_selection();}
     /// Canvas-space AABB of current deformed triangles, including a hidden
     /// preview item. This is an editor aid, not an exact silhouette or hit test.
     pub fn selected_bounds(&self,scene:&StaticProject,points:&[Point])->Option<[f32;4]> {
@@ -34,7 +82,10 @@ impl PreviewVisibility {
             bounds[0]=bounds[0].min(p.x);bounds[1]=bounds[1].min(p.y);bounds[2]=bounds[2].max(p.x);bounds[3]=bounds[3].max(p.y);
         } Some(bounds)
     }
-    pub fn status(&self)->Option<String> {let i=self.selected?;Some(format!("Элемент {}/{}: {} [{}] — F10 далее, Shift+F10 назад, F11 скрыть/вернуть, F12 сброс",i+1,self.labels.len(),self.labels[i],if self.hidden[i]{"скрыт в просмотре"}else{"по модели"}))}
+    pub fn status(&self)->Option<String> {
+        if let Some(i)=self.selected{return Some(format!("Элемент {}/{}: {} [{}] — F10 далее, Shift+F10 назад, F11 скрыть/вернуть, F12 сброс",i+1,self.labels.len(),self.labels[i],if self.hidden[i]{"скрыт в просмотре"}else{"по модели"}));}
+        let t=self.tree.as_ref()?;let node=t.tree.nodes().get(t.selected_node?)?;Some(format!("{}: {} (только просмотр) — F10 следующий спрайт, F12 сброс",node.kind,node.name))
+    }
     pub fn apply(&self,scene:&StaticProject,points:&mut [Point])->Result<(),String> {
         if self.hidden.len()!=scene.draws.len(){return Err("preview visibility draw count mismatch".into());}
         // Validate first so malformed geometry cannot leave a partially modified frame.
@@ -60,6 +111,23 @@ impl PreviewVisibility {
         assert_eq!(points[b.first as usize].color[3],original[b.first as usize].color[3]);
         visibility.reset();assert!(visibility.status().is_none());let mut next=original.clone();next[a.first as usize].color[3]=0.;visibility.apply(&scene,&mut next).unwrap();assert_eq!(next[a.first as usize].color[3],0.);
         assert_eq!(serde_json::to_vec(inspection.raw()).unwrap(),bytes);
+    }
+    #[test] fn tree_selection_expansion_and_visibility_are_independent(){
+        let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+        let mut a=p["objects"][0].clone();let mut b=p["objects"][1].clone();a["parentId"]="group".into();b["parentId"]="group".into();
+        let mut group=a.clone();group["id"]="group".into();group["kind"]="group".into();group["parentId"]=serde_json::Value::Null;group["image"]=serde_json::Value::Null;group.as_object_mut().unwrap().remove("artMesh");
+        let mut shape=group.clone();shape["id"]="mask".into();shape["kind"]="shape".into();shape["shape"]=serde_json::json!({"draw":false,"items":[]});
+        p["objects"]=serde_json::json!([group,a,b,shape]);let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&p).unwrap().as_slice()).unwrap();let scene=crate::static_project::from_inspection(&data).unwrap();
+        let mut v=PreviewVisibility::new(&scene,&data).unwrap();assert!(v.has_tree());assert_eq!(v.row_count(),4);assert!(v.row_item(0).unwrap().0.contains("[группа]"));assert!(v.row_item(3).unwrap().0.contains("[фигура]"));
+        assert!(v.select_row(3));assert_eq!(v.selected_row(),Some(3));assert_eq!(v.selected_index(),None);assert!(!v.toggle_row(3));assert!(v.toggle_row(1));assert_eq!(v.selected_row(),Some(3));
+        let rev=v.rows_revision();assert!(v.expand_row(0));assert!(v.rows_revision()!=rev);assert_eq!(v.row_count(),2);assert_eq!(v.selected_row(),Some(1));
+        let id=data.raw()["objects"][1]["id"].as_str().unwrap();let draw=scene.draw_ids.iter().position(|v|v==id).unwrap();assert!(v.select_index(draw));assert_eq!(v.row_count(),4);assert_eq!(v.selected_row(),Some(1));
+    }
+    #[test] fn bad_tree_metadata_falls_back_to_supported_flat_list(){
+        let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+        let mut a=p["objects"][0].clone();a["parentId"]="group".into();let mut g=a.clone();g["id"]="group".into();g["kind"]="group".into();g["parentId"]=serde_json::Value::Null;g["base"].as_object_mut().unwrap().remove("visible");g["image"]=serde_json::Value::Null;g.as_object_mut().unwrap().remove("artMesh");
+        p["objects"]=serde_json::json!([g,a]);let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&p).unwrap().as_slice()).unwrap();let scene=crate::static_project::from_inspection(&data).unwrap();let v=PreviewVisibility::new(&scene,&data).unwrap();
+        assert!(!v.has_tree());assert_eq!(v.row_count(),1);assert!(v.row_item(0).unwrap().3);
     }
     #[test] fn invalid_range_does_not_partially_modify_frame(){
         let data=crate::project_inspect::inspect_reader(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json").as_slice()).unwrap();let mut scene=crate::static_project::from_inspection(&data).unwrap();

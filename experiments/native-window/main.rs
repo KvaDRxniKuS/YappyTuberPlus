@@ -155,7 +155,7 @@ struct View { ratio:f32, router:Router, width:i32, height:i32, text:std::rc::Rc<
     #[cfg(surface)] fixture_cache:std::cell::RefCell<Option<FixtureCache>>,
     #[cfg(surface)] fixture_scale:std::cell::Cell<Option<f64>>,
     #[cfg(surface)] list_scroll:std::cell::Cell<usize>,
-    #[cfg(surface)] list_press:Option<native_ui_core::object_list::Hit>,
+    #[cfg(surface)] list_press:Option<(native_ui_core::object_list::Hit,u64)>,
     #[cfg(surface)] canvas_press:Option<(i32,i32)>,
 }
 impl View {
@@ -329,12 +329,13 @@ impl View {
             for row in &list.rows {nodes.push(node(row.index as u64+2,Some(0),row.bounds,PointerBehavior::PassThrough));}
             let list_layout=Layout::new(layout.viewport(),nodes).map_err(|e|format!("invalid object list: {e:?}"))?;
             let mut list_commands=vec![Rectangle{node:0,color:[0.13,0.17,0.22,1.]}];
-            let mut text=String::from("Объекты (колесо: прокрутка)\n");
+            let mut text=String::new();
             PROJECT_ANIMATION.with(|slot| {
                 let mut slot=slot.borrow_mut();if let Some(a)=slot.as_mut() {let visibility=a.playback.preview_visibility();
-                    for (j,row) in list.rows.iter().enumerate() {if let Some((label,hidden,selected))=visibility.item(row.index) {
+                    text.push_str(if visibility.has_tree(){"Объекты (дерево)\n"}else{"Объекты (плоский список)\n"});
+                    for (j,row) in list.rows.iter().enumerate() {if let Some((label,hidden,selected,can_toggle,expand))=visibility.row_item(row.index) {
                         list_commands.push(Rectangle{node:j+1,color:if selected {[0.25,0.37,0.50,1.]}else if j%2==0 {[0.17,0.21,0.27,1.]}else{[0.14,0.18,0.24,1.]}});
-                        text.push_str(if hidden {"[-] "}else{"[+] "});text.push_str(label);text.push('\n');
+                        text.push_str(if !can_toggle {"[ ] "}else if hidden {"[-] "}else{"[+] "});text.push(expand);text.push(' ');text.push_str(&label);text.push('\n');
                     }}
                 }
             });
@@ -433,7 +434,7 @@ impl View {
 #[cfg(surface)]
 fn project_list(view:&View)->Option<(Rect,native_ui_core::object_list::List)> {
     if !view.fixture_mode {return None;}
-    let count=PROJECT_ANIMATION.with(|slot|slot.borrow_mut().as_mut().filter(|a|a.running && !a.failed).map(|a|a.playback.preview_visibility().len()))?;
+    let count=PROJECT_ANIMATION.with(|slot|slot.borrow_mut().as_mut().filter(|a|a.running && !a.failed).map(|a|a.playback.preview_visibility().row_count()))?;
     let (_,bounds)=view.layout();let left=*bounds.first()?;
     let panel=rect(left.x+8.,82.,(left.width-16.).clamp(0.,4096.),(left.height-90.).clamp(0.,4096.));
     let list=native_ui_core::object_list::List::new(panel,count,view.list_scroll.get(),26.);
@@ -452,10 +453,10 @@ impl WindowView {
 }
 #[cfg(surface)]
 fn reveal_selection(windows:&mut [WindowView]) {
-    let selected=PROJECT_ANIMATION.with(|slot|slot.borrow_mut().as_mut().and_then(|a|a.playback.preview_visibility().selected_index()));
+    let selected=PROJECT_ANIMATION.with(|slot|slot.borrow_mut().as_mut().and_then(|a|a.playback.preview_visibility().selected_row()));
     let Some(index)=selected else{return;};
     for window in windows {if let Some((_,list))=project_list(&window.view) {
-        let count=PROJECT_ANIMATION.with(|slot|slot.borrow_mut().as_mut().map(|a|a.playback.preview_visibility().len()).unwrap_or(0));
+        let count=PROJECT_ANIMATION.with(|slot|slot.borrow_mut().as_mut().map(|a|a.playback.preview_visibility().row_count()).unwrap_or(0));
         window.view.list_scroll.set(list.reveal(index,count));window.dirty=true;
     }}
 }
@@ -807,7 +808,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
     if e.kind==24 {
         let view=&mut windows[index].view;
         if let Some((panel,list))=project_list(view) {if panel.contains(e.x as f32,e.y as f32) {
-            let count=PROJECT_ANIMATION.with(|slot|slot.borrow_mut().as_mut().map(|a|a.playback.preview_visibility().len()).unwrap_or(0));
+            let count=PROJECT_ANIMATION.with(|slot|slot.borrow_mut().as_mut().map(|a|a.playback.preview_visibility().row_count()).unwrap_or(0));
             view.list_scroll.set(list.scroll(e.start.saturating_mul(3),count));if view.list_press.take().is_some(){unsafe{host_capture(0)};}windows[index].dirty=true;return true;
         }}
     }
@@ -817,15 +818,18 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         let hit=project_list(view).and_then(|(_,list)|list.hit(e.x as f32,e.y as f32));
         if e.kind==3 {if let Some(hit)=hit {
             if view.active_tab==Some(101) && view.text.borrow().focused(){view.text.borrow_mut().blur();unsafe{host_text_focus(0)};}
-            view.list_press=Some(hit);unsafe{host_capture(1)};return true;
+            let rev=PROJECT_ANIMATION.with(|slot|slot.borrow_mut().as_mut().map(|a|a.playback.preview_visibility().rows_revision()).unwrap_or(0));
+            view.list_press=Some((hit,rev));unsafe{host_capture(1)};return true;
         }}
         else {
             let pressed=view.list_press.take();unsafe{host_capture(0)};
-            if pressed==hit {if let Some(hit)=hit {PROJECT_ANIMATION.with(|slot| {if let Some(a)=slot.borrow_mut().as_mut() {
-                let v=a.playback.preview_visibility();match hit {native_ui_core::object_list::Hit::Select(i)=>{v.select_index(i);},native_ui_core::object_list::Hit::Toggle(i)=>{v.toggle_index(i);}}
+            let rev=PROJECT_ANIMATION.with(|slot|slot.borrow_mut().as_mut().map(|a|a.playback.preview_visibility().rows_revision()).unwrap_or(0));
+            let confirmed=pressed.is_some_and(|(target,old_rev)|Some(target)==hit && old_rev==rev);
+            if confirmed {if let Some(hit)=hit {PROJECT_ANIMATION.with(|slot| {if let Some(a)=slot.borrow_mut().as_mut() {
+                let v=a.playback.preview_visibility();match hit {native_ui_core::object_list::Hit::Select(i)=>{v.select_row(i);},native_ui_core::object_list::Hit::Toggle(i)=>{v.toggle_row(i);},native_ui_core::object_list::Hit::Expand(i)=>{v.expand_row(i);}}
             }});}}
             for w in windows.iter_mut(){w.dirty=true;}
-            if matches!(hit,Some(native_ui_core::object_list::Hit::Select(_))) && pressed==hit {reveal_selection(windows);}return true;
+            if confirmed && matches!(hit,Some(native_ui_core::object_list::Hit::Select(_)|native_ui_core::object_list::Hit::Expand(_))) {reveal_selection(windows);}return true;
         }
     }
     #[cfg(surface)]
