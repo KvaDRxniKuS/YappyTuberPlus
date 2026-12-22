@@ -20,6 +20,7 @@ unsafe extern "C" {
     #[cfg(surface)] fn host_gpu_backend()->*const i8;
     #[cfg(surface)] fn host_choose_project(out:*mut i8,cap:c_int)->c_int;
     #[cfg(surface)] fn host_preview_notice(failed:c_int,message:*const i8);
+    #[cfg(surface)] fn host_panel_text(text:*const i8,x:c_int,y:c_int,w:c_int,h:c_int,line_height:c_int)->c_int;
     #[cfg(surface)] fn host_confirm_twitch()->c_int;
     #[cfg(surface)] fn host_mouse_acquire()->c_int;
     #[cfg(surface)] fn host_mouse_release();
@@ -152,13 +153,17 @@ struct View { ratio:f32, router:Router, width:i32, height:i32, text:std::rc::Rc<
     #[cfg(surface)] fixture_mode:bool,
     #[cfg(surface)] fixture_cache:std::cell::RefCell<Option<FixtureCache>>,
     #[cfg(surface)] fixture_scale:std::cell::Cell<Option<f64>>,
+    #[cfg(surface)] list_scroll:std::cell::Cell<usize>,
+    #[cfg(surface)] list_press:Option<native_ui_core::object_list::Hit>,
 }
 impl View {
     fn new(text:std::rc::Rc<std::cell::RefCell<native_window_rig_demo::text::TextField>>)->Self { Self{ratio:0.4,router:Router::default(),width:800,height:600,text,text_metrics:std::cell::RefCell::new(None),tabs:Vec::new(),active_tab:None,hint:None,motions:std::collections::HashMap::new(),ghosts:Vec::new(),motion_start:None,
         #[cfg(surface)] pose_x:0.,
         #[cfg(surface)] fixture_mode:false,
         #[cfg(surface)] fixture_cache:std::cell::RefCell::new(None),
-        #[cfg(surface)] fixture_scale:std::cell::Cell::new(None),} }
+        #[cfg(surface)] fixture_scale:std::cell::Cell::new(None),
+        #[cfg(surface)] list_scroll:std::cell::Cell::new(0),
+        #[cfg(surface)] list_press:None,} }
     fn refresh_size(&mut self) { unsafe { host_size(&mut self.width,&mut self.height) } }
     fn tab_position(&self,id:u64,index:usize,now:Instant)->Point {
         let target=Point{x:8.+index as f32*64.,y:48.};
@@ -303,6 +308,25 @@ impl View {
         commands.push(Rectangle{node:layout.len()-2,color:[0.27,0.39,0.59,1.]});
         commands.push(Rectangle{node:layout.len()-1,color:[0.96,0.96,0.96,1.]});
         let mut vertices=rectangles(&layout,&commands).map_err(|e|format!("invalid UI geometry: {e:?}"))?;
+        let list=project_list(self);
+        let mut panel_text=None;
+        if let Some((panel,ref list))=list {
+            let mut nodes=vec![node(1,None,panel,PointerBehavior::PassThrough)];
+            for row in &list.rows {nodes.push(node(row.index as u64+2,Some(0),row.bounds,PointerBehavior::PassThrough));}
+            let list_layout=Layout::new(layout.viewport(),nodes).map_err(|e|format!("invalid object list: {e:?}"))?;
+            let mut list_commands=vec![Rectangle{node:0,color:[0.13,0.17,0.22,1.]}];
+            let mut text=String::from("Объекты (колесо: прокрутка)\n");
+            PROJECT_ANIMATION.with(|slot| {
+                let mut slot=slot.borrow_mut();if let Some(a)=slot.as_mut() {let visibility=a.playback.preview_visibility();
+                    for (j,row) in list.rows.iter().enumerate() {if let Some((label,hidden,selected))=visibility.item(row.index) {
+                        list_commands.push(Rectangle{node:j+1,color:if selected {[0.25,0.37,0.50,1.]}else if j%2==0 {[0.17,0.21,0.27,1.]}else{[0.14,0.18,0.24,1.]}});
+                        text.push_str(if hidden {"[-] "}else{"[+] "});text.push_str(label);text.push('\n');
+                    }}
+                }
+            });
+            vertices.extend(rectangles(&list_layout,&list_commands).map_err(|e|format!("invalid list geometry: {e:?}"))?);
+            panel_text=Some((panel,text));
+        }
         let scene_first=u32::try_from(vertices.len()).map_err(|_|"too many UI vertices")?;
         let mut scene_clip=(0,0,0,0);
         let mut scene_overlay=Vec::new();
@@ -383,7 +407,10 @@ impl View {
         let overlay_count=u32::try_from(scene_overlay.len()).map_err(|_|"too many selection vertices")?;
         vertices.extend(scene_overlay);
         let count=u32::try_from(vertices.len()).map_err(|_|"too many vertices")?;
-        if let Some(b)=layout.clip(layout.len()-3) {
+        if let Some((b,text))=panel_text {
+            let text=std::ffi::CString::new(text).map_err(|_|"invalid object label")?;
+            if unsafe{host_panel_text(text.as_ptr(),b.x as i32,b.y as i32,b.width as i32,b.height as i32,26)}==0{return Err("object list text preparation failed".into());}
+        } else if let Some(b)=layout.clip(layout.len()-3) {
             let text=std::ffi::CString::new(self.text.borrow().display()).map_err(|_|"invalid text")?;
             if unsafe{host_text(text.as_ptr(),b.x as i32,b.y as i32,b.width as i32,b.height as i32)}==0{return Err("wgpu text preparation failed".into());}
         } else if unsafe{host_text(c"".as_ptr(),0,0,0,0)}==0 {return Err("wgpu text clear failed".into());}
@@ -393,6 +420,15 @@ impl View {
             1=>Ok(true),0=>Ok(false),_=>Err("wgpu surface draw failed".into())
         }
     }
+}
+#[cfg(surface)]
+fn project_list(view:&View)->Option<(Rect,native_ui_core::object_list::List)> {
+    if !view.fixture_mode {return None;}
+    let count=PROJECT_ANIMATION.with(|slot|slot.borrow_mut().as_mut().filter(|a|a.running && !a.failed).map(|a|a.playback.preview_visibility().len()))?;
+    let (_,bounds)=view.layout();let left=*bounds.first()?;
+    let panel=rect(left.x+8.,82.,(left.width-16.).clamp(0.,4096.),(left.height-90.).clamp(0.,4096.));
+    let list=native_ui_core::object_list::List::new(panel,count,view.list_scroll.get(),26.);
+    view.list_scroll.set(list.offset);Some((panel,list))
 }
 struct WindowView { id:u32, view:View, visible:bool, minimized:bool, dirty:bool, stats:native_window_rig_demo::frame_stats::FrameStats, api_timings:native_window_rig_demo::frame_stats::ApiTimings }
 impl WindowView {
@@ -592,7 +628,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
             PROJECT_SOURCE.with(|source|source.borrow_mut().clear());
             PROJECT_STATIC.with(|source|*source.borrow_mut()=None);PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);PROJECT_PENDING.with(|s|*s.borrow_mut()=None);
             PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);set_project_status("Проект закрыт");
-            for w in windows.iter_mut() {w.view.fixture_mode=false;w.view.fixture_scale.set(None);*w.view.fixture_cache.borrow_mut()=None;w.dirty=true;}
+            for w in windows.iter_mut() {w.view.list_press=None;w.view.fixture_mode=false;w.view.fixture_scale.set(None);*w.view.fixture_cache.borrow_mut()=None;w.dirty=true;}
             return true;
         }
         if unsafe{host_select(e.window_id)}==0 {return true;}
@@ -677,7 +713,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                         std::ffi::CString::new("Показана только геометрия rest-мешей. Текстуры, позы, скрипты, состояния и модули не отображаются. Файл проекта не изменяется.").unwrap()
                     }
                 };
-                for w in windows.iter_mut() {w.view.fixture_mode=true;w.view.fixture_scale.set(None);*w.view.fixture_cache.borrow_mut()=None;w.dirty=true;}
+                for w in windows.iter_mut() {w.view.list_scroll.set(0);w.view.list_press=None;w.view.fixture_mode=true;w.view.fixture_scale.set(None);*w.view.fixture_cache.borrow_mut()=None;w.dirty=true;}
                 unsafe{host_preview_notice(0,message.as_ptr())};
             }
             Err(e)=>{
@@ -723,6 +759,29 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
     }
     if unsafe{host_select(e.window_id)}==0 {return true;}
     if e.kind==1 {workspace.cancel();let w=&mut windows[index];w.view.router.cancel_all();if w.view.active_tab==Some(101){w.view.text.borrow_mut().blur();}unsafe{host_capture(0);host_text_focus(0);host_hide()};w.visible=false;w.dirty=false;w.stats.reset();w.api_timings.reset();sync_tabs(windows,workspace);return true;}
+    #[cfg(surface)]
+    if e.kind==6 || e.kind==7 || e.kind==2 {if windows[index].view.list_press.take().is_some(){unsafe{host_capture(0)};}}
+    #[cfg(surface)]
+    if e.kind==24 {
+        let view=&mut windows[index].view;
+        if let Some((panel,list))=project_list(view) {if panel.contains(e.x as f32,e.y as f32) {
+            let count=PROJECT_ANIMATION.with(|slot|slot.borrow_mut().as_mut().map(|a|a.playback.preview_visibility().len()).unwrap_or(0));
+            view.list_scroll.set(list.scroll(e.start.saturating_mul(3),count));if view.list_press.take().is_some(){unsafe{host_capture(0)};}view.dirty=true;return true;
+        }}
+    }
+    #[cfg(surface)]
+    if e.kind==3 || (e.kind==5 && windows[index].view.list_press.is_some()) {
+        let view=&mut windows[index].view;
+        let hit=project_list(view).and_then(|(_,list)|list.hit(e.x as f32,e.y as f32));
+        if e.kind==3 {if let Some(hit)=hit {view.list_press=Some(hit);unsafe{host_capture(1)};return true;}}
+        else {
+            let pressed=view.list_press.take();unsafe{host_capture(0)};
+            if pressed==hit {if let Some(hit)=hit {PROJECT_ANIMATION.with(|slot| {if let Some(a)=slot.borrow_mut().as_mut() {
+                let v=a.playback.preview_visibility();match hit {native_ui_core::object_list::Hit::Select(i)=>{v.select_index(i);},native_ui_core::object_list::Hit::Toggle(i)=>{if v.select_index(i){v.toggle();}}}
+            }});}}
+            view.dirty=true;return true;
+        }
+    }
     if e.kind==7 || e.kind==6 {workspace.cancel();sync_tabs(windows,workspace);}
     if e.kind==7 {let w=&mut windows[index];w.minimized=true;w.stats.reset();w.api_timings.reset();w.view.router.cancel_all();if w.view.active_tab==Some(101){w.view.text.borrow_mut().blur();}unsafe{host_capture(0);host_text_focus(0)};}
     if e.kind==8 {let w=&mut windows[index];w.minimized=false;w.stats.reset();w.api_timings.reset();w.view.refresh_size();w.dirty=true;}

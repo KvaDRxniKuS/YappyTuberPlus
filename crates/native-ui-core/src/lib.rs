@@ -10,6 +10,7 @@ pub mod pointer;
 pub mod tabs;
 pub mod motion;
 pub mod selection;
+pub mod object_list;
 
 use std::collections::HashSet;
 

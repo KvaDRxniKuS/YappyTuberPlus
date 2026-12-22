@@ -184,3 +184,12 @@ all views and is lost on closing/reopening the project. It does not change or
 save the project, rig, scripts or masks; returning an item to "по модели" does
 not force it visible if its animation hides it. Initially disabled/base-hidden
 objects and groups cannot be selected here. This is not the model editor.
+
+Experimental native object list: when an animated project is open, the left
+pane lists drawable sprites. Click a name to select it or the [+]/[-] area to
+temporarily hide/restore it. Scroll over the list with the mouse wheel. Selection
+and hides are shared across windows; scroll position belongs to each window.
+The list is not a model editor: it excludes groups and initially disabled or
+base-hidden objects, cannot force animation-hidden items visible, and never
+writes project files. Drag-to-reorder, hierarchy, accessibility and DPI/IME
+are not implemented or verified. F10/F11/F12 remain available.
