@@ -15,8 +15,27 @@ const counters = { draws: 0, frames: 0, arrivals: 0 };
 let drawTime=0,drawPeak=0;
 let since = typeof performance === "undefined" ? Date.now() : performance.now();
 
+/** Bounded draw samples exist only during an explicit diagnostic run. */
+interface DrawProbe { samples:number[]; dropped:number; limit:number }
+const drawProbes = new Set<DrawProbe>();
+export function startDrawDurationProbe(limit=50_000) {
+  if (!Number.isSafeInteger(limit) || limit < 0) throw new RangeError("Invalid draw sample limit");
+  const probe:DrawProbe={samples:[],dropped:0,limit};
+  drawProbes.add(probe);
+  return {
+    snapshot:()=>({samples:[...probe.samples],dropped:probe.dropped,limit:probe.limit}),
+    stop:()=>{drawProbes.delete(probe);},
+  };
+}
+
 /** Кадр отрисовки сцены (редактор или оверлей). */
 export function countDraw(milliseconds=0): void {
+  if (drawProbes.size && Number.isFinite(milliseconds) && milliseconds >= 0) {
+    for (const probe of drawProbes) {
+      if (probe.samples.length < probe.limit) probe.samples.push(milliseconds);
+      else probe.dropped++;
+    }
+  }
   totals.draws++;totals.drawMs+=milliseconds;
   counters.draws += 1;
   drawTime+=milliseconds;drawPeak=Math.max(drawPeak,milliseconds);
