@@ -6,6 +6,7 @@
 #include <wgpu.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "scene_clip.h"
 #ifndef NATIVE_PROBE_QUEUE_GATE
 #include "native_backend.h"
 #endif
@@ -51,6 +52,7 @@ typedef struct {
     WGPUShaderModule text_shader;WGPURenderPipeline text_pipeline;WGPUSampler text_sampler;
     WGPUBindGroupLayout text_layout;WGPUBindGroup text_group;WGPUTexture text_texture;WGPUTextureView text_view;
     WGPUBuffer text_vertices;uint32_t text_width,text_height;int clip_x,clip_y,clip_w,clip_h;
+    int scene_clip_enabled,scene_x,scene_y,scene_w,scene_h;uint32_t scene_first;
     double acquire_wall_ms,present_wall_ms;
 #ifdef NATIVE_PROBE_QUEUE_GATE
     double gate_wait_wall_ms,configure_wall_ms;
@@ -320,8 +322,20 @@ static int encode(Gpu *g,WGPUCommandEncoder encoder,WGPUTextureView view,uint32_
     attachment.clearValue=(WGPUColor){0.10,0.16,0.25,1.0};
     WGPURenderPassDescriptor desc=WGPU_RENDER_PASS_DESCRIPTOR_INIT;desc.colorAttachmentCount=1;desc.colorAttachments=&attachment;
     WGPURenderPassEncoder pass=wgpuCommandEncoderBeginRenderPass(encoder,&desc);if(!pass)return 0;
-    if(count) {wgpuRenderPassEncoderSetPipeline(pass,g->pipeline);wgpuRenderPassEncoderSetVertexBuffer(pass,0,g->vertices,0,(uint64_t)count*32);
-        wgpuRenderPassEncoderDraw(pass,count,1,0,0);}
+    if(count) {
+        wgpuRenderPassEncoderSetPipeline(pass,g->pipeline);wgpuRenderPassEncoderSetVertexBuffer(pass,0,g->vertices,0,(uint64_t)count*32);
+        if(!g->scene_clip_enabled) wgpuRenderPassEncoderDraw(pass,count,1,0,0);
+        else {
+            uint32_t first=g->scene_first;
+            if(first>count || first%3) {wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);return 0;}
+            if(first)wgpuRenderPassEncoderDraw(pass,first,1,0,0);
+            SceneClip clip;
+            if(first<count && scene_clip_rect(g->scene_x,g->scene_y,g->scene_w,g->scene_h,g->width,g->height,&clip)) {
+                wgpuRenderPassEncoderSetScissorRect(pass,clip.x,clip.y,clip.w,clip.h);
+                wgpuRenderPassEncoderDraw(pass,count-first,1,first,0);
+            }
+        }
+    }
     if(g->text_group && g->clip_w>0 && g->clip_h>0 && g->width>0 && g->height>0) {
         int x=g->clip_x<0?0:g->clip_x,y=g->clip_y<0?0:g->clip_y;
         int64_t right=(int64_t)g->clip_x+g->clip_w,bottom=(int64_t)g->clip_y+g->clip_h;
@@ -433,6 +447,10 @@ void *surface_create(SDL_Window *window) {
 }
 int surface_draw(void *ctx,SDL_Window *window,const float *vertices,uint32_t count) {
     return ctx && window ? draw(ctx,window,vertices,count) : -1;
+}
+void surface_scene_clip(void *ctx,uint32_t first,int x,int y,int w,int h) {
+    Gpu *g=ctx;if(!g)return;
+    g->scene_clip_enabled=1;g->scene_first=first;g->scene_x=x;g->scene_y=y;g->scene_w=w;g->scene_h=h;
 }
 void surface_reset_timings(void *ctx) {Gpu *g=ctx;if(g){g->acquire_wall_ms=-1.0;g->present_wall_ms=-1.0;}}
 void surface_get_timings(void *ctx,double *acquire,double *present) {

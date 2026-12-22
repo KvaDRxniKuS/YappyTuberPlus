@@ -85,64 +85,25 @@ pub fn initial_scale(scene:&FixtureGeometry,panel:Panel)->Option<f64> {
 pub fn project(scene:&FixtureGeometry,viewport:[f32;2],panel:Panel)->Result<Vec<Point>,String> {
     project_at_scale(scene,viewport,panel,initial_scale(scene,panel).unwrap_or(1.))
 }
-#[derive(Clone,Copy,Default)]
-struct ClipPoint {x:f64,y:f64,color:[f64;4]}
-fn intersect(a:ClipPoint,b:ClipPoint,axis:usize,edge:f64)->ClipPoint {
-    let av=if axis==0 {a.x}else{a.y};let bv=if axis==0 {b.x}else{b.y};
-    let t=((edge-av)/(bv-av)).clamp(0.,1.);
-    let mut p=ClipPoint{x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,color:[0.;4]};
-    for i in 0..4 {p.color[i]=a.color[i]+(b.color[i]-a.color[i])*t;}
-    p
-}
-fn clip(input:&[ClipPoint],output:&mut [ClipPoint;8],axis:usize,edge:f64,greater:bool)->usize {
-    if input.is_empty(){return 0;}
-    let inside=|p:ClipPoint|if greater {if axis==0 {p.x>=edge}else{p.y>=edge}} else if axis==0 {p.x<=edge}else{p.y<=edge};
-    let mut n=0;let mut prev=*input.last().unwrap();let mut prev_in=inside(prev);
-    for &cur in input {
-        let cur_in=inside(cur);
-        if cur_in!=prev_in {output[n]=intersect(prev,cur,axis,edge);n+=1;}
-        if cur_in {output[n]=cur;n+=1;}
-        prev=cur;prev_in=cur_in;
-    }
-    n
-}
-/// Keep zoom fixed while centering the scene in the panel. Clip triangles to an
-/// inner horizontal margin so the synthetic +/-20px motion stays inside even
-/// when the panel becomes smaller than the scene. Clipping is in logical pixels.
+/// Project complete, uncut geometry at the retained scale. The GPU applies a
+/// panel scissor after animation, so moving geometry enters and leaves view
+/// without changing source topology or inventing edges.
 pub fn project_at_scale(scene:&FixtureGeometry,viewport:[f32;2],panel:Panel,scale:f64)->Result<Vec<Point>,String> {
     let all=[viewport[0],viewport[1],panel.x,panel.y,panel.width,panel.height,scene.canvas[0],scene.canvas[1]];
     if all.iter().any(|x|!x.is_finite()) || viewport[0]<=0. || viewport[1]<=0. || panel.width<0. || panel.height<0. || scene.canvas[0]<=0. || scene.canvas[1]<=0. || panel.x<0. || panel.y<0. || panel.x+panel.width>viewport[0] || panel.y+panel.height>viewport[1] || !scale.is_finite() || scale<=0. {return Err("invalid fixture viewport".into());}
-    if panel.width<=40. || panel.height<=0. {return Ok(Vec::new());}
+    if panel.width<=0. || panel.height<=0. {return Ok(Vec::new());}
     if scene.triangles.len()%3!=0 {return Err("invalid fixture triangles".into());}
     let (cw,ch)=(scene.canvas[0] as f64,scene.canvas[1] as f64);
     let x=panel.x as f64+(panel.width as f64-cw*scale)*0.5;
     let y=panel.y as f64+(panel.height as f64-ch*scale)*0.5;
     if !x.is_finite() || !y.is_finite() {return Err("invalid fixture projection".into());}
-    let left=panel.x as f64+20.;let right=(panel.x+panel.width) as f64-20.;
-    let top=panel.y as f64;let bottom=(panel.y+panel.height) as f64;
-    let mut out=Vec::new();out.try_reserve(scene.triangles.len()).map_err(|_|"fixture allocation failed")?;
-    for triangle in scene.triangles.chunks_exact(3) {
-        let mut a=[ClipPoint::default();8];let mut b=[ClipPoint::default();8];
-        for (dst,p) in a.iter_mut().zip(triangle) {
-            if !p.x.is_finite() || !p.y.is_finite() || p.x<0. || p.y<0. || p.x>scene.canvas[0] || p.y>scene.canvas[1] || p.color.iter().any(|v|!v.is_finite() || !(0.0..=1.0).contains(v)) {return Err("invalid fixture point".into());}
-            *dst=ClipPoint{x:x+p.x as f64*scale,y:y+p.y as f64*scale,color:p.color.map(|v|v as f64)};
-        }
-        let n=if a[..3].iter().all(|p|p.x>=left && p.x<=right && p.y>=top && p.y<=bottom) {3} else {
-            let n=clip(&a[..3],&mut b,0,left,true);
-            let n=clip(&b[..n],&mut a,0,right,false);
-            let n=clip(&a[..n],&mut b,1,top,true);
-            clip(&b[..n],&mut a,1,bottom,false)
-        };
-        if n<3 {continue;}
-        let added=(n-2)*3;
-        if out.len().checked_add(added).is_none_or(|n|n>6_000_000) {return Err("preview clipped geometry exceeds memory budget".into());}
-        out.try_reserve(added).map_err(|_|"fixture allocation failed")?;
-        for i in 1..n-1 {for p in [a[0],a[i],a[i+1]] {
-            let px=(p.x/viewport[0] as f64*2.-1.) as f32;
-            let py=(1.-p.y/viewport[1] as f64*2.) as f32;
-            if !px.is_finite() || !py.is_finite(){return Err("invalid fixture projection".into());}
-            out.push(Point{x:px,y:py,color:p.color.map(|v|v as f32)});
-        }}
+    let mut out=Vec::new();out.try_reserve_exact(scene.triangles.len()).map_err(|_|"fixture allocation failed")?;
+    for p in &scene.triangles {
+        if !p.x.is_finite() || !p.y.is_finite() || p.x<0. || p.y<0. || p.x>scene.canvas[0] || p.y>scene.canvas[1] || p.color.iter().any(|v|!v.is_finite() || !(0.0..=1.0).contains(v)) {return Err("invalid fixture point".into());}
+        let px=((x+p.x as f64*scale)/viewport[0] as f64*2.-1.) as f32;
+        let py=(1.-(y+p.y as f64*scale)/viewport[1] as f64*2.) as f32;
+        if !px.is_finite() || !py.is_finite(){return Err("invalid fixture projection".into());}
+        out.push(Point{x:px,y:py,color:p.color});
     }
     Ok(out)
 }
@@ -153,13 +114,13 @@ pub fn project_at_scale(scene:&FixtureGeometry,viewport:[f32;2],panel:Panel,scal
         assert_eq!((f.triangles[0].x,f.triangles[0].y),(10.,10.));
         let p=project(&f,[800.,600.],Panel{x:320.,y:0.,width:480.,height:600.}).unwrap();assert_eq!(p.len(),f.triangles.len());
         for v in &p {let x=(v.x+1.)*400.;let y=(1.-v.y)*300.;assert!(x>=340.-0.001 && x<=780.+0.001 && y>=-0.001 && y<=600.001);}
-        assert!(project(&f,[800.,600.],Panel{x:320.,y:0.,width:40.,height:600.}).unwrap().is_empty());
+        assert!(project(&f,[800.,600.],Panel{x:320.,y:0.,width:0.,height:600.}).unwrap().is_empty());
         assert!(project(&f,[0.,600.],Panel{x:0.,y:0.,width:0.,height:600.}).is_err());
         assert!(project(&f,[800.,600.],Panel{x:320.,y:0.,width:f32::INFINITY,height:600.}).is_err());
         let bad=FixtureGeometry{canvas:[1.,1.],triangles:vec![Point{x:f32::NAN,y:0.,color:[1.;4]}],meshes:1};
         assert!(project(&bad,[800.,600.],Panel{x:320.,y:0.,width:480.,height:600.}).is_err());
     }
-    #[test] fn retained_zoom_keeps_geometry_size_and_clips_on_resize() {
+    #[test] fn retained_zoom_keeps_geometry_whole_on_resize() {
         let f=bundled().unwrap();
         let first=Panel{x:320.,y:0.,width:480.,height:600.};
         let scale=initial_scale(&f,first).unwrap();
@@ -171,10 +132,11 @@ pub fn project_at_scale(scene:&FixtureGeometry,viewport:[f32;2],panel:Panel,scal
         let d1=distance(&a,[800.,600.]);let d2=distance(&b,[1100.,900.]);
         assert!((d1.0-d2.0).abs()<0.0001 && (d1.1-d2.1).abs()<0.0001);
         let small=Panel{x:320.,y:10.,width:180.,height:120.};
-        let clipped=project_at_scale(&f,[800.,600.],small,scale).unwrap();
-        assert!(!clipped.is_empty());assert_eq!(clipped.len()%3,0);
-        for p in clipped {let x=(p.x+1.)*400.;let y=(1.-p.y)*300.;
-            assert!((340.-0.001..=480.+0.001).contains(&x));assert!((10.-0.001..=130.+0.001).contains(&y));}
+        let projected=project_at_scale(&f,[800.,600.],small,scale).unwrap();
+        assert_eq!(projected.len(),f.triangles.len());
+        // Full geometry extends beyond the smaller panel; GPU scissor masks it
+        // after movement instead of changing its points or triangle count.
+        assert!(projected.iter().any(|p| (p.x+1.)*400.<small.x || (p.x+1.)*400.>small.x+small.width));
         assert!(initial_scale(&f,Panel{x:0.,y:0.,width:40.,height:10.}).is_none());
         assert!(project_at_scale(&f,[800.,600.],small,f64::NAN).is_err());
     }

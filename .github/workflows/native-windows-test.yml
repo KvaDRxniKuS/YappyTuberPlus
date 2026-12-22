@@ -106,6 +106,10 @@ jobs:
           Copy-Item experiments/native-window/updater/UPDATE-NATIVE-TEST.bat out/package/
           Copy-Item experiments/native-window/updater/START-NATIVE-TEST.bat out/package/
           Copy-Item experiments/native-window/updater/START-LOCAL-DX12.bat out/package/START-NATIVE-DX12.bat
+          & cl.exe /nologo /std:c11 /O2 experiments/native-window/test_scene_clip.c /Fe:out/test-scene-clip.exe /Fo:out/test_scene_clip.obj
+          if ($LASTEXITCODE -ne 0) {throw 'scene clip test compilation failed'}
+          & out/test-scene-clip.exe
+          if ($LASTEXITCODE -ne 0) {throw 'scene clip test failed'}
           & cl.exe /nologo /std:c11 /O2 experiments/native-window/test_probe_metrics.c /Fe:out/test-probe-metrics.exe /Fo:out/test_probe_metrics.obj
           if ($LASTEXITCODE -ne 0) { throw 'probe metrics test compilation failed' }
           & out/test-probe-metrics.exe

@@ -1,0 +1,16 @@
+#include <assert.h>
+#include <limits.h>
+#include "scene_clip.h"
+int main(void) {
+    SceneClip r;
+    assert(scene_clip_rect(30,20,200,100,800,600,&r));
+    assert(r.x==30 && r.y==20 && r.w==200 && r.h==100);
+    assert(scene_clip_rect(-10,-20,100,100,80,60,&r));
+    assert(r.x==0 && r.y==0 && r.w==80 && r.h==60);
+    assert(scene_clip_rect(799,599,INT_MAX,INT_MAX,800,600,&r));
+    assert(r.x==799 && r.y==599 && r.w==1 && r.h==1);
+    assert(!scene_clip_rect(800,0,5,5,800,600,&r));
+    assert(!scene_clip_rect(0,0,0,1,800,600,&r));
+    assert(!scene_clip_rect(0,0,1,1,800,600,0));
+    return 0;
+}

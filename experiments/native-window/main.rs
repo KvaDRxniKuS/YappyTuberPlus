@@ -32,6 +32,7 @@ unsafe extern "C" {
     fn host_test_text(text:*const i8,editing:c_int,start:c_int,length:c_int)->c_int; fn host_test_backspace()->c_int;
     fn host_test_text_pixels()->c_int; fn host_test_measure_count()->u64; fn host_test_raster_count()->u64; fn host_test_position(x:c_int,y:c_int); fn host_test_fail_window();
     #[cfg(surface)] fn host_gpu_draw(vertices:*const f32,count:u32)->c_int;
+    #[cfg(surface)] fn host_gpu_scene_clip(first:u32,x:c_int,y:c_int,w:c_int,h:c_int);
     #[cfg(surface)] fn host_gpu_reset_timings();
     #[cfg(surface)] fn host_gpu_timings(acquire:*mut f64,present:*mut f64);
 }
@@ -205,6 +206,8 @@ impl View {
         commands.push(Rectangle{node:layout.len()-2,color:[0.27,0.39,0.59,1.]});
         commands.push(Rectangle{node:layout.len()-1,color:[0.96,0.96,0.96,1.]});
         let mut vertices=rectangles(&layout,&commands).map_err(|e|format!("invalid UI geometry: {e:?}"))?;
+        let scene_first=u32::try_from(vertices.len()).map_err(|_|"too many UI vertices")?;
+        let mut scene_clip=(0,0,0,0);
         if self.fixture_mode {
             use native_window_rig_demo::fixture_preview::{self,Panel};
             use native_ui_core::paint::Vertex;
@@ -212,6 +215,9 @@ impl View {
             if let Some(bounds)=layout.clip(2) {
                 let viewport=[self.width as f32,self.height as f32];
                 let panel=Panel{x:bounds.x,y:bounds.y,width:bounds.width,height:bounds.height};
+                let left=bounds.x.floor() as i32;let top=bounds.y.floor() as i32;
+                let right=(bounds.x+bounds.width).ceil() as i32;let bottom=(bounds.y+bounds.height).ceil() as i32;
+                scene_clip=(left,top,right-left,bottom-top);
                 let mut cache=self.fixture_cache.borrow_mut();
                 if !cache.as_ref().is_some_and(|v|v.viewport==viewport && v.panel==panel) {
                     let scale=self.fixture_scale.get().or_else(||fixture_preview::initial_scale(fixture,panel));
@@ -231,6 +237,7 @@ impl View {
             if unsafe{host_text(text.as_ptr(),b.x as i32,b.y as i32,b.width as i32,b.height as i32)}==0{return Err("wgpu text preparation failed".into());}
         } else if unsafe{host_text(c"".as_ptr(),0,0,0,0)}==0 {return Err("wgpu text clear failed".into());}
         if let Some(c)=layout.clip(layout.len()-1) {unsafe{host_ime_rect(c.x as i32,c.y as i32,c.width.max(1.) as i32,c.height as i32)};}
+        unsafe {host_gpu_scene_clip(scene_first,scene_clip.0,scene_clip.1,scene_clip.2,scene_clip.3)};
         match unsafe {host_gpu_draw(vertices.as_ptr().cast(),count)} {
             1=>Ok(true),0=>Ok(false),_=>Err("wgpu surface draw failed".into())
         }

@@ -97,8 +97,9 @@ Older root managers must first be replaced using the bootstrap migration kit.
 
 The version-local DX12 launcher sets NATIVE_UI_FONT to Windows Arial just as the
 root manager does. F6 geometry initially fits each window's viewport panel;
-its scale stays fixed during resizing and excess geometry is clipped. Turning F6
-off and on resets the initial fit for each window.
+its scale stays fixed during resizing. Complete moving geometry is masked by
+the GPU at the viewport boundary. Turning F6 off and on resets the initial fit
+for each window.
 
 Experimental command: ui-surface.exe --preview-project path/to/project.yappy.json
 opens a narrow v9 rest-mesh preview read-only. It is not a complete project
