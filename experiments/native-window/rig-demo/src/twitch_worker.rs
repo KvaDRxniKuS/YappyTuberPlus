@@ -1,0 +1,125 @@
+//! Experimental Twitch worker. Authentication and network operations run off
+//! the UI thread. It is deliberately NOT connected to project playback yet.
+//! Tokens remain memory-only, and are never included in status messages.
+use crate::{twitch_device_flow::{DeviceFlow,Reply,State},twitch_notifications::NotificationGate,twitch_plan::TwitchPlan};
+use serde_json::Value;
+use std::{sync::{atomic::{AtomicBool,Ordering},mpsc::{self,Receiver,SyncSender,TrySendError},Arc},thread,time::{Duration,Instant}};
+
+/// Only `user_code` is intended for display. Never display a device or OAuth token.
+pub enum WorkerEvent {AuthorizationCode(String),Live,Notification(Vec<u8>),Error(String)}
+pub struct TwitchWorker {rx:Receiver<WorkerEvent>,cancel:Arc<AtomicBool>}
+impl TwitchWorker {
+ pub fn try_recv(&self)->Result<WorkerEvent,mpsc::TryRecvError>{self.rx.try_recv()}
+ pub fn cancel(&self){self.cancel.store(true,Ordering::Release);}
+}
+impl Drop for TwitchWorker {fn drop(&mut self){self.cancel();}}
+
+struct Config {plan:TwitchPlan,channel:String}
+enum Auth<T> {Pending,Slow,Denied,Expired,Authorized(T)}
+enum SocketMessage {Text(Vec<u8>),Idle,Control,Closed}
+trait Service:Send+'static {
+ type Token;type Socket;
+ fn challenge(&mut self,scopes:&[&str],now:f64)->Result<(String,DeviceFlow),String>;
+ fn poll(&mut self,code:&str,scopes:&[&str])->Result<Auth<Self::Token>,String>;
+ fn expires(&self,token:&Self::Token)->u64;
+ fn refresh(&mut self,token:&Self::Token)->Result<Self::Token,String>;
+ fn user(&mut self,token:&Self::Token,channel:Option<&str>)->Result<String,String>;
+ fn open(&mut self,url:Option<&str>)->Result<Self::Socket,String>;
+ fn receive(&mut self,socket:&mut Self::Socket)->Result<SocketMessage,String>;
+ fn subscribe(&mut self,token:&Self::Token,body:&Value)->Result<String,String>;
+}
+fn cancelled(cancel:&AtomicBool)->Result<(),String>{if cancel.load(Ordering::Acquire){Err("Twitch: вход отменён".into())}else{Ok(())}}
+fn send(tx:&SyncSender<WorkerEvent>,event:WorkerEvent)->Result<(),String>{match tx.try_send(event){Ok(())=>Ok(()),Err(TrySendError::Full(_))=>Err("Twitch: переполнена очередь событий; соединение остановлено".into()),Err(TrySendError::Disconnected(_))=>Err("Twitch: получатель закрыт".into())}}
+fn parse_message(raw:&[u8])->Result<Value,String>{if raw.len()>1024*1024{return Err("Twitch: событие слишком велико".into());}serde_json::from_slice(raw).map_err(|_|"Twitch: некорректное сообщение EventSub".into())}
+fn welcome<S:Service>(service:&mut S,socket:&mut S::Socket,started:Instant,cancel:&AtomicBool)->Result<(String,f64),String>{
+ let deadline=Instant::now()+Duration::from_secs(30);
+ loop {cancelled(cancel)?;if Instant::now()>=deadline{return Err("Twitch: не получено приветствие EventSub".into());}
+  match service.receive(socket)? {SocketMessage::Idle|SocketMessage::Control=>continue,SocketMessage::Closed=>return Err("Twitch: EventSub закрылся до приветствия".into()),SocketMessage::Text(raw)=>{
+   let msg=parse_message(&raw)?;if msg["metadata"]["message_type"]!="session_welcome"{return Err("Twitch: ожидалось приветствие EventSub".into());}
+   let session=msg["payload"]["session"]["id"].as_str().filter(|s|!s.is_empty()&&s.len()<=512&&!s.chars().any(char::is_control)).ok_or("Twitch: неверная сессия")?.to_owned();
+   let timeout=msg["payload"]["session"]["keepalive_timeout_seconds"].as_u64().filter(|n|(1..=600).contains(n)).ok_or("Twitch: неверный интервал EventSub")?;
+   let _=started;return Ok((session,timeout as f64));
+  }}
+ }
+}
+fn run<S:Service>(mut service:S,config:Config,tx:&SyncSender<WorkerEvent>,cancel:&AtomicBool)->Result<(),String>{
+ let started=Instant::now();let now=||started.elapsed().as_secs_f64();let scopes=config.plan.scopes();
+ cancelled(cancel)?;let(code,mut flow)=service.challenge(&scopes,now())?;send(tx,WorkerEvent::AuthorizationCode(code))?;
+ let mut token=loop {cancelled(cancel)?;let time=now();if let Some(code)=flow.poll(time).map_err(str::to_owned)? {
+    let result=service.poll(code,&scopes);cancelled(cancel)?;let response=match result{Ok(r)=>r,Err(e)=>{flow.reply(now(),Reply::TransientFailure).map_err(str::to_owned)?;return Err(e)}};
+    match response {Auth::Pending=>flow.reply(now(),Reply::Pending),Auth::Slow=>flow.reply(now(),Reply::SlowDown),Auth::Denied=>{flow.reply(now(),Reply::Denied).map_err(str::to_owned)?;return Err("Twitch: во входе отказано".into());},Auth::Expired=>{flow.reply(now(),Reply::Expired).map_err(str::to_owned)?;return Err("Twitch: код входа истёк".into());},Auth::Authorized(token)=>{flow.reply(now(),Reply::Authorized).map_err(str::to_owned)?;break token;}}.map_err(str::to_owned)?;
+   }else if flow.state()==State::Expired{return Err("Twitch: код входа истёк".into());}else{thread::sleep(Duration::from_millis(50));}
+ };
+ let mut refresh_at=now()+(service.expires(&token) as f64*0.8).max(1.);
+ cancelled(cancel)?;let own=service.user(&token,None)?;cancelled(cancel)?;let broadcaster=service.user(&token,Some(&config.channel))?;
+ cancelled(cancel)?;let mut socket=service.open(None)?;let(session,mut keepalive)=welcome(&mut service,&mut socket,started,cancel)?;
+ let mut gate=NotificationGate::default();for body in config.plan.subscriptions(&broadcaster,&own,&session)? {cancelled(cancel)?;let id=service.subscribe(&token,&body)?;let kind=body["type"].as_str().ok_or("Twitch: неверный тип подписки")?;gate.register(&id,kind).map_err(str::to_owned)?;}
+ cancelled(cancel)?;send(tx,WorkerEvent::Live)?;let mut last_message=now();
+ loop {cancelled(cancel)?;
+   if now()>=refresh_at {token=service.refresh(&token)?;refresh_at=now()+(service.expires(&token) as f64*0.8).max(1.);}
+   match service.receive(&mut socket)? {
+    SocketMessage::Idle=>{if now()-last_message>keepalive+5.{return Err("Twitch: EventSub не отвечает".into());}},
+    SocketMessage::Control=>{},SocketMessage::Closed=>return Err("Twitch: EventSub отключён".into()),
+    SocketMessage::Text(raw)=>{last_message=now();let msg=parse_message(&raw)?;match msg["metadata"]["message_type"].as_str(){
+      Some("session_keepalive")=>{},
+      Some("notification")=>{if let Some(pending)=gate.inspect(&raw,now()).map_err(str::to_owned)?{send(tx,WorkerEvent::Notification(raw))?;gate.commit(pending);}},
+      Some("session_reconnect")=>{let url=msg["payload"]["session"]["reconnect_url"].as_str().ok_or("Twitch: отсутствует адрес переподключения")?;cancelled(cancel)?;let mut next=service.open(Some(url))?;let(_,timeout)=welcome(&mut service,&mut next,started,cancel)?;socket=next;keepalive=timeout;last_message=now();},
+      Some("revocation")=>return Err("Twitch: подписка отозвана".into()),
+      _=>return Err("Twitch: неизвестное сообщение EventSub".into()),
+    }}
+   }
+ }
+}
+fn spawn<S:Service>(service:S,config:Config)->TwitchWorker{
+ let(tx,rx)=mpsc::sync_channel(32);let cancel=Arc::new(AtomicBool::new(false));let worker_cancel=cancel.clone();
+ thread::spawn(move||{if let Err(e)=run(service,config,&tx,&worker_cancel){let _=tx.try_send(WorkerEvent::Error(e));}});
+ TwitchWorker{rx,cancel}
+}
+
+#[cfg(windows)] mod windows {
+ use super::*;use crate::{twitch_http::{Poll,Token,TwitchHttp},twitch_socket::{EventSocket,SocketEvent}};
+ struct Network(TwitchHttp);
+ impl Service for Network {
+  type Token=Token;type Socket=EventSocket;
+  fn challenge(&mut self,scopes:&[&str],now:f64)->Result<(String,DeviceFlow),String>{let result=self.0.start_device(scopes)?;let code=result.user_code.clone();Ok((code,result.into_flow(now)?))}
+  fn poll(&mut self,code:&str,scopes:&[&str])->Result<Auth<Token>,String>{Ok(match self.0.poll_device(code,scopes)?{Poll::Pending=>Auth::Pending,Poll::SlowDown=>Auth::Slow,Poll::Denied=>Auth::Denied,Poll::Expired=>Auth::Expired,Poll::Authorized(t)=>Auth::Authorized(t)})}
+  fn expires(&self,t:&Token)->u64{t.expires_in}
+  fn refresh(&mut self,t:&Token)->Result<Token,String>{self.0.refresh(t.refresh_token().ok_or("Twitch: нет токена обновления")?)}
+  fn user(&mut self,t:&Token,channel:Option<&str>)->Result<String,String>{self.0.user(t.access_token(),channel)}
+  fn open(&mut self,url:Option<&str>)->Result<EventSocket,String>{EventSocket::connect(url)}
+  fn receive(&mut self,s:&mut EventSocket)->Result<SocketMessage,String>{Ok(match s.receive()?{SocketEvent::Text(v)=>SocketMessage::Text(v),SocketEvent::Idle=>SocketMessage::Idle,SocketEvent::Control=>SocketMessage::Control,SocketEvent::Closed=>SocketMessage::Closed})}
+  fn subscribe(&mut self,t:&Token,body:&Value)->Result<String,String>{self.0.subscribe(t.access_token(),body)}
+ }
+ impl TwitchWorker {
+  /// Call only after explicit user action. The caller must display the code and
+  /// explain https://www.twitch.tv/activate; no browser is opened automatically.
+  /// Tokens are memory-only and login repeats after the worker stops.
+  pub fn start(module:&Value)->Result<Self,String>{
+    let source=&module["config"]["source"];let client=source["clientId"].as_str().ok_or("Twitch: не указан Client ID")?;
+    let channel=source["channel"].as_str().map(str::trim).map(|s|s.strip_prefix('@').unwrap_or(s)).filter(|s|!s.is_empty()&&s.len()<=25&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')).ok_or("Twitch: неверный канал")?.to_ascii_lowercase();
+    let plan=TwitchPlan::compile(module)?;if plan.is_empty(){return Err("Twitch: события не выбраны".into());}
+    Ok(spawn(Network(TwitchHttp::new(client)?),Config{plan,channel}))
+  }
+ }
+}
+
+#[cfg(test)] mod tests {
+ use super::*;use std::collections::VecDeque;
+ struct Fake{messages:VecDeque<SocketMessage>}
+ impl Service for Fake {
+  type Token=();type Socket=();
+  fn challenge(&mut self,_:&[&str],now:f64)->Result<(String,DeviceFlow),String>{Ok(("ABCD-1234".into(),DeviceFlow::new("secret".into(),"ABCD-1234".into(),1.,30.,now).unwrap()))}
+  fn poll(&mut self,_:&str,_:&[&str])->Result<Auth<()>,String>{Ok(Auth::Authorized(()))}fn expires(&self,_:&())->u64{3600}fn refresh(&mut self,_:&())->Result<(),String>{Ok(())}
+  fn user(&mut self,_:&(),_:Option<&str>)->Result<String,String>{Ok("123".into())}fn open(&mut self,_:Option<&str>)->Result<(),String>{Ok(())}
+  fn receive(&mut self,_:&mut())->Result<SocketMessage,String>{Ok(self.messages.pop_front().unwrap_or(SocketMessage::Closed))}fn subscribe(&mut self,_:&(),_:&Value)->Result<String,String>{Ok("sub".into())}
+ }
+ fn text(v:Value)->SocketMessage{SocketMessage::Text(serde_json::to_vec(&v).unwrap())}
+ #[test] fn mocked_auth_session_and_deduplication_feed_one_event(){
+  let module=serde_json::json!({"config":{"source":{"transport":"twitch","mapping":[{"event":"channel.cheer"}]}}});let plan=TwitchPlan::compile(&module).unwrap();
+  let welcome=serde_json::json!({"metadata":{"message_type":"session_welcome"},"payload":{"session":{"id":"session","keepalive_timeout_seconds":10}}});
+  let notification=serde_json::json!({"metadata":{"message_type":"notification","message_id":"m","subscription_type":"channel.cheer"},"payload":{"subscription":{"id":"sub","type":"channel.cheer"},"event":{"bits":5}}});
+  let fake=Fake{messages:VecDeque::from([text(welcome),text(notification.clone()),text(notification),SocketMessage::Closed])};let worker=spawn(fake,Config{plan,channel:"test".into()});
+  assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::AuthorizationCode(c) if c=="ABCD-1234"));assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::Live));assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::Notification(_)));assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::Error(_)));
+ }
+ #[test] fn queue_overflow_is_error_not_silent_drop(){let(tx,_rx)=mpsc::sync_channel(1);send(&tx,WorkerEvent::Live).unwrap();assert!(send(&tx,WorkerEvent::Live).unwrap_err().contains("очеред"));}
+}

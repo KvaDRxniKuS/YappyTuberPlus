@@ -33,6 +33,7 @@ pub mod twitch_device_flow;
 pub mod twitch_notifications;
 pub mod twitch_http;
 pub mod twitch_socket;
+pub mod twitch_worker;
 pub mod preview_source;
 use rig_core::{instances::{InstanceId,Instances},InputValues,RigPreset};
 
