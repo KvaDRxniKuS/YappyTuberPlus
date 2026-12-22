@@ -469,14 +469,16 @@ fn poll_pending_twitch(windows:&mut [WindowView])->Option<(bool,String)> {
         Some(pending.twitch.as_ref().expect("pending worker").try_recv())
     })?;
     match event {
-        Ok(WorkerEvent::AuthorizationCode(code))=>Some((false,format!("Откройте вручную https://www.twitch.tv/activate и введите код: {code}\n\nКод подтверждения действует ограниченное время. Не вводите токен в приложение. F7 отменяет вход."))),
+        Ok(WorkerEvent::AuthorizationCode(code))=>Some((false,format!("Запомните код: {code}\n\nНажмите OK, затем откройте вручную https://www.twitch.tv/activate и введите его. Код действует ограниченное время. Не вводите токен в приложение. F7 отменяет вход."))),
         Ok(WorkerEvent::Live)=>{
             let candidate=PROJECT_PENDING.with(|slot|slot.borrow_mut().take());
             if let Some(mut animation)=candidate {
                 animation.started=Instant::now();for tracker in &mut animation.trackers{tracker.restart_clock();}
                 PROJECT_ANIMATION.with(|slot|*slot.borrow_mut()=Some(animation));
                 for window in windows {window.dirty=true;}
-                Some((false,"Twitch подключён: экспериментальное воспроизведение запущено. Реальная совместимость и поведение сети ещё требуют проверки.".into()))
+                // Do not block the event loop after going live: messages can
+                // arrive immediately and the worker queue is bounded.
+                None
             } else {None}
         }
         Ok(WorkerEvent::Error(error))=>{PROJECT_PENDING.with(|slot|*slot.borrow_mut()=None);Some((true,format!("Twitch не подключён; сохранён статический просмотр. {error}")))},
