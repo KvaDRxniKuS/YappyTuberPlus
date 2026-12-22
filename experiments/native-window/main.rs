@@ -37,15 +37,23 @@ impl Drop for Host { fn drop(&mut self) { unsafe { host_close() } } }
 fn rect(x:f32,y:f32,width:f32,height:f32)->Rect { Rect{x,y,width,height} }
 fn node(id:u64,parent:Option<usize>,bounds:Rect,pointer:PointerBehavior)->Node {Node{id,parent,bounds,pointer}}
 struct Ghost { id:u64, motion:Motion, active:bool }
+#[cfg(surface)]
+static FIXTURE_GEOMETRY:std::sync::OnceLock<Result<native_window_rig_demo::fixture_preview::FixtureGeometry,String>>=std::sync::OnceLock::new();
+#[cfg(surface)]
+struct FixtureCache {viewport:[f32;2],panel:native_window_rig_demo::fixture_preview::Panel,points:Vec<native_window_rig_demo::fixture_preview::Point>}
 struct View { ratio:f32, router:Router, width:i32, height:i32, text:std::rc::Rc<std::cell::RefCell<native_window_rig_demo::text::TextField>>,
     text_metrics:std::cell::RefCell<Option<(String,usize,usize,usize,[f32;3])>>,
     tabs:Vec<u64>,active_tab:Option<u64>,hint:Option<usize>,
     motions:std::collections::HashMap<u64,Motion>,ghosts:Vec<Ghost>,motion_start:Option<Instant>,
     #[cfg(surface)] pose_x:f32,
+    #[cfg(surface)] fixture_mode:bool,
+    #[cfg(surface)] fixture_cache:std::cell::RefCell<Option<FixtureCache>>,
 }
 impl View {
     fn new(text:std::rc::Rc<std::cell::RefCell<native_window_rig_demo::text::TextField>>)->Self { Self{ratio:0.4,router:Router::default(),width:800,height:600,text,text_metrics:std::cell::RefCell::new(None),tabs:Vec::new(),active_tab:None,hint:None,motions:std::collections::HashMap::new(),ghosts:Vec::new(),motion_start:None,
-        #[cfg(surface)] pose_x:0.,} }
+        #[cfg(surface)] pose_x:0.,
+        #[cfg(surface)] fixture_mode:false,
+        #[cfg(surface)] fixture_cache:std::cell::RefCell::new(None),} }
     fn refresh_size(&mut self) { unsafe { host_size(&mut self.width,&mut self.height) } }
     fn tab_position(&self,id:u64,index:usize,now:Instant)->Point {
         let target=Point{x:8.+index as f32*64.,y:48.};
@@ -178,8 +186,8 @@ impl View {
         let (layout,_)=self.layout();
         let mut commands=vec![Rectangle{node:1,color:[115./255.,55./255.,60./255.,1.]},
             Rectangle{node:2,color:[45./255.,67./255.,115./255.,1.]},
-            Rectangle{node:3,color:[180./255.,180./255.,180./255.,1.]},
-            Rectangle{node:4,color:[0.9,0.7,0.2,1.]}];
+            Rectangle{node:3,color:[180./255.,180./255.,180./255.,1.]}];
+        if !self.fixture_mode {commands.push(Rectangle{node:4,color:[0.9,0.7,0.2,1.]});}
         let tab_start=layout.len()-4-self.tabs.len();
         for (i,ghost) in self.ghosts.iter().enumerate() {commands.push(Rectangle{node:tab_start-self.ghosts.len()+i,
             color:if ghost.active {[0.35,0.51,0.71,1.]}else{[0.22,0.29,0.39,1.]}});}
@@ -189,7 +197,25 @@ impl View {
         commands.push(Rectangle{node:layout.len()-3,color:if self.text.borrow().focused(){[0.32,0.27,0.31,1.]}else{[0.22,0.27,0.31,1.]}});
         commands.push(Rectangle{node:layout.len()-2,color:[0.27,0.39,0.59,1.]});
         commands.push(Rectangle{node:layout.len()-1,color:[0.96,0.96,0.96,1.]});
-        let vertices=rectangles(&layout,&commands).map_err(|e|format!("invalid UI geometry: {e:?}"))?;
+        let mut vertices=rectangles(&layout,&commands).map_err(|e|format!("invalid UI geometry: {e:?}"))?;
+        if self.fixture_mode {
+            use native_window_rig_demo::fixture_preview::{self,Panel};
+            use native_ui_core::paint::Vertex;
+            let fixture=FIXTURE_GEOMETRY.get_or_init(fixture_preview::bundled).as_ref().map_err(|e|e.clone())?;
+            if let Some(bounds)=layout.clip(2) {
+                let viewport=[self.width as f32,self.height as f32];
+                let panel=Panel{x:bounds.x,y:bounds.y,width:bounds.width,height:bounds.height};
+                let mut cache=self.fixture_cache.borrow_mut();
+                if !cache.as_ref().is_some_and(|v|v.viewport==viewport && v.panel==panel) {
+                    let points=fixture_preview::project(fixture,viewport,panel)?;
+                    *cache=Some(FixtureCache{viewport,panel,points});
+                }
+                let points=&cache.as_ref().expect("fixture cache initialized").points;
+                vertices.try_reserve(points.len()).map_err(|_|"fixture vertex allocation failed")?;
+                let shift=self.pose_x*2./viewport[0];
+                vertices.extend(points.iter().map(|p|Vertex{x:p.x+shift,y:p.y,r:p.color[0],g:p.color[1],b:p.color[2],a:p.color[3],u:0.5,v:0.5}));
+            }
+        }
         let count=u32::try_from(vertices.len()).map_err(|_|"too many vertices")?;
         if let Some(b)=layout.clip(layout.len()-3) {
             let text=std::ffi::CString::new(self.text.borrow().display()).map_err(|_|"invalid text")?;
@@ -272,6 +298,21 @@ fn tab_target(windows:&[WindowView],id:u32,x:i32,y:i32)->Option<Target> {
 // Returns false only when the owner window or the application closes.
 fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:&Event)->bool {
     if e.kind==1 && (e.window_id==0 || e.window_id==main_id) {workspace.cancel();return false;}
+    #[cfg(surface)]
+    if e.kind==16 {
+        if !windows.iter().any(|w|w.id==e.window_id && w.visible) {return true;}
+        let enabled=!windows[0].view.fixture_mode;
+        if enabled {
+            if let Err(e)=FIXTURE_GEOMETRY.get_or_init(native_window_rig_demo::fixture_preview::bundled) {
+                eprintln!("fixture preview unavailable: {e}");return true;
+            }
+        }
+        for w in windows.iter_mut() {
+            w.view.fixture_mode=enabled;w.dirty=true;
+            if !enabled {*w.view.fixture_cache.borrow_mut()=None;}
+        }
+        return true;
+    }
     if e.kind==9 {
         if !windows.iter().any(|w|w.id==e.window_id && w.visible) {return true;}
         workspace.cancel();sync_tabs(windows,workspace);
@@ -279,7 +320,9 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
             if unsafe{host_select(child.id)}!=0 {unsafe{host_show()};child.visible=true;child.minimized=false;child.stats.reset();child.api_timings.reset();child.view.refresh_size();child.dirty=true;}
         } else {
             let id=unsafe{host_open_child()};
-            if id!=0 {if workspace.add_group(group(id)).is_ok(){windows.push(WindowView::new(id,windows[0].view.text.clone()));sync_tabs(windows,workspace);}}
+            if id!=0 {if workspace.add_group(group(id)).is_ok(){let child=WindowView::new(id,windows[0].view.text.clone());
+                #[cfg(surface)] let child={let mut child=child;child.view.fixture_mode=windows[0].view.fixture_mode;child};
+                windows.push(child);sync_tabs(windows,workspace);}}
             else {eprintln!("second view unavailable; main window remains open");}
         }
         return true;
@@ -317,7 +360,9 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                 // if both creation and the transactional move succeed.
                 let new_id=unsafe{host_open_child_at(e.window_id,e.x,e.y)};
                 if new_id==0 {workspace.cancel();}
-                else if workspace.commit_new_group(group(new_id)).is_ok() {windows.push(WindowView::new(new_id,windows[0].view.text.clone()));}
+                else if workspace.commit_new_group(group(new_id)).is_ok() {let child=WindowView::new(new_id,windows[0].view.text.clone());
+                    #[cfg(surface)] let child={let mut child=child;child.view.fixture_mode=windows[0].view.fixture_mode;child};
+                    windows.push(child);}
                 else {unsafe{host_destroy_window(new_id)};}
             } else {workspace.cancel();}
             unsafe{host_capture(0)};sync_tabs(windows,workspace);
@@ -358,7 +403,7 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
             let(a,p)=w.api_timings.take();
             let value=|v:Option<f64>|v.map(|x|format!("{x:.2}")).unwrap_or_else(||"n/a".into());
             let backend=unsafe{std::ffi::CStr::from_ptr(host_gpu_backend())}.to_string_lossy();
-            let title=format!("{} | Window {} | present {:.1}/s | draw avg/max {:.2}/{:.2} ms | acquire {} ms | present {} ms | retries {}",backend,w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,value(a),value(p),report.retries);
+            let title=format!("{} {}| Window {} | present {:.1}/s | draw avg/max {:.2}/{:.2} ms | acquire {} ms | present {} ms | retries {}",backend,if w.view.fixture_mode {"MESH "} else {""},w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,value(a),value(p),report.retries);
             if let Ok(title)=std::ffi::CString::new(title) {unsafe{host_set_title(title.as_ptr())};}
         }
         w.dirty=!drawn;
@@ -387,6 +432,13 @@ extern "C" fn live_frame_callback(userdata:*mut std::ffi::c_void,id:u32) {
 fn main()->Result<(),String> {
     // This path does not initialize SDL, GPU, or any project-saving subsystem.
     let args:Vec<_>=std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|s|s=="--fixture-check") {
+        if args.len()!=1 {return Err("usage: --fixture-check".into());}
+        let fixture=native_window_rig_demo::fixture_preview::bundled()?;
+        let projected=native_window_rig_demo::fixture_preview::project(&fixture,[800.,600.],native_window_rig_demo::fixture_preview::Panel{x:320.,y:0.,width:480.,height:600.})?;
+        println!("Fixture geometry: meshes={}, triangles={}, projected vertices={}; no textures, scripts, poses, GPU or files tested",fixture.meshes,fixture.triangles.len()/3,projected.len());
+        return Ok(());
+    }
     if args.first().is_some_and(|s|s=="--inspect-project" || s=="--inspect-meshes" || s=="--inspect-sidecar") {
         if args.len()!=2 {return Err("usage: --inspect-project|--inspect-meshes|--inspect-sidecar <file.yappy.json>".into());}
         let data=native_window_rig_demo::project_inspect::inspect_file(std::path::Path::new(&args[1]))

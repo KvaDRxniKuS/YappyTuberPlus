@@ -155,6 +155,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $fixture = 'benchmarks/mesh-stress-100x100.yappy.json'
           $before = (Get-FileHash $fixture -Algorithm SHA256).Hash
+          $embedded=& out/package/ui-surface.exe --fixture-check
+          if ($LASTEXITCODE -ne 0 -or ($embedded -join ' ') -notmatch 'meshes=100' -or ($embedded -join ' ') -notmatch 'triangles=16200' -or ($embedded -join ' ') -notmatch 'projected vertices=48600') { throw "Unexpected embedded fixture result: $embedded" }
           $output = & out/package/ui-surface.exe --inspect-project $fixture
           if ($LASTEXITCODE -ne 0) { throw "Read-only inspection failed: $output" }
           if (($output -join ' ') -notmatch 'objects=100' -or ($output -join ' ') -notmatch 'inline references=100') { throw "Unexpected inspection result: $output" }

@@ -74,3 +74,14 @@ only while waiting for SDL events, and uses the ordinary rendering path. It is
 not an independent rendering thread and may still stall on a slow present or
 configure. Check move, resize, minimized/hidden windows, input and tab dragging
 on a real Windows desktop; automated dummy tests do not exercise modal loops.
+
+F6 in the native UI prototype toggles a synthetic MESH load in all windows.
+It uses the bundled 100-object fixture's 10,000 rest vertices and 16,200
+triangles, with flat colors and a shared simple horizontal animation. It does
+NOT decode textures, run the fixture scripts, apply poses or load a user project;
+it is not a visual parity test. Geometry is projected per window and cached
+until its viewport changes; it is still submitted per frame. `MESH` in the
+title confirms it is enabled. F6 again removes it and releases per-window caches.
+Start with one or two windows and stop if load or responsiveness is concerning;
+the first toggle includes JSON parsing and mesh compilation. This is a limited
+synthetic workload, not a limit on models, objects or windows.

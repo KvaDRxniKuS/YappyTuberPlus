@@ -144,6 +144,9 @@ int host_event(HostEvent *out,int timeout) {
         else if(e.key.keysym.sym==SDLK_RIGHT)out->kind=13;
         else if(e.key.keysym.sym==SDLK_BACKSPACE)out->kind=14;
         else if(e.key.keysym.sym==SDLK_DELETE)out->kind=15;
+#ifdef HOST_WGPU
+        else if(!e.key.repeat && e.key.keysym.sym==SDLK_F6)out->kind=16;
+#endif
     } else if(e.type==SDL_TEXTINPUT) {out->kind=10;memcpy(out->text,e.text.text,sizeof(out->text));}
     else if(e.type==SDL_TEXTEDITING) {out->kind=11;memcpy(out->text,e.edit.text,sizeof(out->text));out->start=e.edit.start;out->length=e.edit.length;}
     return 1;
