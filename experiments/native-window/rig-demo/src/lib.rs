@@ -13,6 +13,7 @@ pub mod art_states;
 pub mod animated_meshes;
 pub mod frame_transform;
 pub mod animated_scene;
+pub mod animated_order;
 pub mod animated_masks;
 pub mod module_physics;
 pub mod module_pulse;

@@ -16,6 +16,9 @@ pub fn evaluate(scene:&StaticProject,inspection:&Inspection,meshes:&AnimatedMesh
         let object=lookup.get(id.as_str()).ok_or("draw object missing")?;
         let values=frame.objects.get(id).ok_or_else(||format!("object {id}: missing frame"))?;
         let t=Transform::from_frame(object,values)?;
+        let strength=values.get("mask").copied().unwrap_or(1.);
+        if !strength.is_finite(){return Err("nonfinite mask strength".into());}
+        let strength=strength.clamp(0.,1.) as f32;
         let first=draw.first as usize;let end=first.checked_add(draw.count as usize).ok_or("invalid draw range")?;
         let points=result.get_mut(first..end).ok_or("invalid draw range")?;
         if let Some(mesh)=evaluated.get(id.as_str()).filter(|mesh|!mesh.triangles.is_empty()) {
@@ -34,7 +37,10 @@ pub fn evaluate(scene:&StaticProject,inspection:&Inspection,meshes:&AnimatedMesh
         if points.iter().any(|p|!p.x.is_finite()||!p.y.is_finite()){return Err("frame exceeds rendering range".into());}
         // Project shader samples a canvas-space mask, independently of the
         // window's later projection. Preserve mode and alpha in B/A.
-        for p in points {p.color[0]=p.x/scene.geometry.canvas[0].ceil();p.color[1]=p.y/scene.geometry.canvas[1].ceil();}
+        for p in points {
+            p.color[0]=p.x/scene.geometry.canvas[0].ceil();p.color[1]=p.y/scene.geometry.canvas[1].ceil();
+            if p.color[2]>=0. {p.color[2]=if p.color[2]>0.5{4.+strength}else{2.+strength};}
+        }
     }
     Ok(result)
 }
