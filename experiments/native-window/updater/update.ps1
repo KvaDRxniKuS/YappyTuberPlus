@@ -17,7 +17,7 @@ function Ensure-NotReparse([string]$path) {
     }
 }
 function Install-Archive([string]$archive,[string]$destination) {
-    [Reflection.Assembly]::Load('System.IO.Compression.FileSystem') | Out-Null
+    if (-not [Reflection.Assembly]::LoadWithPartialName('System.IO.Compression.FileSystem')) { Fail 'Windows ZIP support is unavailable.' }
     $zip = [IO.Compression.ZipFile]::OpenRead($archive)
     try {
         if ($zip.Entries.Count -gt 300) { Fail 'Too many files in archive.' }
