@@ -118,3 +118,8 @@ read-only rest-mesh preview described above. Unsupported input shows an error
 and leaves the previous preview in place. F6 hides/shows the active preview;
 F7 clears the chosen project and returns to the bundled test mode (F6 to show).
 The dialog and parse currently run synchronously. No project save is performed.
+
+Built-in F6 test now uses rig-core to evaluate the checked-in fixture's actual
+state weights and moves its individual vertices. Textures are not drawn yet,
+so colored squares are still expected and this is NOT the original workload.
+A separately opened external project remains a static limited preview.

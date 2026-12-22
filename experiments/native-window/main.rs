@@ -50,6 +50,10 @@ static PROJECT_PREVIEW:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBo
 #[cfg(surface)]
 thread_local! {static PROJECT_SOURCE:std::cell::RefCell<native_window_rig_demo::preview_source::PreviewSource>=std::cell::RefCell::new(Default::default());}
 #[cfg(surface)]
+struct FixtureAnimation {rig:native_window_rig_demo::fixture_motion::FixtureMotion,deltas:std::rc::Rc<Vec<[f32;2]>>,running:bool}
+#[cfg(surface)]
+thread_local! {static FIXTURE_MOTION:std::cell::RefCell<Option<FixtureAnimation>>=const {std::cell::RefCell::new(None)};}
+#[cfg(surface)]
 struct FixtureCache {viewport:[f32;2],panel:native_window_rig_demo::fixture_preview::Panel,points:Vec<native_window_rig_demo::fixture_preview::Point>}
 struct View { ratio:f32, router:Router, width:i32, height:i32, text:std::rc::Rc<std::cell::RefCell<native_window_rig_demo::text::TextField>>,
     text_metrics:std::cell::RefCell<Option<(String,usize,usize,usize,[f32;3])>>,
@@ -232,8 +236,14 @@ impl View {
                 }
                 let points=&cache.as_ref().expect("fixture cache initialized").points;
                 vertices.try_reserve(points.len()).map_err(|_|"fixture vertex allocation failed")?;
-                let shift=if PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {0.} else {self.pose_x*2./viewport[0]};
-                vertices.extend(points.iter().map(|p|Vertex{x:p.x+shift,y:p.y,r:p.color[0],g:p.color[1],b:p.color[2],a:p.color[3],u:0.5,v:0.5}));
+                let deltas=if PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {None} else {FIXTURE_MOTION.with(|m|m.borrow().as_ref().map(|m|m.deltas.clone()))};
+                let deltas=deltas.filter(|d|!d.is_empty());
+                if let Some(ref deltas)=deltas {if deltas.len()!=points.len() {return Err("fixture frame topology mismatch".into());}}
+                let scale=self.fixture_scale.get().unwrap_or(1.) as f32;
+                vertices.extend(points.iter().enumerate().map(|(i,p)|{
+                    let delta=deltas.as_ref().map_or([0.,0.],|d|d[i]);
+                    Vertex{x:p.x+delta[0]*scale*2./viewport[0],y:p.y-delta[1]*scale*2./viewport[1],r:p.color[0],g:p.color[1],b:p.color[2],a:p.color[3],u:0.5,v:0.5}
+                }));
             }
         }
         let count=u32::try_from(vertices.len()).map_err(|_|"too many vertices")?;
@@ -367,6 +377,17 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
             if let Err(e)=FIXTURE_GEOMETRY.get_or_init(native_window_rig_demo::fixture_preview::bundled) {
                 eprintln!("fixture preview unavailable: {e}");return true;
             }
+            let initialized=FIXTURE_MOTION.with(|slot|{
+                let mut slot=slot.borrow_mut();
+                if slot.is_none() {
+                    match native_window_rig_demo::fixture_motion::FixtureMotion::bundled() {
+                        Ok(rig)=>*slot=Some(FixtureAnimation{rig,deltas:std::rc::Rc::new(Vec::new()),running:true}),
+                        Err(e)=>return Err(e),
+                    }
+                }
+                Ok(())
+            });
+            if let Err(e)=initialized {eprintln!("fixture animation unavailable: {e}");return true;}
         }
         for w in windows.iter_mut() {
             w.view.fixture_mode=enabled;w.dirty=true;
@@ -447,6 +468,15 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
             if now.saturating_duration_since(start)>=TAB_MOTION {w.view.reset_motion();}else{animating=true;}
         }
     }
+    let fixture_active=sim_active && !PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) && windows.iter().any(|w|w.active() && w.view.fixture_mode);
+    FIXTURE_MOTION.with(|slot|->Result<(),String>{
+        if let Some(animation)=slot.borrow_mut().as_mut() {
+            if animation.running && !fixture_active {animation.rig.pause()?;animation.running=false;}
+            else if !animation.running && fixture_active {animation.rig.play()?;animation.running=true;}
+            if fixture_active && now>=*next_tick {animation.deltas=std::rc::Rc::new(animation.rig.deltas(now.duration_since(started).as_secs_f64())?);}
+        }
+        Ok(())
+    })?;
     if sim_active && now>=*next_tick {
         let pose=demo.tick(now.duration_since(started).as_secs_f64())?;
         for w in windows.iter_mut().filter(|w|w.active()) {w.view.pose_x=pose;w.dirty=true;}
@@ -464,7 +494,7 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
             let(a,p)=w.api_timings.take();
             let value=|v:Option<f64>|v.map(|x|format!("{x:.2}")).unwrap_or_else(||"n/a".into());
             let backend=unsafe{std::ffi::CStr::from_ptr(host_gpu_backend())}.to_string_lossy();
-            let title=format!("{} | {} {}| Window {} | present {:.1}/s | draw avg/max {:.2}/{:.2} ms | acquire {} ms | present {} ms | retries {}",BUILD_VERSION,backend,if w.view.fixture_mode && PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {"PROJECT REST (NO ASSETS) "} else if w.view.fixture_mode {"MESH "} else {""},w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,value(a),value(p),report.retries);
+            let title=format!("{} | {} {}| Window {} | present {:.1}/s | draw avg/max {:.2}/{:.2} ms | acquire {} ms | present {} ms | retries {}",BUILD_VERSION,backend,if w.view.fixture_mode && PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {"PROJECT REST (NO ASSETS) "} else if w.view.fixture_mode {"MESH STATES (NO TEXTURES) "} else {""},w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,value(a),value(p),report.retries);
             if let Ok(title)=std::ffi::CString::new(title) {unsafe{host_set_title(title.as_ptr())};}
         }
         w.dirty=!drawn;
