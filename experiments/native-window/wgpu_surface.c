@@ -22,6 +22,21 @@ static SharedGpu *shared_gpu;
 #ifdef NATIVE_PROBE_QUEUE_GATE
 /* Probe only; set before any GPU initialization, never changed while live. */
 static int probe_isolate_devices;
+static SDL_atomic_t probe_gpu_error;
+/* These callbacks can run on a wgpu thread: no WebGPU or window API calls. */
+static void probe_device_lost(WGPUDevice const *device,WGPUDeviceLostReason reason,WGPUStringView msg,void *a,void *b) {
+    (void)a;(void)b;
+    int len=msg.data?(int)(msg.length>8192?8192:msg.length):0;
+    fprintf(stderr,"device lost reason=%d message=%.*s\n",(int)reason,len,msg.data?msg.data:"");
+    if(reason!=WGPUDeviceLostReason_Destroyed && reason!=WGPUDeviceLostReason_CallbackCancelled &&
+       (reason==WGPUDeviceLostReason_FailedCreation || (device && *device)))SDL_AtomicSet(&probe_gpu_error,1);
+}
+static void probe_uncaptured_error(WGPUDevice const *device,WGPUErrorType type,WGPUStringView msg,void *a,void *b) {
+    (void)device;(void)a;(void)b;
+    int len=msg.data?(int)(msg.length>8192?8192:msg.length):0;
+    fprintf(stderr,"device error type=%d message=%.*s\n",(int)type,len,msg.data?msg.data:"");
+    SDL_AtomicSet(&probe_gpu_error,1);
+}
 #endif
 typedef struct {
     SharedGpu *shared;
@@ -110,7 +125,15 @@ static int share_device(Gpu *g,WGPUSurface surface) {
     /* Pinned wgpu-native invokes these callbacks synchronously. */
     wgpuInstanceRequestAdapter(g->instance,&options,(WGPURequestAdapterCallbackInfo){.callback=adapter_cb,.userdata1=&g->shared->adapter});
     g->adapter=g->shared->adapter;if(!g->adapter)return 0;
+#ifdef NATIVE_PROBE_QUEUE_GATE
+    WGPUDeviceDescriptor descriptor=WGPU_DEVICE_DESCRIPTOR_INIT;
+    descriptor.deviceLostCallbackInfo.mode=WGPUCallbackMode_AllowSpontaneous;
+    descriptor.deviceLostCallbackInfo.callback=probe_device_lost;
+    descriptor.uncapturedErrorCallbackInfo.callback=probe_uncaptured_error;
+    wgpuAdapterRequestDevice(g->adapter,&descriptor,(WGPURequestDeviceCallbackInfo){.callback=device_cb,.userdata1=&g->shared->device});
+#else
     wgpuAdapterRequestDevice(g->adapter,NULL,(WGPURequestDeviceCallbackInfo){.callback=device_cb,.userdata1=&g->shared->device});
+#endif
     g->device=g->shared->device;if(!g->device)return 0;
     g->queue=g->shared->queue=wgpuDeviceGetQueue(g->device);return g->queue!=NULL;
 }

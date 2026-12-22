@@ -6,6 +6,13 @@
 int main(void) {
     SDL_SetMainReady();
     if(SDL_Init(SDL_INIT_TIMER)!=0)return 1;
+    WGPUStringView message={"test error",10};
+    probe_uncaptured_error(NULL,WGPUErrorType_Validation,message,NULL,NULL);
+    assert(SDL_AtomicGet(&probe_gpu_error));SDL_AtomicSet(&probe_gpu_error,0);
+    probe_device_lost(NULL,WGPUDeviceLostReason_Destroyed,message,NULL,NULL);
+    assert(!SDL_AtomicGet(&probe_gpu_error));
+    probe_device_lost(NULL,WGPUDeviceLostReason_FailedCreation,message,NULL,NULL);
+    assert(SDL_AtomicGet(&probe_gpu_error));SDL_AtomicSet(&probe_gpu_error,0);
     Gpu a={0},b={0},c={0};int first=0;
     probe_isolate_devices=0;
     assert(share_acquire(&a,&first) && first);

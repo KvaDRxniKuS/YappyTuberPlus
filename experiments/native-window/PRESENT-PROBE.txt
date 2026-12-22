@@ -76,3 +76,12 @@ also trigger a configuration. This isolates a possible resize contribution, not
 a production resize solution, and still shares the physical GPU/compositor.
 Press F3 again to return to normal. Turn it on before beginning to drag, since
 Windows may delay keyboard handling inside its modal resize loop.
+
+Isolated-device startup now configures and presents the first frame of each
+window sequentially before starting parallel workers. This is a candidate
+mitigation for a startup device loss, not a proven fix. After startup rendering
+is parallel as before. If a WebGPU device is lost or reports an uncaptured
+error, callbacks record its reason/message to the log and request shutdown;
+not all driver failures provide a useful reason, and an abrupt crash is still
+possible. A single blocking driver call cannot be interrupted by the startup
+retry timeout.

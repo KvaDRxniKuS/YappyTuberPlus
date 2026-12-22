@@ -46,6 +46,7 @@ typedef struct {
 } Probe;
 static SDL_atomic_t quit_flag,fatal_flag,coalesce_resize,quiet_resize,show_intervals,resize_event_pending;
 static void tick(Probe *p) {
+    if(SDL_AtomicGet(&probe_gpu_error)){SDL_AtomicSet(&fatal_flag,1);SDL_AtomicSet(&quit_flag,1);return;}
     if(!SDL_AtomicGet(&p->active)) {p->last_present_counter=0;SDL_Delay(10);return;}
     int w,h;Uint64 changed_at;
     if(!probe_size_get(p->mutex,&p->width,&p->height,&p->size_changed_at,&w,&h,&changed_at)) {SDL_AtomicSet(&fatal_flag,1);SDL_AtomicSet(&quit_flag,1);return;}
@@ -71,7 +72,7 @@ static void tick(Probe *p) {
     SDL_LockMutex(p->mutex);
     probe_metrics_record(&p->metrics,result,p->gpu.acquire_wall_ms,p->gpu.present_wall_ms,p->gpu.gate_wait_wall_ms,p->gpu.configure_wall_ms);
     probe_metrics_gap(&p->metrics,gap);
-    if(result<0){SDL_AtomicSet(&fatal_flag,1);SDL_AtomicSet(&quit_flag,1);}
+    if(result<0 || SDL_AtomicGet(&probe_gpu_error)){SDL_AtomicSet(&fatal_flag,1);SDL_AtomicSet(&quit_flag,1);}
     SDL_UnlockMutex(p->mutex);
     if(result==0)SDL_Delay(1);
 }
@@ -135,7 +136,9 @@ int main(int argc,char **argv) {
         if(!p[i].window){fprintf(stderr,"window: %s\n",SDL_GetError());goto done;}
         p[i].mutex=SDL_CreateMutex();if(!p[i].mutex)goto done;
         fprintf(stderr,"window %d gpu=%p: opening instance, surface, adapter, device and pipeline\n",i+1,(void*)&p[i].gpu);
-        if(!gpu_open(&p[i].gpu,p[i].window)){fprintf(stderr,"GPU initialization failed\n");goto done;}
+        if(!gpu_open(&p[i].gpu,p[i].window) || SDL_AtomicGet(&probe_gpu_error)){
+            fprintf(stderr,"GPU initialization failed\n");SDL_AtomicSet(&fatal_flag,1);goto done;
+        }
         fprintf(stderr,"window %d: GPU initialized\n",i+1);
         int w,h;SDL_GetWindowSize(p[i].window,&w,&h);
         if(!probe_size_set(p[i].mutex,&p[i].width,&p[i].height,&p[i].size_changed_at,w,h,SDL_GetTicks64()))goto done;
@@ -145,6 +148,18 @@ int main(int argc,char **argv) {
     }
     ResizeWatch watch={.probes=p,.count=(int)count,.parallel=parallel,.main_thread=SDL_ThreadID()};
     SDL_AddEventWatch(resize_watch,&watch);
+    /* Candidate mitigation: avoid configuring several independent devices at
+     * once at startup. After each has presented one frame, transfer ownership
+     * to the workers; the normal parallel loop and resize remain unchanged. */
+    if(probe_isolate_devices)for(int i=0;i<count;i++) {
+        Uint64 start=SDL_GetTicks64();
+        fprintf(stderr,"window %d: initial serial frame\n",i+1);
+        while(!p[i].metrics.frames && !SDL_AtomicGet(&quit_flag) && SDL_GetTicks64()-start<5000)tick(&p[i]);
+        if(!p[i].metrics.frames || SDL_AtomicGet(&quit_flag)) {
+            fprintf(stderr,"window %d: initial frame failed or timed out\n",i+1);
+            SDL_AtomicSet(&fatal_flag,1);goto done;
+        }
+    }
     if(parallel)for(int i=0;i<count;i++) {
         fprintf(stderr,"window %d: create worker\n",i+1);
         p[i].thread=SDL_CreateThread(worker,"present-probe",&p[i]);
