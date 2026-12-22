@@ -40,6 +40,7 @@ pub mod preview_visibility;
 pub mod preview_hit;
 pub mod object_tree;
 pub mod project_properties;
+pub mod draft_preview;
 pub mod selection_frame;
 use rig_core::{instances::{InstanceId,Instances},InputValues,RigPreset};
 

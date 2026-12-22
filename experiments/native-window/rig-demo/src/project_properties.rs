@@ -25,11 +25,11 @@ pub fn lines(root:&Value,id:Option<&str>)->Vec<String>{
 
 /// Deliberately small allowlist: this isolated model is not wired to the UI,
 /// animation or saving. Unknown project data is preserved verbatim in memory.
-#[derive(Clone,Copy,Debug,PartialEq,Eq)] pub enum Field {X,Y,Rotation}
-impl Field {fn key(self)->&'static str {match self {Self::X=>"x",Self::Y=>"y",Self::Rotation=>"rotation"}}}
-#[derive(Clone)] struct Mutation {id:String,before:Value,after:Value}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)] pub enum Field {X,Y,Rotation,SizeX,SizeY}
+impl Field {fn key(self)->&'static str {match self {Self::X=>"x",Self::Y=>"y",Self::Rotation=>"rotation",Self::SizeX=>"sizeX",Self::SizeY=>"sizeY"}}}
+#[derive(Clone)] struct Mutation {id:String,before:Value,after:Value,before_bindings:Option<Value>,after_bindings:Option<Value>}
 #[derive(Clone)] struct Change {objects:Vec<Mutation>}
-pub struct Draft {root:Value,undo:Vec<Change>,redo:Vec<Change>}
+#[derive(Clone)] pub struct Draft {root:Value,undo:Vec<Change>,redo:Vec<Change>}
 impl Draft {
     pub fn new(root:&Value)->Result<Self,&'static str>{
         let objects=root.get("objects").and_then(Value::as_array).ok_or("missing objects")?;
@@ -44,21 +44,34 @@ impl Draft {
         let by_id:std::collections::HashMap<&str,usize>=objects.iter().enumerate().filter_map(|(i,o)|Some((o.get("id")?.as_str()?,i))).collect();
         let mut indices=Vec::with_capacity(c.objects.len());
         for m in &c.objects {let index=*by_id.get(m.id.as_str()).ok_or("missing object")?;let expected=if forward {&m.before}else{&m.after};
-            if objects[index].get("base")!=Some(expected){return Err("stale change");}indices.push(index);}
+            if objects[index].get("base")!=Some(expected) || objects[index].get("baseBindings")!=if forward {m.before_bindings.as_ref()}else{m.after_bindings.as_ref()} {return Err("stale change");}indices.push(index);}
         let objects=self.root.get_mut("objects").and_then(Value::as_array_mut).ok_or("missing objects")?;
-        for (m,i) in c.objects.iter().zip(indices){objects[i]["base"]=if forward {m.after.clone()}else{m.before.clone()};}Ok(())
+        for (m,i) in c.objects.iter().zip(indices){let obj=objects[i].as_object_mut().ok_or("invalid object")?;obj.insert("base".into(),if forward {m.after.clone()}else{m.before.clone()});
+            let bindings=if forward {&m.after_bindings}else{&m.before_bindings};if let Some(v)=bindings {obj.insert("baseBindings".into(),v.clone());}else{obj.remove("baseBindings");}}
+        Ok(())
     }
     /// Numeric single-object inspector edit, with original propagateBase for
-    /// translation and rotation. Base bindings are rejected until their
-    /// expression semantics can be implemented faithfully.
+    /// translation, rotation and scale. Canonical base binding names are
+    /// cleared on numeric commits, as in setBaseBinding; unsupported binding
+    /// forms are rejected rather than silently normalized or dropped.
     pub fn set(&mut self,id:&str,field:Field,value:f64)->Result<bool,&'static str>{
         if !value.is_finite() || value.abs()>1_000_000. {return Err("invalid value");}
         let objects=self.root.get("objects").and_then(Value::as_array).ok_or("missing objects")?;
         let target=object(&self.root,id).ok_or("missing object")?;
-        if target.get("baseBindings").is_some_and(|v|!v.is_null() && !v.as_object().is_some_and(|m|m.is_empty())) {return Err("base bindings not supported");}
+        let before_bindings=target.get("baseBindings").cloned();
+        let mut after_bindings=before_bindings.clone();
+        if let Some(bindings)=before_bindings.as_ref().filter(|v|!v.is_null()) {
+            let mut map=bindings.as_object().ok_or("invalid base bindings")?.clone();
+            for (key,v) in &map {
+                if !["x","y","rotation","sizeX","sizeY","skewX","skewY","opacity","layer"].contains(&key.as_str()) {return Err("unsupported base binding");}
+                let source=v.as_str().ok_or("invalid base binding")?;
+                if source.is_empty() || source.split('.').any(|part|{let mut c=part.bytes();!c.next().is_some_and(|v|v.is_ascii_alphabetic()||v==b'_') || !c.all(|v|v.is_ascii_alphanumeric()||v==b'_')}) {return Err("unsupported base binding");}
+            }
+            map.remove(field.key());after_bindings=if map.is_empty(){None}else{Some(Value::Object(map))};
+        }else if before_bindings.is_some(){after_bindings=None;}
         let base=target.get("base").and_then(Value::as_object).ok_or("missing base")?;
         let get=|o:&serde_json::Map<String,Value>,key:&str|o.get(key).and_then(Value::as_f64).filter(|v|v.is_finite()).ok_or("invalid base");
-        let old=get(base,field.key())?;if old==value{return Ok(false);}
+        let old=get(base,field.key())?;if old==value && before_bindings==after_bindings{return Ok(false);}
         let (origin_x,origin_y)=(get(base,"x")?,get(base,"y")?);let delta=value-old;
         if !delta.is_finite(){return Err("invalid delta");}
         let mut children:std::collections::HashMap<&str,Vec<usize>>=std::collections::HashMap::new();
@@ -66,16 +79,21 @@ impl Draft {
         let mut stack=children.get(id).cloned().unwrap_or_default();let mut seen=std::collections::HashSet::from([id]);let mut descendants=Vec::new();
         while let Some(i)=stack.pop(){let child_id=objects[i]["id"].as_str().ok_or("invalid id")?;if !seen.insert(child_id){return Err("cyclic hierarchy");}descendants.push(i);if let Some(next)=children.get(child_id){stack.extend(next);}}
         let mut after=Value::Object(base.clone());after[field.key()]=Value::from(value);
-        let mut changes=vec![Mutation{id:id.to_owned(),before:Value::Object(base.clone()),after}];
+        let mut changes=vec![Mutation{id:id.to_owned(),before:Value::Object(base.clone()),after,before_bindings,after_bindings}];
         let angle=if field==Field::Rotation {delta.to_radians()}else{0.};let (sin,cos)=angle.sin_cos();
+        let ratio=if matches!(field,Field::SizeX|Field::SizeY) && old!=0. {value/old}else{1.};if !ratio.is_finite(){return Err("invalid scale ratio");}
+        let (sx,sy)=(if field==Field::SizeX {ratio}else{1.},if field==Field::SizeY {ratio}else{1.});
         for i in descendants {
+            if delta==0. || (matches!(field,Field::SizeX|Field::SizeY) && ratio==1.){continue;}
             let obj=&objects[i];let before=obj.get("base").and_then(Value::as_object).ok_or("missing descendant base")?;
             let (x,y,r)=(get(before,"x")?,get(before,"y")?,get(before,"rotation")?);
-            let (dx,dy)=(x-origin_x,y-origin_y);let (shift_x,shift_y)=(if field==Field::X {delta}else{0.},if field==Field::Y {delta}else{0.});
+            let (dx,dy)=((x-origin_x)*sx,(y-origin_y)*sy);let (shift_x,shift_y)=(if field==Field::X {delta}else{0.},if field==Field::Y {delta}else{0.});
             let (nx,ny,nr)=(origin_x+dx*cos-dy*sin+shift_x,origin_y+dx*sin+dy*cos+shift_y,r+angle.to_degrees());
             if [nx,ny,nr].iter().any(|v|!v.is_finite()||v.abs()>1_000_000.){return Err("invalid propagated value");}
             let mut after=Value::Object(before.clone());after["x"]=nx.into();after["y"]=ny.into();after["rotation"]=nr.into();
-            changes.push(Mutation{id:obj["id"].as_str().ok_or("invalid id")?.to_owned(),before:Value::Object(before.clone()),after});
+            if sx!=1. {let size=get(before,"sizeX")?*sx;if !size.is_finite()||size.abs()>1_000_000.{return Err("invalid propagated scale");}after["sizeX"]=size.into();}
+            if sy!=1. {let size=get(before,"sizeY")?*sy;if !size.is_finite()||size.abs()>1_000_000.{return Err("invalid propagated scale");}after["sizeY"]=size.into();}
+            let bindings=obj.get("baseBindings").cloned();changes.push(Mutation{id:obj["id"].as_str().ok_or("invalid id")?.to_owned(),before:Value::Object(before.clone()),after,before_bindings:bindings.clone(),after_bindings:bindings});
         }
         let change=Change{objects:changes};self.write(&change,true)?;
         self.undo.push(change);if self.undo.len()>128{self.undo.remove(0);}self.redo.clear();Ok(true)
@@ -102,10 +120,22 @@ impl Draft {
     assert!(d.set("p",Field::X,13.).unwrap());let b=&d.raw()["objects"];assert!((b[2]["base"]["x"].as_f64().unwrap()-8.).abs()<1e-9);assert!(d.undo().unwrap());assert_eq!(d.raw(),&rotated);
  }
  #[test] fn rejects_bindings_cycles_and_invalid_descendant_without_partial_changes(){
-    let original=serde_json::json!({"objects":[{"id":"a","parentId":null,"base":{"x":0,"y":0,"rotation":0},"baseBindings":{"x":"signal"}},{"id":"b","parentId":"a","base":{"x":1,"y":2}}]});
+    let original=serde_json::json!({"objects":[{"id":"a","parentId":null,"base":{"x":0,"y":0,"rotation":0},"baseBindings":{"x":"not valid!"}},{"id":"b","parentId":"a","base":{"x":1,"y":2}}]});
     let mut d=Draft::new(&original).unwrap();assert!(d.set("a",Field::X,3.).is_err());assert_eq!(d.raw(),&original);assert!(!d.undo().unwrap());
     let mut invalid=original.clone();invalid["objects"][0].as_object_mut().unwrap().remove("baseBindings");let mut d=Draft::new(&invalid).unwrap();assert!(d.set("a",Field::X,3.).is_err());assert_eq!(d.raw(),&invalid);
     invalid["objects"][1]["base"]["rotation"]=0.into();invalid["objects"][0]["parentId"]="b".into();let mut d=Draft::new(&invalid).unwrap();assert!(d.set("a",Field::Rotation,30.).is_err());assert_eq!(d.raw(),&invalid);
+ }
+ #[test] fn scale_matches_parent_pivot_and_zero_scale_rule(){
+    let p=serde_json::json!({"objects":[{"id":"a","base":{"x":10,"y":20,"rotation":0,"sizeX":2,"sizeY":1}},
+      {"id":"b","parentId":"a","base":{"x":14,"y":30,"rotation":15,"sizeX":3,"sizeY":4},"baseBindings":{"x":"foo.bar"}}]});
+    let mut d=Draft::new(&p).unwrap();assert!(d.set("a",Field::SizeX,-4.).unwrap());let b=&d.raw()["objects"][1];
+    assert_eq!(b["base"]["x"],2.);assert_eq!(b["base"]["y"],30.);assert_eq!(b["base"]["sizeX"],-6.);assert_eq!(b["baseBindings"]["x"],"foo.bar");assert!(d.undo().unwrap());assert_eq!(d.raw(),&p);
+    assert!(d.set("a",Field::SizeX,0.).unwrap());let before=d.raw()["objects"][1].clone();assert!(d.set("a",Field::SizeX,5.).unwrap());assert_eq!(d.raw()["objects"][1],before);
+ }
+ #[test] fn numeric_edit_removes_only_its_binding_and_undo_restores_it(){
+    let p=serde_json::json!({"objects":[{"id":"a","base":{"x":1,"y":2,"rotation":0,"sizeX":1},"baseBindings":{"x":"mic.level","rotation":"mouse.x"}}]});let mut d=Draft::new(&p).unwrap();
+    assert!(d.set("a",Field::X,1.).unwrap());assert!(d.raw()["objects"][0]["baseBindings"].get("x").is_none());assert_eq!(d.raw()["objects"][0]["baseBindings"]["rotation"],"mouse.x");
+    assert!(d.undo().unwrap());assert_eq!(d.raw(),&p);assert!(d.redo().unwrap());assert!(d.set("a",Field::Rotation,3.).unwrap());assert!(d.raw()["objects"][0].get("baseBindings").is_none());assert!(d.undo().unwrap());assert!(d.undo().unwrap());assert_eq!(d.raw(),&p);
  }
  #[test] fn rejects_duplicate_or_missing_ids(){assert!(Draft::new(&serde_json::json!({"objects":[{"id":"a"},{"id":"a"}]})).is_err());assert!(Draft::new(&serde_json::json!({"objects":[{}]})).is_err());}
 }
