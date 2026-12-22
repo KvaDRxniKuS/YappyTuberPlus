@@ -38,12 +38,9 @@ test("README: структура перечисляет все лаунчеры,
   for (const name of dirFiles("scripts", ".mjs")) {
     expect(structure, `scripts/${name} описан в структуре`).toContain(name);
   }
-  // Документы: каждый либо в дереве, либо в ссылках раздела. Планы этапов
-  // перечислены диапазоном (`PLAN-0.2.md … PLAN-0.5.md`), чтобы дерево не росло.
+  // Каждый документ указан в дереве или в ссылках README.
   for (const name of dirFiles("docs", ".md")) {
-    const mentioned = /^PLAN-\d+\.\d+\.md$/.test(name)
-      ? structure.includes("PLAN-0.") && structure.includes("PLAN-0.5.md")
-      : structure.includes(name) || readme.includes(`docs/${name}`);
+    const mentioned = structure.includes(name) || readme.includes(`docs/${name}`);
     expect(mentioned, `docs/${name} упомянут`).toBe(true);
   }
 });

@@ -1036,10 +1036,16 @@ npm run build:wasm
 Дополнительные документы:
 - [ BROWSER_PRESET_ASSETS.md ](docs/BROWSER_PRESET_ASSETS.md)
 - [ MODULE_LAYOUT.md ](docs/MODULE_LAYOUT.md)
+- [Нативное приложение: план MVP](docs/NATIVE_APP_MVP_ROADMAP.md)
+- [Нативные вычисления](docs/NATIVE_COMPUTE_ROADMAP.md)
+- [Роадмап ассистента](docs/ASSISTANT_ROADMAP.md)
+- [Аудит инструментов ассистента](docs/ASSISTANT_TOOL_AUDIT.md)
+- [Тестирование больших мешей](docs/MESH_STRESS_BENCHMARK.md)
+- [Замечания нативной сборки f5e223f4](docs/NATIVE_FEEDBACK_F5E223F4_ROADMAP.md)
+- [Аудит интерфейса](docs/UI_CONSISTENCY_AUDIT.md)
+- [Сцены, модели и модули: план](docs/SCENE_MODEL_MODULE_DESIGN.md)
 - [ PARAMETER_FIELDS.md ](docs/PARAMETER_FIELDS.md)
 - [ PHYSICS_MVP.md ](docs/PHYSICS_MVP.md)
-- [ PLAN-0.3.md ](docs/PLAN-0.3.md)
-- [ PLAN-0.4.md ](docs/PLAN-0.4.md)
 - [ PULSE_MODULE.md ](docs/PULSE_MODULE.md)
 - [ TODO.md ](docs/TODO.md)
 - [ VARIABLE_SUPPORT_AUDIT.md ](docs/VARIABLE_SUPPORT_AUDIT.md)
@@ -1102,6 +1108,7 @@ YappyTuberPlus/
 │   ├── version-report.mjs    # сверка версий, поколений ядра и признаков
 │   ├── overlay-bridge.mjs    # WS-мост для OBS (только разработка в браузере)
 │   ├── pulse-bridge.mjs      # мост пульсометра (WS + HTTP, без зависимостей)
+│   ├── generate-mesh-stress.mjs # фикстуры нагрузки сеток
 │   ├── generate-demo-sprites.mjs
 │   ├── make-normal-example.mjs # пример кубика с картой нормалей
 │   ├── material-math.mjs     # та же математика материала, но на чистом JS
@@ -1121,8 +1128,8 @@ YappyTuberPlus/
 │   ├── BACKLOG.md            # что отложено и почему
 │   ├── PLAN-COLOR.md         # план: модуль цвета и «свет из экрана» (ambient)
 │   ├── PLAN-MATERIALS.md     # план: материал поверхности — что решили и почему
-│   ├── PLAN-0.2.md … PLAN-0.5.md  # планы прежних этапов: что решено и почему
-│   ├── PLAN-RIG.md            # план: состояния, сетка объекта и артмеш (обсуждается)
+│   ├── PLAN-0.2.md          # ранний план с незакрытыми пунктами
+│   ├── PLAN-RIG.md            # исторические решения и контрольные сценарии рига
 │   ├── reference/            # исходная ревизия ТЗ без изменений
 │   └── branding/             # исходник иконки
 └── vite.config.ts, tsconfig.json, playwright.config.ts, package.json
