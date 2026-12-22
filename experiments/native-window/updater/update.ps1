@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $repo = 'KvaDRxniKuS/YappyTuberPlus'
 $prefix = 'native-test-e287965b-'
-$zipName = 'YappyTuberPlus-native-windows-test.zip'
+$zipName = 'YappyTuberPlus-native-windows-full.zip'
 $hashName = 'SHA256SUMS.txt'
 $root = [IO.Path]::GetFullPath($env:YAPPY_NATIVE_UPDATER_ROOT)
 $homeDir = Join-Path $root '.yappytuber-native-test'
@@ -22,24 +22,37 @@ function Install-Archive([string]$archive,[string]$destination) {
     try {
         if ($zip.Entries.Count -gt 300) { Fail 'Too many files in archive.' }
         $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $files = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         $total = [long]0
         foreach ($entry in $zip.Entries) {
             $name = $entry.FullName.Replace('\','/')
-            if ($name.EndsWith('/')) { continue }
-            if (-not $seen.Add($name)) { Fail "Duplicate archive entry: $name" }
-            $valid = ($name -match '^(?i:ui-surface\.exe|present-probe\.exe|native-test-manager\.exe|UPDATE-NATIVE-TEST\.bat|START-NATIVE-TEST\.bat|START-NATIVE-DX12\.bat|PRESENT-SERIAL\.bat|PRESENT-PARALLEL\.bat|PRESENT-PROBE\.txt|updater-protocol-2\.txt|updater-protocol-3\.txt|README\.txt|compare_metrics\.py|[a-z0-9_.-]+\.dll)$') -or
-                     ($name -match '^(?i:licenses)/(sdl|ttf|wgpu)/[a-zA-Z0-9_.-]+$')
-            if (!$valid -or $name.Contains('..')) { Fail "Unexpected archive entry: $name" }
+            $isDir = $name.EndsWith('/')
+            $clean = if ($isDir) { $name.Substring(0,$name.Length-1) } else { $name }
+            if (!$clean -or $clean.Length -gt 240 -or $clean.StartsWith('/')) { Fail "Invalid archive path: $name" }
+            foreach ($part in $clean.Split('/')) {
+                # Windows strips trailing dots/spaces and recognizes DOS device
+                # names even with an extension; reject aliases and ADS syntax.
+                if (!$part -or $part -eq '.' -or $part -eq '..' -or $part.Length -gt 255 -or
+                    $part -match '[<>:"|?*\x00-\x1f]' -or $part -match '[. ]$' -or
+                    $part -match '^(?i:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\..*)?$') { Fail "Invalid archive path: $name" }
+            }
+            if ($clean -ieq '.archive-sha256' -or $clean -ilike '.archive-sha256/*') { Fail "Reserved archive path: $name" }
+            if (-not $seen.Add($clean)) { Fail "Duplicate archive entry: $name" }
+            # ZIP Unix symlinks and Windows reparse points are never installed.
+            $attrs = [uint32]([int64]$entry.ExternalAttributes -band 0xffffffffL)
+            if (($attrs -band 0x400) -ne 0 -or (($attrs -shr 16) -band 0xf000) -eq 0xa000) { Fail "Linked archive entry: $name" }
+            if ($isDir) { continue }
+            [void]$files.Add($clean)
             if ($entry.Length -gt 67108864) { Fail 'Archive member is too large.' }
             $total += $entry.Length
             if ($total -gt 201326592) { Fail 'Archive contents are too large.' }
         }
         foreach ($required in @('ui-surface.exe','native-test-manager.exe','START-NATIVE-DX12.bat','SDL2.dll','SDL2_ttf.dll','wgpu_native.dll')) {
-            if (-not $seen.Contains($required)) { Fail "Missing required archive entry: $required" }
+            if (-not $files.Contains($required)) { Fail "Missing required archive entry: $required" }
         }
         foreach ($entry in $zip.Entries) {
             $name=$entry.FullName.Replace('\','/')
-            if ($name.EndsWith('/')) { continue }
+            if ($name.EndsWith('/')) { [IO.Directory]::CreateDirectory((Join-Path $destination $name)) | Out-Null; continue }
             $target=Join-Path $destination $name
             $parent=[IO.Path]::GetDirectoryName($target)
             [IO.Directory]::CreateDirectory($parent) | Out-Null
@@ -57,10 +70,8 @@ function Install-Archive([string]$archive,[string]$destination) {
                     if ($written -ne $entry.Length) { Fail 'Archive member length mismatch.' }
                 } finally { $output.Dispose() }
             } finally { $source.Dispose() }
-            if ($name -match '(?i)\.(exe|dll|bat|py)$') {
-                # Preserve the Internet-zone origin. Never suppress SmartScreen/AV.
-                Set-Content -LiteralPath $target -Stream 'Zone.Identifier' -Value "[ZoneTransfer]`r`nZoneId=3" -Encoding ASCII
-            }
+            # Preserve the Internet-zone origin for all file types.
+            Set-Content -LiteralPath $target -Stream 'Zone.Identifier' -Value "[ZoneTransfer]`r`nZoneId=3" -Encoding ASCII
         }
     } finally { $zip.Dispose() }
 }
@@ -74,7 +85,7 @@ try {
     if ($commit -cnotmatch '^[a-f0-9]{40}$') { Fail 'Invalid repository commit identifier.' }
     # Resolve the branch once: manifest and archive must come from the same commit.
     $base="https://github.com/$repo/raw/$commit/native-test-build"
-    $manifest=Invoke-RestMethod -Uri "$base/manifest.json" -Headers $headers
+    $manifest=Invoke-RestMethod -Uri "$base/manifest-full.json" -Headers $headers
     $tag=[string]$manifest.version
     if ($tag -cnotmatch ('^'+[regex]::Escape($prefix)+'[0-9]+-[0-9]+$')) { Fail 'Invalid build version.' }
     $expected=[string]$manifest.sha256

@@ -38,7 +38,7 @@ fn update_latest(root:PathBuf)->Result<(),String>{
     let directory=selected_dir(&root)?;
     let manager=directory.join("native-test-manager.exe");
     let this=env::current_exe().map_err(|e|e.to_string())?;
-    if directory.join("updater-protocol-3.txt").is_file() && manager.is_file() && fs::canonicalize(&manager).ok()!=fs::canonicalize(&this).ok() {
+    if directory.join("updater-protocol-4.txt").is_file() && manager.is_file() && fs::canonicalize(&manager).ok()!=fs::canonicalize(&this).ok() {
         let status=Command::new(manager).arg("update-delegated").env("YAPPY_NATIVE_DELEGATE_ROOT",&root).status().map_err(|e|e.to_string())?;
         return if status.success(){Ok(())}else{Err(format!("Update failed: {status}"))};
     }

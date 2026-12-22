@@ -235,3 +235,10 @@ ID/type, position, rotation, dimensions, scale, skew, pivot, opacity, visibility
 and parent ID. Narrow text may be clipped; the property area is hidden when the
 window is too short. It has no editing controls and does not modify files.
 The tree has less vertical space; mouse wheel scrolls only over the tree.
+
+Updater protocol 4: existing protocol-3 installations need two successful
+updates. The first installs a compatible bridge; the second selects the full
+package containing the GPU diagnostic. Previous versions and projects remain
+untouched. From the selected version folder, run test-static-project-gpu.exe in
+Command Prompt; success prints GPU two-window transaction test: OK. This is an
+offscreen test, not an OBS or real-window test. Do not bypass security warnings.

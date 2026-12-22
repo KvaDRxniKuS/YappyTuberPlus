@@ -42,7 +42,7 @@ jobs:
           $expected=[IO.File]::ReadAllBytes('experiments/native-window/updater/START-NATIVE-DX12.bat')
           $actual=[IO.File]::ReadAllBytes($launcher)
           if ([Convert]::ToBase64String($expected) -cne [Convert]::ToBase64String($actual)) { throw 'DX12 launcher differs from source' }
-          foreach ($name in @('present-probe.exe','PRESENT-SERIAL.bat','PRESENT-PARALLEL.bat','updater-protocol-2.txt')) {
+          foreach ($name in @('present-probe.exe','PRESENT-SERIAL.bat','PRESENT-PARALLEL.bat','updater-protocol-2.txt','updater-protocol-4.txt','test-static-project-gpu.exe')) {
             if (!(Test-Path -LiteralPath (Join-Path (Split-Path $program) $name))) { throw "Installed diagnostic missing: $name" }
           }
           $zone=Get-Content -LiteralPath $program -Stream Zone.Identifier -Raw
@@ -93,6 +93,33 @@ jobs:
           if ([IO.File]::ReadAllText("$legacy/project.yappy.json") -cne '{"keep":true}' -or !(Test-Path "$legacyVersion/ui-surface.exe")) {throw 'Replacement changed previous data'}
           $localZone=Get-Content -LiteralPath $local -Stream Zone.Identifier -Raw
           if ($localZone -notmatch 'ZoneId=3') {throw 'Installed launcher Internet origin mark missing'}
+          # Actual protocol-3 bootstrap and selected manager, followed by two
+          # updates: compatible bridge first, full archive second.
+          $oldCommit='4035d87347ab52c5534912b655e338c36c31d960'
+          git fetch --no-tags --depth=1 origin $oldCommit
+          if ($LASTEXITCODE -ne 0) {throw 'Could not fetch protocol-3 fixture'}
+          $oldManifest=(& git show "${oldCommit}:native-test-build/manifest.json" | ConvertFrom-Json)
+          $oldRoot=Join-Path $env:RUNNER_TEMP 'native-p3-bridge-test'
+          $oldVersion=Join-Path $oldRoot ('.yappytuber-native-test/versions/'+$oldManifest.version)
+          New-Item -ItemType Directory -Force $oldVersion | Out-Null
+          $env:YAPPY_P3_ZIP=Join-Path $env:RUNNER_TEMP 'native-p3-fixture.zip'
+          python -c 'import os,pathlib,subprocess;pathlib.Path(os.environ["YAPPY_P3_ZIP"]).write_bytes(subprocess.check_output(["git","show","4035d87347ab52c5534912b655e338c36c31d960:native-test-build/YappyTuberPlus-native-windows-test.zip"]))'
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $env:YAPPY_P3_ZIP -Algorithm SHA256).Hash.ToLowerInvariant() -cne $oldManifest.sha256) {throw 'Protocol-3 fixture mismatch'}
+          Expand-Archive $env:YAPPY_P3_ZIP $oldVersion
+          Copy-Item "$oldVersion/native-test-manager.exe" "$oldRoot/native-test-manager.exe"
+          [IO.File]::WriteAllText("$oldRoot/.yappytuber-native-test/.yappytuber-native-test-owner",'YappyTuberPlus native prototype updater v1')
+          [IO.File]::WriteAllText("$oldRoot/.yappytuber-native-test/current.txt",$oldManifest.version)
+          [IO.File]::WriteAllText("$oldRoot/project.yappy.json",'{"keep":true}')
+          for ($step=1;$step -le 2;$step++) {
+            & "$oldRoot/native-test-manager.exe" update
+            if ($LASTEXITCODE -ne 0) {throw "Protocol-3 bridge update $step failed"}
+            $selected=[IO.File]::ReadAllText("$oldRoot/.yappytuber-native-test/current.txt")
+            $selectedDir=Join-Path $oldRoot ".yappytuber-native-test/versions/$selected"
+            if ($step -eq 1 -and (Test-Path "$selectedDir/updater-protocol-4.txt")) {throw 'Bridge unexpectedly skipped legacy package'}
+            if ($step -eq 2 -and (!(Test-Path "$selectedDir/updater-protocol-4.txt") -or !(Test-Path "$selectedDir/test-static-project-gpu.exe"))) {throw 'Full package missing after bridge'}
+          }
+          if ([IO.File]::ReadAllText("$oldRoot/project.yappy.json") -cne '{"keep":true}' -or !(Test-Path "$oldVersion/ui-surface.exe")) {throw 'Bridge changed user data or old version'}
+          Remove-Item Env:YAPPY_P3_ZIP
           Remove-Item Env:YAPPY_LEGACY_ZIP
           $global:LASTEXITCODE=0
           Write-Output '::notice title=Updater integration passed::Repository download, digest, install, repeat update, Internet marking, user file preservation and unowned directory refusal passed on Windows CI. No GPU or OBS was tested.'

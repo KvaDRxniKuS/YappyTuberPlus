@@ -26,6 +26,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) {throw 'Pillow install failed'}
           python scripts/extract-native-fixture-textures.py --check
           if ($LASTEXITCODE -ne 0) {throw 'Fixture texture extraction check failed'}
+      - name: Check full updater archive validation on Windows PowerShell
+        shell: pwsh
+        run: |
+          & powershell.exe -NoLogo -NoProfile -NonInteractive -File experiments/native-window/updater/test_archive.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Archive validation tests failed' }
       - name: Fetch upstream SDK releases
         shell: pwsh
         run: |
@@ -256,6 +261,12 @@ jobs:
               if (!$valid -or $name.Contains('..')) { throw "Incompatible with installed updater: $name" }
             }
           } finally { $archive.Dispose() }
+          # Full package is a separate channel: old updaters continue to get
+          # the legacy ZIP until they have installed a protocol-4 manager.
+          Copy-Item out/package out/full-package -Recurse
+          Copy-Item out/test-static-project-gpu.exe out/full-package/
+          [IO.File]::WriteAllText("$pwd/out/full-package/updater-protocol-4.txt",'4',[Text.Encoding]::ASCII)
+          Compress-Archive out/full-package/* out/YappyTuberPlus-native-windows-full.zip
           $hash=(Get-FileHash out/YappyTuberPlus-native-windows-test.zip -Algorithm SHA256).Hash.ToLowerInvariant()
           [IO.File]::WriteAllText("$pwd/out/SHA256SUMS.txt", "$hash  YappyTuberPlus-native-windows-test.zip", [Text.Encoding]::ASCII)
           Write-Output "SHA256: $hash"
@@ -332,6 +343,8 @@ jobs:
             $before = @(Get-MpThreatDetection | ForEach-Object { $_.ThreatID.ToString() + ':' + $_.InitialDetectionTime.ToString('o') })
             $started = Get-Date
             Start-MpScan -ScanType CustomScan -ScanPath (Resolve-Path out/package).Path
+            Start-MpScan -ScanType CustomScan -ScanPath (Resolve-Path out/full-package).Path
+            Start-MpScan -ScanType CustomScan -ScanPath (Resolve-Path out/YappyTuberPlus-native-windows-full.zip).Path
             Start-MpScan -ScanType CustomScan -ScanPath (Resolve-Path out/gpu-diagnostic).Path
             Start-MpScan -ScanType CustomScan -ScanPath (Resolve-Path out/native-gpu-diagnostic.zip).Path
             Start-MpScan -ScanType CustomScan -ScanPath (Resolve-Path out/YappyTuberPlus-native-windows-test.zip).Path
@@ -354,6 +367,12 @@ jobs:
           New-Item -ItemType Directory -Force native-test-build | Out-Null
           Copy-Item out/YappyTuberPlus-native-windows-test.zip native-test-build/
           Copy-Item out/native-gpu-diagnostic.zip native-test-build/
+          Copy-Item out/YappyTuberPlus-native-windows-full.zip native-test-build/
+          $full=Get-Item native-test-build/YappyTuberPlus-native-windows-full.zip
+          $fullHash=(Get-FileHash $full.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $fullAttempt=1000000+[int]${{ github.run_attempt }}
+          $fullManifest=@{version="native-test-e287965b-${{ github.run_id }}-$fullAttempt";sha256=$fullHash;size=$full.Length;source_commit='${{ github.sha }}'} | ConvertTo-Json -Compress
+          [IO.File]::WriteAllText("$pwd/native-test-build/manifest-full.json",$fullManifest,[Text.Encoding]::ASCII)
           $gpuHash=(Get-FileHash out/native-gpu-diagnostic.zip -Algorithm SHA256).Hash.ToLowerInvariant()
           [IO.File]::WriteAllText("$pwd/native-test-build/native-gpu-diagnostic-sha256.txt", "$gpuHash  native-gpu-diagnostic.zip", [Text.Encoding]::ASCII)
           $file=Get-Item native-test-build/YappyTuberPlus-native-windows-test.zip
@@ -362,7 +381,7 @@ jobs:
           [IO.File]::WriteAllText("$pwd/native-test-build/manifest.json",$manifest,[Text.Encoding]::ASCII)
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add native-test-build/YappyTuberPlus-native-windows-test.zip native-test-build/manifest.json native-test-build/native-gpu-diagnostic.zip native-test-build/native-gpu-diagnostic-sha256.txt
+          git add native-test-build/YappyTuberPlus-native-windows-test.zip native-test-build/manifest.json native-test-build/native-gpu-diagnostic.zip native-test-build/native-gpu-diagnostic-sha256.txt native-test-build/YappyTuberPlus-native-windows-full.zip native-test-build/manifest-full.json
           git commit -m 'Update experimental Windows test build'
           if ($LASTEXITCODE -ne 0) { throw 'Build commit failed' }
           git push origin HEAD:refs/heads/arena/e287965b-yappytuberplus
