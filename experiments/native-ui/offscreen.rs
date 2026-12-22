@@ -1,5 +1,5 @@
 //! Offscreen-only UI geometry smoke test. Not a native window or application.
-use native_ui_core::{Layout, Node, PointerBehavior, Rect, Hit, paint::{Rectangle, rectangles, Vertex}};
+use native_ui_core::{Layout, Node, PointerBehavior, Rect, Hit, paint::{Rectangle, rectangles, Vertex}, pointer::{Router,Input,Kind}};
 use std::ffi::{c_char, c_float, c_int, CStr};
 
 unsafe extern "C" {
@@ -31,6 +31,11 @@ fn main() {
     assert_eq!(l.hit_test(20.,20.),Some(Hit::Target(3)));
     assert_eq!(l.hit_test(27.,20.),Some(Hit::Target(4)));
     assert_eq!(l.hit_test(40.,30.),Some(Hit::Blocked(5)));
+    let mut router=Router::default();
+    assert_eq!(router.route(&l,Input::Down{pointer:1,x:20.,y:20.}).unwrap().unwrap().target,3);
+    assert_eq!(router.route(&l,Input::Move{pointer:1,x:50.,y:40.}).unwrap().unwrap().kind,Kind::Move);
+    assert_eq!(router.route(&l,Input::Up{pointer:1,x:50.,y:40.}).unwrap().unwrap().target,3);
+    assert_eq!(router.route(&l,Input::Down{pointer:1,x:40.,y:30.}).unwrap(),None);
     let mut data=vec![0u8;64*64*4];let white=[255u8;4];let mut name=[0 as c_char;512];
     let ok=unsafe{native_gpu_render(vertices.as_ptr().cast(),vertices.len().try_into().unwrap(),1,data.as_mut_ptr(),64,64,white.as_ptr(),1,1,name.as_mut_ptr(),name.len())};
     if ok==0 {eprintln!("offscreen wgpu adapter unavailable; no native window was created");std::process::exit(2);}

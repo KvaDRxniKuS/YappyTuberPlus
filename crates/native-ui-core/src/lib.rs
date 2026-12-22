@@ -6,6 +6,7 @@
 
 pub mod dock;
 pub mod paint;
+pub mod pointer;
 
 use std::collections::HashSet;
 
@@ -105,6 +106,10 @@ impl Layout {
     pub fn viewport(&self) -> Rect { self.viewport }
     pub fn len(&self) -> usize { self.nodes.len() }
     pub fn is_empty(&self) -> bool { self.nodes.is_empty() }
+    /// A clipped or offscreen target can remain valid for pointer capture.
+    pub fn has_target(&self, id: u64) -> bool {
+        self.nodes.iter().any(|node| node.id == id && node.pointer == PointerBehavior::Target)
+    }
 
     /// Visible portion of a node, useful to apply the same clip at draw time.
     pub fn clip(&self, index: usize) -> Option<Rect> {
