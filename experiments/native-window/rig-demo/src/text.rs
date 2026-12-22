@@ -49,6 +49,18 @@ impl TextField {
         let value=value.replace(['\r','\n','\0'],"");
         if !value.is_empty(){self.replace_selection(&value);}
     }
+    /// Pick the nearest grapheme boundary from measured prefix widths. A
+    /// platform shaper supplies widths; IME preedit is left to the IME.
+    pub fn move_to_x(&mut self,x:f32,extend:bool,mut measure:impl FnMut(&str)->f32)->bool {
+        if !self.focused || self.composition.is_some() || !x.is_finite(){return false;}
+        let boundaries:Vec<usize>=self.text.grapheme_indices(true).map(|(i,_)|i).chain(std::iter::once(self.text.len())).collect();
+        let mut lo=0usize;let mut hi=boundaries.len()-1;
+        while lo<hi {let mid=lo+(hi-lo)/2;let w=measure(&self.text[..boundaries[mid]]);if !w.is_finite(){return false;}if w<x {lo=mid+1}else{hi=mid;}}
+        let mut index=lo;
+        if index>0 {let prev=measure(&self.text[..boundaries[index-1]]);let next=measure(&self.text[..boundaries[index]]);
+            if !prev.is_finite()||!next.is_finite(){return false;}if x-prev<=next-x{index-=1;}}
+        self.caret=boundaries[index];if !extend {self.anchor=self.caret;}true
+    }
     pub fn left(&mut self,select:bool) {
         if !self.focused || self.composition.is_some(){return;}
         let (a,b)=self.selection();
@@ -97,6 +109,13 @@ mod tests {
         let (shown,cursor,selection)=t.display_parts();assert_eq!(shown,"аб");assert_eq!(cursor,2);assert_eq!(selection,(2,4));
         t.preedit("ёж",1,0);let (shown,cursor,selection)=t.display_parts();
         assert_eq!(shown,"аёж");assert_eq!(cursor,4);assert_eq!(selection,(2,6));
+    }
+    #[test] fn mouse_caret_and_drag_select_unicode_graphemes() {
+        let mut t=TextField::new("аe\u{301}👩‍💻б");t.focus();
+        let width=|s:&str|s.graphemes(true).count() as f32*10.;
+        assert!(t.move_to_x(14.,false,width));assert_eq!(t.caret(),"а".len());
+        assert!(t.move_to_x(32.,true,width));assert_eq!(t.selection(),("а".len(),"аe\u{301}👩‍💻".len()));
+        t.commit("X");assert_eq!(t.text(),"аXб");t.preedit("ж",0,0);assert!(!t.move_to_x(0.,false,width));
     }
     #[test] fn filters_single_line_controls_and_ignores_unfocused_input() {
         let mut t=TextField::new("x\ny");t.commit("bad");assert_eq!(t.text(),"xy");

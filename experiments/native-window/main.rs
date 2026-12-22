@@ -21,6 +21,7 @@ unsafe extern "C" {
     #[cfg(surface)] fn host_choose_project(out:*mut i8,cap:c_int)->c_int;
     #[cfg(surface)] fn host_preview_notice(failed:c_int,message:*const i8);
     #[cfg(surface)] fn host_panel_text(text:*const i8,x:c_int,y:c_int,w:c_int,h:c_int,line_height:c_int)->c_int;
+    #[cfg(surface)] fn host_panel_hide();
     #[cfg(surface)] fn host_confirm_twitch()->c_int;
     #[cfg(surface)] fn host_mouse_acquire()->c_int;
     #[cfg(surface)] fn host_mouse_release();
@@ -147,7 +148,7 @@ thread_local! {static FIXTURE_MOTION:std::cell::RefCell<Option<FixtureAnimation>
 struct FixtureCache {viewport:[f32;2],panel:native_window_rig_demo::fixture_preview::Panel,points:Vec<native_window_rig_demo::fixture_preview::Point>}
 struct View { ratio:f32, router:Router, width:i32, height:i32, text:std::rc::Rc<std::cell::RefCell<native_window_rig_demo::text::TextField>>,
     text_metrics:std::cell::RefCell<Option<(String,usize,usize,usize,[f32;3])>>,
-    tabs:Vec<u64>,active_tab:Option<u64>,hint:Option<usize>,
+    tabs:Vec<u64>,active_tab:Option<u64>,hint:Option<usize>,text_dragging:bool,
     motions:std::collections::HashMap<u64,Motion>,ghosts:Vec<Ghost>,motion_start:Option<Instant>,
     #[cfg(surface)] pose_x:f32,
     #[cfg(surface)] fixture_mode:bool,
@@ -158,7 +159,7 @@ struct View { ratio:f32, router:Router, width:i32, height:i32, text:std::rc::Rc<
     #[cfg(surface)] canvas_press:Option<(i32,i32)>,
 }
 impl View {
-    fn new(text:std::rc::Rc<std::cell::RefCell<native_window_rig_demo::text::TextField>>)->Self { Self{ratio:0.4,router:Router::default(),width:800,height:600,text,text_metrics:std::cell::RefCell::new(None),tabs:Vec::new(),active_tab:None,hint:None,motions:std::collections::HashMap::new(),ghosts:Vec::new(),motion_start:None,
+    fn new(text:std::rc::Rc<std::cell::RefCell<native_window_rig_demo::text::TextField>>)->Self { Self{ratio:0.4,router:Router::default(),width:800,height:600,text,text_metrics:std::cell::RefCell::new(None),tabs:Vec::new(),active_tab:None,hint:None,text_dragging:false,motions:std::collections::HashMap::new(),ghosts:Vec::new(),motion_start:None,
         #[cfg(surface)] pose_x:0.,
         #[cfg(surface)] fixture_mode:false,
         #[cfg(surface)] fixture_cache:std::cell::RefCell::new(None),
@@ -220,16 +221,27 @@ impl View {
         let layout=Layout::new(vp,nodes).unwrap();
         (layout,vec![bounds[1],bounds[2],divider])
     }
+    fn text_cursor_at(&mut self,x:f32,extend:bool) {
+        let (layout,_)=self.layout();let Some(field)=layout.clip(layout.len()-3) else{return;};
+        let relative=x-field.x-4.;self.text.borrow_mut().move_to_x(relative,extend,|prefix|{
+            std::ffi::CString::new(prefix).ok().map(|s|unsafe{host_text_measure(s.as_ptr())}.max(0) as f32).unwrap_or(0.)
+        });
+    }
     fn event(&mut self,e:&Event)->bool {
-        if e.kind==6 {self.router.cancel_all();if self.active_tab==Some(101){self.text.borrow_mut().blur();unsafe{host_text_focus(0)}};unsafe{host_capture(0)};return true;}
+        if e.kind==6 {self.text_dragging=false;self.router.cancel_all();if self.active_tab==Some(101){self.text.borrow_mut().blur();unsafe{host_text_focus(0)}};unsafe{host_capture(0)};return true;}
         if e.kind==2 {self.refresh_size();return true;}
         let mut changed=false;
         if e.kind==3 {
             let (layout,_)=self.layout();
             if matches!(layout.hit_test(e.x as f32,e.y as f32),Some(native_ui_core::Hit::Target(6))) {
-                self.text.borrow_mut().focus();unsafe{host_text_focus(1)};return true;
+                self.text.borrow_mut().focus();self.text_cursor_at(e.x as f32,false);self.text_dragging=true;unsafe{host_text_focus(1);host_capture(1)};return true;
             }
             if self.active_tab==Some(101) && self.text.borrow().focused(){self.text.borrow_mut().blur();unsafe{host_text_focus(0)};changed=true;}
+        }
+        if self.text_dragging && (e.kind==4 || e.kind==5) {
+            self.text_cursor_at(e.x as f32,true);
+            if e.kind==5 {self.text_dragging=false;unsafe{host_capture(0)};}
+            return true;
         }
         if (10..=15).contains(&e.kind) {
             if self.active_tab!=Some(101) || !self.text.borrow().focused(){return false;}
@@ -406,7 +418,8 @@ impl View {
         if let Some((b,text))=panel_text {
             let text=std::ffi::CString::new(text).map_err(|_|"invalid object label")?;
             if unsafe{host_panel_text(text.as_ptr(),b.x as i32,b.y as i32,b.width as i32,b.height as i32,26)}==0{return Err("object list text preparation failed".into());}
-        } else if let Some(b)=layout.clip(layout.len()-3) {
+        } else {unsafe{host_panel_hide()};}
+        if let Some(b)=layout.clip(layout.len()-3) {
             let text=std::ffi::CString::new(self.text.borrow().display()).map_err(|_|"invalid text")?;
             if unsafe{host_text(text.as_ptr(),b.x as i32,b.y as i32,b.width as i32,b.height as i32)}==0{return Err("wgpu text preparation failed".into());}
         } else if unsafe{host_text(c"".as_ptr(),0,0,0,0)}==0 {return Err("wgpu text clear failed".into());}
@@ -472,6 +485,7 @@ fn sync_tabs(windows:&mut [WindowView],workspace:&Workspace) {
     if old!=new {if let Some(id)=old {
         if let Some(w)=windows.iter_mut().find(|w|w.id==id) {
             if unsafe{host_select(id)}!=0 {unsafe{host_text_focus(0)};}
+            if w.view.text_dragging {unsafe{host_capture(0)};w.view.text_dragging=false;}
             w.view.text.borrow_mut().blur();w.dirty=true;
         }
     }}
@@ -779,6 +793,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
     if e.kind==3 {
         if let Some(owner)=windows.iter_mut().find(|w|w.id!=e.window_id && w.view.active_tab==Some(101) && w.view.text.borrow().focused()) {
             if unsafe{host_select(owner.id)}!=0 {unsafe{host_text_focus(0)};}
+            if owner.view.text_dragging {unsafe{host_capture(0)};owner.view.text_dragging=false;}
             owner.view.text.borrow_mut().blur();owner.dirty=true;
         }
     }
@@ -800,7 +815,10 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
     if e.kind==3 || (e.kind==5 && windows[index].view.list_press.is_some()) {
         let view=&mut windows[index].view;
         let hit=project_list(view).and_then(|(_,list)|list.hit(e.x as f32,e.y as f32));
-        if e.kind==3 {if let Some(hit)=hit {view.list_press=Some(hit);unsafe{host_capture(1)};return true;}}
+        if e.kind==3 {if let Some(hit)=hit {
+            if view.active_tab==Some(101) && view.text.borrow().focused(){view.text.borrow_mut().blur();unsafe{host_text_focus(0)};}
+            view.list_press=Some(hit);unsafe{host_capture(1)};return true;
+        }}
         else {
             let pressed=view.list_press.take();unsafe{host_capture(0)};
             if pressed==hit {if let Some(hit)=hit {PROJECT_ANIMATION.with(|slot| {if let Some(a)=slot.borrow_mut().as_mut() {
@@ -815,7 +833,10 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         let view=&mut windows[index].view;let (layout,_)=view.layout();
         let inside=layout.clip(2).is_some_and(|r|r.contains(e.x as f32,e.y as f32));
         let ready=PROJECT_ANIMATION.with(|slot|slot.borrow().as_ref().is_some_and(|a|a.running && !a.failed));
-        if inside && ready {view.canvas_press=Some((e.x,e.y));unsafe{host_capture(1)};return true;}
+        if inside && ready {
+            if view.active_tab==Some(101) && view.text.borrow().focused(){view.text.borrow_mut().blur();unsafe{host_text_focus(0)};}
+            view.canvas_press=Some((e.x,e.y));unsafe{host_capture(1)};return true;
+        }
     }
     #[cfg(surface)]
     if e.kind==5 && windows[index].view.canvas_press.is_some() {
@@ -824,7 +845,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         return true;
     }
     if e.kind==7 || e.kind==6 {workspace.cancel();sync_tabs(windows,workspace);}
-    if e.kind==7 {let w=&mut windows[index];w.minimized=true;w.stats.reset();w.api_timings.reset();w.view.router.cancel_all();if w.view.active_tab==Some(101){w.view.text.borrow_mut().blur();}unsafe{host_capture(0);host_text_focus(0)};}
+    if e.kind==7 {let w=&mut windows[index];w.view.text_dragging=false;w.minimized=true;w.stats.reset();w.api_timings.reset();w.view.router.cancel_all();if w.view.active_tab==Some(101){w.view.text.borrow_mut().blur();}unsafe{host_capture(0);host_text_focus(0)};}
     if e.kind==8 {let w=&mut windows[index];w.minimized=false;w.stats.reset();w.api_timings.reset();w.view.refresh_size();w.dirty=true;}
     if e.kind==3 {
         let (layout,_)=windows[index].view.layout();
@@ -1209,7 +1230,7 @@ fn smoke(view:&mut View)->Result<(),String> {
             view.event(&e);if e.kind==kind{return Ok(());}}
         Err(format!("text event {kind} missing"))
     }
-    assert_ne!(unsafe{host_test_mouse(3,20,20)},0);until(view,3)?;
+    assert_ne!(unsafe{host_test_mouse(3,250,20)},0);until(view,3)?;assert_ne!(unsafe{host_test_mouse(5,250,20)},0);until(view,5)?;
     let pre=std::ffi::CString::new("мир").unwrap();
     assert_ne!(unsafe{host_test_text(pre.as_ptr(),1,1,0)},0);until(view,11)?;
     if view.text.borrow().text()!="Привет" || view.text.borrow().composition().map(|c|c.text.as_str())!=Some("мир") {return Err("preedit state incorrect".into());}
@@ -1262,7 +1283,7 @@ fn multi_smoke(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32
     pump(windows,workspace,main_id,4,child_id)?;pump(windows,workspace,main_id,5,child_id)?;
     if (windows[0].view.ratio-0.5).abs()>0.001 || (windows[1].view.ratio-0.6).abs()>0.001 {return Err("pointer captures crossed windows".into());}
     // Edit the text-tab draft before transfer; it is owned once, not cloned per view.
-    assert_ne!(unsafe{host_select(main_id)},0);assert_ne!(unsafe{host_test_mouse(3,20,20)},0);pump(windows,workspace,main_id,3,main_id)?;
+    assert_ne!(unsafe{host_select(main_id)},0);assert_ne!(unsafe{host_test_mouse(3,250,20)},0);pump(windows,workspace,main_id,3,main_id)?;assert_ne!(unsafe{host_test_mouse(5,250,20)},0);pump(windows,workspace,main_id,5,main_id)?;
     let draft=std::ffi::CString::new(" черновик").unwrap();
     assert_ne!(unsafe{host_test_text(draft.as_ptr(),0,0,0)},0);pump(windows,workspace,main_id,10,main_id)?;
     if windows[0].view.text.borrow().text()!="Привет черновик" {return Err("initial draft missing".into());}
@@ -1278,7 +1299,7 @@ fn multi_smoke(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32
     if !std::rc::Rc::ptr_eq(&windows[0].view.text,&windows[1].view.text) || windows[1].view.text.borrow().text()!="Привет черновик" {return Err("draft lost during move".into());}
     let (main_layout,_)=windows[0].view.layout();let (child_layout,_)=windows[1].view.layout();
     if main_layout.clip(main_layout.len()-3).is_some() || child_layout.clip(child_layout.len()-3).is_none() {return Err("text view remained in wrong window".into());}
-    assert_ne!(unsafe{host_select(child_id)},0);assert_ne!(unsafe{host_test_mouse(3,20,20)},0);pump(windows,workspace,main_id,3,child_id)?;
+    assert_ne!(unsafe{host_select(child_id)},0);assert_ne!(unsafe{host_test_mouse(3,250,20)},0);pump(windows,workspace,main_id,3,child_id)?;assert_ne!(unsafe{host_test_mouse(5,250,20)},0);pump(windows,workspace,main_id,5,child_id)?;
     let edit=std::ffi::CString::new(" +").unwrap();assert_ne!(unsafe{host_test_text(edit.as_ptr(),0,0,0)},0);pump(windows,workspace,main_id,10,child_id)?;
     assert_ne!(unsafe{host_select(main_id)},0);assert_ne!(unsafe{host_test_text(draft.as_ptr(),0,0,0)},0);pump(windows,workspace,main_id,10,main_id)?;
     if windows[1].view.text.borrow().text()!="Привет черновик +" {return Err("late text reached moved tab".into());}

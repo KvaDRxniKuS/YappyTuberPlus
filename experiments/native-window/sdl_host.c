@@ -14,7 +14,7 @@
 typedef struct { int kind, x, y, width, height; uint32_t window_id; char text[32]; int start,length,shift; } HostEvent;
 typedef struct WindowSlot {
     SDL_Window *window; SDL_Renderer *renderer; void *surface;
-    SDL_Texture *text_texture; char *text_cache; int text_width,text_height,text_cache_mode,panel_width,panel_height;
+    SDL_Texture *text_texture; char *text_cache,*panel_cache; int text_width,text_height,panel_width,panel_height;
     Uint32 id; int captured; struct WindowSlot *next;
 } WindowSlot;
 static WindowSlot *windows, *selected;
@@ -31,6 +31,8 @@ void surface_get_timings(void *ctx,double *acquire,double *present);
 void host_gpu_reset_timings(void) {if(selected)surface_reset_timings(selected->surface);}
 void host_gpu_timings(double *acquire,double *present) {surface_get_timings(selected?selected->surface:NULL,acquire,present);}
 int surface_set_text(void *ctx,const uint8_t *rgba,uint32_t width,uint32_t height);
+int surface_set_panel_text(void *ctx,const uint8_t *rgba,uint32_t width,uint32_t height);
+void surface_panel_position(void *ctx,int x,int y,int w,int h);
 void surface_text_position(void *ctx,int x,int y,int w,int h);
 /* Dialog runs only in response to explicit user input, on the SDL thread. */
 int host_choose_project(char *out,int cap) {
@@ -70,9 +72,9 @@ void host_preview_notice(int failed,const char *message) {
  * resources; panel coordinates, hit testing and scroll remain in Rust. */
 int host_panel_text(const char *text,int x,int y,int w,int h,int line_height) {
     if(!selected || !selected->surface || !font || !text || line_height<=0)return 0;
-    if(w<=0 || h<=0) {surface_text_position(selected->surface,0,0,0,0);return 1;}
+    if(w<=0 || h<=0) {surface_panel_position(selected->surface,0,0,0,0);return 1;}
     int width=w>4096?4096:w, height=h>4096?4096:h;
-    if(!selected->text_cache || selected->text_cache_mode!=1 || selected->panel_width!=width || selected->panel_height!=height || SDL_strcmp(selected->text_cache,text)!=0) {
+    if(!selected->panel_cache || selected->panel_width!=width || selected->panel_height!=height || SDL_strcmp(selected->panel_cache,text)!=0) {
         char *copy=SDL_strdup(text);if(!copy)return 0;
         SDL_Surface *canvas=SDL_CreateRGBSurfaceWithFormat(0,width,height,32,SDL_PIXELFORMAT_RGBA32);
         if(!canvas){SDL_free(copy);return 0;}
@@ -87,11 +89,12 @@ int host_panel_text(const char *text,int x,int y,int w,int h,int line_height) {
             }
             line++;if(!end)break;start=end+1;
         }
-        if(!ok || canvas->pitch!=width*4 || !surface_set_text(selected->surface,canvas->pixels,(uint32_t)width,(uint32_t)height)) {SDL_FreeSurface(canvas);SDL_free(copy);return 0;}
-        SDL_FreeSurface(canvas);SDL_free(selected->text_cache);selected->text_cache=copy;selected->text_cache_mode=1;selected->panel_width=width;selected->panel_height=height;
+        if(!ok || canvas->pitch!=width*4 || !surface_set_panel_text(selected->surface,canvas->pixels,(uint32_t)width,(uint32_t)height)) {SDL_FreeSurface(canvas);SDL_free(copy);return 0;}
+        SDL_FreeSurface(canvas);SDL_free(selected->panel_cache);selected->panel_cache=copy;selected->panel_width=width;selected->panel_height=height;
     }
-    surface_text_position(selected->surface,x,y,w,h);return 1;
+    surface_panel_position(selected->surface,x,y,w,h);return 1;
 }
+void host_panel_hide(void) {if(selected && selected->surface)surface_panel_position(selected->surface,0,0,0,0);}
 typedef struct {const uint8_t *rgba;uint32_t width,height;} ProjectImageInput;
 typedef struct {uint32_t first,count,image,mask;} ProjectDraw;
 int surface_project(void *ctx,const ProjectImageInput *images,uint32_t count,uint64_t revision,const ProjectDraw *draws,uint32_t draw_count);
@@ -247,7 +250,7 @@ static void free_window(WindowSlot *p) {
     if(p->surface)surface_destroy(p->surface);
 #endif
     if(p->text_texture)SDL_DestroyTexture(p->text_texture);
-    SDL_free(p->text_cache);
+    SDL_free(p->text_cache);SDL_free(p->panel_cache);
     if(p->renderer)SDL_DestroyRenderer(p->renderer);
     if(p->window)SDL_DestroyWindow(p->window);
     free(p);
@@ -468,7 +471,7 @@ int host_rect(float x,float y,float w,float h,uint8_t r,uint8_t g,uint8_t b) {
 int host_text(const char *text,int clip_x,int clip_y,int clip_w,int clip_h) {
 #ifndef HOST_WGPU
     if(!selected || !selected->renderer || !font || !text)return 0;
-    if(!selected->text_cache || selected->text_cache_mode!=0 || SDL_strcmp(selected->text_cache,text)!=0) {
+    if(!selected->text_cache || SDL_strcmp(selected->text_cache,text)!=0) {
         SDL_Surface *image=NULL;SDL_Texture *texture=NULL;
         if(*text) {
             raster_count++;image=TTF_RenderUTF8_Blended(font,text,(SDL_Color){245,245,245,255});
@@ -479,7 +482,7 @@ int host_text(const char *text,int clip_x,int clip_y,int clip_w,int clip_h) {
         char *copy=SDL_strdup(text);if(!copy){if(texture)SDL_DestroyTexture(texture);if(image)SDL_FreeSurface(image);return 0;}
         if(selected->text_texture)SDL_DestroyTexture(selected->text_texture);
         SDL_free(selected->text_cache);
-        selected->text_texture=texture;selected->text_cache=copy;selected->text_cache_mode=0;
+        selected->text_texture=texture;selected->text_cache=copy;
         selected->text_width=image?image->w:0;selected->text_height=image?image->h:0;if(image)SDL_FreeSurface(image);
     }
     if(!selected->text_texture || clip_w<=0 || clip_h<=0)return 1;
@@ -490,7 +493,7 @@ int host_text(const char *text,int clip_x,int clip_y,int clip_w,int clip_h) {
     return ok;
 #else
     if(!selected || !selected->surface || !font || !text)return 0;
-    if(!selected->text_cache || selected->text_cache_mode!=0 || SDL_strcmp(selected->text_cache,text)!=0) {
+    if(!selected->text_cache || SDL_strcmp(selected->text_cache,text)!=0) {
         SDL_Surface *image=NULL,*rgba=NULL;char *copy=SDL_strdup(text);if(!copy)return 0;
         if(*text) {
             raster_count++;image=TTF_RenderUTF8_Blended(font,text,(SDL_Color){245,245,245,255});
@@ -503,7 +506,7 @@ int host_text(const char *text,int clip_x,int clip_y,int clip_w,int clip_h) {
             }
             SDL_FreeSurface(rgba);
         } else if(!surface_set_text(selected->surface,NULL,0,0)){SDL_free(copy);return 0;}
-        SDL_free(selected->text_cache);selected->text_cache=copy;selected->text_cache_mode=0;
+        SDL_free(selected->text_cache);selected->text_cache=copy;
     }
     surface_text_position(selected->surface,clip_x,clip_y,clip_w,clip_h);return 1;
 #endif
