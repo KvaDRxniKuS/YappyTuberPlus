@@ -53,4 +53,5 @@ jobs:
           & "$collision/native-test-manager.exe" update
           if ($LASTEXITCODE -eq 0) { throw 'Updater accepted directory without ownership marker' }
           if ([IO.File]::ReadAllText("$collision/.yappytuber-native-test/keep.txt") -cne 'keep') { throw 'Updater modified unowned directory' }
+          $global:LASTEXITCODE=0
           Write-Output '::notice title=Updater integration passed::Release download, digest, install, repeat update, Internet marking, user file preservation and unowned directory refusal passed on Windows CI. No GPU or OBS was tested.'
