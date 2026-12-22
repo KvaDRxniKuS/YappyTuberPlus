@@ -1,15 +1,11 @@
 #ifndef NATIVE_TEST_PROBE_GEOMETRY_H
 #define NATIVE_TEST_PROBE_GEOMETRY_H
-/* Return NDC coordinates for a triangle whose pixel proportions are invariant.
- * For unusually small windows shrink uniformly to keep the shape visible. */
+/* Project a fixed-size logical scene into the window. A small viewport clips
+ * the shape instead of changing scene size, travel, or animation speed. */
 static int probe_triangle(int width,int height,float phase,float out[3][8]) {
     if(width<=0 || height<=0 || !out) return 0;
-    float scale=1.f;
-    if(width<120)scale=(float)width/120.f;
-    if((float)height/150.f<scale)scale=(float)height/150.f;
-    float halfwidth=48.f*scale,halfheight=64.f*scale;
-    float travel=((float)width*0.5f-halfwidth);
-    if(travel<0.f)travel=0.f;
+    const float halfwidth=48.f,halfheight=64.f;
+    const float travel=160.f;
     float center=(float)width*0.5f+phase*travel;
     float mid=(float)height*0.5f;
     float l=center-halfwidth,r=center+halfwidth,t=mid-halfheight,b=mid+halfheight;
