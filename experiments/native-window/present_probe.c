@@ -110,7 +110,7 @@ static int worker(void *arg) {
     return 0;
 }
 static void usage(void) {
-    puts("present-probe.exe --serial|--parallel|--parallel-shared [1-8]\n"
+    puts("present-probe.exe --serial|--parallel|--parallel-shared|--parallel-dx12 [1-8]\n"
          "Standalone FIFO diagnostic; close any window to exit.\n"
          "Compare the same count, monitor and window arrangement in both modes.");
 }
@@ -123,8 +123,8 @@ int main(int argc,char **argv) {
     if(argc<2 || argc>3 || mode==PROBE_INVALID){usage();return 2;}
     char *end=NULL;long count=argc==3?strtol(argv[2],&end,10):4;
     if((argc==3 && (!*argv[2] || *end)) || count<1 || count>MAX_WINDOWS){usage();return 2;}
-    int parallel=probe_mode_parallel(mode),rc=1,initialized=0;
-    probe_isolate_devices=probe_mode_isolated(mode);
+    int parallel=probe_mode_parallel(mode),rc=1,initialized=0,restart_backend=0;
+    probe_isolate_devices=probe_mode_isolated(mode);probe_use_dx12=probe_mode_dx12(mode);
     Probe p[MAX_WINDOWS]={0};
     start_diagnostic_log();
     fprintf(stderr,"present probe mode=%s windows=%ld devices=%s\n",argv[1],count,probe_isolate_devices?"isolated":"shared");
@@ -180,6 +180,10 @@ int main(int argc,char **argv) {
                     SDL_AtomicSet(&quiet_resize,!SDL_AtomicGet(&quiet_resize));
                 }
                 if(e.key.keysym.sym==SDLK_F4)SDL_AtomicSet(&show_intervals,!SDL_AtomicGet(&show_intervals));
+#ifdef _WIN32
+                /* Restart only after this process has released its GPU contexts. */
+                if(parallel && e.key.keysym.sym==SDLK_F5){restart_backend=probe_use_dx12?1:2;SDL_AtomicSet(&quit_flag,1);}
+#endif
             }
             if(e.type==SDL_WINDOWEVENT)for(int i=0;i<count;i++)if(e.window.windowID==SDL_GetWindowID(p[i].window)) {
                 if(e.window.event==SDL_WINDOWEVENT_CLOSE)SDL_AtomicSet(&quit_flag,1);
@@ -203,7 +207,7 @@ int main(int argc,char **argv) {
                 if(resize)snprintf(info,sizeof(info),"RG%.1f C%.1f/%.1fx%llu",
                     resize->gate_max,resize->cfg_sum/(double)resize->cfg_count,resize->cfg_max,resize->cfg_count);
                 else snprintf(info,sizeof(info),"R--");
-                char title[256];const char *mode=parallel?(probe_isolate_devices?(SDL_AtomicGet(&quiet_resize)?"ID":SDL_AtomicGet(&coalesce_resize)?"IT":"I"):(SDL_AtomicGet(&quiet_resize)?"PD":SDL_AtomicGet(&coalesce_resize)?"PT":"P")):"S";
+                char title[256];const char *mode=parallel?(probe_use_dx12?(probe_software_adapter?"DCPU":SDL_AtomicGet(&quiet_resize)?"DD":SDL_AtomicGet(&coalesce_resize)?"DT":"D"):(probe_isolate_devices?(SDL_AtomicGet(&quiet_resize)?"ID":SDL_AtomicGet(&coalesce_resize)?"IT":"I"):(SDL_AtomicGet(&quiet_resize)?"PD":SDL_AtomicGet(&coalesce_resize)?"PT":"P"))):"S";
                 double rate=(double)m.frames*1000.0/(double)(now-last);
                 if(saw_resize) {
                     if(m.gap_count) {p[i].last_gap_resize=m;p[i].last_gap_resize_at=now;p[i].last_gap_resize_rate=rate;}
@@ -240,6 +244,20 @@ done:
         if(p[i].mutex)SDL_DestroyMutex(p[i].mutex);
         if(p[i].window)SDL_DestroyWindow(p[i].window);
     }
+#ifdef _WIN32
+    if(restart_backend && !SDL_AtomicGet(&fatal_flag)) {
+        wchar_t exe[MAX_PATH],command[MAX_PATH+64];
+        DWORD len=GetModuleFileNameW(NULL,exe,MAX_PATH);
+        STARTUPINFOW si={0};PROCESS_INFORMATION pi={0};si.cb=sizeof(si);
+        int n=(len && len<MAX_PATH)?swprintf_s(command,MAX_PATH+64,L"\"%ls\" %ls %ld",exe,restart_backend==2?L"--parallel-dx12":L"--parallel",count):-1;
+        if(n<0 || !CreateProcessW(exe,command,NULL,NULL,FALSE,0,NULL,NULL,&si,&pi)) {
+            fprintf(stderr,"backend restart failed: %lu\n",(unsigned long)GetLastError());
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Present probe","Could not restart the test with the other backend.",NULL);rc=1;
+        } else {CloseHandle(pi.hThread);CloseHandle(pi.hProcess);}
+    }
+#else
+    (void)restart_backend;
+#endif
     fprintf(stderr,"probe exit: %d\n",rc);
     SDL_Quit();return rc;
 }

@@ -21,7 +21,7 @@ typedef struct SharedGpu {
 static SharedGpu *shared_gpu;
 #ifdef NATIVE_PROBE_QUEUE_GATE
 /* Probe only; set before any GPU initialization, never changed while live. */
-static int probe_isolate_devices;
+static int probe_isolate_devices,probe_use_dx12,probe_software_adapter;
 static SDL_atomic_t probe_gpu_error;
 /* These callbacks can run on a wgpu thread: no WebGPU or window API calls. */
 static void probe_device_lost(WGPUDevice const *device,WGPUDeviceLostReason reason,WGPUStringView msg,void *a,void *b) {
@@ -122,10 +122,22 @@ static int share_acquire(Gpu *g,int *first) {
 }
 static int share_device(Gpu *g,WGPUSurface surface) {
     WGPURequestAdapterOptions options=WGPU_REQUEST_ADAPTER_OPTIONS_INIT;options.compatibleSurface=surface;
+#ifdef NATIVE_PROBE_QUEUE_GATE
+    if(probe_use_dx12)options.backendType=WGPUBackendType_D3D12;
+#endif
     /* Pinned wgpu-native invokes these callbacks synchronously. */
     wgpuInstanceRequestAdapter(g->instance,&options,(WGPURequestAdapterCallbackInfo){.callback=adapter_cb,.userdata1=&g->shared->adapter});
     g->adapter=g->shared->adapter;if(!g->adapter)return 0;
 #ifdef NATIVE_PROBE_QUEUE_GATE
+    WGPUAdapterInfo info=WGPU_ADAPTER_INFO_INIT;
+    if(wgpuAdapterGetInfo(g->adapter,&info)!=WGPUStatus_Success) {
+        fprintf(stderr,"adapter information unavailable\n");return 0;
+    }
+    fprintf(stderr,"adapter backend=%d type=%d vendor=%04x device=%04x\n",(int)info.backendType,(int)info.adapterType,info.vendorID,info.deviceID);
+    int backend_ok=!probe_use_dx12 || info.backendType==WGPUBackendType_D3D12;
+    if(info.adapterType==WGPUAdapterType_CPU)probe_software_adapter=1;
+    wgpuAdapterInfoFreeMembers(info);
+    if(!backend_ok){fprintf(stderr,"requested DX12 adapter unavailable\n");return 0;}
     WGPUDeviceDescriptor descriptor=WGPU_DEVICE_DESCRIPTOR_INIT;
     descriptor.deviceLostCallbackInfo.mode=WGPUCallbackMode_AllowSpontaneous;
     descriptor.deviceLostCallbackInfo.callback=probe_device_lost;

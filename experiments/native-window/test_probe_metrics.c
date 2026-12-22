@@ -11,6 +11,9 @@ int main(void) {
     assert(probe_mode_parallel(probe_mode_parse("--parallel")) && probe_mode_isolated(probe_mode_parse("--parallel")));
     assert(probe_mode_parse("--parallel-shared")==PROBE_PARALLEL_SHARED);
     assert(probe_mode_parallel(probe_mode_parse("--parallel-shared")) && !probe_mode_isolated(probe_mode_parse("--parallel-shared")));
+    assert(probe_mode_parse("--parallel-dx12")==PROBE_PARALLEL_DX12);
+    assert(probe_mode_parallel(probe_mode_parse("--parallel-dx12")) && probe_mode_isolated(probe_mode_parse("--parallel-dx12")) && probe_mode_dx12(probe_mode_parse("--parallel-dx12")));
+    assert(!probe_mode_dx12(probe_mode_parse("--parallel")) && !probe_mode_dx12(probe_mode_parse("--parallel-shared")));
     ProbeMetrics m={0};
     probe_metrics_record(&m,1,0.02,5.0,1.5,-1);
     probe_metrics_record(&m,0,3.0,-1,8.0,12.0);

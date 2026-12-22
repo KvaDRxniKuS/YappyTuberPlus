@@ -85,3 +85,13 @@ error, callbacks record its reason/message to the log and request shutdown;
 not all driver failures provide a useful reason, and an abrupt crash is still
 possible. A single blocking driver call cannot be interrupted by the startup
 retry timeout.
+
+Backend experiment (Windows, Parallel): press F5 to close the current test and
+restart it with Direct3D 12 instead of automatic backend selection. Windows
+may move back to their original positions. `D` at the start of the titles
+means DX12; `DCPU` warns that a software adapter was selected. F3 remains
+off by default after restart. Press F5 again to restart in the original
+automatic backend mode (`I`). The selected DX12 backend is checked, not silently
+substituted; if it cannot be initialized, inspect the newest TEMP probe log.
+This compares drivers/backends, does not prove the cause and does not change
+the editor. Rendered output, FPS, GPU/CPU load and OBS behavior may differ.
