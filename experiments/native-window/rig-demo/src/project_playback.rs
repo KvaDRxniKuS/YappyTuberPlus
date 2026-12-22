@@ -1,11 +1,11 @@
 //! Transactional CPU preparation for the narrow animated-project experiment.
 //! This does not own a GPU, window, file, scheduler, or external input adapters.
-use crate::{vtube_input::{Endpoint,VtubeInput},viseme_input::VisemeInputs,loudness_input::LoudnessInputs,manual_input::ManualInputs,blink_input::BlinkInputs,animated_masks::{AnimatedMasks,MaskUpdate},animated_meshes::AnimatedMeshes,animated_order::AnimatedOrder,animated_scene,fixture_preview::Point,project_inspect::Inspection,project_motion::ProjectMotion,static_project::StaticProject};
+use crate::{mouse_input::{MouseInputs,MouseSample,Screen},vtube_input::{Endpoint,VtubeInput},viseme_input::VisemeInputs,loudness_input::LoudnessInputs,manual_input::ManualInputs,blink_input::BlinkInputs,animated_masks::{AnimatedMasks,MaskUpdate},animated_meshes::AnimatedMeshes,animated_order::AnimatedOrder,animated_scene,fixture_preview::Point,project_inspect::Inspection,project_motion::ProjectMotion,static_project::StaticProject};
 use rig_core::InputValues;
 use std::rc::Rc;
 
 pub struct PreparedFrame {pub points:Vec<Point>,pub order:Vec<u32>,pub masks:Vec<MaskUpdate>}
-pub struct ProjectPlayback {scene:Rc<StaticProject>,inspection:Inspection,meshes:AnimatedMeshes,motion:ProjectMotion,masks:AnimatedMasks,order:AnimatedOrder,blink:BlinkInputs,manual:ManualInputs,loudness:LoudnessInputs,viseme:VisemeInputs,vtube:Vec<VtubeInput>,last_time:Option<f64>}
+pub struct ProjectPlayback {scene:Rc<StaticProject>,inspection:Inspection,meshes:AnimatedMeshes,motion:ProjectMotion,masks:AnimatedMasks,order:AnimatedOrder,blink:BlinkInputs,manual:ManualInputs,loudness:LoudnessInputs,viseme:VisemeInputs,vtube:Vec<VtubeInput>,mouse:MouseInputs,mouse_values:InputValues,last_time:Option<f64>}
 impl ProjectPlayback {
     pub fn new(scene:Rc<StaticProject>,inspection:Inspection)->Result<Self,String> {
         let objects=inspection.raw()["objects"].as_array().ok_or("missing objects")?;
@@ -17,7 +17,7 @@ impl ProjectPlayback {
             for m in modules {
                 let enabled=m.get("enabled").and_then(|v|v.as_bool()).ok_or("animation: module enabled flag missing")?;
                 if !enabled {continue;}
-                if !matches!(m.get("type").and_then(|v|v.as_str()),Some("physics"|"oscillator"|"autoblink"|"manual"|"loudness"|"viseme"|"vtuberstudio")) {
+                if !matches!(m.get("type").and_then(|v|v.as_str()),Some("physics"|"oscillator"|"autoblink"|"manual"|"loudness"|"viseme"|"vtuberstudio"|"mouse")) {
                     return Err(format!("animation: input module {} not connected",m.get("type").and_then(|v|v.as_str()).unwrap_or("unknown")));
                 }
                 // General config bindings are resolved outside rig-core in the
@@ -35,11 +35,14 @@ impl ProjectPlayback {
         let mut vtube=Vec::new();if let Some(modules)=inspection.raw().get("modules").and_then(|v|v.as_array()) {for module in modules {
             if module.get("type").and_then(|v|v.as_str())==Some("vtuberstudio") && module.get("enabled").and_then(|v|v.as_bool())==Some(true){vtube.push(VtubeInput::compile(module)?);}
         }}
-        Ok(Self{scene,inspection,meshes,motion,masks,order,blink,manual,loudness,viseme,vtube,last_time:None})
+        let mouse=MouseInputs::compile(inspection.raw())?;let mut mouse_values=InputValues::default();mouse.apply(None,None,&mut mouse_values);
+        Ok(Self{scene,inspection,meshes,motion,masks,order,blink,manual,loudness,viseme,vtube,mouse,mouse_values,last_time:None})
     }
     pub fn set_manual(&mut self,name:&str,value:f64)->Result<(),String>{self.manual.set(name,value)}
     pub fn vtube_endpoints(&self)->Vec<Endpoint>{self.vtube.iter().map(VtubeInput::endpoint).collect()}
     pub fn ingest_vtube(&mut self,index:usize,packet:&[u8],now:f64)->Result<(),String>{self.vtube.get_mut(index).ok_or("VTube Studio: unknown input")?.ingest(packet,now)}
+    pub fn needs_mouse(&self)->bool{self.mouse.needs_input()}
+    pub fn sample_mouse(&mut self,sample:&MouseSample,screen:&Screen<'_>){let mut values=InputValues::default();self.mouse.apply(Some(sample),Some(screen),&mut values);self.mouse_values=values;}
     pub fn needs_microphone(&self)->bool{self.loudness.needs_capture()||self.viseme.needs_capture()}
     pub fn sample_microphone(&mut self,samples:&[f32],now:f64,sample_rate:f64)->Result<(),String>{
         if self.loudness.needs_capture(){self.loudness.sample(samples,now)?;}
@@ -49,7 +52,7 @@ impl ProjectPlayback {
     pub fn play(&mut self)->Result<(),String>{self.motion.play()}
     pub fn prepare(&mut self,now:f64,mut inputs:InputValues)->Result<PreparedFrame,String> {
         if !now.is_finite() || now<0. || self.last_time.is_some_and(|t|now<t) {return Err("animation: invalid or backward time".into());}
-        self.manual.apply(&mut inputs);self.loudness.apply(&mut inputs);self.viseme.apply(&mut inputs);for tracker in &mut self.vtube {tracker.apply(now,&mut inputs)?;}self.blink.apply(now*1000.,&mut inputs)?;
+        inputs.values.extend(self.mouse_values.values.clone());self.manual.apply(&mut inputs);self.loudness.apply(&mut inputs);self.viseme.apply(&mut inputs);for tracker in &mut self.vtube {tracker.apply(now,&mut inputs)?;}self.blink.apply(now*1000.,&mut inputs)?;
         let frame=self.motion.tick(now,inputs)?;self.last_time=Some(now);
         if !frame.diagnostics.is_empty(){return Err(format!("animation diagnostics: {}",frame.diagnostics.join("; ")));}
         let points=animated_scene::evaluate(&self.scene,&self.inspection,&self.meshes,&frame)?;
@@ -99,6 +102,12 @@ impl ProjectPlayback {
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["script"]="x = vts.head_x".into();p["objects"]=serde_json::json!([a]);p["modules"]=serde_json::json!([{"type":"vtuberstudio","name":"vts","enabled":true,"config":{"source":{"transport":"vtuberstudio","trackerStaleMs":3000,"mapping":[{"input":"head_x","path":"$.head.rx","min":-90,"max":90}]}}}]);
     let bytes=serde_json::to_vec(&p).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&data).unwrap());let mut playback=ProjectPlayback::new(scene,data).unwrap();assert_eq!(playback.vtube_endpoints().len(),1);
     let a=playback.prepare(0.,Default::default()).unwrap();playback.ingest_vtube(0,br#"{"Rotation":{"x":20}}"#,0.1).unwrap();let b=playback.prepare(0.1,Default::default()).unwrap();assert!((b.points[0].x-a.points[0].x-20.).abs()<1e-5);let c=playback.prepare(3.2,Default::default()).unwrap();assert!((c.points[0].x-a.points[0].x).abs()<1e-5);
+ }
+ #[test] fn shared_mouse_snapshot_drives_project_frame(){
+    use crate::mouse_input::{Rect,Screen,MouseSample};
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["script"]="x = cursor.x * 10 + cursor.wheel".into();p["objects"]=serde_json::json!([a]);p["modules"]=serde_json::json!([{"type":"mouse","name":"cursor","enabled":true,"config":{"space":"monitor","monitor":"0","offsetX":0,"offsetY":0,"buttons":[]}}]);
+    let bytes=serde_json::to_vec(&p).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&data).unwrap());let mut playback=ProjectPlayback::new(scene,data).unwrap();assert!(playback.needs_mouse());
+    let a=playback.prepare(0.,Default::default()).unwrap();let rect=Rect{x:0.,y:0.,width:100.,height:100.};let monitors=[(0,true,rect)];let screen=Screen{window:rect,scene:None,monitors:&monitors};let sample=MouseSample{x:100.,y:50.,wheel:1.,..Default::default()};playback.sample_mouse(&sample,&screen);let b=playback.prepare(0.1,Default::default()).unwrap();assert!((b.points[0].x-a.points[0].x-11.).abs()<1e-5);
  }
  #[test] fn auto_blink_is_a_live_rig_input(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["script"]="x = auto.blink".into();p["objects"]=serde_json::json!([a]);

@@ -27,7 +27,7 @@ rustc --target "$TARGET" --edition=2021 --cfg surface -A dead_code "$ROOT/experi
   --extern "native_ui_core=$OUT/libnative_ui_core.rlib" \
   --extern "native_window_rig_demo=$CARGO_TARGET_DIR/$TARGET/debug/libnative_window_rig_demo.rlib" \
   -L "dependency=$CARGO_TARGET_DIR/$TARGET/debug/deps" -L "dependency=$CARGO_TARGET_DIR/debug/deps" \
-  -L "native=$OUT" -l static=native_host -C "linker=$WINDOWS_CC" \
+  -L "native=$OUT" -l static=native_host -l user32 -C "linker=$WINDOWS_CC" \
   -C "link-arg=$WGPU_LIB" -C "link-arg=$SDL_LIB" -C "link-arg=$SDL_TTF_LIB" \
   -o "$OUT/ui-surface.exe"
 printf 'Built %s (Windows execution not tested)\n' "$OUT/ui-surface.exe"

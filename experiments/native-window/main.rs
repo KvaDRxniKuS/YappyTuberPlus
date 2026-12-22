@@ -20,6 +20,13 @@ unsafe extern "C" {
     #[cfg(surface)] fn host_gpu_backend()->*const i8;
     #[cfg(surface)] fn host_choose_project(out:*mut i8,cap:c_int)->c_int;
     #[cfg(surface)] fn host_preview_notice(failed:c_int,message:*const i8);
+    #[cfg(surface)] fn host_mouse_acquire()->c_int;
+    #[cfg(surface)] fn host_mouse_release();
+    #[cfg(surface)] fn host_mouse_error()->*const i8;
+    #[cfg(surface)] fn host_mouse_sample(x:*mut c_int,y:*mut c_int,buttons:*mut u32,wheel:*mut c_int)->c_int;
+    #[cfg(surface)] fn host_mouse_client(id:u32,x:*mut c_int,y:*mut c_int,w:*mut c_int,h:*mut c_int)->c_int;
+    #[cfg(surface)] fn host_mouse_monitor_count()->c_int;
+    #[cfg(surface)] fn host_mouse_monitor(index:c_int,x:*mut c_int,y:*mut c_int,w:*mut c_int,h:*mut c_int,primary:*mut c_int)->c_int;
     #[cfg(surface)] fn host_audio_acquire()->c_int;
     #[cfg(surface)] fn host_audio_release();
     #[cfg(surface)] fn host_audio_sample(out:*mut f32,count:c_int)->c_int;
@@ -84,7 +91,30 @@ impl Microphone {
 #[cfg(surface)]
 impl Drop for Microphone {fn drop(&mut self){unsafe{host_audio_release()}}}
 #[cfg(surface)]
-struct ProjectAnimation {playback:native_window_rig_demo::project_playback::ProjectPlayback,frame:native_window_rig_demo::project_playback::PreparedFrame,revision:u64,started:Instant,running:bool,failed:bool,microphone:Option<Microphone>,trackers:Vec<native_window_rig_demo::vtube_udp::VtubeUdp>}
+struct GlobalMouse {state:native_window_rig_demo::mouse_input::MouseAccumulator}
+#[cfg(surface)]
+impl GlobalMouse {
+    fn open()->Result<Self,String>{
+        if unsafe{host_mouse_acquire()}==0 {let p=unsafe{host_mouse_error()};let e=if p.is_null(){"unknown mouse error".into()}else{unsafe{std::ffi::CStr::from_ptr(p)}.to_string_lossy().into_owned()};return Err(format!("Не удалось подключить системную мышь: {e}"));}
+        Ok(Self{state:Default::default()})
+    }
+    fn update(&mut self,window:&WindowView,playback:&mut native_window_rig_demo::project_playback::ProjectPlayback)->Result<(),String>{
+        use native_window_rig_demo::mouse_input::{Rect,Screen};
+        let(mut x,mut y,mut buttons,mut wheel)=(0,0,0,0);if unsafe{host_mouse_sample(&mut x,&mut y,&mut buttons,&mut wheel)}==0{return Err("Системная мышь недоступна".into());}
+        self.state.move_to(x as f64,y as f64);for (name,bit) in [("left",1),("right",2),("middle",4),("back",8),("forward",16)] {self.state.button(name,buttons&bit!=0);}
+        self.state.wheel(wheel as f64/120.);let sample=self.state.snapshot();
+        let(mut wx,mut wy,mut ww,mut wh)=(0,0,0,0);if unsafe{host_mouse_client(window.id,&mut wx,&mut wy,&mut ww,&mut wh)}==0{return Err("Не удалось определить область окна мыши".into());}
+        let bounds=Rect{x:wx as f64,y:wy as f64,width:ww as f64,height:wh as f64};
+        let count=unsafe{host_mouse_monitor_count()};if count<0{return Err("Не удалось определить мониторы мыши".into());}
+        let mut monitors=Vec::new();for i in 0..count {let(mut x,mut y,mut w,mut h,mut primary)=(0,0,0,0,0);if unsafe{host_mouse_monitor(i,&mut x,&mut y,&mut w,&mut h,&mut primary)}==0{return Err("Не удалось прочитать монитор мыши".into());}monitors.push((i,primary!=0,Rect{x:x as f64,y:y as f64,width:w as f64,height:h as f64}));}
+        let (layout,_)=window.view.layout();let scene=layout.clip(2).map(|area|{let sx=ww as f64/(window.view.width.max(1) as f64);let sy=wh as f64/(window.view.height.max(1) as f64);Rect{x:wx as f64+area.x as f64*sx,y:wy as f64+area.y as f64*sy,width:area.width as f64*sx,height:area.height as f64*sy}});
+        playback.sample_mouse(&sample,&Screen{window:bounds,scene,monitors:&monitors});Ok(())
+    }
+}
+#[cfg(surface)]
+impl Drop for GlobalMouse {fn drop(&mut self){unsafe{host_mouse_release()}}}
+#[cfg(surface)]
+struct ProjectAnimation {playback:native_window_rig_demo::project_playback::ProjectPlayback,frame:native_window_rig_demo::project_playback::PreparedFrame,revision:u64,started:Instant,running:bool,failed:bool,microphone:Option<Microphone>,trackers:Vec<native_window_rig_demo::vtube_udp::VtubeUdp>,mouse:Option<GlobalMouse>}
 #[cfg(surface)]
 thread_local! {
     static PROJECT_ANIMATION:std::cell::RefCell<Option<ProjectAnimation>>=const {std::cell::RefCell::new(None)};
@@ -473,17 +503,18 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                         }
                         let scene=std::rc::Rc::new(scene);
                         let animation_result=native_window_rig_demo::project_playback::ProjectPlayback::new(scene.clone(),inspection).and_then(|mut playback|{
+                            let mouse=if playback.needs_mouse(){Some(GlobalMouse::open()?)}else{None};
                             let microphone=if playback.needs_microphone(){Some(Microphone::open()?)}else{None};
                             let trackers=playback.vtube_endpoints().iter().map(native_window_rig_demo::vtube_udp::VtubeUdp::open).collect::<Result<Vec<_>,_>>()?;
                             let frame=playback.prepare(0.,Default::default())?;
                             if frame.points.is_empty(){return Err("empty animated scene".into());}
-                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers})
+                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse})
                         });
                         let animation_error=animation_result.as_ref().err().cloned();
                         let animation=animation_result.ok();let animated=animation.is_some();
                         PROJECT_SOURCE.with(|s|s.borrow_mut().clear());PROJECT_STATIC.with(|s|*s.borrow_mut()=Some((revision,scene)));PROJECT_ANIMATION.with(|s|*s.borrow_mut()=animation);
                         PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
-                        if animated {std::ffi::CString::new("Экспериментальная анимация ограниченного проекта: скрипты, меши и маски-фигуры без растушёвки. Микрофон по умолчанию, виземы и VTube Studio поддерживаются экспериментально; прочие внешние источники и управление ручными входами пока не подключены. Файл не изменяется.").unwrap()} else {
+                        if animated {std::ffi::CString::new("Экспериментальная анимация ограниченного проекта: скрипты, меши и маски-фигуры без растушёвки. Мышь, микрофон по умолчанию, виземы и VTube Studio поддерживаются экспериментально; прочие внешние источники и управление ручными входами пока не подключены. Файл не изменяется.").unwrap()} else {
                             let reason=animation_error.unwrap_or_else(||"неизвестная причина".into());
                             let reason:String=reason.chars().filter(|c|*c!='\0').take(1000).collect();
                             std::ffi::CString::new(format!("Статический просмотр: анимация недоступна ({reason}). Скрипты, состояния и модули не выполняются. Файл не изменяется.")).unwrap()
@@ -613,13 +644,14 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
             if project_active && !a.failed && now>=*next_tick {
                 let elapsed=now.saturating_duration_since(a.started).as_secs_f64();
                 let result=(|| {
+                    if let Some(mouse)=&mut a.mouse {let owner=windows.first().ok_or("Главное окно отсутствует")?;mouse.update(owner,&mut a.playback)?;}
                     if let Some(microphone)=&a.microphone {let samples=microphone.snapshot()?;let sample_rate=unsafe{host_audio_rate()};if sample_rate<=0{return Err("Микрофон: неверная частота дискретизации".into());}a.playback.sample_microphone(&samples,elapsed,sample_rate as f64)?;}
                     for (index,tracker) in a.trackers.iter_mut().enumerate() {tracker.poll(elapsed,|packet|a.playback.ingest_vtube(index,packet,elapsed).is_ok())?;}
                     a.playback.prepare(elapsed,Default::default())
                 })();
                 match result {
                     Ok(frame)=>{a.frame=frame;a.revision=a.revision.checked_add(1).ok_or("project frame revision exhausted")?;}
-                    Err(e)=>{a.failed=true;a.microphone.take();a.trackers.clear();PROJECT_ANIMATION_ERROR.with(|slot|*slot.borrow_mut()=Some(format!("Анимация остановлена; сохранён последний кадр. {e}")));}
+                    Err(e)=>{a.failed=true;a.mouse.take();a.microphone.take();a.trackers.clear();PROJECT_ANIMATION_ERROR.with(|slot|*slot.borrow_mut()=Some(format!("Анимация остановлена; сохранён последний кадр. {e}")));}
                 }
             }
         }Ok(())

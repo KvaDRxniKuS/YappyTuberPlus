@@ -136,3 +136,8 @@ window title says PROJECT ANIMATION (LIMITED) if selected; otherwise PROJECT
 STATIC (NO ANIMATION). The actual GUI, physical GPU and visual parity have not
 been tested by CI. Input modules, complex effects and inherited deformations
 are not generally supported. A static fallback is not full project playback.
+
+Windows global mouse capture is experimental: position, buttons and wheel feed
+one shared project frame, relative to the owner window, scene or monitor. The
+Windows hook, DPI and real monitors have not yet been tested. Twitch remains
+unsupported, so a project with Twitch enabled still uses static fallback.

@@ -35,6 +35,7 @@ impl MouseInputs {
         modules.push(Module{name,space,monitor,offset_x,offset_y,invert_y,disabled,buttons});
     }Ok(Self{modules})
  }
+ pub fn needs_input(&self)->bool{!self.modules.is_empty()}
  /// Writes one input snapshot. Only explicitly enabled channels are emitted.
  pub fn apply(&self,sample:Option<&MouseSample>,screen:Option<&Screen<'_>>,inputs:&mut InputValues) {
     for m in &self.modules {

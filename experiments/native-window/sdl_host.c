@@ -118,9 +118,89 @@ int host_audio_sample(float *out,int count) {
 }
 int host_audio_rate(void) {return audio_device?audio_rate:0;}
 const char *host_audio_error(void) {return SDL_GetError();}
+/* Global mouse input belongs to the main simulation, not individual windows.
+ * On Windows the low-level hook observes wheel events without consuming them;
+ * cursor/buttons are sampled on the SDL thread. Unsupported hosts fail closed. */
+#if defined(HOST_WGPU) && defined(_WIN32)
+static SDL_Thread *mouse_thread;static SDL_sem *mouse_ready;static DWORD mouse_thread_id;
+static HHOOK mouse_hook;static unsigned mouse_users;static volatile LONG mouse_wheel;
+static LRESULT CALLBACK global_mouse_proc(int code,WPARAM message,LPARAM data) {
+    if(code==HC_ACTION && message==WM_MOUSEWHEEL) {
+        const MSLLHOOKSTRUCT *event=(const MSLLHOOKSTRUCT *)data;
+        InterlockedExchangeAdd(&mouse_wheel,(SHORT)HIWORD(event->mouseData));
+    }
+    return CallNextHookEx(NULL,code,message,data);
+}
+static int SDLCALL global_mouse_thread(void *unused) {
+    (void)unused;MSG event;mouse_thread_id=GetCurrentThreadId();
+    PeekMessageW(&event,NULL,WM_USER,WM_USER,PM_NOREMOVE);
+    mouse_hook=SetWindowsHookExW(WH_MOUSE_LL,global_mouse_proc,GetModuleHandleW(NULL),0);
+    SDL_SemPost(mouse_ready);if(!mouse_hook)return 1;
+    while(GetMessageW(&event,NULL,0,0)>0){TranslateMessage(&event);DispatchMessageW(&event);}
+    UnhookWindowsHookEx(mouse_hook);mouse_hook=NULL;return 0;
+}
+int host_mouse_acquire(void) {
+    if(mouse_users){mouse_users++;return 1;}
+    mouse_ready=SDL_CreateSemaphore(0);if(!mouse_ready)return 0;
+    mouse_thread_id=0;mouse_hook=NULL;InterlockedExchange(&mouse_wheel,0);
+    mouse_thread=SDL_CreateThread(global_mouse_thread,"yappy-mouse",NULL);
+    if(!mouse_thread){SDL_DestroySemaphore(mouse_ready);mouse_ready=NULL;return 0;}
+    if(SDL_SemWait(mouse_ready)!=0){PostThreadMessageW(mouse_thread_id,WM_QUIT,0,0);SDL_WaitThread(mouse_thread,NULL);SDL_DestroySemaphore(mouse_ready);mouse_ready=NULL;mouse_thread=NULL;return 0;}
+    SDL_DestroySemaphore(mouse_ready);mouse_ready=NULL;
+    if(!mouse_hook){SDL_WaitThread(mouse_thread,NULL);mouse_thread=NULL;SDL_SetError("Windows global mouse hook unavailable");return 0;}
+    mouse_users=1;return 1;
+}
+void host_mouse_release(void) {
+    if(!mouse_users || --mouse_users)return;
+    if(!PostThreadMessageW(mouse_thread_id,WM_QUIT,0,0)){SDL_DetachThread(mouse_thread);fprintf(stderr,"global mouse hook could not be stopped cleanly\n");}
+    else SDL_WaitThread(mouse_thread,NULL);
+    mouse_thread=NULL;mouse_thread_id=0;InterlockedExchange(&mouse_wheel,0);
+}
+int host_mouse_sample(int *x,int *y,unsigned *buttons,int *wheel) {
+    if(!mouse_users || !x || !y || !buttons || !wheel)return 0;POINT p;
+    if(!GetCursorPos(&p))return 0;*x=(int)p.x;*y=(int)p.y;*buttons=0;
+    if(GetAsyncKeyState(VK_LBUTTON)&0x8000)*buttons|=1;
+    if(GetAsyncKeyState(VK_RBUTTON)&0x8000)*buttons|=2;
+    if(GetAsyncKeyState(VK_MBUTTON)&0x8000)*buttons|=4;
+    if(GetAsyncKeyState(VK_XBUTTON1)&0x8000)*buttons|=8;
+    if(GetAsyncKeyState(VK_XBUTTON2)&0x8000)*buttons|=16;
+    *wheel=(int)InterlockedExchange(&mouse_wheel,0);return 1;
+}
+typedef struct {int target,count,found,x,y,w,h,primary;} HostMonitorQuery;
+static BOOL CALLBACK global_mouse_monitor(HMONITOR monitor,HDC dc,LPRECT rect,LPARAM data) {
+    (void)dc;(void)rect;HostMonitorQuery *q=(HostMonitorQuery *)data;
+    if(q->count++!=q->target)return TRUE;MONITORINFO info={0};info.cbSize=sizeof(info);
+    if(!GetMonitorInfoW(monitor,&info))return FALSE;
+    q->x=info.rcMonitor.left;q->y=info.rcMonitor.top;q->w=info.rcMonitor.right-info.rcMonitor.left;q->h=info.rcMonitor.bottom-info.rcMonitor.top;
+    q->primary=(info.dwFlags&MONITORINFOF_PRIMARY)!=0;q->found=1;return TRUE;
+}
+int host_mouse_monitor_count(void) {HostMonitorQuery q={0};q.target=-1;if(!EnumDisplayMonitors(NULL,NULL,global_mouse_monitor,(LPARAM)&q))return -1;return q.count;}
+int host_mouse_monitor(int index,int *x,int *y,int *w,int *h,int *primary) {
+    if(index<0||!x||!y||!w||!h||!primary)return 0;HostMonitorQuery q={0};q.target=index;
+    if(!EnumDisplayMonitors(NULL,NULL,global_mouse_monitor,(LPARAM)&q)||!q.found)return 0;
+    *x=q.x;*y=q.y;*w=q.w;*h=q.h;*primary=q.primary;return 1;
+}
+#else
+int host_mouse_acquire(void){SDL_SetError("global mouse input not available on this platform");return 0;}
+void host_mouse_release(void){}
+int host_mouse_sample(int *x,int *y,unsigned *buttons,int *wheel){(void)x;(void)y;(void)buttons;(void)wheel;return 0;}
+int host_mouse_monitor_count(void){return -1;}
+int host_mouse_monitor(int index,int *x,int *y,int *w,int *h,int *primary){(void)index;(void)x;(void)y;(void)w;(void)h;(void)primary;return 0;}
+#endif
+const char *host_mouse_error(void){return SDL_GetError();}
 static WindowSlot *find_window(Uint32 id) {
     for(WindowSlot *p=windows;p;p=p->next)if(p->id==id)return p;
     return NULL;
+}
+int host_mouse_client(uint32_t id,int *x,int *y,int *w,int *h) {
+#if defined(HOST_WGPU) && defined(_WIN32)
+    WindowSlot *p=find_window(id);if(!p||!x||!y||!w||!h)return 0;
+    SDL_SysWMinfo info;SDL_VERSION(&info.version);if(!SDL_GetWindowWMInfo(p->window,&info)||info.subsystem!=SDL_SYSWM_WINDOWS)return 0;
+    RECT rect;POINT origin={0,0};if(!GetClientRect(info.info.win.window,&rect)||!ClientToScreen(info.info.win.window,&origin))return 0;
+    *x=origin.x;*y=origin.y;*w=rect.right-rect.left;*h=rect.bottom-rect.top;return *w>0&&*h>0;
+#else
+    (void)id;(void)x;(void)y;(void)w;(void)h;return 0;
+#endif
 }
 static void free_window(WindowSlot *p) {
 #ifdef HOST_WGPU
@@ -184,6 +264,9 @@ void host_hide(void) {SDL_HideWindow(selected->window);}
 void host_show(void) {SDL_ShowWindow(selected->window);SDL_RaiseWindow(selected->window);}
 void host_close(void) {
     while(audio_users)host_audio_release();
+#if defined(HOST_WGPU) && defined(_WIN32)
+    while(mouse_users)host_mouse_release();
+#endif
     while(windows){WindowSlot *next=windows->next;free_window(windows);windows=next;}
     selected=NULL;text_owner=0;if(font){TTF_CloseFont(font);font=NULL;}if(ttf_initialized){TTF_Quit();ttf_initialized=0;}SDL_Quit();
 }
