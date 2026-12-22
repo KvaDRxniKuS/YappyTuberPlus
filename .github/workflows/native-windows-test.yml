@@ -91,7 +91,7 @@ jobs:
           } finally { $env:NATIVE_WGPU_BACKEND=$oldBackend;$env:YAPPY_LAUNCH_TEST_OUT=$oldMarker }
           $localTest=Join-Path $env:RUNNER_TEMP 'native local launcher test'
           New-Item -ItemType Directory -Force $localTest | Out-Null
-          $localStub='fn main(){use std::{env,fs,process};if env::var("NATIVE_WGPU_BACKEND").as_deref()!=Ok("dx12"){process::exit(3)}fs::write(env::var_os("YAPPY_LAUNCH_TEST_OUT").unwrap(),b"ok").unwrap();}'
+          $localStub='fn main(){use std::{env,fs,process};let expected=std::path::PathBuf::from(env::var_os("WINDIR").unwrap()).join("Fonts").join("arial.ttf");if env::var("NATIVE_WGPU_BACKEND").as_deref()!=Ok("dx12") || env::var_os("NATIVE_UI_FONT").map(std::path::PathBuf::from).as_ref()!=Some(&expected){process::exit(3)}fs::write(env::var_os("YAPPY_LAUNCH_TEST_OUT").unwrap(),b"ok").unwrap();}'
           [IO.File]::WriteAllText("$localTest/stub.rs",$localStub)
           rustc --edition=2021 --target x86_64-pc-windows-msvc "$localTest/stub.rs" -o "$localTest/ui-surface.exe"
           if ($LASTEXITCODE -ne 0) {throw 'local launcher stub compile failed'}
