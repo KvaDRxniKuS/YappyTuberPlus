@@ -20,12 +20,14 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $downloads = @(
-            @{ name='sdl'; url='https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-devel-2.32.10-VC.zip' },
-            @{ name='ttf'; url='https://github.com/libsdl-org/SDL_ttf/releases/download/release-2.22.0/SDL2_ttf-devel-2.22.0-VC.zip' },
-            @{ name='wgpu'; url='https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-windows-x86_64-msvc-release.zip' }
+            @{ name='sdl'; url='https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-devel-2.32.10-VC.zip'; sha256='af347939395a58b365846aaea27391e69f9ec9d4dd650d6ac40802159b418a6e' },
+            @{ name='ttf'; url='https://github.com/libsdl-org/SDL_ttf/releases/download/release-2.22.0/SDL2_ttf-devel-2.22.0-VC.zip'; sha256='94548d889a44b5301181a1d7b620cf5eab85ea657fcaa2ab4e8700916306eac2' },
+            @{ name='wgpu'; url='https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-windows-x86_64-msvc-release.zip'; sha256='7e67d7445c42aeb85e30f88930fd8d7d83ee769e3390aeb1ada75ebf3cf78132' }
           )
           foreach ($item in $downloads) {
             Invoke-WebRequest $item.url -OutFile "$env:RUNNER_TEMP/$($item.name).zip"
+            $actual=(Get-FileHash "$env:RUNNER_TEMP/$($item.name).zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -cne $item.sha256) { throw "SDK checksum mismatch: $($item.name)" }
             Expand-Archive "$env:RUNNER_TEMP/$($item.name).zip" "$env:RUNNER_TEMP/$($item.name)"
           }
       - name: Build with Windows Rust and MSVC
