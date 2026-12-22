@@ -48,8 +48,29 @@ fn shape_quad(object:&serde_json::Value,frame:&Frame)->Option<[[f32;2];4]> {
         *p=[(a*u+c*v+x) as f32,(b*u+d*v+y) as f32];if p.iter().any(|v|!v.is_finite()){return None;}
     }Some(out)
 }
-/// Read-only approximation: shape contour bounds or world AABB of available
-/// descendant geometry. No selection frame is produced if any required
+/// Accumulate world-space descendant quads in the selected group's local
+/// axes, then transform the resulting rectangle back to the world. Skew,
+/// reflection and non-uniform scale are supported; singular transforms are
+/// intentionally not displayed rather than producing an unreliable frame.
+fn group_quad(matrix:[f64;6],quads:impl IntoIterator<Item=[[f32;2];4]>)->Option<[[f32;2];4]> {
+    if matrix.iter().any(|v|!v.is_finite()){return None;}
+    let [a,b,c,d,x,y]=matrix;let det=a*d-b*c;
+    let scale=a.abs().max(b.abs()).max(c.abs()).max(d.abs());
+    if !det.is_finite() || scale==0. || det.abs()<=1e-12*scale*scale{return None;}
+    let mut bounds:Option<[f64;4]>=None;
+    for quad in quads {for [px,py] in quad {
+        let dx=px as f64-x;let dy=py as f64-y;
+        let u=(d*dx-c*dy)/det;let v=(-b*dx+a*dy)/det;
+        if !u.is_finite()||!v.is_finite(){return None;}
+        if let Some(q)=&mut bounds {q[0]=q[0].min(u);q[1]=q[1].min(v);q[2]=q[2].max(u);q[3]=q[3].max(v);}else{bounds=Some([u,v,u,v]);}
+    }}
+    let [l,t,r,bottom]=bounds?;let mut result=[[0.;2];4];
+    for (p,(u,v)) in result.iter_mut().zip([(l,t),(r,t),(r,bottom),(l,bottom)]) {
+        *p=[(a*u+c*v+x) as f32,(b*u+d*v+y) as f32];if p.iter().any(|v|!v.is_finite()){return None;}
+    }Some(result)
+}
+/// Read-only approximation: shape contour bounds or group-oriented bounds of
+/// available descendant geometry. No selection frame is produced if any required
 /// descendant geometry is unavailable; never fail the animation over an aid.
 pub fn for_selection(scene:&StaticProject,inspection:&Inspection,frame:&Frame,points:&[Point],visibility:&crate::preview_visibility::PreviewVisibility)->Option<(String,[[f32;2];4])> {
     let id=visibility.selected_id(scene)?;
@@ -58,12 +79,13 @@ pub fn for_selection(scene:&StaticProject,inspection:&Inspection,frame:&Frame,po
     let objects=inspection.raw()["objects"].as_array()?;let by_id:std::collections::HashMap<&str,&serde_json::Value>=objects.iter().filter_map(|o|Some((o["id"].as_str()?,o))).collect();
     if node.kind=="shape" {return shape_quad(by_id.get(id)?,frame).map(|q|(id.to_owned(),q));}
     if node.kind!="group"{return None;}
-    let mut bounds:Option<[f32;4]>=None;let descendants=tree.descendants(index)?;
+    let group=by_id.get(id)?;let matrix=Transform::from_frame(group,frame.objects.get(id)?).ok()?.matrix();
+    let descendants=tree.descendants(index)?;let mut quads=Vec::with_capacity(descendants.len());
     for index in descendants {let n=&tree.nodes()[index];if n.kind=="group" {continue;}
         let quad=if let Some(i)=n.draw_index {sprite_quad(by_id.get(n.id.as_str())?,scene.draws.get(i)?,frame,points)}else if n.kind=="shape" {shape_quad(by_id.get(n.id.as_str())?,frame)}else {None}?;
-        for [x,y] in quad {if let Some(b)=&mut bounds {b[0]=b[0].min(x);b[1]=b[1].min(y);b[2]=b[2].max(x);b[3]=b[3].max(y);}else{bounds=Some([x,y,x,y]);}}
+        quads.push(quad);
     }
-    let [l,t,r,b]=bounds?;Some((id.to_owned(),[[l,t],[r,t],[r,b],[l,b]]))
+    group_quad(matrix,quads).map(|quad|(id.to_owned(),quad))
 }
 #[cfg(test)] mod tests {
  use super::*;
@@ -80,10 +102,23 @@ pub fn for_selection(scene:&StaticProject,inspection:&Inspection,frame:&Frame,po
     let mut group=child.clone();group["id"]="group".into();group["kind"]="group".into();group["parentId"]=serde_json::Value::Null;group["image"]=serde_json::Value::Null;
     p["objects"]=serde_json::json!([group,child]);let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&p).unwrap().as_slice()).unwrap();let scene=crate::static_project::from_inspection(&data).unwrap();
     let mut visibility=crate::preview_visibility::PreviewVisibility::new(&scene,&data).unwrap();assert!(visibility.select_row(0));
-    let mut frame=Frame::default();frame.objects.insert(scene.draw_ids[0].clone(),std::collections::BTreeMap::new());
+    let mut frame=Frame::default();frame.objects.insert("group".into(),std::collections::BTreeMap::new());frame.objects.insert(scene.draw_ids[0].clone(),std::collections::BTreeMap::new());
     let (id,quad)=for_selection(&scene,&data,&frame,&scene.geometry.triangles,&visibility).unwrap();assert_eq!(id,"group");assert!(quad[1][0]>quad[0][0]);
     frame.objects.get_mut(&scene.draw_ids[0]).unwrap().insert("x".into(),10.);let moved=for_selection(&scene,&data,&frame,&scene.geometry.triangles,&visibility).unwrap();assert!((moved.1[0][0]-quad[0][0]-10.).abs()<0.001);
+    frame.objects.get_mut("group").unwrap().insert("rotation".into(),45.);
+    let rotated=for_selection(&scene,&data,&frame,&scene.geometry.triangles,&visibility).unwrap().1;let dx=rotated[1][0]-rotated[0][0];let dy=rotated[1][1]-rotated[0][1];assert!(dx.abs()>0.01 && (dx-dy).abs()<0.001);
+    frame.objects.get_mut("group").unwrap().insert("sizeX".into(),0.);assert!(for_selection(&scene,&data,&frame,&scene.geometry.triangles,&visibility).is_none());
     frame.objects.clear();assert!(for_selection(&scene,&data,&frame,&scene.geometry.triangles,&visibility).is_none());
+ }
+ #[test] fn group_frame_uses_current_rotation_and_contains_children(){
+    let quad=[[[10.,20.],[10.,30.],[5.,30.],[5.,20.]]];
+    let r=group_quad([0.,1.,-1.,0.,10.,20.],quad).unwrap();assert_eq!(r,quad[0]);
+    // A skewed/reflected basis must still contain the source points.
+    let matrix=[-2.,0.5,0.8,1.5,13.,-9.];let original=[[[0.,0.],[8.,1.],[5.,7.],[-3.,4.]]];
+    let result=group_quad(matrix,original).unwrap();let [a,b,c,d,x,y]=matrix;let det=a*d-b*c;
+    let local=|p:[f32;2]|{let dx=p[0] as f64-x;let dy=p[1] as f64-y;[(d*dx-c*dy)/det,(-b*dx+a*dy)/det]};
+    let l=local(result[0]);let r=local(result[2]);for p in original[0] {let q=local(p);assert!(q[0]>=l[0]-1e-5&&q[0]<=r[0]+1e-5&&q[1]>=l[1]-1e-5&&q[1]<=r[1]+1e-5);}
+    assert!(group_quad([0.,0.,0.,1.,0.,0.],quad).is_none());assert!(group_quad([1.,0.,1.,1e-14,0.,0.],quad).is_none());assert!(group_quad([1.,0.,0.,1.,0.,0.],[]).is_none());
  }
  #[test] fn rotation_skew_and_mesh_extent_stay_in_local_frame(){
     let m=[0.,1.,-1.,0.,20.,30.];let quad=corners(m,10.,5.,&[],true).unwrap();assert_eq!(quad,[[20.,30.],[20.,40.],[15.,40.],[15.,30.]]);
