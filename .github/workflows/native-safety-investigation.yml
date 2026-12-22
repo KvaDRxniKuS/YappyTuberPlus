@@ -1,0 +1,60 @@
+name: Native test package safety investigation
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Compare reported package against upstream SDKs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          trap { Write-Output ('::error title=Investigation failed::'+$_.Exception.Message+' | '+$_.InvocationInfo.PositionMessage.Replace("`n",' ')); exit 1 }
+          git fetch --no-tags origin 8f2d9b6b78365bbed9821c33a98e9a649679be2e
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot fetch reported commit' }
+          $package=Join-Path $env:RUNNER_TEMP 'reported.zip'
+          python -c "import subprocess,sys; open(sys.argv[1],'wb').write(subprocess.check_output(['git','show','8f2d9b6b78365bbed9821c33a98e9a649679be2e:native-test-build/YappyTuberPlus-native-windows-test.zip']))" $package
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot read package from Git' }
+          $digest=(Get-FileHash $package -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($digest -cne 'eaebdcb82450d29e75a2b0036fc258f0b426a6bfedb4e2aa43b94fe859e8ace2') { throw 'Reported package digest does not match recorded build' }
+          Expand-Archive -LiteralPath $package -DestinationPath "$env:RUNNER_TEMP/reported"
+          $downloads=@(
+            @{name='SDL2'; file='SDL2.dll'; url='https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-devel-2.32.10-VC.zip'; hash='af347939395a58b365846aaea27391e69f9ec9d4dd650d6ac40802159b418a6e'},
+            @{name='SDL2_ttf'; file='SDL2_ttf.dll'; url='https://github.com/libsdl-org/SDL_ttf/releases/download/release-2.22.0/SDL2_ttf-devel-2.22.0-VC.zip'; hash=''},
+            @{name='wgpu'; file='wgpu_native.dll'; url='https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-windows-x86_64-msvc-release.zip'; hash='7e67d7445c42aeb85e30f88930fd8d7d83ee769e3390aeb1ada75ebf3cf78132'}
+          )
+          foreach($item in $downloads) {
+            $zip=Join-Path $env:RUNNER_TEMP ($item.name+'.zip');$dest=Join-Path $env:RUNNER_TEMP ('upstream-'+$item.name)
+            Invoke-WebRequest $item.url -OutFile $zip
+            $sourceHash=(Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($item.hash -and $sourceHash -cne $item.hash) { throw "Upstream ZIP digest mismatch: $($item.name)" }
+            Expand-Archive -LiteralPath $zip -DestinationPath $dest
+            $packaged=(Get-FileHash (Join-Path "$env:RUNNER_TEMP/reported" $item.file) -Algorithm SHA256).Hash.ToLowerInvariant()
+            $candidates=@(Get-ChildItem $dest -Filter $item.file -File -Recurse | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() })
+            $same=$candidates -ccontains $packaged
+            $verified=if ($item.hash) { 'GitHub release digest verified' } else { 'upstream asset has no published GitHub digest' }
+            Write-Output "::notice title=$($item.name) provenance::Packaged DLL SHA256 $packaged; identical upstream DLL: $same; upstream ZIP SHA256 $sourceHash; $verified. This is not a malware verdict."
+            if (!$same) { throw "Packaged $($item.file) not found in upstream SDK" }
+          }
+          $files=Get-ChildItem "$env:RUNNER_TEMP/reported" -File -Recurse | Sort-Object FullName
+          foreach ($file in $files) {
+            $name=$file.FullName.Substring("$env:RUNNER_TEMP/reported/".Length).Replace('\','/')
+            $h=(Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            Write-Output "::notice title=Package entry::$name SHA256 $h"
+          }
+          Write-Output '::notice title=Limitations::Upstream match and hashes do not prove files safe. No samples uploaded or executed.'
+      - name: Check Defender availability (fail closed)
+        shell: pwsh
+        run: |
+          try { $s=Get-MpComputerStatus -ErrorAction Stop } catch { Write-Output '::error title=Defender unavailable::Cannot obtain Defender status. No scan or clean verdict is claimed.'; exit 1 }
+          Write-Output "AntivirusEnabled=$($s.AntivirusEnabled); RealTimeProtectionEnabled=$($s.RealTimeProtectionEnabled); AntivirusSignatureVersion=$($s.AntivirusSignatureVersion)"
+          if (!$s.AntivirusEnabled -or !$s.RealTimeProtectionEnabled) {
+            Write-Output '::error title=Defender unavailable::This runner has antivirus or real-time protection disabled. No scan or clean verdict is claimed.'
+            exit 1
+          }
+          Start-MpScan -ScanType CustomScan -ScanPath (Join-Path $env:RUNNER_TEMP 'reported.zip')
+          Start-MpScan -ScanType CustomScan -ScanPath (Join-Path $env:RUNNER_TEMP 'reported')
+          Write-Output '::warning title=Scan requires review::Scan invoked on package and extracted entries. Check detection history; do not interpret this as a clean verdict automatically.'
