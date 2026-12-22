@@ -1,0 +1,16 @@
+FIFO presentation diagnostic - standalone test, not the editor
+
+Run PRESENT-SERIAL.bat, then PRESENT-PARALLEL.bat, with the same monitor and
+window positions. Each opens four small animated windows. Close any window to
+stop all. Wait several seconds for readings to stabilize; note the per-window
+present/s and acquire/present times for both tests, along with errors/retries.
+
+Do not run both tests simultaneously. To change the number of windows, use a
+command prompt: present-probe.exe --serial 1  (or --parallel 4, up to 8).
+Test first with OBS off, then repeat with identical OBS capture settings if
+wanted. These numbers count calls, not displayed frames, capture frames or GPU
+time. This clear-and-triangle probe does not run the real prototype UI, text,
+simulation or project; it isolates FIFO present concurrency. There is no frame
+cap and the parallel mode may load the GPU/CPU more. Stop if performance,
+temperatures or responsiveness are concerning. Device/driver behavior can
+vary. This test has not been validated on all Windows/GPU combinations.

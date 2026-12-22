@@ -246,9 +246,9 @@ static int encode(Gpu *g,WGPUCommandEncoder encoder,WGPUTextureView view,uint32_
     wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);return 1;
 }
 /* Returns 1 on success, 0 for temporary retry on a later event, -1 on fatal error. */
-static int draw(Gpu *g,SDL_Window *window,const float *vertices,uint32_t count) {
+static int draw_size(Gpu *g,int w,int h,const float *vertices,uint32_t count) {
     if((count && !vertices) || count%3) return -1;
-    int w,h;SDL_GetWindowSize(window,&w,&h);if(w<=0 || h<=0)return 0;
+    if(w<=0 || h<=0)return 0;
     if(w!=g->width || h!=g->height)configure(g,w,h);
     if(!upload(g,vertices,count) || !upload_text_quad(g))return -1;
     WGPUSurfaceTexture texture=WGPU_SURFACE_TEXTURE_INIT;
@@ -273,6 +273,10 @@ static int draw(Gpu *g,SDL_Window *window,const float *vertices,uint32_t count) 
     wgpuTextureViewRelease(view);wgpuTextureRelease(texture.texture);
     if(texture.status==WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal)g->width=0;
     return result==WGPUStatus_Success?1:-1;
+}
+static int draw(Gpu *g,SDL_Window *window,const float *vertices,uint32_t count) {
+    int w,h;SDL_GetWindowSize(window,&w,&h);
+    return draw_size(g,w,h,vertices,count);
 }
 /* The SDL window must outlive this single-thread-owned context. */
 void *surface_create(SDL_Window *window) {

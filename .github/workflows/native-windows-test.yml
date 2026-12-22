@@ -73,11 +73,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'updater tests failed' }
           Copy-Item experiments/native-window/updater/UPDATE-NATIVE-TEST.bat out/package/
           Copy-Item experiments/native-window/updater/START-NATIVE-TEST.bat out/package/
+          New-Item -ItemType Directory -Force out/present-probe | Out-Null
+          & cl.exe /nologo /std:c11 /O2 /DSDL_MAIN_HANDLED "/I$($sdl.DirectoryName)" "/I$($wgpu.DirectoryName)" experiments/native-window/present_probe.c /Fe:out/present-probe/present-probe.exe /Fo:out/present_probe.obj /link "$($sdlLib.FullName)" "$($wgpuLib.FullName)"
+          if ($LASTEXITCODE -ne 0) { throw 'present probe compilation failed' }
+          Copy-Item experiments/native-window/PRESENT-SERIAL.bat out/present-probe/
+          Copy-Item experiments/native-window/PRESENT-PARALLEL.bat out/present-probe/
           Copy-Item out/ui-surface.exe out/package/
           Get-ChildItem $sdlLib.DirectoryName -Filter '*.dll' | Copy-Item -Destination out/package/
           Get-ChildItem $ttfLib.DirectoryName -Filter '*.dll' | Copy-Item -Destination out/package/
           Get-ChildItem "$env:RUNNER_TEMP/wgpu" -Filter 'wgpu_native.dll' -Recurse | Copy-Item -Destination out/package/
           foreach ($name in @('SDL2.dll','SDL2_ttf.dll','wgpu_native.dll')) { if (!(Test-Path "out/package/$name")) { throw "Missing $name" } }
+          Copy-Item out/package/SDL2.dll out/present-probe/
+          Copy-Item out/package/wgpu_native.dll out/present-probe/
+          & out/present-probe/present-probe.exe --help
+          if ($LASTEXITCODE -ne 0) { throw 'present probe help failed' }
+          & out/present-probe/present-probe.exe --parallel 9
+          if ($LASTEXITCODE -ne 2) { throw 'present probe accepted invalid window count' }
           Copy-Item experiments/native-window/WINDOWS-TEST.txt out/package/README.txt
           Copy-Item experiments/native-window/compare_metrics.py out/package/compare_metrics.py
           foreach ($sdk in @('sdl','ttf','wgpu')) {
@@ -88,6 +99,9 @@ jobs:
               if (!(Test-Path $target)) { Copy-Item $_.FullName $target }
             }
           }
+          Copy-Item -Recurse out/package/licenses out/present-probe/licenses
+          Copy-Item experiments/native-window/PRESENT-PROBE.txt out/present-probe/README.txt
+          Compress-Archive out/present-probe/* out/YappyTuberPlus-present-probe.zip
           Compress-Archive out/package/* out/YappyTuberPlus-native-windows-test.zip
           $hash=(Get-FileHash out/YappyTuberPlus-native-windows-test.zip -Algorithm SHA256).Hash.ToLowerInvariant()
           [IO.File]::WriteAllText("$pwd/out/SHA256SUMS.txt", "$hash  YappyTuberPlus-native-windows-test.zip", [Text.Encoding]::ASCII)
@@ -134,13 +148,14 @@ jobs:
           if ($head -ne '${{ github.sha }}') { throw 'Branch moved since build started; refusing stale publication.' }
           New-Item -ItemType Directory -Force native-test-build | Out-Null
           Copy-Item out/YappyTuberPlus-native-windows-test.zip native-test-build/
+          Copy-Item out/YappyTuberPlus-present-probe.zip native-test-build/
           $file=Get-Item native-test-build/YappyTuberPlus-native-windows-test.zip
           $hash=(Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $manifest=@{version="native-test-e287965b-${{ github.run_id }}-${{ github.run_attempt }}";sha256=$hash;size=$file.Length;source_commit='${{ github.sha }}'} | ConvertTo-Json -Compress
           [IO.File]::WriteAllText("$pwd/native-test-build/manifest.json",$manifest,[Text.Encoding]::ASCII)
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add native-test-build/YappyTuberPlus-native-windows-test.zip native-test-build/manifest.json
+          git add native-test-build/YappyTuberPlus-native-windows-test.zip native-test-build/YappyTuberPlus-present-probe.zip native-test-build/manifest.json
           git commit -m 'Update experimental Windows test build'
           if ($LASTEXITCODE -ne 0) { throw 'Build commit failed' }
           git push origin HEAD:refs/heads/arena/e287965b-yappytuberplus
