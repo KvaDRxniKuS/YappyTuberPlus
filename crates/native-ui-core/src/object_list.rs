@@ -22,6 +22,10 @@ impl List {
     pub fn hit(&self,x:f32,y:f32)->Option<Hit>{
         self.rows.iter().find_map(|row|if row.toggle.contains(x,y){Some(Hit::Toggle(row.index))}else if row.bounds.contains(x,y){Some(Hit::Select(row.index))}else{None})
     }
+    pub fn reveal(&self,index:usize,count:usize)->usize {
+        if index>=count || self.capacity==0 {return self.offset;}
+        if index<self.offset {index} else if index>=self.offset.saturating_add(self.capacity) {index+1-self.capacity} else {self.offset}
+    }
     pub fn scroll(&self,delta:i32,count:usize)->usize {
         if delta>=0 {self.offset.saturating_sub(delta as usize).min(count.saturating_sub(self.capacity))}
         else {self.offset.saturating_add(delta.unsigned_abs() as usize).min(count.saturating_sub(self.capacity))}
@@ -34,7 +38,7 @@ impl List {
         assert_eq!(l.capacity,4);assert_eq!(l.hit(12.,40.),Some(Hit::Toggle(0)));assert_eq!(l.hit(40.,40.),Some(Hit::Select(0)));
         assert_eq!(l.hit(40.,120.),None);assert_eq!(l.scroll(-3,12),3);assert_eq!(l.scroll(i32::MIN,12),8);
         let last=List::new(panel,12,100,20.);assert_eq!(last.offset,8);assert_eq!(last.hit(40.,40.),Some(Hit::Select(8)));
-        assert_eq!(last.scroll(99,12),0);
+        assert_eq!(last.scroll(99,12),0);assert_eq!(last.reveal(2,12),2);assert_eq!(l.reveal(10,12),7);assert_eq!(l.reveal(99,12),0);
     }
     #[test] fn zero_space_and_small_lists_are_safe(){
         let panel=Rect{x:0.,y:0.,width:100.,height:15.};let l=List::new(panel,10,9,20.);assert!(l.rows.is_empty());assert!(l.hit(1.,1.).is_none());

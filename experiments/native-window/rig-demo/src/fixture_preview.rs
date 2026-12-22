@@ -100,6 +100,17 @@ pub fn clip_transform(scene:&FixtureGeometry,viewport:[f32;2],panel:Panel,scale:
     let result=[(scale*2./viewport[0] as f64) as f32,(-scale*2./viewport[1] as f64) as f32,(x*2./viewport[0] as f64-1.) as f32,(1.-y*2./viewport[1] as f64) as f32];
     if result.iter().any(|v|!v.is_finite()) {return Err("invalid fixture projection".into());} Ok(result)
 }
+/// Invert the same projection used for the shared frame. Points outside the
+/// scene panel are not picks, even when the canvas extends beyond the scissor.
+pub fn unproject(scene:&FixtureGeometry,viewport:[f32;2],panel:Panel,scale:f64,x:f32,y:f32)->Result<Option<[f64;2]>,String> {
+    let t=clip_transform(scene,viewport,panel,scale)?;
+    if !x.is_finite() || !y.is_finite() {return Err("invalid pointer".into());}
+    if x<panel.x || y<panel.y || x>=panel.x+panel.width || y>=panel.y+panel.height{return Ok(None);}
+    if t[0]==0. || t[1]==0. {return Err("invalid projection scale".into());}
+    let clipx=2.*x as f64/viewport[0] as f64-1.;let clipy=1.-2.*y as f64/viewport[1] as f64;
+    let result=[(clipx-t[2] as f64)/t[0] as f64,(clipy-t[3] as f64)/t[1] as f64];
+    if result.iter().any(|v|!v.is_finite()){return Err("invalid unprojected pointer".into());}Ok(Some(result))
+}
 /// Build one animated canvas-space frame, shared by all fixture windows.
 pub fn animated_points(scene:&FixtureGeometry,deltas:&[[f32;2]])->Result<Vec<Point>,String> {
     if !deltas.is_empty() && deltas.len()!=scene.triangles.len() {return Err("fixture frame topology mismatch".into());}
@@ -140,6 +151,10 @@ pub fn project_at_scale(scene:&FixtureGeometry,viewport:[f32;2],panel:Panel,scal
         for (viewport,panel,scale) in [([800.,600.],Panel{x:320.,y:0.,width:480.,height:600.},0.75),([1300.,730.],Panel{x:200.,y:40.,width:1100.,height:690.},0.75)] {
             let t=clip_transform(&scene,viewport,panel,scale).unwrap();
             let projected=project_at_scale(&scene,viewport,panel,scale).unwrap();
+            let pixel=[(500.*t[0]+t[2]+1.)*viewport[0]*0.5,(1.-(500.*t[1]+t[3]))*viewport[1]*0.5];
+            let back=unproject(&scene,viewport,panel,scale,pixel[0],pixel[1]).unwrap().unwrap();
+            assert!((back[0]-500.).abs()<0.001 && (back[1]-500.).abs()<0.001);
+            assert!(unproject(&scene,viewport,panel,scale,panel.x-1.,panel.y).unwrap().is_none());
             for i in [0,1,100,48599] {
                 let got=[frame[i].x*t[0]+t[2],frame[i].y*t[1]+t[3]];
                 let expected=[projected[i].x+deltas[i][0]*scale as f32*2./viewport[0],projected[i].y-deltas[i][1]*scale as f32*2./viewport[1]];

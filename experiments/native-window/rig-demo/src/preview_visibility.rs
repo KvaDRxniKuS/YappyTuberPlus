@@ -16,6 +16,7 @@ impl PreviewVisibility {
         let n=self.labels.len();if n==0{return;}
         self.selected=Some(match self.selected {None=>if backward {n-1}else{0},Some(i)=>if backward {(i+n-1)%n}else{(i+1)%n}});
     }
+    pub fn selected_index(&self)->Option<usize> {self.selected}
     pub fn len(&self)->usize {self.labels.len()}
     pub fn item(&self,i:usize)->Option<(&str,bool,bool)> {Some((self.labels.get(i)?,*self.hidden.get(i)?,self.selected==Some(i)))}
     pub fn select_index(&mut self,i:usize)->bool {if i>=self.labels.len(){return false;}self.selected=Some(i);true}

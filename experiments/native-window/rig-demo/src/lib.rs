@@ -37,6 +37,7 @@ pub mod twitch_worker;
 pub mod playback_diagnostics;
 pub mod preview_source;
 pub mod preview_visibility;
+pub mod preview_hit;
 use rig_core::{instances::{InstanceId,Instances},InputValues,RigPreset};
 
 pub struct Demo {instances:Instances,id:InstanceId}

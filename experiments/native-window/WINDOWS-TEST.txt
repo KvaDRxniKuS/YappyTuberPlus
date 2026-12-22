@@ -193,3 +193,10 @@ The list is not a model editor: it excludes groups and initially disabled or
 base-hidden objects, cannot force animation-hidden items visible, and never
 writes project files. Drag-to-reorder, hierarchy, accessibility and DPI/IME
 are not implemented or verified. F10/F11/F12 remain available.
+
+Ctrl+left click inside a model view selects the topmost non-hidden sprite
+triangle under the pointer; normal clicks still reach the model mouse input.
+The hit test uses animated geometry and draw order, not texture transparency or
+masks, so transparent/masked parts may select the front sprite. F10 and canvas
+selection reveal the selected item in each window's list. Ctrl+click can still
+be observed by a global mouse source. No edit or save is performed.
