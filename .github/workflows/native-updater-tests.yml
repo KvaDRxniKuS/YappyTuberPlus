@@ -40,8 +40,11 @@ jobs:
           $zone=Get-Content -LiteralPath $program -Stream Zone.Identifier -Raw
           if ($zone -notmatch 'ZoneId=3') { throw 'Internet origin mark missing' }
           if ([IO.File]::ReadAllText("$test/project.yappy.json") -cne '{"keep":true}' -or [IO.File]::ReadAllText("$test/metrics.csv") -cne 'keep this') { throw 'User file modified' }
-          & "$test/native-test-manager.exe" update
-          if ($LASTEXITCODE -ne 0) { throw 'Repeat update failed' }
+          $process=Start-Process -FilePath "$test/native-test-manager.exe" -ArgumentList 'update' -Wait -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
+          if ($process.ExitCode -ne 0) {
+            $details=((Get-Content $out -Raw)+' '+(Get-Content $err -Raw)).Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')
+            Write-Output "::error title=Repeat updater output::$details";throw 'Repeat update failed'
+          }
           if ([IO.File]::ReadAllText("$test/.yappytuber-native-test/current.txt") -cne $tag) { throw 'Repeat update changed tag unexpectedly' }
           $collision=Join-Path $env:RUNNER_TEMP 'native-updater-collision'
           New-Item -ItemType Directory "$collision/.yappytuber-native-test" -Force | Out-Null
