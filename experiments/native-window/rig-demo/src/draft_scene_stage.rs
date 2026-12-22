@@ -13,7 +13,29 @@ pub struct StagedScene {
     pub masks:AnimatedMasks,
     pub order:AnimatedOrder,
 }
+/// Candidate frame assembled from a caller-provided speculative rig frame.
+/// No mask cache, live playback or GPU state is modified by preparation.
+pub struct StagedFrame {
+    pub points:Vec<crate::fixture_preview::Point>,
+    pub order:Vec<u32>,
+    pub masks:Vec<crate::animated_masks::MaskUpdate>,
+    pub selection:Option<(String,[[f32;2];4])>,
+}
 impl StagedScene {
+    /// Assemble geometry, ordering, masks and selection against one explicit
+    /// speculative frame. The caller must supply a frame produced by a fork
+    /// with these base changes, and separately guard all live input/state epochs.
+    /// This operation does not commit the mask cache or publish a GPU frame.
+    pub fn render_frame(&self,source_scene:&StaticProject,visibility:&crate::preview_visibility::PreviewVisibility,frame:&rig_core::Frame)->Result<StagedFrame,String> {
+        if self.scene.draw_ids!=source_scene.draw_ids || self.scene.draws.len()!=source_scene.draws.len() {return Err("draft draw layout changed".into());}
+        if !frame.diagnostics.is_empty() {return Err(format!("animation diagnostics: {}",frame.diagnostics.join("; ")));}
+        let mut points=crate::animated_scene::evaluate(&self.scene,&self.inspection,&self.meshes,frame)?;
+        visibility.apply(&self.scene,&mut points)?;
+        let selection=crate::selection_frame::for_selection(&self.scene,&self.inspection,frame,&points,visibility);
+        let order=self.order.order(frame)?;
+        let masks=self.masks.prepare(frame)?;
+        Ok(StagedFrame{points,order,masks,selection})
+    }
     /// Project revisions must be unique for every replacement, including a
     /// reopen of identical content; equal poses alone cannot distinguish ABA.
     pub fn matches_source(&self,current_revision:u64,current:&Inspection)->bool {
@@ -52,6 +74,25 @@ pub fn prepare(revision:u64,current:&Inspection,draft:&Draft,path:Option<&Path>)
     let next=live.prepare(1.,Default::default()).unwrap();assert!((next.points[0].x-before.points[0].x-1.).abs()<0.001);assert_eq!(original.raw(),&p);
     let altered=serde_json::json!({"objects":[]});let altered=crate::project_inspect::inspect_reader(serde_json::to_vec(&altered).unwrap().as_slice()).unwrap();assert!(!candidate.matches_source(7,&altered));
     assert!(prepare(0,&original,&draft,None).is_err());
+ }
+ #[test] fn speculative_frame_uses_fork_and_preserves_visibility_and_live_clock(){
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut item=p["objects"][0].clone();item.as_object_mut().unwrap().remove("artMesh");item["script"]="y = time".into();p["objects"]=serde_json::json!([item]);
+    let bytes=serde_json::to_vec(&p).unwrap();let original=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();
+    let source=crate::static_project::from_inspection(&original).unwrap();
+    let mut visibility=crate::preview_visibility::PreviewVisibility::new(&source,&original).unwrap();assert!(visibility.select_index(0));
+    let mut live=crate::project_motion::ProjectMotion::from_inspection(&original).unwrap();live.tick(0.,Default::default()).unwrap();live.tick(1.,Default::default()).unwrap();
+    let id=p["objects"][0]["id"].as_str().unwrap();let x=p["objects"][0]["base"]["x"].as_f64().unwrap();
+    let mut draft=Draft::new(&p).unwrap();draft.set(id,Field::X,x+5.).unwrap();let candidate=prepare(4,&original,&draft,None).unwrap().unwrap();
+    let mut speculative=live.fork().unwrap();speculative.compare_and_update_bases(&candidate.changes).unwrap();
+    let frame=speculative.tick(2.,Default::default()).unwrap();let staged=candidate.render_frame(&source,&visibility,&frame).unwrap();
+    assert_eq!(staged.order.len(),1);assert_eq!(staged.selection.as_ref().unwrap().0,id);
+    let unchanged=live.tick(2.,Default::default()).unwrap();let old=crate::animated_scene::evaluate(&source,&original,&AnimatedMeshes::compile(&original).unwrap(),&unchanged).unwrap();
+    assert_eq!(frame.time,unchanged.time);assert_eq!(frame.seq,unchanged.seq);
+    assert!((staged.points[0].x-old[0].x-5.).abs()<0.001);
+    assert!(visibility.toggle_index(0));let hidden=candidate.render_frame(&source,&visibility,&frame).unwrap();assert_eq!(hidden.points[0].color[3],0.);
+    let mut bad=frame.clone();bad.diagnostics.push("invalid".into());assert!(candidate.render_frame(&source,&visibility,&bad).is_err());
+    assert_eq!(original.raw(),&p);assert!(candidate.matches_source(4,&original));
  }
  #[test] fn unsupported_binding_mutation_rejects_without_consuming_draft(){
     let p:serde_json::Value=serde_json::json!({"objects":[{"id":"a","base":{"x":1,"y":2,"rotation":0},"baseBindings":{"x":"mouse.x"}}]});
