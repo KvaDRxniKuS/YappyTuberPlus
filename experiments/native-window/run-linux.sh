@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# SDL2 must be built for the intended platform; no dependencies are downloaded.
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+SDL_CONFIG=${SDL_CONFIG:?Set SDL_CONFIG to the SDL2 installation sdl2-config}
+OUT="$ROOT/.cache/native-window"
+mkdir -p "$OUT"
+# sdl2-config is a trusted local SDK command; its output is compiler flags.
+read -r -a cflags <<<"$("$SDL_CONFIG" --cflags)"
+read -r -a libs <<<"$("$SDL_CONFIG" --static-libs)"
+gcc -std=c11 -O2 "${cflags[@]}" -c "$ROOT/experiments/native-window/sdl_host.c" -o "$OUT/sdl_host.o"
+ar rcs "$OUT/libhost.a" "$OUT/sdl_host.o"
+rustc --edition=2021 --crate-name native_ui_core --crate-type rlib "$ROOT/crates/native-ui-core/src/lib.rs" -o "$OUT/libnative_ui_core.rlib"
+link_args=()
+for arg in "${libs[@]}"; do link_args+=(-C "link-arg=$arg"); done
+rustc --edition=2021 "$ROOT/experiments/native-window/main.rs" --extern "native_ui_core=$OUT/libnative_ui_core.rlib" -L "native=$OUT" -l static=host "${link_args[@]}" -C link-arg=-lc -o "$OUT/native-window"
+"$OUT/native-window" "$@"

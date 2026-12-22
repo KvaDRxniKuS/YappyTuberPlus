@@ -1,0 +1,110 @@
+//! SDL2 software-window experiment. Deliberately not the application or a wgpu renderer.
+use native_ui_core::{dock::{self,Axis}, pointer::{Input,Kind,Router}, Layout, Node, PointerBehavior, Rect};
+use std::ffi::c_int;
+
+#[repr(C)]
+#[derive(Default)]
+struct Event { kind:c_int, x:c_int, y:c_int, width:c_int, height:c_int }
+unsafe extern "C" {
+    fn host_open()->c_int; fn host_close(); fn host_size(w:*mut c_int,h:*mut c_int);
+    fn host_event(event:*mut Event,timeout:c_int)->c_int; fn host_capture(enabled:c_int)->c_int;
+    fn host_begin(w:c_int,h:c_int)->c_int; fn host_rect(x:f32,y:f32,w:f32,h:f32,r:u8,g:u8,b:u8)->c_int;
+    fn host_present(); fn host_pixel(x:c_int,y:c_int,rgba:*mut u8)->c_int;
+    fn host_test_mouse(kind:c_int,x:c_int,y:c_int)->c_int;
+    fn host_test_focus_lost()->c_int; fn host_test_resize(width:c_int,height:c_int);
+}
+struct Host;
+impl Drop for Host { fn drop(&mut self) { unsafe { host_close() } } }
+fn rect(x:f32,y:f32,width:f32,height:f32)->Rect { Rect{x,y,width,height} }
+fn node(id:u64,parent:Option<usize>,bounds:Rect,pointer:PointerBehavior)->Node {Node{id,parent,bounds,pointer}}
+struct View { ratio:f32, router:Router, width:i32, height:i32 }
+impl View {
+    fn new()->Self { Self{ratio:0.4,router:Router::default(),width:800,height:600} }
+    fn refresh_size(&mut self) { unsafe { host_size(&mut self.width,&mut self.height) } }
+    fn layout(&self)->(Layout,Vec<Rect>) {
+        let vp=rect(0.,0.,self.width.max(0) as f32,self.height.max(0) as f32);
+        let nodes=vec![dock::Node{id:1,kind:dock::Kind::Split{axis:Axis::Horizontal,ratio:self.ratio,first:1,second:2}},
+          dock::Node{id:2,kind:dock::Kind::Leaf},dock::Node{id:3,kind:dock::Kind::Leaf}];
+        let bounds=dock::layout(vp,&nodes,0).unwrap();
+        let divider=rect(bounds[1].width-4.,0.,8.,vp.height);
+        let layout=Layout::new(vp,vec![node(1,None,vp,PointerBehavior::PassThrough),
+          node(2,Some(0),bounds[1],PointerBehavior::Target),node(3,Some(0),bounds[2],PointerBehavior::Target),
+          node(4,Some(0),divider,PointerBehavior::Target)]).unwrap();
+        (layout,vec![bounds[1],bounds[2],divider])
+    }
+    fn event(&mut self,e:&Event)->bool {
+        if e.kind==6 { self.router.cancel_all(); unsafe {host_capture(0)}; return false; }
+        if e.kind==2 {self.refresh_size();return true;}
+        let input=match e.kind {
+            3=>Input::Down{pointer:1,x:e.x as f32,y:e.y as f32},
+            4=>Input::Move{pointer:1,x:e.x as f32,y:e.y as f32},
+            5=>Input::Up{pointer:1,x:e.x as f32,y:e.y as f32}, _=>return false,
+        };
+        let (layout,_)=self.layout();
+        if let Ok(Some(routed))=self.router.route(&layout,input) {
+            if routed.kind==Kind::Down { unsafe {host_capture(1)}; }
+            if routed.kind==Kind::Up { unsafe {host_capture(0)}; }
+            if routed.target==4 && routed.kind==Kind::Move && self.width>0 {
+                self.ratio=(e.x as f32/self.width as f32).clamp(0.,1.); return true;
+            }
+        }
+        false
+    }
+    fn draw(&self)->Result<(),String> {
+        if self.width<=0 || self.height<=0 {return Ok(());}
+        let (layout,_)=self.layout();
+        if unsafe {host_begin(self.width,self.height)}==0 {return Err("SDL clear failed".into());}
+        for (i,color) in [(1,(115,55,60)),(2,(45,67,115)),(3,(180,180,180))] {
+            if let Some(b)=layout.clip(i) {
+                if unsafe {host_rect(b.x,b.y,b.width,b.height,color.0,color.1,color.2)}==0 {return Err("SDL rectangle failed".into());}
+            }
+        }
+        Ok(())
+    }
+}
+fn main()->Result<(),String> {
+    if unsafe {host_open()}==0 {unsafe{host_close()};return Err("cannot open SDL window".into());}
+    let _host=Host; let mut view=View::new();view.refresh_size();
+    if std::env::args().any(|arg| arg=="--smoke") {return smoke(&mut view);}
+    let mut dirty=true;
+    loop {
+        if dirty {view.draw()?;unsafe{host_present()};dirty=false;}
+        let mut event=Event::default();
+        if unsafe{host_event(&mut event,1000)}!=0 {
+            if event.kind==1 {break;}
+            dirty |= view.event(&event);
+        }
+    }
+    view.router.cancel_all();unsafe{host_capture(0)};Ok(())
+}
+fn smoke(view:&mut View)->Result<(),String> {
+    if view.width!=800 || view.height!=600 {return Err("unexpected test window size".into());}
+    view.draw()?;
+    let mut pixel=[0u8;4];
+    if unsafe{host_pixel(400,300,pixel.as_mut_ptr())}==0 || pixel!=[45,67,115,255] {return Err(format!("before drag: {pixel:?}"));}
+    // Synthetic events go through SDL's real queue and the host's normal translation.
+    for (kind,x) in [(3,320),(4,560),(5,560)] {if unsafe{host_test_mouse(kind,x,300)}==0 {return Err("SDL event injection failed".into());}}
+    let mut processed=0;
+    while processed<3 {
+        let mut e=Event::default();if unsafe{host_event(&mut e,1000)}==0 {return Err("event timeout".into());}
+        if (3..=5).contains(&e.kind) {processed+=1;} view.event(&e);
+    }
+    if (view.ratio-0.7).abs()>0.001 {return Err(format!("drag ratio {}",view.ratio));}
+    view.draw()?;
+    if unsafe{host_pixel(400,300,pixel.as_mut_ptr())}==0 || pixel!=[115,55,60,255] {return Err(format!("after drag: {pixel:?}"));}
+    // Losing focus during another drag cancels capture; later motion must not move it.
+    if unsafe{host_test_mouse(3,560,300)}==0 || unsafe{host_test_focus_lost()}==0
+        || unsafe{host_test_mouse(4,200,300)}==0 { return Err("focus test injection failed".into()); }
+    let mut saw_focus=false; let mut saw_move=false;
+    while !saw_move {
+        let mut e=Event::default(); if unsafe{host_event(&mut e,1000)}==0 {return Err("focus test timeout".into());}
+        if e.kind==6 {saw_focus=true;} if e.kind==4 {saw_move=true;} view.event(&e);
+    }
+    if !saw_focus || (view.ratio-0.7).abs()>0.001 {return Err("focus loss did not cancel drag".into());}
+    unsafe{host_test_resize(640,480)};
+    let mut resized=false;
+    for _ in 0..20 { let mut e=Event::default(); if unsafe{host_event(&mut e,100)}==0 {continue;}
+        view.event(&e); if e.kind==2 && view.width==640 && view.height==480 {resized=true;break;} }
+    if !resized {return Err("resize event missing".into());}
+    view.draw()?; unsafe {host_present()};println!("SDL dummy window: event queue, split drag, focus cancellation, resize and software pixels passed; no real display or wgpu surface tested");Ok(())
+}
