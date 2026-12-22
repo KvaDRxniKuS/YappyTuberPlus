@@ -1037,6 +1037,7 @@ npm run build:wasm
 - [ BROWSER_PRESET_ASSETS.md ](docs/BROWSER_PRESET_ASSETS.md)
 - [ MODULE_LAYOUT.md ](docs/MODULE_LAYOUT.md)
 - [Нативное приложение: план MVP](docs/NATIVE_APP_MVP_ROADMAP.md)
+- [Инвентаризация для нативного MVP](docs/NATIVE_MVP_FEATURE_INVENTORY.md)
 - [Нативные вычисления](docs/NATIVE_COMPUTE_ROADMAP.md)
 - [Роадмап ассистента](docs/ASSISTANT_ROADMAP.md)
 - [Аудит инструментов ассистента](docs/ASSISTANT_TOOL_AUDIT.md)
