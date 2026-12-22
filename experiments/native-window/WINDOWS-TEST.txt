@@ -167,3 +167,8 @@ close the dialog, wait for a comparable interval (for example 30 seconds),
 and press F8 again in each setup. Timing includes OS scheduling but excludes
 Twitch queue draining, GPU uploads, GPU time, display and OBS. The reported
 mask bytes are prepared CPU data, not a measured GPU bandwidth.
+
+Performance note: the Windows test build now uses optimized Rust code for the rig
+and UI; previous test builds used the Cargo debug profile. Please compare F8
+timings on the same project and check animation and masks visually. F8 CPU
+timings are not GPU timings or FPS.
