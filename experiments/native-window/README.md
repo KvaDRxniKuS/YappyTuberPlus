@@ -10,7 +10,7 @@ If OS mouse capture is unavailable a warning is printed; dragging outside the
 window is then not guaranteed.
 
 It does **not** use a wgpu surface, render a model, open projects, handle text,
-IME, pen, multiple windows, high-DPI/multi-monitor transitions, device loss,
+IME, pen, real high-DPI/multi-monitor transitions, device loss,
 OBS or persistence. It is not an MVP, a production fallback, a benchmark or a
 platform-library decision. The existing WebView application is unchanged.
 The software renderer is deliberately a temporary way to exercise the window
@@ -84,7 +84,7 @@ and the surface pipeline. It intentionally does **not** silently fall back to
 software if surface initialization fails. It is untested with a real surface:
 only compilation and the expected failure on SDL dummy have been checked.
 The GPU path has no device-loss recovery, DPI handling, text, real-model renderer, docking,
-multiwindow, or product integration. The first surface format is used without
+or product integration. Its multiwindow path remains untested on a real surface. The first surface format is used without
 color-management comparison. It must not be presented as a usable application.
 
 ```sh
@@ -125,3 +125,22 @@ package deliberately does not share the application's workspace or lockfile;
 it requires Cargo dependencies to be available. In this sandbox the optional
 `RIG_DEMO_OFFLINE_CONFIG` was set to a local path-patch config. This is not a
 reproducible release build and is not a Windows verification.
+
+### Experimental multiple views
+
+Press `N` in a visible experiment window to open an additional view, or reuse a
+previously closed (hidden) view. Each has its own split and pointer router;
+closing a child hides it and preserves its split for reopening, while closing
+the first window exits the experiment. The synthetic rig belongs to the one
+owner and is shared among visible views. It pauses only when all views are
+hidden or minimized. This is not tab detachment, docking, project ownership,
+independent simulations or the application's window model.
+
+The SDL dummy smoke `bash experiments/native-window/run-linux.sh --multi-smoke`
+checks synthetic interleaved pointer events, state isolation, hide/reopen and
+creation of an additional child. It does not test real OS focus, capture or
+monitors. In the experimental GPU path **each window currently creates a
+separate adapter/device/context**, without shared resources. This is not an
+acceptable production performance strategy and has not been run or measured on
+actual windows. Multiwindow GPU ownership, lifecycle and memory must be designed
+and validated before any production use; no performance claim is made.

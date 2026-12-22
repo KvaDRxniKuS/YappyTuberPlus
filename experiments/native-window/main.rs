@@ -4,14 +4,15 @@ use std::ffi::c_int;
 
 #[repr(C)]
 #[derive(Default)]
-struct Event { kind:c_int, x:c_int, y:c_int, width:c_int, height:c_int }
+struct Event { kind:c_int, x:c_int, y:c_int, width:c_int, height:c_int, window_id:u32 }
 unsafe extern "C" {
-    fn host_open()->c_int; fn host_close(); fn host_size(w:*mut c_int,h:*mut c_int);
+    fn host_open()->u32; fn host_open_child()->u32; fn host_select(id:u32)->c_int; fn host_hide(); fn host_show(); fn host_close(); fn host_size(w:*mut c_int,h:*mut c_int);
     fn host_event(event:*mut Event,timeout:c_int)->c_int; fn host_capture(enabled:c_int)->c_int;
     fn host_begin(w:c_int,h:c_int)->c_int; fn host_rect(x:f32,y:f32,w:f32,h:f32,r:u8,g:u8,b:u8)->c_int;
     fn host_present(); fn host_pixel(x:c_int,y:c_int,rgba:*mut u8)->c_int;
     fn host_test_mouse(kind:c_int,x:c_int,y:c_int)->c_int;
     fn host_test_focus_lost()->c_int; fn host_test_resize(width:c_int,height:c_int);
+    fn host_test_key_n()->c_int; fn host_test_close()->c_int;
     #[cfg(surface)] fn host_gpu_draw(vertices:*const f32,count:u32)->c_int;
 }
 struct Host;
@@ -88,13 +89,42 @@ impl View {
         }
     }
 }
+struct WindowView { id:u32, view:View, visible:bool, minimized:bool, dirty:bool }
+impl WindowView {
+    fn new(id:u32)->Self {let mut view=View::new();view.refresh_size();Self{id,view,visible:true,minimized:false,dirty:true}}
+    fn active(&self)->bool {self.visible && !self.minimized}
+}
+// Returns false only when the owner window or the application closes.
+fn dispatch(windows:&mut Vec<WindowView>,main_id:u32,e:&Event)->bool {
+    if e.kind==1 && (e.window_id==0 || e.window_id==main_id) {return false;}
+    if e.kind==9 {
+        if !windows.iter().any(|w|w.id==e.window_id && w.visible) {return true;}
+        if let Some(child)=windows.iter_mut().find(|w|w.id!=main_id && !w.visible) {
+            if unsafe{host_select(child.id)}!=0 {unsafe{host_show()};child.visible=true;child.minimized=false;child.view.refresh_size();child.dirty=true;}
+        } else {
+            let id=unsafe{host_open_child()};
+            if id!=0 {windows.push(WindowView::new(id));} else {eprintln!("second view unavailable; main window remains open");}
+        }
+        return true;
+    }
+    let Some(w)=windows.iter_mut().find(|w|w.id==e.window_id && w.visible) else{return true;};
+    if unsafe{host_select(w.id)}==0 {return true;}
+    if e.kind==1 {w.view.router.cancel_all();unsafe{host_capture(0);host_hide()};w.visible=false;w.dirty=false;return true;}
+    if e.kind==7 {w.minimized=true;w.view.router.cancel_all();unsafe{host_capture(0)};}
+    if e.kind==8 {w.minimized=false;w.view.refresh_size();w.dirty=true;}
+    w.dirty |= w.view.event(e);
+    true
+}
 fn main()->Result<(),String> {
-    if unsafe {host_open()}==0 {unsafe{host_close()};return Err("cannot open SDL window".into());}
-    let _host=Host; let mut view=View::new();view.refresh_size();
+    let main_id=unsafe {host_open()};
+    if main_id==0 {unsafe{host_close()};return Err("cannot open SDL window".into());}
+    let _host=Host;let mut windows=vec![WindowView::new(main_id)];
     #[cfg(not(surface))]
-    if std::env::args().any(|arg| arg=="--smoke") {return smoke(&mut view);}
+    if std::env::args().any(|arg|arg=="--smoke") {return smoke(&mut windows[0].view);}
+    #[cfg(not(surface))]
+    if std::env::args().any(|arg|arg=="--multi-smoke") {return multi_smoke(&mut windows,main_id);}
     #[cfg(surface)]
-    if std::env::args().any(|arg| arg=="--smoke") {return Err("software smoke not supported on surface".into());}
+    if std::env::args().any(|arg|arg.ends_with("smoke")) {return Err("software smoke not supported on surface".into());}
     #[cfg(surface)]
     let mut demo=native_window_rig_demo::Demo::new()?;
     #[cfg(surface)]
@@ -102,40 +132,40 @@ fn main()->Result<(),String> {
     #[cfg(surface)]
     let mut next_tick=started;
     #[cfg(surface)]
-    let mut minimized=false;
-    let mut dirty=true;
+    let mut sim_active=true;
     loop {
         #[cfg(surface)]
-        if !minimized && std::time::Instant::now()>=next_tick {
-            let now=std::time::Instant::now();
-            view.pose_x=demo.tick(now.duration_since(started).as_secs_f64())?;
-            dirty=true;
-            // Drop missed frames instead of accumulating work after a stall.
+        if sim_active && std::time::Instant::now()>=next_tick {
+            let now=std::time::Instant::now();let pose=demo.tick(now.duration_since(started).as_secs_f64())?;
+            for w in windows.iter_mut().filter(|w|w.active()) {w.view.pose_x=pose;w.dirty=true;}
             next_tick=now+std::time::Duration::from_nanos(16_666_667);
         }
-        #[cfg(surface)]
-        if minimized { dirty=false; }
-        if dirty {
-            let drawn=view.draw()?;
+        for w in windows.iter_mut().filter(|w|w.active() && w.dirty) {
+            if unsafe{host_select(w.id)}==0 {return Err("window disappeared".into());}
+            let drawn=w.view.draw()?;
             #[cfg(not(surface))] if drawn {unsafe{host_present()};}
-            dirty=!drawn;
+            w.dirty=!drawn;
         }
-        let mut event=Event::default();
         #[cfg(not(surface))]
-        let timeout=if dirty {100} else {1000};
+        let timeout=if windows.iter().any(|w|w.active() && w.dirty){100}else{1000};
         #[cfg(surface)]
-        let timeout=if minimized {1000} else {let remaining=next_tick.saturating_duration_since(std::time::Instant::now());
+        let timeout=if !sim_active {1000} else {let remaining=next_tick.saturating_duration_since(std::time::Instant::now());
             (remaining.as_millis().saturating_add(1).min(1000)) as i32};
+        let mut event=Event::default();
         if unsafe{host_event(&mut event,timeout)}!=0 {
-            if event.kind==1 {break;}
+            if !dispatch(&mut windows,main_id,&event) {break;}
             #[cfg(surface)]
-            if event.kind==7 && !minimized {demo.pause()?;minimized=true;view.router.cancel_all();unsafe{host_capture(0)};}
-            #[cfg(surface)]
-            if event.kind==8 && minimized {demo.play()?;minimized=false;next_tick=std::time::Instant::now();view.refresh_size();dirty=true;}
-            dirty |= view.event(&event);
+            {
+                let active=windows.iter().any(WindowView::active);
+                if active!=sim_active {
+                    if active {demo.play()?;next_tick=std::time::Instant::now();} else {demo.pause()?;}
+                    sim_active=active;
+                }
+            }
         }
     }
-    view.router.cancel_all();unsafe{host_capture(0)};Ok(())
+    for w in &mut windows {unsafe{host_select(w.id)};w.view.router.cancel_all();unsafe{host_capture(0)};}
+    Ok(())
 }
 #[cfg(not(surface))]
 fn smoke(view:&mut View)->Result<(),String> {
@@ -168,4 +198,45 @@ fn smoke(view:&mut View)->Result<(),String> {
         view.event(&e); if e.kind==2 && view.width==640 && view.height==480 {resized=true;break;} }
     if !resized {return Err("resize event missing".into());}
     view.draw()?; unsafe {host_present()};println!("SDL dummy window: event queue, split drag, focus cancellation, resize and software pixels passed; no real display or wgpu surface tested");Ok(())
+}
+
+#[cfg(not(surface))]
+fn multi_smoke(windows:&mut Vec<WindowView>,main_id:u32)->Result<(),String> {
+    fn pump(windows:&mut Vec<WindowView>,main_id:u32,kind:i32,id:u32)->Result<(),String> {
+        for _ in 0..50 {
+            let mut e=Event::default();
+            if unsafe{host_event(&mut e,100)}==0 {continue;}
+            if !dispatch(windows,main_id,&e) {return Err("unexpected owner close".into());}
+            if e.kind==kind && e.window_id==id {return Ok(());}
+        }
+        Err(format!("event {kind} for window {id} missing"))
+    }
+    assert_ne!(unsafe{host_test_key_n()},0);pump(windows,main_id,9,main_id)?;
+    if windows.len()!=2 {return Err("child not created".into());}
+    let child_id=windows[1].id;
+    // Drag the child divider via the queue. The owner ratio must not change.
+    assert_ne!(unsafe{host_select(child_id)},0);
+    for (kind,x) in [(3,320),(4,560),(5,560)] {assert_ne!(unsafe{host_test_mouse(kind,x,300)},0);}
+    for kind in [3,4,5] {pump(windows,main_id,kind,child_id)?;}
+    if (windows[0].view.ratio-0.4).abs()>0.001 || (windows[1].view.ratio-0.7).abs()>0.001 {return Err("views share divider state".into());}
+    // Each window retains its own pointer capture even with interleaved input.
+    assert_ne!(unsafe{host_select(main_id)},0);assert_ne!(unsafe{host_test_mouse(3,320,300)},0);
+    assert_ne!(unsafe{host_select(child_id)},0);assert_ne!(unsafe{host_test_mouse(3,560,300)},0);
+    pump(windows,main_id,3,main_id)?;pump(windows,main_id,3,child_id)?;
+    assert_ne!(unsafe{host_select(main_id)},0);assert_ne!(unsafe{host_test_mouse(4,400,300)},0);assert_ne!(unsafe{host_test_mouse(5,400,300)},0);
+    assert_ne!(unsafe{host_select(child_id)},0);assert_ne!(unsafe{host_test_mouse(4,480,300)},0);assert_ne!(unsafe{host_test_mouse(5,480,300)},0);
+    pump(windows,main_id,4,main_id)?;pump(windows,main_id,5,main_id)?;
+    pump(windows,main_id,4,child_id)?;pump(windows,main_id,5,child_id)?;
+    if (windows[0].view.ratio-0.5).abs()>0.001 || (windows[1].view.ratio-0.6).abs()>0.001 {return Err("pointer captures crossed windows".into());}
+    // Close hides the child and a later open reuses its state and identity.
+    assert_ne!(unsafe{host_select(child_id)},0);assert_ne!(unsafe{host_test_close()},0);pump(windows,main_id,1,child_id)?;
+    if windows[1].visible {return Err("child was not hidden".into());}
+    assert_ne!(unsafe{host_select(main_id)},0);assert_ne!(unsafe{host_test_key_n()},0);pump(windows,main_id,9,main_id)?;
+    if windows.len()!=2 || windows[1].id!=child_id || !windows[1].visible || (windows[1].view.ratio-0.6).abs()>0.001 {
+        return Err("child state lost on reopen".into());
+    }
+    // N with no hidden views creates another child, rather than imposing a fixed count.
+    assert_ne!(unsafe{host_select(main_id)},0);assert_ne!(unsafe{host_test_key_n()},0);pump(windows,main_id,9,main_id)?;
+    if windows.len()!=3 || windows[2].id==child_id {return Err("additional child not created".into());}
+    println!("SDL dummy multiwindow: independent drag, capture, hide/reopen and additional view passed; not a real multi-monitor test");Ok(())
 }
