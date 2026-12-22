@@ -50,9 +50,9 @@ jobs:
           $env:CARGO_TARGET_DIR = "$pwd/out/cargo"
           cargo build --manifest-path experiments/native-window/rig-demo/Cargo.toml --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'cargo failed' }
-          rustc --target x86_64-pc-windows-msvc --edition=2021 --crate-name native_ui_core --crate-type rlib crates/native-ui-core/src/lib.rs -o out/native_ui_core.rlib
+          rustc --target x86_64-pc-windows-msvc --edition=2021 --crate-name native_ui_core --crate-type rlib crates/native-ui-core/src/lib.rs -o out/libnative_ui_core.rlib
           if ($LASTEXITCODE -ne 0) { throw 'UI core failed' }
-          rustc --target x86_64-pc-windows-msvc --edition=2021 --cfg surface -A dead_code experiments/native-window/main.rs --extern "native_ui_core=$pwd/out/native_ui_core.rlib" --extern "native_window_rig_demo=$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/debug/native_window_rig_demo.rlib" -L "dependency=$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/debug/deps" -L "dependency=$env:CARGO_TARGET_DIR/debug/deps" -L "native=$pwd/out" -l static=native_host -C "link-arg=$($sdlLib.FullName)" -C "link-arg=$($ttfLib.FullName)" -C "link-arg=$($wgpuLib.FullName)" -o out/ui-surface.exe 2>out/link-errors.txt
+          rustc --target x86_64-pc-windows-msvc --edition=2021 --cfg surface -A dead_code experiments/native-window/main.rs --extern "native_ui_core=$pwd/out/libnative_ui_core.rlib" --extern "native_window_rig_demo=$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/debug/native_window_rig_demo.rlib" -L "dependency=$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/debug/deps" -L "dependency=$env:CARGO_TARGET_DIR/debug/deps" -L "native=$pwd/out" -l static=native_host -C "link-arg=$($sdlLib.FullName)" -C "link-arg=$($ttfLib.FullName)" -C "link-arg=$($wgpuLib.FullName)" -o out/ui-surface.exe 2>out/link-errors.txt
           if ($LASTEXITCODE -ne 0) { $detail = (Get-Content out/link-errors.txt -Raw).Replace("%", "%25").Replace("`r", "%0D").Replace("`n", "%0A"); Write-Output "::error title=Linker output::$detail"; throw 'prototype link failed' }
           New-Item -ItemType Directory -Force out/package | Out-Null
           Copy-Item out/ui-surface.exe out/package/
