@@ -92,6 +92,7 @@ void host_close(void) {
     selected=NULL;text_owner=0;if(font){TTF_CloseFont(font);font=NULL;}if(ttf_initialized){TTF_Quit();ttf_initialized=0;}SDL_Quit();
 }
 void host_size(int *w,int *h) {SDL_GetWindowSize(selected->window,w,h);}
+void host_set_title(const char *title) {if(selected && title) SDL_SetWindowTitle(selected->window,title);}
 /* Events carry their window identity; routing and per-window capture live in Rust. */
 int host_event(HostEvent *out,int timeout) {
     SDL_Event e;if(!SDL_WaitEventTimeout(&e,timeout))return 0;

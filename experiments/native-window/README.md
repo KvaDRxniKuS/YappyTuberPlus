@@ -135,3 +135,13 @@ success does not verify ABI, text, GPU presentation, multiwindow, IME or
 licensing/redistribution. Before any test distribution, select and verify
 compatible official SDKs, runtime DLLs and licenses, and provide a font via
 `NATIVE_UI_FONT`. The executable is only the synthetic demo, not the product.
+
+## Per-window diagnostics
+
+In GPU mode each visible window updates its title roughly once a second with
+its own successful surface `present` calls per second, average/maximum wall time
+of the draw call, and temporary acquire retries. Wall time includes CPU work
+and any blocking; it is neither GPU execution time nor physical display FPS.
+The simulation targets roughly 60 ticks/s; the counter is not a benchmark or an
+OBS measurement. Counters reset after hide/minimize/restore. Compare windows
+without assuming RTSS reports each surface separately.

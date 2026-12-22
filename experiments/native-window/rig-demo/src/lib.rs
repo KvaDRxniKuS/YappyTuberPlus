@@ -1,5 +1,6 @@
 //! A deliberately tiny synthetic rig, not an existing project loader.
 pub mod text;
+pub mod frame_stats;
 use rig_core::{instances::{InstanceId,Instances},InputValues,RigPreset};
 
 pub struct Demo {instances:Instances,id:InstanceId}
