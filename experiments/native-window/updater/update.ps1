@@ -121,7 +121,7 @@ try {
     $pointer=Join-Path $homeDir 'current.txt';Ensure-NotReparse $pointer
     $tempPointer=Join-Path $stage 'current.txt'
     [IO.File]::WriteAllText($tempPointer,$tag,[Text.Encoding]::ASCII)
-    if (Test-Path -LiteralPath $pointer) { [IO.File]::Replace($tempPointer,$pointer,$null) } else { [IO.File]::Move($tempPointer,$pointer) }
+    if (Test-Path -LiteralPath $pointer) { [IO.File]::Replace($tempPointer,$pointer,(Join-Path $stage 'previous-pointer.txt')) } else { [IO.File]::Move($tempPointer,$pointer) }
     Write-Host "Installed: $tag"
     Write-Host 'Existing projects, CSV files and previous prototype versions were not modified.'
     Write-Host 'This is unsigned experimental software. Hash verification is not a malware scan.'
