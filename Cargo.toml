@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/rig-core"]
+members = ["crates/rig-core", "crates/native-ui-core"]
 exclude = ["src-tauri"]
 resolver = "2"
 
