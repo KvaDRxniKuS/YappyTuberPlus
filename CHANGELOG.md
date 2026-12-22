@@ -1732,3 +1732,5 @@
   `wgpu`-поверхности, Windows или существующего приложения.
 - Добавлен отдельный черновой SDL/`wgpu-native` surface-стенд; в этом окружении
   проверены лишь компиляция и ожидаемый отказ dummy backend, не показ окна.
+- Экспериментальная связка Rust UI, SDL-событий и `wgpu` surface pipeline;
+  сам pipeline проверен offscreen на SwiftShader, реальный surface не проверен.

@@ -8,6 +8,13 @@ typedef struct { int kind, x, y, width, height; } HostEvent;
 static SDL_Window *window;
 static SDL_Renderer *renderer;
 static Uint32 window_id;
+#ifdef HOST_WGPU
+static void *surface;
+void *surface_create(SDL_Window *window);
+int surface_draw(void *ctx, SDL_Window *window, const float *vertices, uint32_t count);
+void surface_destroy(void *ctx);
+int host_gpu_draw(const float *vertices, uint32_t count) {return surface_draw(surface,window,vertices,count);}
+#endif
 
 int host_open(void) {
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0) goto fail;
@@ -15,14 +22,22 @@ int host_open(void) {
         SDL_WINDOWPOS_CENTERED, 800, 600, SDL_WINDOW_RESIZABLE);
     if (!window) goto fail;
     window_id = SDL_GetWindowID(window);
+#ifdef HOST_WGPU
+    surface=surface_create(window);
+    if (!surface) { fprintf(stderr, "wgpu surface unavailable; no automatic fallback\n"); goto fail; }
+#else
     renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
     if (!renderer) goto fail;
+#endif
     return 1;
 fail:
     fprintf(stderr, "SDL initialization: %s\n", SDL_GetError());
     return 0;
 }
 void host_close(void) {
+#ifdef HOST_WGPU
+    surface_destroy(surface);surface=NULL;
+#endif
     if (renderer) SDL_DestroyRenderer(renderer);
     if (window) SDL_DestroyWindow(window);
     renderer = NULL; window = NULL; SDL_Quit();

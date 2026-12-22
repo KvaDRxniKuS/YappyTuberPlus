@@ -1,4 +1,4 @@
-//! SDL2 software-window experiment. Deliberately not the application or a wgpu renderer.
+//! SDL2 window experiment. Optional wgpu surface; never the application.
 use native_ui_core::{dock::{self,Axis}, pointer::{Input,Kind,Router}, Layout, Node, PointerBehavior, Rect};
 use std::ffi::c_int;
 
@@ -12,6 +12,7 @@ unsafe extern "C" {
     fn host_present(); fn host_pixel(x:c_int,y:c_int,rgba:*mut u8)->c_int;
     fn host_test_mouse(kind:c_int,x:c_int,y:c_int)->c_int;
     fn host_test_focus_lost()->c_int; fn host_test_resize(width:c_int,height:c_int);
+    #[cfg(surface)] fn host_gpu_draw(vertices:*const f32,count:u32)->c_int;
 }
 struct Host;
 impl Drop for Host { fn drop(&mut self) { unsafe { host_close() } } }
@@ -50,8 +51,9 @@ impl View {
         }
         false
     }
-    fn draw(&self)->Result<(),String> {
-        if self.width<=0 || self.height<=0 {return Ok(());}
+    #[cfg(not(surface))]
+    fn draw(&self)->Result<bool,String> {
+        if self.width<=0 || self.height<=0 {return Ok(false);}
         let (layout,_)=self.layout();
         if unsafe {host_begin(self.width,self.height)}==0 {return Err("SDL clear failed".into());}
         for (i,color) in [(1,(115,55,60)),(2,(45,67,115)),(3,(180,180,180))] {
@@ -59,24 +61,46 @@ impl View {
                 if unsafe {host_rect(b.x,b.y,b.width,b.height,color.0,color.1,color.2)}==0 {return Err("SDL rectangle failed".into());}
             }
         }
-        Ok(())
+        Ok(true)
+    }
+    #[cfg(surface)]
+    fn draw(&self)->Result<bool,String> {
+        use native_ui_core::paint::{Rectangle,rectangles};
+        if self.width<=0 || self.height<=0 {return Ok(false);}
+        let (layout,_)=self.layout();
+        let commands=[Rectangle{node:1,color:[115./255.,55./255.,60./255.,1.]},
+            Rectangle{node:2,color:[45./255.,67./255.,115./255.,1.]},
+            Rectangle{node:3,color:[180./255.,180./255.,180./255.,1.]}];
+        let vertices=rectangles(&layout,&commands).map_err(|e|format!("invalid UI geometry: {e:?}"))?;
+        let count=u32::try_from(vertices.len()).map_err(|_|"too many vertices")?;
+        match unsafe {host_gpu_draw(vertices.as_ptr().cast(),count)} {
+            1=>Ok(true),0=>Ok(false),_=>Err("wgpu surface draw failed".into())
+        }
     }
 }
 fn main()->Result<(),String> {
     if unsafe {host_open()}==0 {unsafe{host_close()};return Err("cannot open SDL window".into());}
     let _host=Host; let mut view=View::new();view.refresh_size();
+    #[cfg(not(surface))]
     if std::env::args().any(|arg| arg=="--smoke") {return smoke(&mut view);}
+    #[cfg(surface)]
+    if std::env::args().any(|arg| arg=="--smoke") {return Err("software smoke not supported on surface".into());}
     let mut dirty=true;
     loop {
-        if dirty {view.draw()?;unsafe{host_present()};dirty=false;}
+        if dirty {
+            let drawn=view.draw()?;
+            #[cfg(not(surface))] if drawn {unsafe{host_present()};}
+            dirty=!drawn;
+        }
         let mut event=Event::default();
-        if unsafe{host_event(&mut event,1000)}!=0 {
+        if unsafe{host_event(&mut event,if dirty {100} else {1000})}!=0 {
             if event.kind==1 {break;}
             dirty |= view.event(&event);
         }
     }
     view.router.cancel_all();unsafe{host_capture(0)};Ok(())
 }
+#[cfg(not(surface))]
 fn smoke(view:&mut View)->Result<(),String> {
     if view.width!=800 || view.height!=600 {return Err("unexpected test window size".into());}
     view.draw()?;

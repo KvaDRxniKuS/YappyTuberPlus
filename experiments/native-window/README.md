@@ -52,8 +52,9 @@ Artifacts stay in `.cache/native-window` and the script downloads nothing.
 `wgpu_surface.c` is a separate, preliminary SDL + `wgpu-native` surface
 experiment. It creates a window, requests an adapter compatible with its native
 surface, selects a reported format and alpha mode, clears and presents on expose
-or resize, and waits for events while idle. It is **not connected** to the Rust
-UI experiment above, and draws no UI or model. It has no device-loss recovery,
+or resize, and waits for events while idle. The standalone clear-only probe remains separate; an additional experimental
+executable connects the same surface implementation to Rust UI rectangles and
+the SDL input loop, but draws no model. It has no device-loss recovery,
 DPI scaling, animations, multiwindow, or production error handling. A lost
 surface is fatal; timeout/outdated acquisition is retried. There is no automatic
 fallback. Never use it to replace the existing application.
@@ -74,3 +75,33 @@ syntax check only; **none has been built with its real platform headers or run**
 The Windows branch is preparation, not a Windows build or test. Actual surface
 creation, present, resize, visual output, DPI, device-loss and cleanup remain
 unverified. No inference about GPU performance or OBS is possible.
+
+## Rust UI with the experimental `wgpu` surface
+
+`run-ui-surface-linux.sh` builds a separate executable combining SDL events,
+Rust split layout and pointer routing, `native-ui-core` rectangle vertices,
+and the surface pipeline. It intentionally does **not** silently fall back to
+software if surface initialization fails. It is untested with a real surface:
+only compilation and the expected failure on SDL dummy have been checked.
+The GPU path has no device-loss recovery, DPI handling, text, model, docking,
+multiwindow, or product integration. The first surface format is used without
+color-management comparison. It must not be presented as a usable application.
+
+```sh
+SDL_CONFIG=/path/to/sdl2-config WGPU_SDK=/path/to/sdk \
+  bash experiments/native-window/run-ui-surface-linux.sh
+```
+
+The exact pipeline's shader, vertex upload, draw encoding and alpha blending
+are tested offscreen with synthetic Rust layout/input, but not with SDL window
+presentation. The following sandbox example passed on software SwiftShader:
+
+```sh
+SDL_CONFIG="$PWD/.cache/sdl-research/build/install/bin/sdl2-config" \
+WGPU_SDK="$PWD/.cache/wgpu-probe/package" \
+VK_ICD_FILENAMES=/tmp/vk_swiftshader_icd.json LD_LIBRARY_PATH=/tmp LP_NUM_THREADS=2 \
+  bash experiments/native-window/run-pipeline-smoke-linux.sh
+```
+
+These paths are examples for the ephemeral sandbox, not installation commands.
+The offscreen test is not a performance, real GPU, surface or Windows test.
