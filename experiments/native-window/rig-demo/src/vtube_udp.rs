@@ -2,7 +2,11 @@
 //! ticks it once per shared project frame; this module never writes project data.
 use crate::vtube_input::Endpoint;
 use std::{io,net::{IpAddr,Ipv4Addr,SocketAddr,UdpSocket}};
-pub struct VtubeUdp {socket:UdpSocket,target:SocketAddr,learned:Option<IpAddr>,broadcast:bool,next_hello:f64,last_time:f64,hello:Vec<u8>,warned:bool}
+// A candidate project may reuse a matching socket without closing the current
+// project first. Shared handles live only on the GUI thread.
+#[derive(Clone)]
+pub struct VtubeUdp {endpoint:Endpoint, inner:std::rc::Rc<std::cell::RefCell<Transport>>}
+struct Transport {socket:UdpSocket,target:SocketAddr,learned:Option<IpAddr>,broadcast:bool,next_hello:f64,last_time:f64,hello:Vec<u8>,warned:bool}
 impl VtubeUdp {
  pub fn open(endpoint:&Endpoint)->Result<Self,String>{
     let socket=UdpSocket::bind((Ipv4Addr::UNSPECIFIED,endpoint.listen_port)).map_err(|e|format!("VTube Studio: порт {}: {e}",endpoint.listen_port))?;
@@ -10,11 +14,25 @@ impl VtubeUdp {
     socket.set_broadcast(true).map_err(|e|format!("VTube Studio: {e}"))?;
     let actual=socket.local_addr().map_err(|e|format!("VTube Studio: {e}"))?.port();
     let hello=format!("{{\"messageType\":\"iOSTrackingDataRequest\",\"time\":1,\"sentBy\":\"YappyTuberPlus\",\"ports\":[{actual}]}}").into_bytes();
-    Ok(Self{socket,target:SocketAddr::new(endpoint.target,endpoint.port),learned:None,broadcast:endpoint.target==IpAddr::V4(Ipv4Addr::BROADCAST),next_hello:0.,last_time:0.,hello,warned:false})
+    Ok(Self{endpoint:endpoint.clone(),inner:std::rc::Rc::new(std::cell::RefCell::new(Transport{socket,target:SocketAddr::new(endpoint.target,endpoint.port),learned:None,broadcast:endpoint.target==IpAddr::V4(Ipv4Addr::BROADCAST),next_hello:0.,last_time:0.,hello,warned:false}))})
  }
+ /// Reuse only exactly matching settings. No state is changed until the new
+ /// project has successfully prepared and becomes the active owner.
+ pub fn open_reusing(endpoint:&Endpoint,old:&[Self])->Result<Self,String>{
+    if let Some(existing)=old.iter().find(|v|v.endpoint==*endpoint){return Ok(existing.clone());}
+    Self::open(endpoint)
+ }
+ /// The new project's elapsed clock starts at zero, independently of the old
+ /// project's age. Call only after the transition has committed.
+ pub fn restart_clock(&mut self){let mut inner=self.inner.borrow_mut();inner.last_time=0.;inner.next_hello=0.;}
  /// Send periodic handshake and pass up to 64 packets to the caller. Malformed
  /// packets return false and cannot select a learned sender. No network wait.
  pub fn poll<F>(&mut self,now:f64,mut ingest:F)->Result<(),String> where F:FnMut(&[u8])->bool {
+    let mut transport=self.inner.borrow_mut();transport.poll(now,&mut ingest)
+ }
+}
+impl Transport {
+ fn poll<F>(&mut self,now:f64,ingest:&mut F)->Result<(),String> where F:FnMut(&[u8])->bool {
     if !now.is_finite()||now<self.last_time{return Err("VTube Studio: invalid transport clock".into());}self.last_time=now;
     if now>=self.next_hello {
         let target=self.learned.map(|ip|SocketAddr::new(ip,self.target.port())).unwrap_or(self.target);
@@ -42,4 +60,17 @@ impl VtubeUdp {
     transport.poll(0.,|_|false).unwrap();let mut hello=[0u8;512];let (len,from)=server.recv_from(&mut hello).unwrap();let value:serde_json::Value=serde_json::from_slice(&hello[..len]).unwrap();assert_eq!(value["messageType"],"iOSTrackingDataRequest");assert_eq!(value["ports"][0],from.port());
     server.send_to(br#"{"Rotation":{"x":20}}"#,from).unwrap();let mut received=false;transport.poll(0.1,|bytes|{received=crate::vtube_input::parse_frame(bytes).is_ok();received}).unwrap();assert!(received);assert!(transport.poll(0.05,|_|true).is_err());
  }
+ #[test] fn reuse_keeps_socket_alive_and_restarts_only_after_commit(){
+    let server=UdpSocket::bind((Ipv4Addr::LOCALHOST,0)).unwrap();
+    let reserved=UdpSocket::bind((Ipv4Addr::LOCALHOST,0)).unwrap();let port=reserved.local_addr().unwrap().port();drop(reserved);
+    let endpoint=Endpoint{listen_port:port,target:IpAddr::V4(Ipv4Addr::LOCALHOST),port:server.local_addr().unwrap().port()};
+    let mut old=VtubeUdp::open(&endpoint).unwrap();old.poll(10.,|_|false).unwrap();
+    let mut candidate=VtubeUdp::open_reusing(&endpoint,&[old.clone()]).unwrap();
+    assert!(candidate.poll(0.,|_|false).is_err()); // failed candidate must not alter old clock
+    old.poll(11.,|_|false).unwrap();drop(old);
+    candidate.restart_clock();candidate.poll(0.,|_|false).unwrap();
+    assert!(VtubeUdp::open(&endpoint).is_err());drop(candidate);
+    assert!(VtubeUdp::open(&endpoint).is_ok());
+ }
+
 }

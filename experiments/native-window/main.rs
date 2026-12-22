@@ -505,13 +505,22 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                         let animation_result=native_window_rig_demo::project_playback::ProjectPlayback::new(scene.clone(),inspection).and_then(|mut playback|{
                             let mouse=if playback.needs_mouse(){Some(GlobalMouse::open()?)}else{None};
                             let microphone=if playback.needs_microphone(){Some(Microphone::open()?)}else{None};
-                            let trackers=playback.vtube_endpoints().iter().map(native_window_rig_demo::vtube_udp::VtubeUdp::open).collect::<Result<Vec<_>,_>>()?;
+                            let endpoints=playback.vtube_endpoints();
+                            // The existing project keeps its sockets while the candidate is
+                            // prepared. Identical endpoints share a lease for the transition.
+                            let old=PROJECT_ANIMATION.with(|slot|slot.borrow().as_ref().map(|a|a.trackers.clone()).unwrap_or_default());
+                            let mut trackers=Vec::new();
+                            for endpoint in &endpoints {
+                                if endpoints.iter().filter(|other|other.listen_port==endpoint.listen_port).count()>1 {return Err(format!("VTube Studio: порт {} используется несколькими модулями",endpoint.listen_port));}
+                                trackers.push(native_window_rig_demo::vtube_udp::VtubeUdp::open_reusing(endpoint,&old)?);
+                            }
                             let frame=playback.prepare(0.,Default::default())?;
                             if frame.points.is_empty(){return Err("empty animated scene".into());}
                             Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse})
                         });
                         let animation_error=animation_result.as_ref().err().cloned();
-                        let animation=animation_result.ok();let animated=animation.is_some();
+                        let mut animation=animation_result.ok();let animated=animation.is_some();
+                        if let Some(a)=&mut animation {for tracker in &mut a.trackers {tracker.restart_clock();}}
                         PROJECT_SOURCE.with(|s|s.borrow_mut().clear());PROJECT_STATIC.with(|s|*s.borrow_mut()=Some((revision,scene)));PROJECT_ANIMATION.with(|s|*s.borrow_mut()=animation);
                         PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
                         if animated {std::ffi::CString::new("Экспериментальная анимация ограниченного проекта: скрипты, меши и маски-фигуры без растушёвки. Мышь, микрофон по умолчанию, виземы и VTube Studio поддерживаются экспериментально; прочие внешние источники и управление ручными входами пока не подключены. Файл не изменяется.").unwrap()} else {

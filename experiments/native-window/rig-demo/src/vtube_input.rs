@@ -33,7 +33,7 @@ pub fn parse_frame(bytes:&[u8])->Result<Frame,String>{
 }
 fn ident(s:&str)->bool {let mut b=s.bytes();b.next().is_some_and(|c|c.is_ascii_lowercase()||c==b'_')&&b.all(|c|c.is_ascii_lowercase()||c.is_ascii_digit()||c==b'_')}
 struct Rule {input:String,path:String,min:Option<f64>,max:Option<f64>,fallback:Option<f64>,offset:f64}
-#[derive(Clone,Debug)] pub struct Endpoint {pub listen_port:u16,pub target:std::net::IpAddr,pub port:u16}
+#[derive(Clone,Debug,PartialEq,Eq)] pub struct Endpoint {pub listen_port:u16,pub target:std::net::IpAddr,pub port:u16}
 pub struct VtubeInput {name:String,endpoint:Endpoint,rules:Vec<Rule>,disabled:HashSet<String>,values:Frame,previous:Option<Frame>,changed_at:Option<f64>,stale_seconds:f64}
 impl VtubeInput {
  pub fn compile(module:&Value)->Result<Self,String>{
