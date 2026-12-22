@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #endif
 #include "probe_geometry.h"
+#include "probe_mode.h"
 #include "probe_metrics.h"
 #include "probe_resize.h"
 #define MAX_WINDOWS 8
@@ -117,14 +118,15 @@ int main(int argc,char **argv) {
     if(argc==2 && !strcmp(argv[1],"--diagnostic-log-test")){
         start_diagnostic_log();fprintf(stderr,"diagnostic log test\n");return 0;
     }
-    if(argc<2 || argc>3 || (strcmp(argv[1],"--serial") && strcmp(argv[1],"--parallel") && strcmp(argv[1],"--parallel-shared"))){usage();return 2;}
+    ProbeMode mode=argc>=2?probe_mode_parse(argv[1]):PROBE_INVALID;
+    if(argc<2 || argc>3 || mode==PROBE_INVALID){usage();return 2;}
     char *end=NULL;long count=argc==3?strtol(argv[2],&end,10):4;
     if((argc==3 && (!*argv[2] || *end)) || count<1 || count>MAX_WINDOWS){usage();return 2;}
-    int parallel=strcmp(argv[1],"--serial")!=0,rc=1,initialized=0;
-    probe_isolate_devices=!strcmp(argv[1],"--parallel-shared");
+    int parallel=probe_mode_parallel(mode),rc=1,initialized=0;
+    probe_isolate_devices=probe_mode_isolated(mode);
     Probe p[MAX_WINDOWS]={0};
     start_diagnostic_log();
-    fprintf(stderr,"present probe mode=%s windows=%ld\n",argv[1],count);
+    fprintf(stderr,"present probe mode=%s windows=%ld devices=%s\n",argv[1],count,probe_isolate_devices?"isolated":"shared");
     SDL_SetMainReady();
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS|SDL_INIT_TIMER)!=0){fprintf(stderr,"SDL: %s\n",SDL_GetError());return 1;}
     for(int i=0;i<count;i++) {
