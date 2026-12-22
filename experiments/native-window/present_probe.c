@@ -6,11 +6,36 @@
 #include "wgpu_surface.c"
 #include <string.h>
 #include <math.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <io.h>
+#include <fcntl.h>
+#endif
 #include "probe_geometry.h"
 #include "probe_metrics.h"
 #include "probe_resize.h"
 #define MAX_WINDOWS 8
 
+/* Capture startup milestones and native stderr even if the child process aborts.
+ * A unique CREATE_NEW file is used; never overwrite an existing user file. */
+static void start_diagnostic_log(void) {
+#ifdef _WIN32
+    wchar_t dir[MAX_PATH],path[MAX_PATH];
+    DWORD n=GetTempPathW(MAX_PATH,dir);
+    if(!n || n>=MAX_PATH)return;
+    FILETIME ft;GetSystemTimeAsFileTime(&ft);
+    if(swprintf_s(path,MAX_PATH,L"%lsYappyTuberPlus-probe-%lu-%08lx%08lx.log",dir,
+                  (unsigned long)GetCurrentProcessId(),(unsigned long)ft.dwHighDateTime,(unsigned long)ft.dwLowDateTime)<0)return;
+    HANDLE h=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(h==INVALID_HANDLE_VALUE)return;
+    int fd=_open_osfhandle((intptr_t)h,_O_WRONLY|_O_TEXT);
+    if(fd<0){CloseHandle(h);return;}
+    if(_dup2(fd,2)!=0){_close(fd);return;}
+    if(fd!=2)_close(fd);
+    SetStdHandle(STD_ERROR_HANDLE,(HANDLE)_get_osfhandle(2));
+    setvbuf(stderr,NULL,_IONBF,0);
+#endif
+}
 typedef struct {
     SDL_Window *window; Gpu gpu; SDL_Thread *thread; SDL_mutex *mutex; Uint32 gpu_window_id;
     int width,height; SDL_atomic_t active,stop;
@@ -82,25 +107,33 @@ static int worker(void *arg) {
     return 0;
 }
 static void usage(void) {
-    puts("present-probe.exe --serial|--parallel|--parallel-isolated [1-8]\n"
+    puts("present-probe.exe --serial|--parallel|--parallel-shared [1-8]\n"
          "Standalone FIFO diagnostic; close any window to exit.\n"
          "Compare the same count, monitor and window arrangement in both modes.");
 }
 int main(int argc,char **argv) {
     if(argc==2 && !strcmp(argv[1],"--help")){usage();return 0;}
-    if(argc<2 || argc>3 || (strcmp(argv[1],"--serial") && strcmp(argv[1],"--parallel") && strcmp(argv[1],"--parallel-isolated"))){usage();return 2;}
+    if(argc==2 && !strcmp(argv[1],"--diagnostic-log-test")){
+        start_diagnostic_log();fprintf(stderr,"diagnostic log test\n");return 0;
+    }
+    if(argc<2 || argc>3 || (strcmp(argv[1],"--serial") && strcmp(argv[1],"--parallel") && strcmp(argv[1],"--parallel-shared"))){usage();return 2;}
     char *end=NULL;long count=argc==3?strtol(argv[2],&end,10):4;
     if((argc==3 && (!*argv[2] || *end)) || count<1 || count>MAX_WINDOWS){usage();return 2;}
     int parallel=strcmp(argv[1],"--serial")!=0,rc=1,initialized=0;
-    probe_isolate_devices=!strcmp(argv[1],"--parallel-isolated");
+    probe_isolate_devices=!strcmp(argv[1],"--parallel-shared");
     Probe p[MAX_WINDOWS]={0};
+    start_diagnostic_log();
+    fprintf(stderr,"present probe mode=%s windows=%ld\n",argv[1],count);
     SDL_SetMainReady();
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS|SDL_INIT_TIMER)!=0){fprintf(stderr,"SDL: %s\n",SDL_GetError());return 1;}
     for(int i=0;i<count;i++) {
+        fprintf(stderr,"window %d: create\n",i+1);
         p[i].window=SDL_CreateWindow("FIFO present diagnostic",80+i*65,80+i*45,480,320,SDL_WINDOW_RESIZABLE|SDL_WINDOW_ALLOW_HIGHDPI);
         if(!p[i].window){fprintf(stderr,"window: %s\n",SDL_GetError());goto done;}
         p[i].mutex=SDL_CreateMutex();if(!p[i].mutex)goto done;
+        fprintf(stderr,"window %d gpu=%p: opening instance, surface, adapter, device and pipeline\n",i+1,(void*)&p[i].gpu);
         if(!gpu_open(&p[i].gpu,p[i].window)){fprintf(stderr,"GPU initialization failed\n");goto done;}
+        fprintf(stderr,"window %d: GPU initialized\n",i+1);
         int w,h;SDL_GetWindowSize(p[i].window,&w,&h);
         if(!probe_size_set(p[i].mutex,&p[i].width,&p[i].height,w,h))goto done;
         SDL_AtomicSet(&p[i].active,1);
@@ -110,6 +143,7 @@ int main(int argc,char **argv) {
     ResizeWatch watch={.probes=p,.count=(int)count,.parallel=parallel,.main_thread=SDL_ThreadID()};
     SDL_AddEventWatch(resize_watch,&watch);
     if(parallel)for(int i=0;i<count;i++) {
+        fprintf(stderr,"window %d: create worker\n",i+1);
         p[i].thread=SDL_CreateThread(worker,"present-probe",&p[i]);
         if(!p[i].thread){fprintf(stderr,"thread: %s\n",SDL_GetError());goto done;}
     }
@@ -126,7 +160,8 @@ int main(int argc,char **argv) {
                 if(e.window.event==SDL_WINDOWEVENT_CLOSE)SDL_AtomicSet(&quit_flag,1);
                 if(e.window.event==SDL_WINDOWEVENT_MINIMIZED)SDL_AtomicSet(&p[i].active,0);
                 if(e.window.event==SDL_WINDOWEVENT_RESTORED || e.window.event==SDL_WINDOWEVENT_MAXIMIZED)SDL_AtomicSet(&p[i].active,1);
-                int w,h;SDL_GetWindowSize(p[i].window,&w,&h);
+                fprintf(stderr,"window %d: GPU initialized\n",i+1);
+        int w,h;SDL_GetWindowSize(p[i].window,&w,&h);
                 if(!probe_size_set(p[i].mutex,&p[i].width,&p[i].height,w,h)){SDL_AtomicSet(&fatal_flag,1);SDL_AtomicSet(&quit_flag,1);}
             }
         }
@@ -181,5 +216,6 @@ done:
         if(p[i].mutex)SDL_DestroyMutex(p[i].mutex);
         if(p[i].window)SDL_DestroyWindow(p[i].window);
     }
+    fprintf(stderr,"probe exit: %d\n",rc);
     SDL_Quit();return rc;
 }

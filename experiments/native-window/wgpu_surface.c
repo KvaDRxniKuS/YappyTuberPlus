@@ -35,6 +35,7 @@ typedef struct {
     double acquire_wall_ms,present_wall_ms;
 #ifdef NATIVE_PROBE_QUEUE_GATE
     double gate_wait_wall_ms,configure_wall_ms;
+    int probe_first_draw_started;
 #endif
 } Gpu;
 static void adapter_cb(WGPURequestAdapterStatus status,WGPUAdapter adapter,WGPUStringView msg,void *out,void *unused) {
@@ -178,16 +179,31 @@ static int make_pipeline(Gpu *g) {
 }
 static int gpu_open(Gpu *g,SDL_Window *window) {
     if(wgpuGetVersion()!=0x1d000101u) {fprintf(stderr,"requires wgpu-native 29.0.1.1\n");return 0;}
+#ifdef NATIVE_PROBE_QUEUE_GATE
+    fprintf(stderr,"gpu %p: instance\n",(void*)g);
+#endif
     int first=0;if(!share_acquire(g,&first))return 0;
+#ifdef NATIVE_PROBE_QUEUE_GATE
+    fprintf(stderr,"gpu %p: surface\n",(void*)g);
+#endif
     g->surface=surface_for(window,g->instance);if(!g->surface)return 0;
+#ifdef NATIVE_PROBE_QUEUE_GATE
+    fprintf(stderr,"gpu %p: adapter/device\n",(void*)g);
+#endif
     if(first && !share_device(g,g->surface))return 0;
     if(!g->adapter || !g->device || !g->queue)return 0;
+#ifdef NATIVE_PROBE_QUEUE_GATE
+    fprintf(stderr,"gpu %p: surface capabilities\n",(void*)g);
+#endif
     WGPUSurfaceCapabilities caps=WGPU_SURFACE_CAPABILITIES_INIT;
     if(wgpuSurfaceGetCapabilities(g->surface,g->adapter,&caps)!=WGPUStatus_Success) {
         fprintf(stderr,"surface incompatible with shared GPU adapter\n");wgpuSurfaceCapabilitiesFreeMembers(caps);return 0;
     }
     if(!caps.formatCount || !caps.alphaModeCount) {wgpuSurfaceCapabilitiesFreeMembers(caps);return 0;}
     g->format=caps.formats[0];g->alpha=caps.alphaModes[0];wgpuSurfaceCapabilitiesFreeMembers(caps);
+#ifdef NATIVE_PROBE_QUEUE_GATE
+    fprintf(stderr,"gpu %p: pipeline\n",(void*)g);
+#endif
     return make_pipeline(g);
 }
 
@@ -285,6 +301,11 @@ static int timed_probe_gate_enter(Gpu *g) {
 static int draw_size(Gpu *g,int w,int h,const float *vertices,uint32_t count) {
     if((count && !vertices) || count%3) return -1;
     if(w<=0 || h<=0)return 0;
+#ifdef NATIVE_PROBE_QUEUE_GATE
+    int trace_start=!g->probe_first_draw_started;
+    g->probe_first_draw_started=1;
+    if(trace_start)fprintf(stderr,"first draw %p: configure %dx%d\n",(void*)g,w,h);
+#endif
     if(w!=g->width || h!=g->height) {
 #ifdef NATIVE_PROBE_QUEUE_GATE
         if(!timed_probe_gate_enter(g))return -1;
@@ -302,6 +323,9 @@ static int draw_size(Gpu *g,int w,int h,const float *vertices,uint32_t count) {
 #ifdef NATIVE_PROBE_QUEUE_GATE
     if(!timed_probe_gate_enter(g))return -1;
 #endif
+#ifdef NATIVE_PROBE_QUEUE_GATE
+    if(trace_start)fprintf(stderr,"first draw %p: upload\n",(void*)g);
+#endif
     int uploaded=upload(g,vertices,count) && upload_text_quad(g);
 #ifdef NATIVE_PROBE_QUEUE_GATE
     probe_gate_leave(&g->shared->queue_gate);
@@ -309,6 +333,9 @@ static int draw_size(Gpu *g,int w,int h,const float *vertices,uint32_t count) {
     if(!uploaded)return -1;
     WGPUSurfaceTexture texture=WGPU_SURFACE_TEXTURE_INIT;
     Uint64 frequency=SDL_GetPerformanceFrequency(),before=SDL_GetPerformanceCounter();
+#ifdef NATIVE_PROBE_QUEUE_GATE
+    if(trace_start)fprintf(stderr,"first draw %p: acquire\n",(void*)g);
+#endif
     wgpuSurfaceGetCurrentTexture(g->surface,&texture);
     Uint64 after=SDL_GetPerformanceCounter();
     if(frequency && after>=before)g->acquire_wall_ms=(double)(after-before)*1000.0/(double)frequency;
@@ -326,14 +353,23 @@ static int draw_size(Gpu *g,int w,int h,const float *vertices,uint32_t count) {
 #ifdef NATIVE_PROBE_QUEUE_GATE
     if(!timed_probe_gate_enter(g)) {wgpuCommandBufferRelease(commands);wgpuTextureViewRelease(view);wgpuTextureRelease(texture.texture);return -1;}
 #endif
+#ifdef NATIVE_PROBE_QUEUE_GATE
+    if(trace_start)fprintf(stderr,"first draw %p: submit\n",(void*)g);
+#endif
     wgpuQueueSubmit(g->queue,1,&commands);wgpuCommandBufferRelease(commands);
 #ifdef NATIVE_PROBE_QUEUE_GATE
     probe_gate_leave(&g->shared->queue_gate);
+#endif
+#ifdef NATIVE_PROBE_QUEUE_GATE
+    if(trace_start)fprintf(stderr,"first draw %p: present\n",(void*)g);
 #endif
     before=SDL_GetPerformanceCounter();WGPUStatus result=wgpuSurfacePresent(g->surface);after=SDL_GetPerformanceCounter();
     if(frequency && after>=before)g->present_wall_ms=(double)(after-before)*1000.0/(double)frequency;
     wgpuTextureViewRelease(view);wgpuTextureRelease(texture.texture);
     if(texture.status==WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal)g->width=0;
+#ifdef NATIVE_PROBE_QUEUE_GATE
+    if(trace_start)fprintf(stderr,"first draw %p: present status %d\n",(void*)g,(int)result);
+#endif
     return result==WGPUStatus_Success?1:-1;
 }
 static int draw(Gpu *g,SDL_Window *window,const float *vertices,uint32_t count) {
