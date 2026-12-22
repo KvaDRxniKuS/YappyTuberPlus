@@ -19,6 +19,9 @@ typedef struct {
     WGPUDevice device; WGPUQueue queue; WGPUTextureFormat format;
     WGPUCompositeAlphaMode alpha; int width, height, configured;
     WGPUShaderModule shader; WGPURenderPipeline pipeline; WGPUBuffer vertices; uint32_t vertex_capacity;
+    WGPUShaderModule text_shader;WGPURenderPipeline text_pipeline;WGPUSampler text_sampler;
+    WGPUBindGroupLayout text_layout;WGPUBindGroup text_group;WGPUTexture text_texture;WGPUTextureView text_view;
+    WGPUBuffer text_vertices;uint32_t text_width,text_height;int clip_x,clip_y,clip_w,clip_h;
 } Gpu;
 static void adapter_cb(WGPURequestAdapterStatus status,WGPUAdapter adapter,WGPUStringView msg,void *out,void *unused) {
     (void)unused; if (status==WGPURequestAdapterStatus_Success) *(WGPUAdapter*)out=adapter;
@@ -30,6 +33,14 @@ static void device_cb(WGPURequestDeviceStatus status,WGPUDevice device,WGPUStrin
 }
 static void gpu_close(Gpu *g) {
     if(g->surface && g->configured) wgpuSurfaceUnconfigure(g->surface);
+    if(g->text_vertices)wgpuBufferRelease(g->text_vertices);
+    if(g->text_group)wgpuBindGroupRelease(g->text_group);
+    if(g->text_view)wgpuTextureViewRelease(g->text_view);
+    if(g->text_texture)wgpuTextureRelease(g->text_texture);
+    if(g->text_layout)wgpuBindGroupLayoutRelease(g->text_layout);
+    if(g->text_sampler)wgpuSamplerRelease(g->text_sampler);
+    if(g->text_pipeline)wgpuRenderPipelineRelease(g->text_pipeline);
+    if(g->text_shader)wgpuShaderModuleRelease(g->text_shader);
     if(g->vertices) wgpuBufferRelease(g->vertices);
     if(g->pipeline) wgpuRenderPipelineRelease(g->pipeline);
     if(g->shader) wgpuShaderModuleRelease(g->shader);
@@ -120,7 +131,23 @@ static int make_pipeline(Gpu *g) {
     WGPUFragmentState fragment=WGPU_FRAGMENT_STATE_INIT;fragment.module=g->shader;fragment.entryPoint=(WGPUStringView){"fs",WGPU_STRLEN};fragment.targetCount=1;fragment.targets=&target;
     WGPURenderPipelineDescriptor pd=WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;pd.vertex.module=g->shader;pd.vertex.entryPoint=(WGPUStringView){"vs",WGPU_STRLEN};
     pd.vertex.bufferCount=1;pd.vertex.buffers=&layout;pd.fragment=&fragment;pd.primitive.topology=WGPUPrimitiveTopology_TriangleList;pd.multisample.count=1;pd.multisample.mask=0xffffffff;
-    g->pipeline=wgpuDeviceCreateRenderPipeline(g->device,&pd);return g->pipeline!=NULL;
+    g->pipeline=wgpuDeviceCreateRenderPipeline(g->device,&pd);if(!g->pipeline)return 0;
+    const char *text_code=
+      "struct V { @builtin(position) p:vec4<f32>, @location(0) uv:vec2<f32> };"
+      "@group(0) @binding(0) var image:texture_2d<f32>; @group(0) @binding(1) var smp:sampler;"
+      "@vertex fn vs(@location(0) p:vec2<f32>, @location(1) uv:vec2<f32>)->V {var o:V;o.p=vec4<f32>(p,0.,1.);o.uv=uv;return o;}"
+      "@fragment fn fs(i:V)->@location(0) vec4<f32> {let c=textureSample(image,smp,i.uv);return vec4<f32>(c.rgb*c.a,c.a);}";
+    wgsl.code=(WGPUStringView){text_code,WGPU_STRLEN};g->text_shader=wgpuDeviceCreateShaderModule(g->device,&sd);if(!g->text_shader)return 0;
+    WGPUVertexAttribute text_attrs[2]={{.format=WGPUVertexFormat_Float32x2,.offset=0,.shaderLocation=0},
+      {.format=WGPUVertexFormat_Float32x2,.offset=24,.shaderLocation=1}};
+    layout.attributes=text_attrs;pd.vertex.module=g->text_shader;fragment.module=g->text_shader;
+    g->text_pipeline=wgpuDeviceCreateRenderPipeline(g->device,&pd);if(!g->text_pipeline)return 0;
+    g->text_layout=wgpuRenderPipelineGetBindGroupLayout(g->text_pipeline,0);if(!g->text_layout)return 0;
+    WGPUSamplerDescriptor sampler=WGPU_SAMPLER_DESCRIPTOR_INIT;sampler.addressModeU=WGPUAddressMode_ClampToEdge;sampler.addressModeV=WGPUAddressMode_ClampToEdge;
+    sampler.magFilter=WGPUFilterMode_Linear;sampler.minFilter=WGPUFilterMode_Linear;
+    g->text_sampler=wgpuDeviceCreateSampler(g->device,&sampler);if(!g->text_sampler)return 0;
+    WGPUBufferDescriptor bd=WGPU_BUFFER_DESCRIPTOR_INIT;bd.size=6*32;bd.usage=WGPUBufferUsage_Vertex|WGPUBufferUsage_CopyDst;
+    g->text_vertices=wgpuDeviceCreateBuffer(g->device,&bd);return g->text_vertices!=NULL;
 }
 static int gpu_open(Gpu *g,SDL_Window *window) {
     if(wgpuGetVersion()!=0x1d000101u) {fprintf(stderr,"requires wgpu-native 29.0.1.1\n");return 0;}
@@ -154,6 +181,46 @@ static int upload(Gpu *g,const float *vertices,uint32_t count) {
     if(count)wgpuQueueWriteBuffer(g->queue,g->vertices,0,vertices,(size_t)count*32);
     return 1;
 }
+static void clear_text(Gpu *g) {
+    if(g->text_group)wgpuBindGroupRelease(g->text_group);
+    if(g->text_view)wgpuTextureViewRelease(g->text_view);
+    if(g->text_texture)wgpuTextureRelease(g->text_texture);
+    g->text_group=NULL;g->text_view=NULL;g->text_texture=NULL;g->text_width=0;g->text_height=0;
+}
+int surface_set_text(void *ctx,const uint8_t *rgba,uint32_t width,uint32_t height) {
+    Gpu *g=ctx;if(!g)return 0;
+    if(!width || !height){clear_text(g);return 1;}
+    if(!rgba || width>UINT32_MAX/4)return 0;
+    WGPULimits limits=WGPU_LIMITS_INIT;
+    if(wgpuDeviceGetLimits(g->device,&limits)!=WGPUStatus_Success || width>limits.maxTextureDimension2D || height>limits.maxTextureDimension2D)return 0;
+    if((uint64_t)width*height*4>SIZE_MAX)return 0;
+    WGPUTextureDescriptor td=WGPU_TEXTURE_DESCRIPTOR_INIT;td.size=(WGPUExtent3D){width,height,1};td.dimension=WGPUTextureDimension_2D;
+    td.format=WGPUTextureFormat_RGBA8Unorm;td.mipLevelCount=1;td.sampleCount=1;td.usage=WGPUTextureUsage_TextureBinding|WGPUTextureUsage_CopyDst;
+    WGPUTexture tex=wgpuDeviceCreateTexture(g->device,&td);if(!tex)return 0;
+    WGPUTextureView view=wgpuTextureCreateView(tex,NULL);if(!view){wgpuTextureRelease(tex);return 0;}
+    WGPUBindGroupEntry entries[2]={WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT};
+    entries[0].binding=0;entries[0].textureView=view;entries[1].binding=1;entries[1].sampler=g->text_sampler;
+    WGPUBindGroupDescriptor bd=WGPU_BIND_GROUP_DESCRIPTOR_INIT;bd.layout=g->text_layout;bd.entryCount=2;bd.entries=entries;
+    WGPUBindGroup group=wgpuDeviceCreateBindGroup(g->device,&bd);
+    if(!group){wgpuTextureViewRelease(view);wgpuTextureRelease(tex);return 0;}
+    WGPUTexelCopyTextureInfo dst=WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;dst.texture=tex;dst.aspect=WGPUTextureAspect_All;
+    WGPUTexelCopyBufferLayout copy=WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;copy.bytesPerRow=width*4;copy.rowsPerImage=height;
+    wgpuQueueWriteTexture(g->queue,&dst,rgba,(size_t)width*height*4,&copy,&td.size);
+    clear_text(g);g->text_texture=tex;g->text_view=view;g->text_group=group;g->text_width=width;g->text_height=height;return 1;
+}
+void surface_text_position(void *ctx,int x,int y,int w,int h) {
+    Gpu *g=ctx;if(g){g->clip_x=x;g->clip_y=y;g->clip_w=w;g->clip_h=h;}
+}
+/* Prepare a quad in the same 32-byte vertex layout as the UI geometry. */
+static int upload_text_quad(Gpu *g) {
+    if(!g->text_group || g->width<=0 || g->height<=0 || g->clip_w<=0 || g->clip_h<=0)return 1;
+    float x=(float)(g->clip_x+4),y=(float)(g->clip_y+4);
+    float l=x/g->width*2.f-1.f,r=(x+g->text_width)/g->width*2.f-1.f;
+    float t=1.f-y/g->height*2.f,b=1.f-(y+g->text_height)/g->height*2.f;
+    float v[6][8]={{l,t,0,0,0,0,0,0},{r,t,0,0,0,0,1,0},{r,b,0,0,0,0,1,1},
+                    {l,t,0,0,0,0,0,0},{r,b,0,0,0,0,1,1},{l,b,0,0,0,0,0,1}};
+    wgpuQueueWriteBuffer(g->queue,g->text_vertices,0,v,sizeof(v));return 1;
+}
 static int encode(Gpu *g,WGPUCommandEncoder encoder,WGPUTextureView view,uint32_t count) {
     WGPURenderPassColorAttachment attachment=WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
     attachment.view=view;attachment.loadOp=WGPULoadOp_Clear;attachment.storeOp=WGPUStoreOp_Store;
@@ -162,6 +229,19 @@ static int encode(Gpu *g,WGPUCommandEncoder encoder,WGPUTextureView view,uint32_
     WGPURenderPassEncoder pass=wgpuCommandEncoderBeginRenderPass(encoder,&desc);if(!pass)return 0;
     if(count) {wgpuRenderPassEncoderSetPipeline(pass,g->pipeline);wgpuRenderPassEncoderSetVertexBuffer(pass,0,g->vertices,0,(uint64_t)count*32);
         wgpuRenderPassEncoderDraw(pass,count,1,0,0);}
+    if(g->text_group && g->clip_w>0 && g->clip_h>0 && g->width>0 && g->height>0) {
+        int x=g->clip_x<0?0:g->clip_x,y=g->clip_y<0?0:g->clip_y;
+        int64_t right=(int64_t)g->clip_x+g->clip_w,bottom=(int64_t)g->clip_y+g->clip_h;
+        if(right>g->width)right=g->width;
+        if(bottom>g->height)bottom=g->height;
+        if(right>x && bottom>y) {
+            wgpuRenderPassEncoderSetScissorRect(pass,(uint32_t)x,(uint32_t)y,(uint32_t)(right-x),(uint32_t)(bottom-y));
+            wgpuRenderPassEncoderSetPipeline(pass,g->text_pipeline);
+            wgpuRenderPassEncoderSetBindGroup(pass,0,g->text_group,0,NULL);
+            wgpuRenderPassEncoderSetVertexBuffer(pass,0,g->text_vertices,0,6*32);
+            wgpuRenderPassEncoderDraw(pass,6,1,0,0);
+        }
+    }
     wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);return 1;
 }
 /* Returns 1 on success, 0 for temporary retry on a later event, -1 on fatal error. */
@@ -169,7 +249,7 @@ static int draw(Gpu *g,SDL_Window *window,const float *vertices,uint32_t count) 
     if((count && !vertices) || count%3) return -1;
     int w,h;SDL_GetWindowSize(window,&w,&h);if(w<=0 || h<=0)return 0;
     if(w!=g->width || h!=g->height)configure(g,w,h);
-    if(!upload(g,vertices,count))return -1;
+    if(!upload(g,vertices,count) || !upload_text_quad(g))return -1;
     WGPUSurfaceTexture texture=WGPU_SURFACE_TEXTURE_INIT;wgpuSurfaceGetCurrentTexture(g->surface,&texture);
     if(texture.status==WGPUSurfaceGetCurrentTextureStatus_Timeout) {if(texture.texture)wgpuTextureRelease(texture.texture);return 0;}
     if(texture.status==WGPUSurfaceGetCurrentTextureStatus_Outdated) {if(texture.texture)wgpuTextureRelease(texture.texture);g->width=0;return 0;}

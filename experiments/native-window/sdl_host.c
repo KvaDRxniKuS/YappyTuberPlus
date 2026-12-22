@@ -1,5 +1,6 @@
 /* SDL2 window/event adapter for an isolated Rust UI prototype, not production. */
 #include <SDL.h>
+#include <SDL_ttf.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -8,14 +9,18 @@
 typedef struct { int kind, x, y, width, height; uint32_t window_id; char text[32]; int start,length,shift; } HostEvent;
 typedef struct WindowSlot {
     SDL_Window *window; SDL_Renderer *renderer; void *surface;
+    SDL_Texture *text_texture; char *text_cache; int text_width,text_height;
     Uint32 id; int captured; struct WindowSlot *next;
 } WindowSlot;
 static WindowSlot *windows, *selected;
 static Uint32 text_owner;
+static TTF_Font *font;static int ttf_initialized;static uint64_t measure_count,raster_count;
 #ifdef HOST_WGPU
 void *surface_create(SDL_Window *window);
 int surface_draw(void *ctx, SDL_Window *window, const float *vertices, uint32_t count);
 void surface_destroy(void *ctx);
+int surface_set_text(void *ctx,const uint8_t *rgba,uint32_t width,uint32_t height);
+void surface_text_position(void *ctx,int x,int y,int w,int h);
 int host_gpu_draw(const float *vertices, uint32_t count) {return surface_draw(selected->surface,selected->window,vertices,count);}
 #endif
 static WindowSlot *find_window(Uint32 id) {
@@ -26,6 +31,8 @@ static void free_window(WindowSlot *p) {
 #ifdef HOST_WGPU
     if(p->surface)surface_destroy(p->surface);
 #endif
+    if(p->text_texture)SDL_DestroyTexture(p->text_texture);
+    SDL_free(p->text_cache);
     if(p->renderer)SDL_DestroyRenderer(p->renderer);
     if(p->window)SDL_DestroyWindow(p->window);
     free(p);
@@ -47,6 +54,10 @@ fail:
 }
 uint32_t host_open(void) {
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)!=0){fprintf(stderr,"SDL initialization: %s\n",SDL_GetError());return 0;}
+    if(TTF_Init()!=0){fprintf(stderr,"SDL_ttf initialization: %s\n",TTF_GetError());return 0;}
+    ttf_initialized=1;const char *font_path=SDL_getenv("NATIVE_UI_FONT");
+    if(!font_path || !*font_path){fprintf(stderr,"set NATIVE_UI_FONT to a readable Unicode font file\n");return 0;}
+    font=TTF_OpenFont(font_path,18);if(!font){fprintf(stderr,"font: %s\n",TTF_GetError());return 0;}
     return new_window("YappyTuberPlus - native UI experiment");
 }
 uint32_t host_open_child(void) {return new_window("YappyTuberPlus - second view experiment");}
@@ -55,7 +66,7 @@ void host_hide(void) {SDL_HideWindow(selected->window);}
 void host_show(void) {SDL_ShowWindow(selected->window);SDL_RaiseWindow(selected->window);}
 void host_close(void) {
     while(windows){WindowSlot *next=windows->next;free_window(windows);windows=next;}
-    selected=NULL;text_owner=0;SDL_Quit();
+    selected=NULL;text_owner=0;if(font){TTF_CloseFont(font);font=NULL;}if(ttf_initialized){TTF_Quit();ttf_initialized=0;}SDL_Quit();
 }
 void host_size(int *w,int *h) {SDL_GetWindowSize(selected->window,w,h);}
 /* Events carry their window identity; routing and per-window capture live in Rust. */
@@ -95,6 +106,14 @@ int host_event(HostEvent *out,int timeout) {
     else if(e.type==SDL_TEXTEDITING) {out->kind=11;memcpy(out->text,e.edit.text,sizeof(out->text));out->start=e.edit.start;out->length=e.edit.length;}
     return 1;
 }
+int host_text_measure(const char *text) {
+    if(!font || !text)return -1;
+    if(!*text)return 0;
+    measure_count++;int width=0,height=0;return TTF_SizeUTF8(font,text,&width,&height)==0?width:-1;
+}
+void host_ime_rect(int x,int y,int w,int h) {
+    if(selected && text_owner==selected->id){SDL_Rect r={x,y,w,h};SDL_SetTextInputRect(&r);}
+}
 void host_text_focus(int enabled) {
     if(enabled) {SDL_Rect rect={8,8,200,32};text_owner=selected->id;SDL_SetTextInputRect(&rect);SDL_StartTextInput();}
     else if(selected && text_owner==selected->id) {SDL_StopTextInput();text_owner=0;}
@@ -110,6 +129,49 @@ int host_begin(int w,int h) {
 int host_rect(float x,float y,float w,float h,uint8_t r,uint8_t g,uint8_t b) {
     SDL_FRect rect={x,y,w,h};SDL_SetRenderDrawColor(selected->renderer,r,g,b,255);
     return SDL_RenderFillRectF(selected->renderer,&rect)==0;
+}
+int host_text(const char *text,int clip_x,int clip_y,int clip_w,int clip_h) {
+#ifndef HOST_WGPU
+    if(!selected || !selected->renderer || !font || !text)return 0;
+    if(!selected->text_cache || SDL_strcmp(selected->text_cache,text)!=0) {
+        SDL_Surface *image=NULL;SDL_Texture *texture=NULL;
+        if(*text) {
+            raster_count++;image=TTF_RenderUTF8_Blended(font,text,(SDL_Color){245,245,245,255});
+            if(!image){fprintf(stderr,"text raster: %s\n",TTF_GetError());return 0;}
+            texture=SDL_CreateTextureFromSurface(selected->renderer,image);
+            if(!texture){SDL_FreeSurface(image);return 0;}
+        }
+        char *copy=SDL_strdup(text);if(!copy){if(texture)SDL_DestroyTexture(texture);if(image)SDL_FreeSurface(image);return 0;}
+        if(selected->text_texture)SDL_DestroyTexture(selected->text_texture);
+        SDL_free(selected->text_cache);
+        selected->text_texture=texture;selected->text_cache=copy;
+        selected->text_width=image?image->w:0;selected->text_height=image?image->h:0;if(image)SDL_FreeSurface(image);
+    }
+    if(!selected->text_texture || clip_w<=0 || clip_h<=0)return 1;
+    SDL_Rect clip={clip_x,clip_y,clip_w,clip_h};SDL_Rect dest={clip_x+4,clip_y+4,selected->text_width,selected->text_height};
+    if(SDL_RenderSetClipRect(selected->renderer,&clip)<0)return 0;
+    int ok=SDL_RenderCopy(selected->renderer,selected->text_texture,NULL,&dest)==0;
+    if(SDL_RenderSetClipRect(selected->renderer,NULL)<0)return 0;
+    return ok;
+#else
+    if(!selected || !selected->surface || !font || !text)return 0;
+    if(!selected->text_cache || SDL_strcmp(selected->text_cache,text)!=0) {
+        SDL_Surface *image=NULL,*rgba=NULL;char *copy=SDL_strdup(text);if(!copy)return 0;
+        if(*text) {
+            raster_count++;image=TTF_RenderUTF8_Blended(font,text,(SDL_Color){245,245,245,255});
+            if(!image){SDL_free(copy);fprintf(stderr,"text raster: %s\n",TTF_GetError());return 0;}
+            rgba=SDL_ConvertSurfaceFormat(image,SDL_PIXELFORMAT_RGBA32,0);SDL_FreeSurface(image);
+            if(!rgba){SDL_free(copy);return 0;}
+            if(rgba->w<=0 || rgba->h<=0 || rgba->w>INT32_MAX/4 || rgba->pitch!=rgba->w*4 ||
+               !surface_set_text(selected->surface,rgba->pixels,(uint32_t)rgba->w,(uint32_t)rgba->h)) {
+                SDL_FreeSurface(rgba);SDL_free(copy);fprintf(stderr,"wgpu text upload failed\n");return 0;
+            }
+            SDL_FreeSurface(rgba);
+        } else if(!surface_set_text(selected->surface,NULL,0,0)){SDL_free(copy);return 0;}
+        SDL_free(selected->text_cache);selected->text_cache=copy;
+    }
+    surface_text_position(selected->surface,clip_x,clip_y,clip_w,clip_h);return 1;
+#endif
 }
 void host_present(void) {SDL_RenderPresent(selected->renderer);}
 int host_pixel(int x,int y,uint8_t *rgba) {
@@ -145,3 +207,13 @@ int host_test_text(const char *text,int editing,int start,int length) {
 int host_test_backspace(void) {
     SDL_Event e;SDL_zero(e);e.type=SDL_KEYDOWN;e.key.windowID=selected->id;e.key.keysym.sym=SDLK_BACKSPACE;return SDL_PushEvent(&e)==1;
 }
+/* Software test only: count bright text pixels inside the field. */
+int host_test_text_pixels(void) {
+    SDL_Rect area={12,12,180,24};uint8_t pixels[180*24*4];int count=0;
+    if(SDL_RenderReadPixels(selected->renderer,&area,SDL_PIXELFORMAT_RGBA32,pixels,180*4)!=0)return -1;
+    for(size_t i=0;i<sizeof(pixels);i+=4)if(pixels[i]>180 && pixels[i+1]>180 && pixels[i+2]>180)count++;
+    return count;
+}
+
+uint64_t host_test_measure_count(void) {return measure_count;}
+uint64_t host_test_raster_count(void) {return raster_count;}

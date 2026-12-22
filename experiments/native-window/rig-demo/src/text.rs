@@ -14,6 +14,19 @@ impl TextField {
     pub fn composition(&self)->Option<&Composition> {self.composition.as_ref()}
     pub fn caret(&self)->usize {self.caret}
     pub fn focused(&self)->bool {self.focused}
+    /// Display text, caret byte offset, and byte range to highlight. Preedit
+    /// cursor positions supplied by SDL are treated as Unicode scalar indices;
+    /// real IME behavior still needs platform verification.
+    pub fn display_parts(&self)->(String,usize,(usize,usize)) {
+        let (a,b)=self.selection();
+        if let Some(preedit)=&self.composition {
+            let preview=preedit.text.replace(['\r','\n','\0'],"");
+            let offset=preview.char_indices().map(|(i,_)|i).chain(std::iter::once(preview.len()))
+                .nth(preedit.start.max(0) as usize).unwrap_or(preview.len());
+            (format!("{}{}{}",&self.text[..a],preview,&self.text[b..]),a+offset,(a,a+preview.len()))
+        } else {(self.text.clone(),self.caret,(a,b))}
+    }
+    pub fn display(&self)->String {self.display_parts().0}
     pub fn focus(&mut self) {self.focused=true;}
     /// Cancel only the uncommitted IME preview, not the user's committed text.
     pub fn blur(&mut self) {self.focused=false;self.composition=None;}
@@ -64,7 +77,7 @@ mod tests {
     use super::*;
     #[test] fn cyrillic_composition_does_not_corrupt_committed_text() {
         let mut t=TextField::new("Привет");t.focus();t.preedit("мир",1,0);
-        assert_eq!(t.text(),"Привет");t.backspace();assert_eq!(t.text(),"Привет");
+        assert_eq!(t.text(),"Привет");assert_eq!(t.display(),"Приветмир");t.backspace();assert_eq!(t.text(),"Привет");
         t.commit(" мир");assert_eq!(t.text(),"Привет мир");assert!(t.composition().is_none());
         t.preedit("ж",0,1);t.blur();t.commit("x");assert_eq!(t.text(),"Привет мир");assert!(t.composition().is_none());
     }
@@ -78,6 +91,12 @@ mod tests {
         let mut t=TextField::new("👩💻");t.focus();t.left(false);t.commit("\u{200d}");
         assert_eq!(t.text(),"👩‍💻");assert_eq!(t.caret(),t.text().len());
         t.backspace();assert_eq!(t.text(),"");
+    }
+    #[test] fn display_composition_cursor_and_selection_use_utf8_boundaries() {
+        let mut t=TextField::new("аб");t.focus();t.left(true);
+        let (shown,cursor,selection)=t.display_parts();assert_eq!(shown,"аб");assert_eq!(cursor,2);assert_eq!(selection,(2,4));
+        t.preedit("ёж",1,0);let (shown,cursor,selection)=t.display_parts();
+        assert_eq!(shown,"аёж");assert_eq!(cursor,4);assert_eq!(selection,(2,6));
     }
     #[test] fn filters_single_line_controls_and_ignores_unfocused_input() {
         let mut t=TextField::new("x\ny");t.commit("bad");assert_eq!(t.text(),"xy");

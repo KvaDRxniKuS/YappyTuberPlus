@@ -9,12 +9,15 @@ struct Event { kind:c_int, x:c_int, y:c_int, width:c_int, height:c_int, window_i
 unsafe extern "C" {
     fn host_open()->u32; fn host_open_child()->u32; fn host_select(id:u32)->c_int; fn host_hide(); fn host_show(); fn host_close(); fn host_size(w:*mut c_int,h:*mut c_int);
     fn host_event(event:*mut Event,timeout:c_int)->c_int; fn host_capture(enabled:c_int)->c_int; fn host_text_focus(enabled:c_int);
+    fn host_text_measure(text:*const i8)->c_int; fn host_ime_rect(x:c_int,y:c_int,w:c_int,h:c_int);
     fn host_begin(w:c_int,h:c_int)->c_int; fn host_rect(x:f32,y:f32,w:f32,h:f32,r:u8,g:u8,b:u8)->c_int;
+    fn host_text(text:*const i8,x:c_int,y:c_int,w:c_int,h:c_int)->c_int;
     fn host_present(); fn host_pixel(x:c_int,y:c_int,rgba:*mut u8)->c_int;
     fn host_test_mouse(kind:c_int,x:c_int,y:c_int)->c_int;
     fn host_test_focus_lost()->c_int; fn host_test_resize(width:c_int,height:c_int);
     fn host_test_key_n()->c_int; fn host_test_close()->c_int;
     fn host_test_text(text:*const i8,editing:c_int,start:c_int,length:c_int)->c_int; fn host_test_backspace()->c_int;
+    fn host_test_text_pixels()->c_int; fn host_test_measure_count()->u64; fn host_test_raster_count()->u64;
     #[cfg(surface)] fn host_gpu_draw(vertices:*const f32,count:u32)->c_int;
 }
 struct Host;
@@ -22,10 +25,11 @@ impl Drop for Host { fn drop(&mut self) { unsafe { host_close() } } }
 fn rect(x:f32,y:f32,width:f32,height:f32)->Rect { Rect{x,y,width,height} }
 fn node(id:u64,parent:Option<usize>,bounds:Rect,pointer:PointerBehavior)->Node {Node{id,parent,bounds,pointer}}
 struct View { ratio:f32, router:Router, width:i32, height:i32, text:native_window_rig_demo::text::TextField,
+    text_metrics:std::cell::RefCell<Option<(String,usize,usize,usize,[f32;3])>>,
     #[cfg(surface)] pose_x:f32,
 }
 impl View {
-    fn new()->Self { Self{ratio:0.4,router:Router::default(),width:800,height:600,text:native_window_rig_demo::text::TextField::new("Привет"),
+    fn new()->Self { Self{ratio:0.4,router:Router::default(),width:800,height:600,text:native_window_rig_demo::text::TextField::new("Привет"),text_metrics:std::cell::RefCell::new(None),
         #[cfg(surface)] pose_x:0.,} }
     fn refresh_size(&mut self) { unsafe { host_size(&mut self.width,&mut self.height) } }
     fn layout(&self)->(Layout,Vec<Rect>) {
@@ -43,7 +47,20 @@ impl View {
             let model=rect(right.x+right.width*0.5-20.+self.pose_x, right.height*0.5-20.,40.,40.);
             nodes.push(node(5,Some(2),model,PointerBehavior::PassThrough));nodes};
         let nodes={let mut nodes=nodes;let left=bounds[1];
-            nodes.push(node(6,Some(1),rect(8.,8.,(left.width-16.).max(0.),32.),PointerBehavior::Target));nodes};
+            let field=rect(8.,8.,(left.width-16.).max(0.),32.);let field_idx=nodes.len();
+            nodes.push(node(6,Some(1),field,PointerBehavior::Target));
+            let (display,caret,(a,b))=self.text.display_parts();
+            let mut cache=self.text_metrics.borrow_mut();
+            if !cache.as_ref().is_some_and(|(s,c,x,y,_)|s==&display && *c==caret && *x==a && *y==b) {
+                let measure=|end:usize|->f32 {std::ffi::CString::new(&display[..end]).ok()
+                    .map(|part|unsafe{host_text_measure(part.as_ptr())}.max(0) as f32).unwrap_or(0.)};
+                *cache=Some((display.clone(),caret,a,b,[measure(a),measure(b),measure(caret)]));
+            }
+            let [start,end,cursor]=cache.as_ref().unwrap().4;
+            let selection=if self.text.focused() {rect(field.x+4.+start,field.y+4.,(end-start).max(0.),24.)}else{rect(0.,0.,0.,0.)};
+            let caret=if self.text.focused() {rect(field.x+4.+cursor,field.y+4.,1.,24.)}else{rect(0.,0.,0.,0.)};
+            nodes.push(node(7,Some(field_idx),selection,PointerBehavior::PassThrough));
+            nodes.push(node(8,Some(field_idx),caret,PointerBehavior::PassThrough));nodes};
         let layout=Layout::new(vp,nodes).unwrap();
         (layout,vec![bounds[1],bounds[2],divider])
     }
@@ -94,9 +111,17 @@ impl View {
                 if unsafe {host_rect(b.x,b.y,b.width,b.height,color.0,color.1,color.2)}==0 {return Err("SDL rectangle failed".into());}
             }
         }
-        if let Some(b)=layout.clip(layout.len()-1) {
+        if let Some(b)=layout.clip(layout.len()-3) {
             if unsafe{host_rect(b.x,b.y,b.width,b.height,if self.text.focused(){80}else{55},70,80)}==0{return Err("SDL text field failed".into());}
         }
+        for (i,color) in [(layout.len()-2,(70,100,150)),(layout.len()-1,(245,245,245))] {
+            if let Some(b)=layout.clip(i) {if unsafe{host_rect(b.x,b.y,b.width,b.height,color.0,color.1,color.2)}==0{return Err("SDL text decoration failed".into());}}
+        }
+        if let Some(b)=layout.clip(layout.len()-3) {
+            let text=std::ffi::CString::new(self.text.display()).map_err(|_|"invalid text")?;
+            if unsafe{host_text(text.as_ptr(),b.x as i32,b.y as i32,b.width as i32,b.height as i32)}==0{return Err("SDL text drawing failed".into());}
+        }
+        if let Some(c)=layout.clip(layout.len()-1) {unsafe{host_ime_rect(c.x as i32,c.y as i32,c.width.max(1.) as i32,c.height as i32)};}
         Ok(true)
     }
     #[cfg(surface)]
@@ -108,9 +133,16 @@ impl View {
             Rectangle{node:2,color:[45./255.,67./255.,115./255.,1.]},
             Rectangle{node:3,color:[180./255.,180./255.,180./255.,1.]},
             Rectangle{node:4,color:[0.9,0.7,0.2,1.]}];
-        commands.push(Rectangle{node:layout.len()-1,color:if self.text.focused(){[0.32,0.27,0.31,1.]}else{[0.22,0.27,0.31,1.]}});
+        commands.push(Rectangle{node:layout.len()-3,color:if self.text.focused(){[0.32,0.27,0.31,1.]}else{[0.22,0.27,0.31,1.]}});
+        commands.push(Rectangle{node:layout.len()-2,color:[0.27,0.39,0.59,1.]});
+        commands.push(Rectangle{node:layout.len()-1,color:[0.96,0.96,0.96,1.]});
         let vertices=rectangles(&layout,&commands).map_err(|e|format!("invalid UI geometry: {e:?}"))?;
         let count=u32::try_from(vertices.len()).map_err(|_|"too many vertices")?;
+        if let Some(b)=layout.clip(layout.len()-3) {
+            let text=std::ffi::CString::new(self.text.display()).map_err(|_|"invalid text")?;
+            if unsafe{host_text(text.as_ptr(),b.x as i32,b.y as i32,b.width as i32,b.height as i32)}==0{return Err("wgpu text preparation failed".into());}
+        } else if unsafe{host_text(c"".as_ptr(),0,0,0,0)}==0 {return Err("wgpu text clear failed".into());}
+        if let Some(c)=layout.clip(layout.len()-1) {unsafe{host_ime_rect(c.x as i32,c.y as i32,c.width.max(1.) as i32,c.height as i32)};}
         match unsafe {host_gpu_draw(vertices.as_ptr().cast(),count)} {
             1=>Ok(true),0=>Ok(false),_=>Err("wgpu surface draw failed".into())
         }
@@ -238,6 +270,11 @@ fn smoke(view:&mut View)->Result<(),String> {
     assert_ne!(unsafe{host_test_text(committed.as_ptr(),0,0,0)},0);until(view,10)?;
     assert_ne!(unsafe{host_test_backspace()},0);until(view,14)?;
     if view.text.text()!="Привет ми" {return Err("UTF-8 commit/backspace failed".into());}
+    view.draw()?;if unsafe{host_test_text_pixels()}<=30 {return Err("Cyrillic text did not render".into());}
+    let measured=unsafe{host_test_measure_count()};let rasterized=unsafe{host_test_raster_count()};view.draw()?;
+    if unsafe{host_test_measure_count()}!=measured || unsafe{host_test_raster_count()}!=rasterized {
+        return Err("unchanged text was reshaped or rasterized".into());
+    }
     assert_ne!(unsafe{host_test_text(pre.as_ptr(),1,0,0)},0);until(view,11)?;
     assert_ne!(unsafe{host_test_focus_lost()},0);until(view,6)?;
     assert_ne!(unsafe{host_test_text(committed.as_ptr(),0,0,0)},0);until(view,10)?;
