@@ -172,6 +172,10 @@ jobs:
           Copy-Item out/package/SDL2_ttf.dll out/SDL2_ttf.dll
           & out/test-host-live-watch.exe
           if ($LASTEXITCODE -ne 0) { throw 'live watch test failed' }
+          & cl.exe /nologo /utf-8 /std:c11 /O2 /DSDL_MAIN_HANDLED "/I$($sdl.DirectoryName)" "/I$($ttf.DirectoryName)" experiments/native-window/test_host_project_stage.c /Fe:out/test-host-project-stage.exe /Fo:out/test_host_project_stage.obj /link "$($sdlLib.FullName)" "$($ttfLib.FullName)" comdlg32.lib user32.lib
+          if ($LASTEXITCODE -ne 0) { throw 'host project stage test compilation failed' }
+          & out/test-host-project-stage.exe
+          if ($LASTEXITCODE -ne 0) { throw 'host project stage test failed' }
           & cl.exe /nologo /std:c11 /O2 /DSDL_MAIN_HANDLED "/I$($sdl.DirectoryName)" "/I$($ttf.DirectoryName)" experiments/native-window/test_host_audio.c /Fe:out/test-host-audio.exe /Fo:out/test_host_audio.obj /link "$($sdlLib.FullName)" "$($ttfLib.FullName)"
           if ($LASTEXITCODE -ne 0) { throw 'dummy audio capture test compilation failed' }
           & out/test-host-audio.exe
