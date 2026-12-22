@@ -118,7 +118,7 @@ impl PreviewVisibility {
         let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
         let mut a=p["objects"][0].clone();let mut b=p["objects"][1].clone();a["parentId"]="group".into();b["parentId"]="group".into();
         a["mask"]=serde_json::json!({"kind":"shape","shapeId":"mask"});b["mask"]=serde_json::json!({"kind":"shape","shapeId":"missing"});
-        let mut group=a.clone();group["id"]="group".into();group["kind"]="group".into();group["parentId"]=serde_json::Value::Null;group["image"]=serde_json::Value::Null;group.as_object_mut().unwrap().remove("artMesh");
+        let mut group=a.clone();group["id"]="group".into();group["kind"]="group".into();group["parentId"]=serde_json::Value::Null;group["image"]=serde_json::Value::Null;group.as_object_mut().unwrap().remove("artMesh");group.as_object_mut().unwrap().remove("mask");
         let mut shape=group.clone();shape["id"]="mask".into();shape["kind"]="shape".into();shape["shape"]=serde_json::json!({"draw":false,"items":[]});
         p["objects"]=serde_json::json!([group,a,b,shape]);let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&p).unwrap().as_slice()).unwrap();
         let mut scene_input=p.clone();scene_input["objects"][1].as_object_mut().unwrap().remove("mask");scene_input["objects"][2].as_object_mut().unwrap().remove("mask");
