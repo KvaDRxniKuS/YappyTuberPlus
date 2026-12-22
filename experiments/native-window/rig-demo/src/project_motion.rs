@@ -79,6 +79,13 @@ impl ProjectMotion {
         let mut motion=ProjectMotion::with_physics(&data).unwrap();let first=motion.tick(0.,Default::default()).unwrap();assert_eq!(first.vars["driver"]["turn"],30.);
         assert_eq!(first.physics["physics.tail"][0].angle,0.);let next=motion.tick(0.1,Default::default()).unwrap();assert_eq!(next.physics["physics.tail"][0].angle,30.);
     }
+    #[test] fn oscillator_binding_can_read_prior_local_snapshot() {
+        let p=serde_json::json!({"version":9,"objects":[{"id":"driver","script":"drive_freq = 2"}],"modules":[{"type":"oscillator","name":"osc","enabled":true,"config":{"frequency":"driver.drive_freq"}}]});
+        let bytes=serde_json::to_vec(&p).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();
+        let mut motion=ProjectMotion::with_physics(&data).unwrap();let first=motion.tick(0.,Default::default()).unwrap();assert_eq!(first.vars["driver"]["drive_freq"],2.);assert!(!first.diagnostics.is_empty());
+        let next=motion.tick(0.125,Default::default()).unwrap();assert!(next.diagnostics.is_empty(),"{:?}",next.diagnostics);
+        assert!((next.pulses["osc.value"]-1.).abs()<1e-9);
+    }
     #[test] fn oscillator_modules_advance_on_same_rig_clock() {
         let p=serde_json::json!({"version":9,"objects":[{"id":"o","script":"x = osc.value"}],"modules":[{"type":"oscillator","name":"osc","enabled":true,"config":{"frequency":1}}]});
         let bytes=serde_json::to_vec(&p).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();
