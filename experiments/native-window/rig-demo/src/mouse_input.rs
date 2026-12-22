@@ -57,3 +57,36 @@ impl MouseInputs {
     assert!((inputs.values["cursor.x"]+2./3.).abs()<1e-9);assert_eq!(inputs.values["cursor.y"],-1.);assert_eq!(inputs.values["cursor.dy"],-3.);assert!(!inputs.values.contains_key("cursor.wheel"));
  }
 }
+
+/// Event accumulator independent of the platform hook. A single snapshot is
+/// taken per simulation tick, then shared by every module and window.
+#[derive(Default)]
+pub struct MouseAccumulator {position:Option<(f64,f64)>,dx:f64,dy:f64,wheel:f64,buttons:BTreeMap<String,f64>}
+impl MouseAccumulator {
+ pub fn move_to(&mut self,x:f64,y:f64){
+    if !x.is_finite()||!y.is_finite(){return;}
+    if let Some((px,py))=self.position {self.dx+=x-px;self.dy+=y-py;}
+    self.position=Some((x,y));
+ }
+ pub fn button(&mut self,name:&str,down:bool){if !name.is_empty(){self.buttons.insert(name.to_owned(),if down{1.}else{0.});}}
+ pub fn wheel(&mut self,delta:f64){if delta.is_finite(){self.wheel+=delta;}}
+ pub fn release_all(&mut self){for v in self.buttons.values_mut(){*v=0.;}}
+ pub fn snapshot(&mut self)->MouseSample {
+    let (x,y)=self.position.unwrap_or((0.,0.));let integral=self.wheel.trunc();
+    let clamp=|v:f64,limit:f64|if v.is_finite(){v.clamp(-limit,limit)}else{0.};
+    let sample=MouseSample{x,y,dx:clamp(self.dx,10000.),dy:clamp(self.dy,10000.),wheel:clamp(integral,20.),buttons:self.buttons.clone()};
+    self.dx=0.;self.dy=0.;self.wheel=if self.wheel.is_finite(){self.wheel-integral}else{0.};sample
+ }
+}
+#[cfg(test)] mod accumulator_tests {
+ use super::*;
+ #[test] fn motion_buttons_and_fractional_wheel_are_sampled_once(){
+    let mut p=MouseAccumulator::default();p.move_to(100.,50.);let a=p.snapshot();assert_eq!((a.dx,a.dy),(0.,0.));
+    p.move_to(120.,45.);p.move_to(150.,40.);p.button("left",true);p.wheel(0.6);let b=p.snapshot();assert_eq!((b.dx,b.dy,b.wheel),(50.,-10.,0.));assert_eq!(b.buttons["left"],1.);
+    p.wheel(0.6);let c=p.snapshot();assert_eq!((c.dx,c.dy,c.wheel),(0.,0.,1.));p.wheel(0.8);assert_eq!(p.snapshot().wheel,1.);
+    p.release_all();assert_eq!(p.snapshot().buttons["left"],0.);
+ }
+ #[test] fn nonfinite_and_oversized_input_do_not_escape_bounds(){
+    let mut p=MouseAccumulator::default();p.move_to(1.,1.);p.move_to(f64::NAN,2.);p.move_to(20001.,-20000.);p.wheel(999.);let x=p.snapshot();assert_eq!((x.dx,x.dy,x.wheel),(10000.,-10000.,20.));assert_eq!(p.snapshot().wheel,0.);
+ }
+}
