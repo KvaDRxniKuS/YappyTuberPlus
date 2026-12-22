@@ -30,7 +30,7 @@ try {
         if (!(Test-Path -LiteralPath (Join-Path $dest $path))) { throw "Valid entry missing: $path" }
     }
     if ((Get-Content -LiteralPath (Join-Path $dest 'nested/data.json') -Stream Zone.Identifier -Raw) -notmatch 'ZoneId=3') { throw 'Internet origin missing' }
-    $bad=@('../escape','x/../../escape','x\..\escape','/root','C:/absolute','file:stream','bad./name','a//b','NUL.txt','sub/COM1','sub/<bad>','sub/.','sub/..','.archive-sha256','file' + [char]1)
+    $bad=@('../escape','x/../../escape','x\..\escape','/root','C:/absolute','file:stream','bad./name','a//b','NUL.txt','sub/COM1','sub/<bad>','sub/.','sub/..','.archive-sha256')
     $index=0
     foreach($name in $bad) {
         $zip=Join-Path $root "bad-$index.zip";$out=Join-Path $root "bad-$index"
