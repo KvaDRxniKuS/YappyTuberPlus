@@ -119,8 +119,30 @@ void host_text_focus(int enabled) {
     else if(selected && text_owner==selected->id) {SDL_StopTextInput();text_owner=0;}
 }
 int host_capture(int enabled) {
-    if(SDL_CaptureMouse(enabled?SDL_TRUE:SDL_FALSE)==0){selected->captured=enabled;return 1;}
-    selected->captured=0;if(enabled)fprintf(stderr,"SDL mouse capture unavailable: %s\n",SDL_GetError());return 0;
+    int ok=SDL_CaptureMouse(enabled?SDL_TRUE:SDL_FALSE)==0;
+    for(WindowSlot *p=windows;p;p=p->next)p->captured=0;
+    if(ok && enabled)selected->captured=1;
+    if(!ok && enabled)fprintf(stderr,"SDL mouse capture unavailable: %s\n",SDL_GetError());
+    return ok;
+}
+/* Translate captured coordinates to a unique visible window. SDL does not
+ * expose z-order: overlapping candidates are rejected rather than guessed. */
+int host_tab_target(uint32_t *id,int *x,int *y) {
+    WindowSlot *source=find_window(*id);if(!source)return 0;
+    int sx,sy;SDL_GetWindowPosition(source->window,&sx,&sy);
+    int64_t gx=(int64_t)sx+*x,gy=(int64_t)sy+*y;WindowSlot *target=NULL;int tx=0,ty=0;
+    for(WindowSlot *p=windows;p;p=p->next) {
+        Uint32 flags=SDL_GetWindowFlags(p->window);
+        if(!(flags&SDL_WINDOW_SHOWN) || (flags&SDL_WINDOW_MINIMIZED))continue;
+        int px,py,w,h;SDL_GetWindowPosition(p->window,&px,&py);SDL_GetWindowSize(p->window,&w,&h);
+        int64_t local_x=gx-px,local_y=gy-py;
+        if(local_x>=0 && local_y>=0 && local_x<w && local_y<h) {
+            if(target)return 0;
+            target=p;tx=(int)local_x;ty=(int)local_y;
+        }
+    }
+    if(!target)return 0;
+    *id=target->id;*x=tx;*y=ty;return 1;
 }
 int host_begin(int w,int h) {
     if(SDL_RenderSetLogicalSize(selected->renderer,w,h)<0)return 0;
@@ -217,3 +239,5 @@ int host_test_text_pixels(void) {
 
 uint64_t host_test_measure_count(void) {return measure_count;}
 uint64_t host_test_raster_count(void) {return raster_count;}
+
+void host_test_position(int x,int y) {SDL_SetWindowPosition(selected->window,x,y);}

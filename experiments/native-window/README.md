@@ -88,3 +88,21 @@ models, project editing/persistence, OBS and production error handling remain
 unimplemented. First-surface format/color management and multi-GPU compatibility
 also remain open. Nothing here establishes parity, performance or Windows/OBS
 readiness. Generated artifacts stay in `.cache`.
+
+### Tab-transfer prototype
+
+Three colored **placeholder tab identities** in the main window can be dragged
+within or between views. During a drag only the hovered target shows an insertion
+hint; order and ownership change atomically on drop, or remain unchanged on
+cancel/invalid target. The tab model is independent of OS windows and does not
+own panel contents or drafts. The text and rig panels are not these tabs, so the
+experiment does not yet transfer real views, projects or editor state.
+
+Captured pointer coordinates are translated using SDL window rectangles; when
+multiple visible rectangles overlap the target is ambiguous and is rejected
+rather than guessed. SDL platforms differ in capture, focus, window coordinates
+and z-order, so real cross-window dragging and mixed DPI are unverified. There is
+no drop-outside-to-create-window gesture, tab animation, nested docking or group
+transfer yet. A dummy multiwindow test sends synthetic drag/drop events to move
+a tab to another view and back, checks hint-only behavior and ownership, and
+is not an OS drag test.

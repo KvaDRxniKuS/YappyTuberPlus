@@ -1,6 +1,8 @@
 //! SDL2 window experiment. Optional wgpu surface; never the application.
 use native_ui_core::{dock::{self,Axis}, pointer::{Input,Kind,Router}, Layout, Node, PointerBehavior, Rect};
 use std::ffi::c_int;
+use native_ui_core::tabs::{Workspace,GroupKey,Target};
+fn group(id:u32)->GroupKey {GroupKey{window:id as u64,group:1}}
 
 #[repr(C)]
 #[derive(Default)]
@@ -8,7 +10,7 @@ struct Event { kind:c_int, x:c_int, y:c_int, width:c_int, height:c_int, window_i
     text:[u8;32],start:c_int,length:c_int,shift:c_int }
 unsafe extern "C" {
     fn host_open()->u32; fn host_open_child()->u32; fn host_select(id:u32)->c_int; fn host_hide(); fn host_show(); fn host_close(); fn host_size(w:*mut c_int,h:*mut c_int);
-    fn host_event(event:*mut Event,timeout:c_int)->c_int; fn host_capture(enabled:c_int)->c_int; fn host_text_focus(enabled:c_int);
+    fn host_event(event:*mut Event,timeout:c_int)->c_int; fn host_capture(enabled:c_int)->c_int; fn host_tab_target(id:*mut u32,x:*mut c_int,y:*mut c_int)->c_int; fn host_text_focus(enabled:c_int);
     fn host_text_measure(text:*const i8)->c_int; fn host_ime_rect(x:c_int,y:c_int,w:c_int,h:c_int);
     fn host_begin(w:c_int,h:c_int)->c_int; fn host_rect(x:f32,y:f32,w:f32,h:f32,r:u8,g:u8,b:u8)->c_int;
     fn host_text(text:*const i8,x:c_int,y:c_int,w:c_int,h:c_int)->c_int;
@@ -17,7 +19,7 @@ unsafe extern "C" {
     fn host_test_focus_lost()->c_int; fn host_test_resize(width:c_int,height:c_int);
     fn host_test_key_n()->c_int; fn host_test_close()->c_int;
     fn host_test_text(text:*const i8,editing:c_int,start:c_int,length:c_int)->c_int; fn host_test_backspace()->c_int;
-    fn host_test_text_pixels()->c_int; fn host_test_measure_count()->u64; fn host_test_raster_count()->u64;
+    fn host_test_text_pixels()->c_int; fn host_test_measure_count()->u64; fn host_test_raster_count()->u64; fn host_test_position(x:c_int,y:c_int);
     #[cfg(surface)] fn host_gpu_draw(vertices:*const f32,count:u32)->c_int;
 }
 struct Host;
@@ -26,10 +28,11 @@ fn rect(x:f32,y:f32,width:f32,height:f32)->Rect { Rect{x,y,width,height} }
 fn node(id:u64,parent:Option<usize>,bounds:Rect,pointer:PointerBehavior)->Node {Node{id,parent,bounds,pointer}}
 struct View { ratio:f32, router:Router, width:i32, height:i32, text:native_window_rig_demo::text::TextField,
     text_metrics:std::cell::RefCell<Option<(String,usize,usize,usize,[f32;3])>>,
+    tabs:Vec<u64>,active_tab:Option<u64>,hint:Option<usize>,
     #[cfg(surface)] pose_x:f32,
 }
 impl View {
-    fn new()->Self { Self{ratio:0.4,router:Router::default(),width:800,height:600,text:native_window_rig_demo::text::TextField::new("Привет"),text_metrics:std::cell::RefCell::new(None),
+    fn new()->Self { Self{ratio:0.4,router:Router::default(),width:800,height:600,text:native_window_rig_demo::text::TextField::new("Привет"),text_metrics:std::cell::RefCell::new(None),tabs:Vec::new(),active_tab:None,hint:None,
         #[cfg(surface)] pose_x:0.,} }
     fn refresh_size(&mut self) { unsafe { host_size(&mut self.width,&mut self.height) } }
     fn layout(&self)->(Layout,Vec<Rect>) {
@@ -47,6 +50,12 @@ impl View {
             let model=rect(right.x+right.width*0.5-20.+self.pose_x, right.height*0.5-20.,40.,40.);
             nodes.push(node(5,Some(2),model,PointerBehavior::PassThrough));nodes};
         let nodes={let mut nodes=nodes;let left=bounds[1];
+            for (i,id) in self.tabs.iter().enumerate() {
+                nodes.push(node(*id,Some(1),rect(8.+i as f32*64.,48.,60.,24.),PointerBehavior::Target));
+            }
+            let hint_x=self.hint.map(|i|8.+i as f32*64.).unwrap_or(0.);
+            let hint=if self.hint.is_some(){rect(hint_x-1.,48.,3.,24.)}else{rect(0.,0.,0.,0.)};
+            nodes.push(node(9,Some(1),hint,PointerBehavior::PassThrough));
             let field=rect(8.,8.,(left.width-16.).max(0.),32.);let field_idx=nodes.len();
             nodes.push(node(6,Some(1),field,PointerBehavior::Target));
             let (display,caret,(a,b))=self.text.display_parts();
@@ -111,6 +120,12 @@ impl View {
                 if unsafe {host_rect(b.x,b.y,b.width,b.height,color.0,color.1,color.2)}==0 {return Err("SDL rectangle failed".into());}
             }
         }
+        let tab_start=layout.len()-4-self.tabs.len();
+        for (i,id) in self.tabs.iter().enumerate() {if let Some(b)=layout.clip(tab_start+i) {
+            let color=if Some(*id)==self.active_tab {(90,130,180)}else{(55,75,100)};
+            if unsafe{host_rect(b.x,b.y,b.width,b.height,color.0,color.1,color.2)}==0{return Err("SDL tab failed".into());}
+        }}
+        if let Some(b)=layout.clip(layout.len()-4) {if unsafe{host_rect(b.x,b.y,b.width,b.height,240,190,60)}==0{return Err("SDL tab hint failed".into());}}
         if let Some(b)=layout.clip(layout.len()-3) {
             if unsafe{host_rect(b.x,b.y,b.width,b.height,if self.text.focused(){80}else{55},70,80)}==0{return Err("SDL text field failed".into());}
         }
@@ -133,6 +148,10 @@ impl View {
             Rectangle{node:2,color:[45./255.,67./255.,115./255.,1.]},
             Rectangle{node:3,color:[180./255.,180./255.,180./255.,1.]},
             Rectangle{node:4,color:[0.9,0.7,0.2,1.]}];
+        let tab_start=layout.len()-4-self.tabs.len();
+        for (i,id) in self.tabs.iter().enumerate() {commands.push(Rectangle{node:tab_start+i,
+            color:if Some(*id)==self.active_tab {[0.35,0.51,0.71,1.]}else{[0.22,0.29,0.39,1.]}});}
+        commands.push(Rectangle{node:layout.len()-4,color:[0.94,0.75,0.24,1.]});
         commands.push(Rectangle{node:layout.len()-3,color:if self.text.focused(){[0.32,0.27,0.31,1.]}else{[0.22,0.27,0.31,1.]}});
         commands.push(Rectangle{node:layout.len()-2,color:[0.27,0.39,0.59,1.]});
         commands.push(Rectangle{node:layout.len()-1,color:[0.96,0.96,0.96,1.]});
@@ -153,35 +172,73 @@ impl WindowView {
     fn new(id:u32)->Self {let mut view=View::new();view.refresh_size();Self{id,view,visible:true,minimized:false,dirty:true}}
     fn active(&self)->bool {self.visible && !self.minimized}
 }
+fn sync_tabs(windows:&mut [WindowView],workspace:&Workspace) {
+    for w in windows {
+        if let Some(g)=workspace.group(group(w.id)) {
+            w.view.tabs=g.tabs().to_vec();w.view.active_tab=g.active();w.view.hint=None;w.dirty=true;
+        }
+    }
+}
+fn tab_target(windows:&[WindowView],id:u32,x:i32,y:i32)->Option<Target> {
+    let w=windows.iter().find(|w|w.id==id && w.active())?;
+    let (layout,_)=w.view.layout();let panel=layout.clip(1)?;
+    if y<48 || y>=72 || x<8 || x as f32>=panel.x+panel.width {return None;}
+    let index=(((x-8+32)/64) as usize).min(w.view.tabs.len());
+    Some(Target{group:group(id),index})
+}
 // Returns false only when the owner window or the application closes.
-fn dispatch(windows:&mut Vec<WindowView>,main_id:u32,e:&Event)->bool {
-    if e.kind==1 && (e.window_id==0 || e.window_id==main_id) {return false;}
+fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:&Event)->bool {
+    if e.kind==1 && (e.window_id==0 || e.window_id==main_id) {workspace.cancel();return false;}
     if e.kind==9 {
         if !windows.iter().any(|w|w.id==e.window_id && w.visible) {return true;}
+        workspace.cancel();sync_tabs(windows,workspace);
         if let Some(child)=windows.iter_mut().find(|w|w.id!=main_id && !w.visible) {
             if unsafe{host_select(child.id)}!=0 {unsafe{host_show()};child.visible=true;child.minimized=false;child.view.refresh_size();child.dirty=true;}
         } else {
             let id=unsafe{host_open_child()};
-            if id!=0 {windows.push(WindowView::new(id));} else {eprintln!("second view unavailable; main window remains open");}
+            if id!=0 {if workspace.add_group(group(id)).is_ok(){windows.push(WindowView::new(id));sync_tabs(windows,workspace);}}
+            else {eprintln!("second view unavailable; main window remains open");}
         }
         return true;
     }
-    let Some(w)=windows.iter_mut().find(|w|w.id==e.window_id && w.visible) else{return true;};
-    if unsafe{host_select(w.id)}==0 {return true;}
-    if e.kind==1 {w.view.router.cancel_all();w.view.text.blur();unsafe{host_capture(0);host_text_focus(0);host_hide()};w.visible=false;w.dirty=false;return true;}
-    if e.kind==7 {w.minimized=true;w.view.router.cancel_all();w.view.text.blur();unsafe{host_capture(0);host_text_focus(0)};}
-    if e.kind==8 {w.minimized=false;w.view.refresh_size();w.dirty=true;}
-    w.dirty |= w.view.event(e);
-    true
+    let Some(index)=windows.iter().position(|w|w.id==e.window_id && w.visible) else{return true;};
+    if unsafe{host_select(e.window_id)}==0 {return true;}
+    if e.kind==1 {workspace.cancel();let w=&mut windows[index];w.view.router.cancel_all();w.view.text.blur();unsafe{host_capture(0);host_text_focus(0);host_hide()};w.visible=false;w.dirty=false;sync_tabs(windows,workspace);return true;}
+    if e.kind==7 || e.kind==6 {workspace.cancel();sync_tabs(windows,workspace);}
+    if e.kind==7 {let w=&mut windows[index];w.minimized=true;w.view.router.cancel_all();w.view.text.blur();unsafe{host_capture(0);host_text_focus(0)};}
+    if e.kind==8 {let w=&mut windows[index];w.minimized=false;w.view.refresh_size();w.dirty=true;}
+    if e.kind==3 {
+        let (layout,_)=windows[index].view.layout();
+        if let Some(native_ui_core::Hit::Target(id))=layout.hit_test(e.x as f32,e.y as f32) {
+            if windows[index].view.tabs.contains(&id) && workspace.begin(group(e.window_id),id).is_ok() {
+                windows[index].view.text.blur();unsafe{host_text_focus(0);host_capture(1)};return true;
+            }
+        }
+    }
+    if workspace.dragging().is_some() && (e.kind==4 || e.kind==5) {
+        let (mut id,mut x,mut y)=(e.window_id,e.x,e.y);
+        let target=if unsafe{host_tab_target(&mut id,&mut x,&mut y)}!=0 {tab_target(windows,id,x,y)}else{None};
+        let _=workspace.set_preview(target);
+        for w in windows.iter_mut(){w.view.hint=workspace.preview().filter(|t|t.group==group(w.id)).map(|t|t.index);w.dirty=true;}
+        if e.kind==5 {
+            if workspace.preview().is_some(){let _=workspace.commit();}else{workspace.cancel();}
+            unsafe{host_capture(0)};sync_tabs(windows,workspace);
+        }
+        return true;
+    }
+    let w=&mut windows[index];w.dirty |= w.view.event(e);true
 }
 fn main()->Result<(),String> {
     let main_id=unsafe {host_open()};
     if main_id==0 {unsafe{host_close()};return Err("cannot open SDL window".into());}
     let _host=Host;let mut windows=vec![WindowView::new(main_id)];
+    let mut workspace=Workspace::default();workspace.add_group(group(main_id)).map_err(|e|format!("{e:?}"))?;
+    for id in [101,102,103] {workspace.add_tab(group(main_id),id).map_err(|e|format!("{e:?}"))?;}
+    sync_tabs(&mut windows,&workspace);
     #[cfg(not(surface))]
     if std::env::args().any(|arg|arg=="--smoke") {return smoke(&mut windows[0].view);}
     #[cfg(not(surface))]
-    if std::env::args().any(|arg|arg=="--multi-smoke") {return multi_smoke(&mut windows,main_id);}
+    if std::env::args().any(|arg|arg=="--multi-smoke") {return multi_smoke(&mut windows,&mut workspace,main_id);}
     #[cfg(surface)]
     if std::env::args().any(|arg|arg.ends_with("smoke")) {return Err("software smoke not supported on surface".into());}
     #[cfg(surface)]
@@ -212,7 +269,7 @@ fn main()->Result<(),String> {
             (remaining.as_millis().saturating_add(1).min(1000)) as i32};
         let mut event=Event::default();
         if unsafe{host_event(&mut event,timeout)}!=0 {
-            if !dispatch(&mut windows,main_id,&event) {break;}
+            if !dispatch(&mut windows,&mut workspace,main_id,&event) {break;}
             #[cfg(surface)]
             {
                 let active=windows.iter().any(WindowView::active);
@@ -283,42 +340,56 @@ fn smoke(view:&mut View)->Result<(),String> {
 }
 
 #[cfg(not(surface))]
-fn multi_smoke(windows:&mut Vec<WindowView>,main_id:u32)->Result<(),String> {
-    fn pump(windows:&mut Vec<WindowView>,main_id:u32,kind:i32,id:u32)->Result<(),String> {
+fn multi_smoke(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32)->Result<(),String> {
+    fn pump(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,kind:i32,id:u32)->Result<(),String> {
         for _ in 0..50 {
             let mut e=Event::default();
             if unsafe{host_event(&mut e,100)}==0 {continue;}
-            if !dispatch(windows,main_id,&e) {return Err("unexpected owner close".into());}
+            if !dispatch(windows,workspace,main_id,&e) {return Err("unexpected owner close".into());}
             if e.kind==kind && e.window_id==id {return Ok(());}
         }
         Err(format!("event {kind} for window {id} missing"))
     }
-    assert_ne!(unsafe{host_test_key_n()},0);pump(windows,main_id,9,main_id)?;
+    assert_ne!(unsafe{host_test_key_n()},0);pump(windows,workspace,main_id,9,main_id)?;
     if windows.len()!=2 {return Err("child not created".into());}
     let child_id=windows[1].id;
+    // Separate virtual window rectangles for deterministic cross-window coordinates.
+    assert_ne!(unsafe{host_select(main_id)},0);unsafe{host_test_position(0,0)};
+    assert_ne!(unsafe{host_select(child_id)},0);unsafe{host_test_position(1000,0)};
     // Drag the child divider via the queue. The owner ratio must not change.
     assert_ne!(unsafe{host_select(child_id)},0);
     for (kind,x) in [(3,320),(4,560),(5,560)] {assert_ne!(unsafe{host_test_mouse(kind,x,300)},0);}
-    for kind in [3,4,5] {pump(windows,main_id,kind,child_id)?;}
+    for kind in [3,4,5] {pump(windows,workspace,main_id,kind,child_id)?;}
     if (windows[0].view.ratio-0.4).abs()>0.001 || (windows[1].view.ratio-0.7).abs()>0.001 {return Err("views share divider state".into());}
     // Each window retains its own pointer capture even with interleaved input.
     assert_ne!(unsafe{host_select(main_id)},0);assert_ne!(unsafe{host_test_mouse(3,320,300)},0);
     assert_ne!(unsafe{host_select(child_id)},0);assert_ne!(unsafe{host_test_mouse(3,560,300)},0);
-    pump(windows,main_id,3,main_id)?;pump(windows,main_id,3,child_id)?;
+    pump(windows,workspace,main_id,3,main_id)?;pump(windows,workspace,main_id,3,child_id)?;
     assert_ne!(unsafe{host_select(main_id)},0);assert_ne!(unsafe{host_test_mouse(4,400,300)},0);assert_ne!(unsafe{host_test_mouse(5,400,300)},0);
     assert_ne!(unsafe{host_select(child_id)},0);assert_ne!(unsafe{host_test_mouse(4,480,300)},0);assert_ne!(unsafe{host_test_mouse(5,480,300)},0);
-    pump(windows,main_id,4,main_id)?;pump(windows,main_id,5,main_id)?;
-    pump(windows,main_id,4,child_id)?;pump(windows,main_id,5,child_id)?;
+    pump(windows,workspace,main_id,4,main_id)?;pump(windows,workspace,main_id,5,main_id)?;
+    pump(windows,workspace,main_id,4,child_id)?;pump(windows,workspace,main_id,5,child_id)?;
     if (windows[0].view.ratio-0.5).abs()>0.001 || (windows[1].view.ratio-0.6).abs()>0.001 {return Err("pointer captures crossed windows".into());}
+    // Drag an identity to the child: only a hint is visible until drop.
+    assert_ne!(unsafe{host_select(main_id)},0);assert_ne!(unsafe{host_test_mouse(3,12,55)},0);pump(windows,workspace,main_id,3,main_id)?;
+    assert_ne!(unsafe{host_select(child_id)},0);assert_ne!(unsafe{host_test_mouse(4,12,55)},0);pump(windows,workspace,main_id,4,child_id)?;
+    if workspace.location(101)!=Some(group(main_id)) || windows[1].view.hint!=Some(0) || windows[0].view.hint.is_some() {return Err("drag hint changed membership or leaked".into());}
+    assert_ne!(unsafe{host_test_mouse(5,12,55)},0);pump(windows,workspace,main_id,5,child_id)?;
+    if workspace.location(101)!=Some(group(child_id)) || !workspace.valid() {return Err("cross-window tab move failed".into());}
+    // Return it using a captured-style event whose coordinates are outside source window.
+    assert_ne!(unsafe{host_select(child_id)},0);assert_ne!(unsafe{host_test_mouse(3,12,55)},0);pump(windows,workspace,main_id,3,child_id)?;
+    assert_ne!(unsafe{host_test_mouse(4,-988,55)},0);pump(windows,workspace,main_id,4,child_id)?;
+    assert_ne!(unsafe{host_test_mouse(5,-988,55)},0);pump(windows,workspace,main_id,5,child_id)?;
+    if workspace.location(101)!=Some(group(main_id)) || !workspace.valid() {return Err("tab return failed".into());}
     // Close hides the child and a later open reuses its state and identity.
-    assert_ne!(unsafe{host_select(child_id)},0);assert_ne!(unsafe{host_test_close()},0);pump(windows,main_id,1,child_id)?;
+    assert_ne!(unsafe{host_select(child_id)},0);assert_ne!(unsafe{host_test_close()},0);pump(windows,workspace,main_id,1,child_id)?;
     if windows[1].visible {return Err("child was not hidden".into());}
-    assert_ne!(unsafe{host_select(main_id)},0);assert_ne!(unsafe{host_test_key_n()},0);pump(windows,main_id,9,main_id)?;
+    assert_ne!(unsafe{host_select(main_id)},0);assert_ne!(unsafe{host_test_key_n()},0);pump(windows,workspace,main_id,9,main_id)?;
     if windows.len()!=2 || windows[1].id!=child_id || !windows[1].visible || (windows[1].view.ratio-0.6).abs()>0.001 {
         return Err("child state lost on reopen".into());
     }
     // N with no hidden views creates another child, rather than imposing a fixed count.
-    assert_ne!(unsafe{host_select(main_id)},0);assert_ne!(unsafe{host_test_key_n()},0);pump(windows,main_id,9,main_id)?;
+    assert_ne!(unsafe{host_select(main_id)},0);assert_ne!(unsafe{host_test_key_n()},0);pump(windows,workspace,main_id,9,main_id)?;
     if windows.len()!=3 || windows[2].id==child_id {return Err("additional child not created".into());}
-    println!("SDL dummy multiwindow: independent drag, capture, hide/reopen and additional view passed; not a real multi-monitor test");Ok(())
+    println!("SDL dummy multiwindow: split drag, tab transfer/return, capture, hide/reopen and additional view passed; not a real multi-monitor test");Ok(())
 }

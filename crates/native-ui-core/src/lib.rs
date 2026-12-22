@@ -7,6 +7,7 @@
 pub mod dock;
 pub mod paint;
 pub mod pointer;
+pub mod tabs;
 
 use std::collections::HashSet;
 
