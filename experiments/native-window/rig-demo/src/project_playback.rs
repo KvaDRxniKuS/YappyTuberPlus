@@ -1,11 +1,11 @@
 //! Transactional CPU preparation for the narrow animated-project experiment.
 //! This does not own a GPU, window, file, scheduler, or external input adapters.
-use crate::{blink_input::BlinkInputs,animated_masks::{AnimatedMasks,MaskUpdate},animated_meshes::AnimatedMeshes,animated_order::AnimatedOrder,animated_scene,fixture_preview::Point,project_inspect::Inspection,project_motion::ProjectMotion,static_project::StaticProject};
+use crate::{manual_input::ManualInputs,blink_input::BlinkInputs,animated_masks::{AnimatedMasks,MaskUpdate},animated_meshes::AnimatedMeshes,animated_order::AnimatedOrder,animated_scene,fixture_preview::Point,project_inspect::Inspection,project_motion::ProjectMotion,static_project::StaticProject};
 use rig_core::InputValues;
 use std::rc::Rc;
 
 pub struct PreparedFrame {pub points:Vec<Point>,pub order:Vec<u32>,pub masks:Vec<MaskUpdate>}
-pub struct ProjectPlayback {scene:Rc<StaticProject>,inspection:Inspection,meshes:AnimatedMeshes,motion:ProjectMotion,masks:AnimatedMasks,order:AnimatedOrder,blink:BlinkInputs,last_time:Option<f64>}
+pub struct ProjectPlayback {scene:Rc<StaticProject>,inspection:Inspection,meshes:AnimatedMeshes,motion:ProjectMotion,masks:AnimatedMasks,order:AnimatedOrder,blink:BlinkInputs,manual:ManualInputs,last_time:Option<f64>}
 impl ProjectPlayback {
     pub fn new(scene:Rc<StaticProject>,inspection:Inspection)->Result<Self,String> {
         let objects=inspection.raw()["objects"].as_array().ok_or("missing objects")?;
@@ -18,7 +18,7 @@ impl ProjectPlayback {
             for m in modules {
                 let enabled=m.get("enabled").and_then(|v|v.as_bool()).ok_or("animation: module enabled flag missing")?;
                 if !enabled {continue;}
-                if !matches!(m.get("type").and_then(|v|v.as_str()),Some("physics"|"oscillator"|"autoblink")) {
+                if !matches!(m.get("type").and_then(|v|v.as_str()),Some("physics"|"oscillator"|"autoblink"|"manual")) {
                     return Err(format!("animation: input module {} not connected",m.get("type").and_then(|v|v.as_str()).unwrap_or("unknown")));
                 }
                 // Frontend asks the core to watch locals referenced by module
@@ -34,13 +34,15 @@ impl ProjectPlayback {
         let masks=AnimatedMasks::compile(&scene,&inspection)?;let order=AnimatedOrder::compile(&scene,&inspection)?;
         let entropy=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d|d.as_nanos() as u32).unwrap_or(1) ^ std::process::id();
         let blink=BlinkInputs::compile(inspection.raw(),0.,entropy)?;
-        Ok(Self{scene,inspection,meshes,motion,masks,order,blink,last_time:None})
+        let manual=ManualInputs::compile(inspection.raw())?;
+        Ok(Self{scene,inspection,meshes,motion,masks,order,blink,manual,last_time:None})
     }
+    pub fn set_manual(&mut self,name:&str,value:f64)->Result<(),String>{self.manual.set(name,value)}
     pub fn pause(&mut self)->Result<(),String>{self.motion.pause()}
     pub fn play(&mut self)->Result<(),String>{self.motion.play()}
     pub fn prepare(&mut self,now:f64,mut inputs:InputValues)->Result<PreparedFrame,String> {
         if !now.is_finite() || now<0. || self.last_time.is_some_and(|t|now<t) {return Err("animation: invalid or backward time".into());}
-        self.blink.apply(now*1000.,&mut inputs)?;
+        self.manual.apply(&mut inputs);self.blink.apply(now*1000.,&mut inputs)?;
         let frame=self.motion.tick(now,inputs)?;self.last_time=Some(now);
         if !frame.diagnostics.is_empty(){return Err(format!("animation diagnostics: {}",frame.diagnostics.join("; ")));}
         let points=animated_scene::evaluate(&self.scene,&self.inspection,&self.meshes,&frame)?;
@@ -60,6 +62,12 @@ impl ProjectPlayback {
     let mut a=playback.prepare(0.,Default::default()).unwrap();let first=a.masks[0].image.clone();playback.commit_masks(std::mem::take(&mut a.masks)).unwrap();
     let b=playback.prepare(10.,Default::default()).unwrap();assert!((b.points[0].x-a.points[0].x-10.).abs()<1e-5);assert_eq!(b.points[0].color[2],2.5);assert_eq!(b.masks.len(),1);
     assert_eq!(first.rgba[(10*100+5)*4+3],255);assert_eq!(b.masks[0].image.rgba[(10*100+5)*4+3],0);
+ }
+ #[test] fn manual_enum_constants_and_inputs_drive_one_rig_frame(){
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["script"]="x = mode.value == walk ? 8 : 0".into();p["objects"]=serde_json::json!([a]);
+    p["modules"]=serde_json::json!([{"type":"manual","name":"mode","enabled":true,"config":{"mode":"enum","states":[{"name":"idle"},{"name":"walk"}]}}]);
+    let bytes=serde_json::to_vec(&p).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&data).unwrap());let mut playback=ProjectPlayback::new(scene,data).unwrap();
+    let a=playback.prepare(0.,Default::default()).unwrap();playback.set_manual("mode",1.).unwrap();let b=playback.prepare(1.,Default::default()).unwrap();assert!((b.points[0].x-a.points[0].x-8.).abs()<1e-5);
  }
  #[test] fn auto_blink_is_a_live_rig_input(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["script"]="x = auto.blink".into();p["objects"]=serde_json::json!([a]);

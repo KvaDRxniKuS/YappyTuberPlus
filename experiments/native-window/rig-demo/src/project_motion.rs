@@ -12,7 +12,10 @@ impl ProjectMotion {
     pub fn with_physics(inspection:&Inspection)->Result<Self,String> {Self::build(inspection,true)}
     fn build(inspection:&Inspection,physics:bool)->Result<Self,String> {
         let mut preset:RigPreset=serde_json::from_value(inspection.raw().clone()).map_err(|e|format!("rig preset: {e}"))?;
-        if physics {preset.physics=crate::module_physics::extract(inspection.raw())?;preset.pulses=crate::module_pulse::extract(inspection.raw())?;}
+        if physics {
+            preset.physics=crate::module_physics::extract(inspection.raw())?;preset.pulses=crate::module_pulse::extract(inspection.raw())?;
+            preset.constants=crate::manual_input::ManualInputs::compile(inspection.raw())?.constants().clone();
+        }
         // The frontend canonicalizes layer/key order before generating weight
         // names. Reuse the same compiled point states used by mesh playback.
         let watched=crate::animated_meshes::AnimatedMeshes::compile(inspection)?.watch_names();

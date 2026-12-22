@@ -458,7 +458,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                         let animated=animation.is_some();
                         PROJECT_SOURCE.with(|s|s.borrow_mut().clear());PROJECT_STATIC.with(|s|*s.borrow_mut()=Some((revision,scene)));PROJECT_ANIMATION.with(|s|*s.borrow_mut()=animation);
                         PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
-                        if animated {c"Экспериментальная анимация ограниченного проекта: скрипты, меши и маски-фигуры без растушёвки. Не все функции и внешние источники поддерживаются. Файл не изменяется."} else {c"Статический просмотр спрайтов, мешей и PNG. Скрипты, состояния и модули не выполняются; поддерживаются только статические маски-фигуры без растушёвки. Наследование деформации пока ограничено. Файл не изменяется."}
+                        if animated {c"Экспериментальная анимация ограниченного проекта: скрипты, меши и маски-фигуры без растушёвки. Внешние источники и управление ручными входами пока не подключены. Файл не изменяется."} else {c"Статический просмотр спрайтов, мешей и PNG. Скрипты, состояния и модули не выполняются; поддерживаются только статические маски-фигуры без растушёвки. Наследование деформации пока ограничено. Файл не изменяется."}
                     }
                     Loaded::Legacy(scene)=>{
                         PROJECT_SOURCE.with(|s|s.borrow_mut().replace(scene));PROJECT_STATIC.with(|s|*s.borrow_mut()=None);PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);
