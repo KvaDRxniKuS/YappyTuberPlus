@@ -1,6 +1,9 @@
 name: Windows prototype updater tests
 on:
   workflow_dispatch:
+  push:
+    branches: ["arena/e287965b-yappytuberplus"]
+    paths: ['.github/workflows/native-updater-tests.yml']
 permissions:
   contents: read
 jobs:
