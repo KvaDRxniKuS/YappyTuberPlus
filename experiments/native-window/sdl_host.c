@@ -241,3 +241,6 @@ uint64_t host_test_measure_count(void) {return measure_count;}
 uint64_t host_test_raster_count(void) {return raster_count;}
 
 void host_test_position(int x,int y) {SDL_SetWindowPosition(selected->window,x,y);}
+int host_window_position(uint32_t id,int *x,int *y) {
+    WindowSlot *p=find_window(id);if(!p)return 0;SDL_GetWindowPosition(p->window,x,y);return 1;
+}

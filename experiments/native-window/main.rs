@@ -2,6 +2,9 @@
 use native_ui_core::{dock::{self,Axis}, pointer::{Input,Kind,Router}, Layout, Node, PointerBehavior, Rect};
 use std::ffi::c_int;
 use native_ui_core::tabs::{Workspace,GroupKey,Target};
+use native_ui_core::motion::{Motion,Point};
+use std::time::{Duration,Instant};
+const TAB_MOTION:Duration=Duration::from_millis(180);
 fn group(id:u32)->GroupKey {GroupKey{window:id as u64,group:1}}
 
 #[repr(C)]
@@ -10,7 +13,7 @@ struct Event { kind:c_int, x:c_int, y:c_int, width:c_int, height:c_int, window_i
     text:[u8;32],start:c_int,length:c_int,shift:c_int }
 unsafe extern "C" {
     fn host_open()->u32; fn host_open_child()->u32; fn host_select(id:u32)->c_int; fn host_hide(); fn host_show(); fn host_close(); fn host_size(w:*mut c_int,h:*mut c_int);
-    fn host_event(event:*mut Event,timeout:c_int)->c_int; fn host_capture(enabled:c_int)->c_int; fn host_tab_target(id:*mut u32,x:*mut c_int,y:*mut c_int)->c_int; fn host_text_focus(enabled:c_int);
+    fn host_event(event:*mut Event,timeout:c_int)->c_int; fn host_capture(enabled:c_int)->c_int; fn host_window_position(id:u32,x:*mut c_int,y:*mut c_int)->c_int; fn host_tab_target(id:*mut u32,x:*mut c_int,y:*mut c_int)->c_int; fn host_text_focus(enabled:c_int);
     fn host_text_measure(text:*const i8)->c_int; fn host_ime_rect(x:c_int,y:c_int,w:c_int,h:c_int);
     fn host_begin(w:c_int,h:c_int)->c_int; fn host_rect(x:f32,y:f32,w:f32,h:f32,r:u8,g:u8,b:u8)->c_int;
     fn host_text(text:*const i8,x:c_int,y:c_int,w:c_int,h:c_int)->c_int;
@@ -29,12 +32,21 @@ fn node(id:u64,parent:Option<usize>,bounds:Rect,pointer:PointerBehavior)->Node {
 struct View { ratio:f32, router:Router, width:i32, height:i32, text:native_window_rig_demo::text::TextField,
     text_metrics:std::cell::RefCell<Option<(String,usize,usize,usize,[f32;3])>>,
     tabs:Vec<u64>,active_tab:Option<u64>,hint:Option<usize>,
+    motions:std::collections::HashMap<u64,Motion>,motion_start:Option<Instant>,
     #[cfg(surface)] pose_x:f32,
 }
 impl View {
-    fn new()->Self { Self{ratio:0.4,router:Router::default(),width:800,height:600,text:native_window_rig_demo::text::TextField::new("Привет"),text_metrics:std::cell::RefCell::new(None),tabs:Vec::new(),active_tab:None,hint:None,
+    fn new()->Self { Self{ratio:0.4,router:Router::default(),width:800,height:600,text:native_window_rig_demo::text::TextField::new("Привет"),text_metrics:std::cell::RefCell::new(None),tabs:Vec::new(),active_tab:None,hint:None,motions:std::collections::HashMap::new(),motion_start:None,
         #[cfg(surface)] pose_x:0.,} }
     fn refresh_size(&mut self) { unsafe { host_size(&mut self.width,&mut self.height) } }
+    fn tab_position(&self,id:u64,index:usize,now:Instant)->Point {
+        let target=Point{x:8.+index as f32*64.,y:48.};
+        match (self.motion_start,self.motions.get(&id)) {
+            (Some(start),Some(m))=>m.sample(now.saturating_duration_since(start).as_secs_f32()/TAB_MOTION.as_secs_f32()),
+            _=>target,
+        }
+    }
+    fn reset_motion(&mut self) {self.motions.clear();self.motion_start=None;}
     fn layout(&self)->(Layout,Vec<Rect>) {
         let vp=rect(0.,0.,self.width.max(0) as f32,self.height.max(0) as f32);
         let nodes=vec![dock::Node{id:1,kind:dock::Kind::Split{axis:Axis::Horizontal,ratio:self.ratio,first:1,second:2}},
@@ -50,8 +62,10 @@ impl View {
             let model=rect(right.x+right.width*0.5-20.+self.pose_x, right.height*0.5-20.,40.,40.);
             nodes.push(node(5,Some(2),model,PointerBehavior::PassThrough));nodes};
         let nodes={let mut nodes=nodes;let left=bounds[1];
+            let now=Instant::now();
             for (i,id) in self.tabs.iter().enumerate() {
-                nodes.push(node(*id,Some(1),rect(8.+i as f32*64.,48.,60.,24.),PointerBehavior::Target));
+                let p=self.tab_position(*id,i,now);
+                nodes.push(node(*id,Some(1),rect(p.x,p.y,60.,24.),PointerBehavior::Target));
             }
             let hint_x=self.hint.map(|i|8.+i as f32*64.).unwrap_or(0.);
             let hint=if self.hint.is_some(){rect(hint_x-1.,48.,3.,24.)}else{rect(0.,0.,0.,0.)};
@@ -173,9 +187,27 @@ impl WindowView {
     fn active(&self)->bool {self.visible && !self.minimized}
 }
 fn sync_tabs(windows:&mut [WindowView],workspace:&Workspace) {
-    for w in windows {
+    let now=Instant::now();
+    let mut old=std::collections::HashMap::new();
+    for w in windows.iter() {
+        let(mut x,mut y)=(0,0);if unsafe{host_window_position(w.id,&mut x,&mut y)}==0 {continue;}
+        for (i,id) in w.view.tabs.iter().enumerate() {
+            let p=w.view.tab_position(*id,i,now);old.insert(*id,Point{x:p.x+x as f32,y:p.y+y as f32});
+        }
+    }
+    for w in windows.iter_mut() {
         if let Some(g)=workspace.group(group(w.id)) {
-            w.view.tabs=g.tabs().to_vec();w.view.active_tab=g.active();w.view.hint=None;w.dirty=true;
+            if w.view.tabs!=g.tabs() {
+                let(mut wx,mut wy)=(0,0);let positioned=unsafe{host_window_position(w.id,&mut wx,&mut wy)}!=0;
+                let mut motions=std::collections::HashMap::new();
+                for (i,id) in g.tabs().iter().enumerate() {
+                    let to=Point{x:8.+i as f32*64.,y:48.};
+                    let from=old.get(id).filter(|_|positioned).map(|p|Point{x:p.x-wx as f32,y:p.y-wy as f32}).unwrap_or(to);
+                    if (from.x-to.x).abs()>0.01 || (from.y-to.y).abs()>0.01 {motions.insert(*id,Motion{from,to});}
+                }
+                w.view.tabs=g.tabs().to_vec();w.view.motion_start=if motions.is_empty(){None}else{Some(now)};w.view.motions=motions;
+            }
+            w.view.active_tab=g.active();w.view.hint=None;w.dirty=true;
         }
     }
 }
@@ -211,6 +243,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         let (layout,_)=windows[index].view.layout();
         if let Some(native_ui_core::Hit::Target(id))=layout.hit_test(e.x as f32,e.y as f32) {
             if windows[index].view.tabs.contains(&id) && workspace.begin(group(e.window_id),id).is_ok() {
+                for w in windows.iter_mut(){w.view.reset_motion();w.dirty=true;}
                 windows[index].view.text.blur();unsafe{host_text_focus(0);host_capture(1)};return true;
             }
         }
@@ -250,6 +283,13 @@ fn main()->Result<(),String> {
     #[cfg(surface)]
     let mut sim_active=true;
     loop {
+        let now=Instant::now();let mut animating=false;
+        for w in windows.iter_mut().filter(|w|w.active()) {
+            if let Some(start)=w.view.motion_start {
+                w.dirty=true;
+                if now.saturating_duration_since(start)>=TAB_MOTION {w.view.reset_motion();}else{animating=true;}
+            }
+        }
         #[cfg(surface)]
         if sim_active && std::time::Instant::now()>=next_tick {
             let now=std::time::Instant::now();let pose=demo.tick(now.duration_since(started).as_secs_f64())?;
@@ -263,10 +303,10 @@ fn main()->Result<(),String> {
             w.dirty=!drawn;
         }
         #[cfg(not(surface))]
-        let timeout=if windows.iter().any(|w|w.active() && w.dirty){100}else{1000};
+        let timeout=if animating {16} else if windows.iter().any(|w|w.active() && w.dirty){100}else{1000};
         #[cfg(surface)]
         let timeout=if !sim_active {1000} else {let remaining=next_tick.saturating_duration_since(std::time::Instant::now());
-            (remaining.as_millis().saturating_add(1).min(1000)) as i32};
+            (remaining.as_millis().saturating_add(1).min(if animating {16}else{1000})) as i32};
         let mut event=Event::default();
         if unsafe{host_event(&mut event,timeout)}!=0 {
             if !dispatch(&mut windows,&mut workspace,main_id,&event) {break;}
@@ -373,9 +413,14 @@ fn multi_smoke(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32
     // Drag an identity to the child: only a hint is visible until drop.
     assert_ne!(unsafe{host_select(main_id)},0);assert_ne!(unsafe{host_test_mouse(3,12,55)},0);pump(windows,workspace,main_id,3,main_id)?;
     assert_ne!(unsafe{host_select(child_id)},0);assert_ne!(unsafe{host_test_mouse(4,12,55)},0);pump(windows,workspace,main_id,4,child_id)?;
-    if workspace.location(101)!=Some(group(main_id)) || windows[1].view.hint!=Some(0) || windows[0].view.hint.is_some() {return Err("drag hint changed membership or leaked".into());}
+    if workspace.location(101)!=Some(group(main_id)) || windows[1].view.hint!=Some(0) || windows[0].view.hint.is_some() || windows[0].view.motion_start.is_some() {return Err("drag hint changed membership, animated or leaked".into());}
     assert_ne!(unsafe{host_test_mouse(5,12,55)},0);pump(windows,workspace,main_id,5,child_id)?;
-    if workspace.location(101)!=Some(group(child_id)) || !workspace.valid() {return Err("cross-window tab move failed".into());}
+    if workspace.location(101)!=Some(group(child_id)) || !workspace.valid() || windows[0].view.motion_start.is_none() || windows[1].view.motion_start.is_none() {return Err("cross-window tab move/animation failed".into());}
+    let start=windows[1].view.motion_start.unwrap();let from=windows[1].view.tab_position(101,0,start);
+    let final_position=windows[1].view.tab_position(101,0,start+TAB_MOTION);
+    if (from.x-final_position.x).abs()<0.01 || final_position!=(Point{x:8.,y:48.}) {return Err("tab motion endpoints incorrect".into());}
+    // Advance the synthetic clock without sleeping; actual animation timing is unverified here.
+    for w in windows.iter_mut(){if w.view.motion_start.is_some(){w.view.motion_start=Some(Instant::now()-Duration::from_secs(1));}}
     // Return it using a captured-style event whose coordinates are outside source window.
     assert_ne!(unsafe{host_select(child_id)},0);assert_ne!(unsafe{host_test_mouse(3,12,55)},0);pump(windows,workspace,main_id,3,child_id)?;
     assert_ne!(unsafe{host_test_mouse(4,-988,55)},0);pump(windows,workspace,main_id,4,child_id)?;
