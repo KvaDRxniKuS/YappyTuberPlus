@@ -13,7 +13,7 @@ typedef struct WindowSlot {
     Uint32 id; int captured; struct WindowSlot *next;
 } WindowSlot;
 static WindowSlot *windows, *selected;
-static Uint32 text_owner;
+static Uint32 text_owner;static int test_fail_next_window;
 static TTF_Font *font;static int ttf_initialized;static uint64_t measure_count,raster_count;
 #ifdef HOST_WGPU
 void *surface_create(SDL_Window *window);
@@ -37,9 +37,10 @@ static void free_window(WindowSlot *p) {
     if(p->window)SDL_DestroyWindow(p->window);
     free(p);
 }
-static Uint32 new_window(const char *title) {
+static Uint32 new_window(const char *title,int x,int y) {
+    if(test_fail_next_window){test_fail_next_window=0;return 0;}
     WindowSlot *p=calloc(1,sizeof(*p));if(!p)return 0;
-    p->window=SDL_CreateWindow(title,SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,800,600,SDL_WINDOW_RESIZABLE);
+    p->window=SDL_CreateWindow(title,x,y,800,600,SDL_WINDOW_RESIZABLE);
     if(!p->window)goto fail;
     p->id=SDL_GetWindowID(p->window);if(!p->id)goto fail;
 #ifdef HOST_WGPU
@@ -58,9 +59,25 @@ uint32_t host_open(void) {
     ttf_initialized=1;const char *font_path=SDL_getenv("NATIVE_UI_FONT");
     if(!font_path || !*font_path){fprintf(stderr,"set NATIVE_UI_FONT to a readable Unicode font file\n");return 0;}
     font=TTF_OpenFont(font_path,18);if(!font){fprintf(stderr,"font: %s\n",TTF_GetError());return 0;}
-    return new_window("YappyTuberPlus - native UI experiment");
+    return new_window("YappyTuberPlus - native UI experiment",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED);
 }
-uint32_t host_open_child(void) {return new_window("YappyTuberPlus - second view experiment");}
+uint32_t host_open_child(void) {return new_window("YappyTuberPlus - second view experiment",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED);}
+uint32_t host_open_child_at(uint32_t source,int x,int y) {
+    WindowSlot *p=find_window(source);if(!p)return 0;
+    int px,py;SDL_GetWindowPosition(p->window,&px,&py);
+    int64_t gx=(int64_t)px+x,gy=(int64_t)py+y;
+    if(gx<INT32_MIN || gx>INT32_MAX || gy<INT32_MIN || gy>INT32_MAX)return 0;
+    return new_window("YappyTuberPlus - detached tab experiment",(int)gx,(int)gy);
+}
+void host_destroy_window(uint32_t id) {
+    WindowSlot **link=&windows;
+    while(*link && (*link)->id!=id)link=&(*link)->next;
+    if(!*link)return;
+    WindowSlot *p=*link;*link=p->next;
+    if(selected==p)selected=windows;
+    if(text_owner==id){SDL_StopTextInput();text_owner=0;}
+    free_window(p);
+}
 int host_select(uint32_t id) {WindowSlot *p=find_window(id);if(!p)return 0;selected=p;return 1;}
 void host_hide(void) {SDL_HideWindow(selected->window);}
 void host_show(void) {SDL_ShowWindow(selected->window);SDL_RaiseWindow(selected->window);}
@@ -143,6 +160,18 @@ int host_tab_target(uint32_t *id,int *x,int *y) {
     }
     if(!target)return 0;
     *id=target->id;*x=tx;*y=ty;return 1;
+}
+/* True only when the translated point is outside every visible window. */
+int host_drop_outside(uint32_t id,int x,int y) {
+    WindowSlot *source=find_window(id);if(!source)return 0;
+    int sx,sy;SDL_GetWindowPosition(source->window,&sx,&sy);
+    int64_t gx=(int64_t)sx+x,gy=(int64_t)sy+y;
+    for(WindowSlot *p=windows;p;p=p->next) {
+        Uint32 flags=SDL_GetWindowFlags(p->window);if(!(flags&SDL_WINDOW_SHOWN) || (flags&SDL_WINDOW_MINIMIZED))continue;
+        int px,py,w,h;SDL_GetWindowPosition(p->window,&px,&py);SDL_GetWindowSize(p->window,&w,&h);
+        if(gx>=px && gy>=py && gx<(int64_t)px+w && gy<(int64_t)py+h)return 0;
+    }
+    return 1;
 }
 int host_begin(int w,int h) {
     if(SDL_RenderSetLogicalSize(selected->renderer,w,h)<0)return 0;
@@ -244,3 +273,5 @@ void host_test_position(int x,int y) {SDL_SetWindowPosition(selected->window,x,y
 int host_window_position(uint32_t id,int *x,int *y) {
     WindowSlot *p=find_window(id);if(!p)return 0;SDL_GetWindowPosition(p->window,x,y);return 1;
 }
+
+void host_test_fail_window(void) {test_fail_next_window=1;}

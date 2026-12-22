@@ -12,7 +12,7 @@ fn group(id:u32)->GroupKey {GroupKey{window:id as u64,group:1}}
 struct Event { kind:c_int, x:c_int, y:c_int, width:c_int, height:c_int, window_id:u32,
     text:[u8;32],start:c_int,length:c_int,shift:c_int }
 unsafe extern "C" {
-    fn host_open()->u32; fn host_open_child()->u32; fn host_select(id:u32)->c_int; fn host_hide(); fn host_show(); fn host_close(); fn host_size(w:*mut c_int,h:*mut c_int);
+    fn host_open()->u32; fn host_open_child()->u32; fn host_open_child_at(id:u32,x:c_int,y:c_int)->u32; fn host_destroy_window(id:u32); fn host_drop_outside(id:u32,x:c_int,y:c_int)->c_int; fn host_select(id:u32)->c_int; fn host_hide(); fn host_show(); fn host_close(); fn host_size(w:*mut c_int,h:*mut c_int);
     fn host_event(event:*mut Event,timeout:c_int)->c_int; fn host_capture(enabled:c_int)->c_int; fn host_window_position(id:u32,x:*mut c_int,y:*mut c_int)->c_int; fn host_tab_target(id:*mut u32,x:*mut c_int,y:*mut c_int)->c_int; fn host_text_focus(enabled:c_int);
     fn host_text_measure(text:*const i8)->c_int; fn host_ime_rect(x:c_int,y:c_int,w:c_int,h:c_int);
     fn host_begin(w:c_int,h:c_int)->c_int; fn host_rect(x:f32,y:f32,w:f32,h:f32,r:u8,g:u8,b:u8)->c_int;
@@ -22,7 +22,7 @@ unsafe extern "C" {
     fn host_test_focus_lost()->c_int; fn host_test_resize(width:c_int,height:c_int);
     fn host_test_key_n()->c_int; fn host_test_close()->c_int;
     fn host_test_text(text:*const i8,editing:c_int,start:c_int,length:c_int)->c_int; fn host_test_backspace()->c_int;
-    fn host_test_text_pixels()->c_int; fn host_test_measure_count()->u64; fn host_test_raster_count()->u64; fn host_test_position(x:c_int,y:c_int);
+    fn host_test_text_pixels()->c_int; fn host_test_measure_count()->u64; fn host_test_raster_count()->u64; fn host_test_position(x:c_int,y:c_int); fn host_test_fail_window();
     #[cfg(surface)] fn host_gpu_draw(vertices:*const f32,count:u32)->c_int;
 }
 struct Host;
@@ -254,7 +254,15 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         let _=workspace.set_preview(target);
         for w in windows.iter_mut(){w.view.hint=workspace.preview().filter(|t|t.group==group(w.id)).map(|t|t.index);w.dirty=true;}
         if e.kind==5 {
-            if workspace.preview().is_some(){let _=workspace.commit();}else{workspace.cancel();}
+            if workspace.preview().is_some() {let _=workspace.commit();}
+            else if unsafe{host_drop_outside(e.window_id,e.x,e.y)}!=0 {
+                // Create the OS window first. Publish the group/membership only
+                // if both creation and the transactional move succeed.
+                let new_id=unsafe{host_open_child_at(e.window_id,e.x,e.y)};
+                if new_id==0 {workspace.cancel();}
+                else if workspace.commit_new_group(group(new_id)).is_ok() {windows.push(WindowView::new(new_id));}
+                else {unsafe{host_destroy_window(new_id)};}
+            } else {workspace.cancel();}
             unsafe{host_capture(0)};sync_tabs(windows,workspace);
         }
         return true;
@@ -426,15 +434,23 @@ fn multi_smoke(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32
     assert_ne!(unsafe{host_test_mouse(4,-988,55)},0);pump(windows,workspace,main_id,4,child_id)?;
     assert_ne!(unsafe{host_test_mouse(5,-988,55)},0);pump(windows,workspace,main_id,5,child_id)?;
     if workspace.location(101)!=Some(group(main_id)) || !workspace.valid() {return Err("tab return failed".into());}
+    // Detach another tab by dropping outside all windows. Creation failure must not move it.
+    for w in windows.iter_mut(){if w.view.motion_start.is_some(){w.view.motion_start=Some(Instant::now()-Duration::from_secs(1));}}
+    assert_ne!(unsafe{host_select(main_id)},0);assert_ne!(unsafe{host_test_mouse(3,76,55)},0);pump(windows,workspace,main_id,3,main_id)?;
+    unsafe{host_test_fail_window()};assert_ne!(unsafe{host_test_mouse(5,2100,55)},0);pump(windows,workspace,main_id,5,main_id)?;
+    if windows.len()!=2 || workspace.location(102)!=Some(group(main_id)) || workspace.dragging().is_some() {return Err("failed detach lost tab".into());}
+    assert_ne!(unsafe{host_test_mouse(3,76,55)},0);pump(windows,workspace,main_id,3,main_id)?;
+    assert_ne!(unsafe{host_test_mouse(5,2100,55)},0);pump(windows,workspace,main_id,5,main_id)?;
+    if windows.len()!=3 || workspace.location(102)!=Some(group(windows[2].id)) || !workspace.valid() {return Err("detach into new window failed".into());}
     // Close hides the child and a later open reuses its state and identity.
     assert_ne!(unsafe{host_select(child_id)},0);assert_ne!(unsafe{host_test_close()},0);pump(windows,workspace,main_id,1,child_id)?;
     if windows[1].visible {return Err("child was not hidden".into());}
     assert_ne!(unsafe{host_select(main_id)},0);assert_ne!(unsafe{host_test_key_n()},0);pump(windows,workspace,main_id,9,main_id)?;
-    if windows.len()!=2 || windows[1].id!=child_id || !windows[1].visible || (windows[1].view.ratio-0.6).abs()>0.001 {
+    if windows.len()!=3 || windows[1].id!=child_id || !windows[1].visible || (windows[1].view.ratio-0.6).abs()>0.001 {
         return Err("child state lost on reopen".into());
     }
     // N with no hidden views creates another child, rather than imposing a fixed count.
     assert_ne!(unsafe{host_select(main_id)},0);assert_ne!(unsafe{host_test_key_n()},0);pump(windows,workspace,main_id,9,main_id)?;
-    if windows.len()!=3 || windows[2].id==child_id {return Err("additional child not created".into());}
-    println!("SDL dummy multiwindow: split drag, tab transfer/return, capture, hide/reopen and additional view passed; not a real multi-monitor test");Ok(())
+    if windows.len()!=4 || windows[3].id==child_id {return Err("additional child not created".into());}
+    println!("SDL dummy multiwindow: split drag, tab transfer/return, detach/rollback, hide/reopen and additional view passed; not a real multi-monitor test");Ok(())
 }

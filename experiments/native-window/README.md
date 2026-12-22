@@ -104,7 +104,9 @@ rather than guessed. SDL platforms differ in capture, focus, window coordinates
 and z-order, so real cross-window dragging and mixed DPI are unverified. After drop, placeholder tabs and their neighbors interpolate from their old to
 new positions; starting another drag resets the transition. The moving tab is
 clipped to its destination panel, and source-window disappearance is still
-immediate. There is no drop-outside-to-create-window gesture, nested docking,
-group transfer or full detach animation yet. A dummy multiwindow test sends synthetic drag/drop events to move
-a tab to another view and back, checks hint-only behavior and ownership, and
-is not an OS drag test.
+immediate. Dropping outside all visible window rectangles attempts to create a new window;
+if creation fails the tab remains in its source. This gesture has only been
+exercised with synthetic SDL dummy events. Nested docking, group transfer and a
+full detach animation remain unimplemented. A dummy multiwindow test sends synthetic drag/drop events to move
+a tab to another view and back, checks hint-only behavior, detach and simulated
+window-creation rollback, and is not an OS drag test.
