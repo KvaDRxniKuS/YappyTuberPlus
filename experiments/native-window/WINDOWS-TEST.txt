@@ -105,3 +105,8 @@ loader: textures/assets, scripts, modules, states and poses are not shown;
 unsupported object transforms/mesh forms are rejected. Flat colors are synthetic,
 not visual parity. F6 toggles the preview. --preview-check validates the same
 subset without starting a window. Project files are never saved by these modes.
+
+The start of each window title shows its embedded build ID, for example
+native-test-e287965b-123456789-1. It matches the published manifest version.
+The title does not check for newer builds online. Local builds show dev-local
+unless NATIVE_BUILD_VERSION was set at compile time.

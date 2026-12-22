@@ -7,6 +7,7 @@ use native_ui_core::tabs::{Workspace,GroupKey,Target};
 use native_ui_core::motion::{Motion,Point};
 use std::time::{Duration,Instant};
 const TAB_MOTION:Duration=Duration::from_millis(180);
+const BUILD_VERSION:&str=match option_env!("NATIVE_BUILD_VERSION") {Some(version)=>version,None=>"dev-local"};
 fn group(id:u32)->GroupKey {GroupKey{window:id as u64,group:1}}
 
 #[repr(C)]
@@ -233,7 +234,13 @@ impl View {
 }
 struct WindowView { id:u32, view:View, visible:bool, minimized:bool, dirty:bool, stats:native_window_rig_demo::frame_stats::FrameStats, api_timings:native_window_rig_demo::frame_stats::ApiTimings }
 impl WindowView {
-    fn new(id:u32,text:std::rc::Rc<std::cell::RefCell<native_window_rig_demo::text::TextField>>)->Self {let mut view=View::new(text);view.refresh_size();Self{id,view,visible:true,minimized:false,dirty:true,stats:Default::default(),api_timings:Default::default()}}
+    fn new(id:u32,text:std::rc::Rc<std::cell::RefCell<native_window_rig_demo::text::TextField>>)->Self {
+        #[cfg(surface)]
+        if unsafe{host_select(id)}!=0 {
+            if let Ok(title)=std::ffi::CString::new(format!("{} | YappyTuberPlus | Window {}",BUILD_VERSION,id)) {unsafe{host_set_title(title.as_ptr())};}
+        }
+        let mut view=View::new(text);view.refresh_size();Self{id,view,visible:true,minimized:false,dirty:true,stats:Default::default(),api_timings:Default::default()}
+    }
     fn active(&self)->bool {self.visible && !self.minimized}
 }
 fn sync_tabs(windows:&mut [WindowView],workspace:&Workspace) {
@@ -407,7 +414,7 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
             let(a,p)=w.api_timings.take();
             let value=|v:Option<f64>|v.map(|x|format!("{x:.2}")).unwrap_or_else(||"n/a".into());
             let backend=unsafe{std::ffi::CStr::from_ptr(host_gpu_backend())}.to_string_lossy();
-            let title=format!("{} {}| Window {} | present {:.1}/s | draw avg/max {:.2}/{:.2} ms | acquire {} ms | present {} ms | retries {}",backend,if w.view.fixture_mode && PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {"PROJECT REST (NO ASSETS) "} else if w.view.fixture_mode {"MESH "} else {""},w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,value(a),value(p),report.retries);
+            let title=format!("{} | {} {}| Window {} | present {:.1}/s | draw avg/max {:.2}/{:.2} ms | acquire {} ms | present {} ms | retries {}",BUILD_VERSION,backend,if w.view.fixture_mode && PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {"PROJECT REST (NO ASSETS) "} else if w.view.fixture_mode {"MESH "} else {""},w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,value(a),value(p),report.retries);
             if let Ok(title)=std::ffi::CString::new(title) {unsafe{host_set_title(title.as_ptr())};}
         }
         w.dirty=!drawn;
@@ -436,6 +443,10 @@ extern "C" fn live_frame_callback(userdata:*mut std::ffi::c_void,id:u32) {
 fn main()->Result<(),String> {
     // This path does not initialize SDL, GPU, or any project-saving subsystem.
     let args:Vec<_>=std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|s|s=="--build-version") {
+        if args.len()!=1 {return Err("usage: --build-version".into());}
+        println!("{BUILD_VERSION}");return Ok(());
+    }
     if args.first().is_some_and(|s|s=="--fixture-check") {
         if args.len()!=1 {return Err("usage: --fixture-check".into());}
         let fixture=native_window_rig_demo::fixture_preview::bundled()?;
