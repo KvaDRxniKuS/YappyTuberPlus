@@ -38,7 +38,7 @@ int main(void){
  assert(surface_fixture_frame(&b,points,100*486,2,transform));assert(vertex_writes==2);
  assert(surface_fixture_textures(&a,NULL,0,0));assert(!a.fixture_enabled&&b.fixture_enabled);
  clear_fixture(&a);clear_fixture(&b);clear_shared_fixture(&s);
- ProjectImageInput project[2]={{pixels,2,2},{pixels+16,2,2}};ProjectDraw draws[2]={{0,3,0},{3,3,1}};
+ ProjectImageInput project[2]={{pixels,2,2},{pixels+16,2,2}};ProjectDraw draws[2]={{0,3,0,0},{3,3,1,0}};
  assert(surface_project(&a,project,2,1,draws,2));assert(surface_project(&b,project,2,1,draws,2));
  assert(textures==2&&views==2&&project_writes==2&&groups==4&&shaders==2&&pipelines==2&&layouts==2);
  assert(surface_project(&a,project,2,1,draws,2));assert(project_writes==2);

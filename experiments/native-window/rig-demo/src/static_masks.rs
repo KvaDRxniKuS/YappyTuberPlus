@@ -1,0 +1,60 @@
+//! Static, zero-feather shape masks for the experimental project preview.
+//! Rasterization is delegated to tiny-skia; scripts and animated masks are not evaluated.
+use crate::project_images::Image;
+use serde_json::Value;
+use tiny_skia::{FillRule,Paint,PathBuilder,Pixmap,Rect,Transform};
+const MAX_MASK_BYTES:usize=64*1024*1024;
+fn number(v:&Value,k:&str)->Result<f64,String>{v.get(k).and_then(Value::as_f64).filter(|x|x.is_finite()).ok_or_else(||format!("mask: invalid {k}"))}
+fn as_f32(v:f64)->Result<f32,String>{let v=v as f32;if v.is_finite(){Ok(v)}else{Err("mask: coordinate out of range".into())}}
+fn point(v:&Value)->Result<(f64,f64),String>{Ok((number(v,"x")?,number(v,"y")?))}
+fn add_path(builder:&mut PathBuilder,item:&Value)->Result<(),String>{
+    let kind=item.get("kind").and_then(Value::as_str).ok_or("mask: invalid shape item")?;
+    if kind=="rect"||kind=="ellipse" {
+        let (x,y,w,h)=(number(item,"x")?,number(item,"y")?,number(item,"width")?,number(item,"height")?);
+        // Canvas accepts negative rectangle dimensions; normalize for tiny-skia.
+        let rect=Rect::from_xywh(as_f32(x.min(x+w))?,as_f32(y.min(y+h))?,as_f32(w.abs())?,as_f32(h.abs())?).ok_or("mask: invalid rectangle")?;
+        if kind=="rect"{builder.push_rect(rect)}else{builder.push_oval(rect)}return Ok(());
+    }
+    if kind!="path"{return Err("mask: unsupported shape item".into());}
+    let points=item.get("points").and_then(Value::as_array).ok_or("mask: invalid path points")?.iter().map(point).collect::<Result<Vec<_>,_>>()?;
+    if points.is_empty(){return Ok(());}let count=points.len();
+    let closed=item.get("closed").and_then(Value::as_bool).unwrap_or(true);
+    let legacy=item.get("smooth").and_then(Value::as_bool).unwrap_or(false);
+    let strength=|i:usize|item.get("smoothPoints").and_then(Value::as_array).and_then(|a|a.get(i)).and_then(Value::as_f64).filter(|v|v.is_finite()).unwrap_or(if legacy {100.} else {0.}).clamp(0.,100.)/100.;
+    builder.move_to(as_f32(points[0].0)?,as_f32(points[0].1)?);
+    let segments=if count==1{0}else if closed{count}else{count-1};
+    for i in 0..segments {
+        let p1=points[i];let p2=points[(i+1)%count];let start=strength(i);let end=strength((i+1)%count);
+        if start<=0.000001 && end<=0.000001 {builder.line_to(as_f32(p2.0)?,as_f32(p2.1)?);continue;}
+        let p0=if closed||i>0{points[(i+count-1)%count]}else{p1};let p3=if closed||i+2<count{points[(i+2)%count]}else{p2};
+        let c1=(p1.0+(p2.0-p0.0)*start/6.,p1.1+(p2.1-p0.1)*start/6.);
+        let c2=(p2.0-(p3.0-p1.0)*end/6.,p2.1-(p3.1-p1.1)*end/6.);
+        builder.cubic_to(as_f32(c1.0)?,as_f32(c1.1)?,as_f32(c2.0)?,as_f32(c2.1)?,as_f32(p2.0)?,as_f32(p2.1)?);
+    }
+    if closed {builder.close();}Ok(())
+}
+/// Mask is stored in canvas space at one pixel per canvas unit. Large projects
+/// fail explicitly; this is an experimental memory budget, not a model limit.
+pub fn rasterize_shape(shape:&Value,canvas:[f32;2])->Result<Image,String>{
+    let (cw,ch)=(canvas[0].ceil(),canvas[1].ceil());
+    if !cw.is_finite()||!ch.is_finite()||cw<=0.||ch<=0.||cw>8192.||ch>8192.||(cw as usize).checked_mul(ch as usize).and_then(|n|n.checked_mul(4)).is_none_or(|n|n>MAX_MASK_BYTES){return Err("mask exceeds preview memory budget".into());}
+    if shape.get("artMesh").is_some_and(|v|!v.is_null()) || shape.get("deformParent").and_then(Value::as_bool)==Some(true){return Err("mask: deformed shape not supported".into());}
+    let b=&shape["base"];let (x,y)=(number(b,"x")?,number(b,"y")?);let rad=number(b,"rotation")?.to_radians();
+    let (sx,sy)=(number(b,"sizeX")?,number(b,"sizeY")?);let (kx,ky)=(number(b,"skewX")?.to_radians().tan(),number(b,"skewY")?.to_radians().tan());let(co,si)=(rad.cos(),rad.sin());
+    let(a,bb,c,d)=(co*sx-si*sy*ky,si*sx+co*sy*ky,co*sx*kx-si*sy,si*sx*kx+co*sy);
+    let (left,top)=(-number(&shape["pivot"],"x")?*number(shape,"width")?,-number(&shape["pivot"],"y")?*number(shape,"height")?);
+    let transform=Transform::from_row(as_f32(a)?,as_f32(bb)?,as_f32(c)?,as_f32(d)?,as_f32(x+a*left+c*top)?,as_f32(y+bb*left+d*top)?);
+    let mut pb=PathBuilder::new();let items=shape.get("shape").and_then(|s|s.get("items")).and_then(Value::as_array).ok_or("mask: missing shape items")?;
+    for item in items {add_path(&mut pb,item)?;}
+    let mut pixmap=Pixmap::new(cw as u32,ch as u32).ok_or("mask allocation failed")?;
+    if let Some(path)=pb.finish(){let mut paint=Paint::default();paint.set_color_rgba8(255,255,255,255);paint.anti_alias=true;pixmap.fill_path(&path,&paint,FillRule::EvenOdd,transform,None);}
+    Ok(Image{width:cw as u32,height:ch as u32,rgba:pixmap.take()})
+}
+#[cfg(test)] mod tests {
+ use super::*;
+ #[test] fn shape_evenodd_masks_and_transform(){
+    let shape=serde_json::json!({"width":10,"height":10,"pivot":{"x":0,"y":0},"base":{"x":3,"y":2,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0},"shape":{"items":[{"kind":"rect","x":0,"y":0,"width":8,"height":8},{"kind":"rect","x":2,"y":2,"width":4,"height":4}]}});
+    let image=rasterize_shape(&shape,[16.,16.]).unwrap();let alpha=|x:usize,y:usize|image.rgba[(y*16+x)*4+3];
+    assert_eq!(alpha(0,0),0);assert_eq!(alpha(4,3),255);assert_eq!(alpha(6,5),0);assert_eq!(alpha(14,14),0);
+ }
+}

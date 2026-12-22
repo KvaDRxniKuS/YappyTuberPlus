@@ -4,7 +4,7 @@
 use crate::{project_images::{self,Image},project_inspect::{self,Inspection},fixture_preview::{Point,FixtureGeometry}};
 use std::{cmp::Ordering,collections::HashMap,rc::Rc};
 #[repr(C)]
-#[derive(Debug)] pub struct Draw {pub first:u32,pub count:u32,pub image:u32}
+#[derive(Debug)] pub struct Draw {pub first:u32,pub count:u32,pub image:u32,pub mask:u32}
 pub struct StaticProject {pub geometry:FixtureGeometry,pub draws:Vec<Draw>,pub images:Vec<Rc<Image>>}
 fn num(v:&serde_json::Value,key:&str)->Result<f64,String>{v.get(key).and_then(|x|x.as_f64()).filter(|x|x.is_finite()).ok_or_else(||format!("invalid {key}"))}
 fn parent_index(v:&serde_json::Value,ids:&HashMap<String,usize>)->Result<Option<usize>,String>{
@@ -49,14 +49,22 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
         if kind!="sprite"{return Err(format!("object {i}: only sprites and non-drawing shapes supported"));}
         if !paths[i].1 || num(&o["base"],"visible")?==0. {continue;}
         if o.get("artMesh").is_none_or(|m|m.is_null()) && o.get("artPose").and_then(|v|v.as_object()).is_some_and(|p|!p.is_empty()) {return Err(format!("object {i}: pose without mesh"));}
-        for key in ["mask","material","normal","colors","deformParent","deformSources","effects"] {
+        if o.get("deformParent").and_then(|v|v.as_bool())==Some(true)
+            && o.get("artMesh").is_some_and(|v|!v.is_null())
+            && !o.get("deformSources").and_then(|v|v.as_array()).is_some_and(|sources|sources.is_empty()) {
+            return Err(format!("object {i}: inherited deformation not supported"));
+        }
+        for key in ["material","normal","colors","effects"] {
             if o.get(key).is_some_and(|v|!v.is_null() && v!=false && !v.as_array().is_some_and(|a|a.is_empty()) && !v.as_object().is_some_and(|o|o.is_empty())) {return Err(format!("object {i}: {key} not supported"));}
         }
         if images.images[i].is_none(){return Err(format!("object {i}: image missing"));}
         items.push((i,layer_for(i,objects,&parents)?));
     }
     items.sort_by(|(a,la),(b,lb)|la.total_cmp(lb).then_with(||frontness(&paths[*a].0,&paths[*b].0)));
-    let mut triangles=Vec::new();let mut draws=Vec::new();let mut unique=Vec::<Rc<Image>>::new();
+    let mut triangles=Vec::new();let mut draws=Vec::new();
+    // A harmless dummy binding is used for draws without a mask.
+    let mut unique=vec![Rc::new(Image{width:1,height:1,rgba:vec![255,255,255,255]})];
+    let mut mask_cache=HashMap::<usize,usize>::new();let mut mask_bytes=0usize;
     for (i,_) in items {
         let o=&objects[i];let base=&o["base"];let pivot=&o["pivot"];let w=num(o,"width")?;let h=num(o,"height")?;
         if w<=0.||h<=0.{return Err(format!("object {i}: invalid dimensions"));}
@@ -65,6 +73,21 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
         let(a,b,c,d)=(co*sx-si*sy*sky,si*sx+co*sy*sky,co*sx*skx-si*sy,si*sx*skx+co*sy);
         let(x,y)=(num(base,"x")?,num(base,"y")?);let(left,top)=(-num(pivot,"x")?*w,-num(pivot,"y")?*h);let alpha=num(base,"opacity")?.clamp(0.,1.) as f32;
         let image=images.images[i].as_ref().unwrap();let image_index=if let Some(j)=unique.iter().position(|im|Rc::ptr_eq(im,image)){j}else{unique.push(image.clone());unique.len()-1};
+        let (mask_index,mode)=if let Some(mask)=o.get("mask").filter(|m|!m.is_null()) {
+            if mask.get("kind").and_then(|v|v.as_str())!=Some("shape") {return Err(format!("object {i}: only shape masks supported"));}
+            let feather=match mask.get("feather") {None|Some(serde_json::Value::Null)=>0.,Some(v)=>v.as_f64().filter(|v|v.is_finite()).ok_or_else(||format!("object {i}: invalid mask feather"))?};
+            if feather!=0. {return Err(format!("object {i}: feathered mask not supported"));}
+            let inverted=match mask.get("invert") {None|Some(serde_json::Value::Null)=>false,Some(v)=>v.as_bool().ok_or_else(||format!("object {i}: invalid mask inversion"))?};
+            let shape_id=mask.get("shapeId").and_then(|v|v.as_str()).filter(|v|!v.is_empty()).ok_or_else(||format!("object {i}: missing mask shape"))?;
+            let shape_index=*ids.get(shape_id).ok_or_else(||format!("object {i}: missing mask shape"))?;
+            if objects[shape_index]["kind"].as_str()!=Some("shape"){return Err(format!("object {i}: mask source is not a shape"));}
+            let index=if let Some(&index)=mask_cache.get(&shape_index){index}else{
+                let image=Rc::new(crate::static_masks::rasterize_shape(&objects[shape_index],[cw as f32,ch as f32])?);
+                mask_bytes=mask_bytes.checked_add(image.rgba.len()).filter(|n|*n<=128*1024*1024).ok_or("masks exceed preview memory budget")?;
+                let index=unique.len();unique.push(image);mask_cache.insert(shape_index,index);index
+            };
+            (index,if inverted{1.}else{0.})
+        } else {(0,-1.)};
         let first=u32::try_from(triangles.len()).map_err(|_|"too many preview vertices")?;
         let mut local=Vec::<(f64,f64,f64,f64)>::new();
         if let Some(mesh)=o.get("artMesh").filter(|m|!m.is_null()) {
@@ -89,24 +112,38 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
         }else{local.extend([(0.,0.,0.,0.),(w,0.,1.,0.),(w,h,1.,1.),(0.,0.,0.,0.),(w,h,1.,1.),(0.,h,0.,1.)]);}
         triangles.try_reserve(local.len()).map_err(|_|"preview vertex allocation failed")?;
         for (u,v,tx,ty) in local {
-            let(px,py)=(left+u,top+v);let point=Point{x:(a*px+c*py+x) as f32,y:(b*px+d*py+y) as f32,color:[1.,1.,1.,alpha],uv:[tx as f32,ty as f32]};
+            let(px,py)=(left+u,top+v);let point=Point{x:(a*px+c*py+x) as f32,y:(b*px+d*py+y) as f32,color:[0.,0.,mode,alpha],uv:[tx as f32,ty as f32]};
             if !point.x.is_finite()||!point.y.is_finite()||!point.uv[0].is_finite()||!point.uv[1].is_finite(){return Err(format!("object {i}: nonfinite transform or UV"));}triangles.push(point);
         }
         let count=u32::try_from(triangles.len()).map_err(|_|"too many preview vertices")?.checked_sub(first).ok_or("invalid preview draw")?;
-        draws.push(Draw{first,count,image:u32::try_from(image_index).map_err(|_|"too many images")?});
+        draws.push(Draw{first,count,image:u32::try_from(image_index).map_err(|_|"too many images")?,mask:u32::try_from(mask_index).map_err(|_|"too many masks")?});
     }
     Ok(StaticProject{geometry:FixtureGeometry{canvas:[cw as f32,ch as f32],triangles,meshes:draws.len()},draws,images:unique})
 }
 pub fn project(scene:&StaticProject,viewport:[f32;2],panel:crate::fixture_preview::Panel,scale:f64)->Result<Vec<Point>,String>{
     let t=crate::fixture_preview::clip_transform(&scene.geometry,viewport,panel,scale)?;
     let mut out=Vec::new();out.try_reserve_exact(scene.geometry.triangles.len()).map_err(|_|"preview allocation failed")?;
-    for p in &scene.geometry.triangles {let mut p=*p;p.x=p.x*t[0]+t[2];p.y=p.y*t[1]+t[3];if !p.x.is_finite()||!p.y.is_finite(){return Err("invalid projection".into());}out.push(p);}
+    for p in &scene.geometry.triangles {let mut p=*p;p.color[0]=p.x/scene.geometry.canvas[0].ceil();p.color[1]=p.y/scene.geometry.canvas[1].ceil();p.x=p.x*t[0]+t[2];p.y=p.y*t[1]+t[3];if !p.x.is_finite()||!p.y.is_finite(){return Err("invalid projection".into());}out.push(p);}
     Ok(out)
 }
 pub fn from_bytes(bytes:&[u8])->Result<StaticProject,String>{from_bytes_at(bytes,None)}
 pub fn from_bytes_at(bytes:&[u8],path:Option<&std::path::Path>)->Result<StaticProject,String>{let inspection=project_inspect::inspect_reader(bytes).map_err(|e|format!("project inspection: {e:?}"))?;from_inspection_at(&inspection,path)}
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn shape_masks_share_canvas_texture_and_keep_inversion(){
+    assert_eq!(std::mem::size_of::<Draw>(),16);
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["mask"]=serde_json::json!({"kind":"shape","shapeId":"cut","feather":0,"invert":false});
+    let mut b=a.clone();b["id"]="second".into();b["mask"]["invert"]=true.into();
+    let shape=serde_json::json!({"id":"cut","kind":"shape","enabled":true,"parentId":null,"image":null,"width":40,"height":40,"pivot":{"x":0,"y":0},"base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"visible":1,"layer":0},"shape":{"draw":false,"items":[{"kind":"rect","x":0,"y":0,"width":40,"height":40}]}});
+    p["canvas"]=serde_json::json!({"width":100,"height":100});p["objects"]=serde_json::json!([a,b,shape]);let scene=from_bytes(&serde_json::to_vec(&p).unwrap()).unwrap();
+    assert_eq!(scene.draws.len(),2);assert_eq!(scene.draws[0].mask,scene.draws[1].mask);
+    assert_eq!(scene.images.len(),3);let m=&scene.images[scene.draws[0].mask as usize];assert_eq!(m.rgba[(10*100+10)*4+3],255);assert_eq!(m.rgba[(90*100+90)*4+3],0);
+    let modes:Vec<_>=scene.draws.iter().map(|d|scene.geometry.triangles[d.first as usize].color[2] as i32).collect();assert!(modes.contains(&0)&&modes.contains(&1));
+    let projected=project(&scene,[200.,200.],crate::fixture_preview::Panel{x:0.,y:0.,width:200.,height:200.},1.).unwrap();let i=scene.draws[0].first as usize;
+    assert!((projected[i].color[0]-scene.geometry.triangles[i].x/100.).abs()<1e-6);
+    p["objects"][0]["mask"]["feather"]=2.into();assert!(from_bytes(&serde_json::to_vec(&p).unwrap()).is_err());
+ }
  #[test] fn mesh_uses_authored_pose_and_uv_with_stable_topology(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
     let mut object=p["objects"][0].clone();object["artPose"]=serde_json::json!({"v0":{"x":2,"y":3}});
@@ -124,7 +161,7 @@ pub fn from_bytes_at(bytes:&[u8],path:Option<&std::path::Path>)->Result<StaticPr
     let sprite=|id,parent,x,layer|serde_json::json!({"id":id,"kind":"sprite","enabled":true,"parentId":parent,"image":src,"width":10,"height":20,"pivot":{"x":0.5,"y":0.5},"base":base(x,20,layer),"script":""});
     let objs=vec![sprite("top",serde_json::Value::Null,10,1),sprite("bottom",serde_json::Value::Null,50,1),serde_json::json!({"id":"hidden","kind":"group","enabled":false,"parentId":null,"base":base(0,0,0)}),sprite("child",serde_json::json!("hidden"),30,2)];
     let input=serde_json::to_vec(&serde_json::json!({"version":6,"canvas":{"width":100,"height":100},"objects":objs})).unwrap();let scene=from_bytes(&input).unwrap();
-    assert_eq!(scene.draws.len(),2);assert_eq!(scene.images.len(),1);assert_eq!(scene.geometry.triangles[0].x,45.);assert_eq!(scene.geometry.triangles[6].x,5.);
+    assert_eq!(scene.draws.len(),2);assert_eq!(scene.images.len(),2);assert_eq!(scene.geometry.triangles[0].x,45.);assert_eq!(scene.geometry.triangles[6].x,5.);
     assert_eq!(scene.geometry.triangles[6].y,10.);assert_eq!(scene.geometry.triangles[6].uv,[0.,0.]);
     let projected=project(&scene,[100.,100.],crate::fixture_preview::Panel{x:0.,y:0.,width:100.,height:100.},1.).unwrap();
     assert!((projected[6].x+0.9).abs()<1e-5 && (projected[6].y-0.8).abs()<1e-5);

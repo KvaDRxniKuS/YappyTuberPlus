@@ -422,7 +422,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                         }
                         PROJECT_SOURCE.with(|s|s.borrow_mut().clear());PROJECT_STATIC.with(|s|*s.borrow_mut()=Some((revision,std::rc::Rc::new(scene))));
                         PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
-                        c"Статический просмотр спрайтов, мешей и PNG. Скрипты, состояния и модули не выполняются; маски и наследование деформации пока не поддерживаются. Файл не изменяется."
+                        c"Статический просмотр спрайтов, мешей и PNG. Скрипты, состояния и модули не выполняются; поддерживаются только статические маски-фигуры без растушёвки. Наследование деформации пока ограничено. Файл не изменяется."
                     }
                     Loaded::Legacy(scene)=>{
                         PROJECT_SOURCE.with(|s|s.borrow_mut().replace(scene));PROJECT_STATIC.with(|s|*s.borrow_mut()=None);
