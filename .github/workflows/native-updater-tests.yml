@@ -15,6 +15,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
+          trap { Write-Output ('::error title=Updater test failed::'+$_.Exception.Message+' | '+$_.InvocationInfo.PositionMessage.Replace("`n",' ')); exit 1 }
           $vswhere="${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vs=& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           if (!$vs) { throw 'MSVC missing' }
@@ -26,8 +27,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Could not compile updater' }
           [IO.File]::WriteAllText("$test/project.yappy.json",'{"keep":true}')
           [IO.File]::WriteAllText("$test/metrics.csv",'keep this')
-          & "$test/native-test-manager.exe" update
-          if ($LASTEXITCODE -ne 0) { throw 'First update failed' }
+          $out="$test/update-stdout.txt";$err="$test/update-stderr.txt"
+          $process=Start-Process -FilePath "$test/native-test-manager.exe" -ArgumentList 'update' -Wait -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
+          if ($process.ExitCode -ne 0) {
+            $details=((Get-Content $out -Raw)+' '+(Get-Content $err -Raw)).Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')
+            Write-Output "::error title=Updater output::$details";throw 'First update failed'
+          }
           $tag=[IO.File]::ReadAllText("$test/.yappytuber-native-test/current.txt")
           if ($tag -notmatch '^native-test-e287965b-[0-9]+-[0-9]+$') { throw 'Invalid selected version' }
           $program=Join-Path $test ".yappytuber-native-test/versions/$tag/ui-surface.exe"
