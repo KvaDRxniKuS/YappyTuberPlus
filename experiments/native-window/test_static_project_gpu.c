@@ -30,6 +30,7 @@ int main(int argc,char **argv){
  }
  project_test_fail_stage=0;
  assert(shared.project_images==old_images && shared.project_revision==1 && g.project_groups==old_groups);
+ g.project_has_frame=0; /* Return to the initial static draw path. */
 
  uint32_t reverse_order[2]={1,0};if(reverse)assert(surface_project_order(&g,reverse_order,2,1));
  if(animated){ProjectMaskUpdate update={2,mask,2,1};assert(surface_project_masks(&g,&update,1,1));}
@@ -50,5 +51,38 @@ int main(int argc,char **argv){
  else if(reverse){assert(p[0]==255&&p[1]==0&&p[31*4]==255&&p[31*4+1]==0);}
  else if(!inverted){assert(p[0]>=190&&p[0]<=192&&p[1]>=63&&p[1]<=65);assert(p[31*4]==255&&p[31*4+1]==0);}
  else {assert(p[0]==255&&p[1]==0);assert(p[31*4]>=190&&p[31*4]<=192&&p[31*4+1]>=63&&p[31*4+1]<=65);}
- assert(p[2]==0&&p[3]==255);assert(p[63*4]>=25&&p[63*4]<=26&&p[63*4+1]>=40&&p[63*4+1]<=41&&p[63*4+2]>=63&&p[63*4+2]<=64&&p[63*4+3]==255);return 0;
+ assert(p[2]==0&&p[3]==255);assert(p[63*4]>=25&&p[63*4]<=26&&p[63*4+1]>=40&&p[63*4+1]<=41&&p[63*4+2]>=63&&p[63*4+2]<=64&&p[63*4+3]==255);
+ wgpuBufferUnmap(read);
+ if(argc==1){
+  /* Two independent per-window bind group sets on one real GPU device.
+   * Exercise abort, stale frame rejection, successful publish and readback. */
+  Gpu g2={0};g2.shared=&shared;g2.device=dev;g2.queue=g.queue;g2.format=g.format;
+  assert(make_pipeline(&g2));g2.width=64;g2.height=1;g2.scene_clip_enabled=1;g2.scene_first=3;g2.scene_x=0;g2.scene_y=0;g2.scene_w=48;g2.scene_h=1;
+  assert(upload(&g2,ui,3));assert(surface_project(&g2,inputs,3,1,draws,2));
+  void *surfaces[2]={&g,&g2};uint32_t order[2]={0,1};
+  ProjectImage *previous_images=shared.project_images;WGPUBindGroup *previous_g=g.project_groups,*previous_g2=g2.project_groups;
+  for(int failure=3;failure<=4;failure++){
+   project_test_fail_stage=failure;assert(!surface_stage_project(surfaces,2,inputs,3,draws,order,2,all+3*8,6,2,2));
+   assert(shared.project_images==previous_images&&shared.project_revision==1&&g.project_groups==previous_g&&g2.project_groups==previous_g2);
+  }
+  project_test_fail_stage=0;
+  void *candidate=surface_stage_project(surfaces,2,inputs,3,draws,order,2,all+3*8,6,2,2);assert(candidate);
+  uint64_t saved_frame=shared.project_frame_revision;shared.project_frame_revision=99;
+  assert(!surface_commit_staged_project(candidate));shared.project_frame_revision=saved_frame;
+  assert(shared.project_images==previous_images&&g.project_groups==previous_g&&g2.project_groups==previous_g2);
+  surface_abort_staged_project(candidate);
+  candidate=surface_stage_project(surfaces,2,inputs,3,draws,order,2,all+3*8,6,2,2);assert(candidate&&surface_commit_staged_project(candidate));
+  assert(shared.project_revision==2&&g.project_revision==2&&g2.project_revision==2&&g.project_has_frame&&g2.project_has_frame);
+  Gpu *pair[2]={&g,&g2};
+  for(int i=0;i<2;i++){
+   WGPUCommandEncoder pass=wgpuDeviceCreateCommandEncoder(dev,NULL);assert(encode(pair[i],pass,v,3));
+   wgpuCommandEncoderCopyTextureToBuffer(pass,&src,&dst,&extent);WGPUCommandBuffer finished=wgpuCommandEncoderFinish(pass,NULL);wgpuQueueSubmit(g.queue,1,&finished);
+   int mapped=0;wgpuBufferMapAsync(read,WGPUMapMode_Read,0,256,(WGPUBufferMapCallbackInfo){.callback=map_cb,.userdata1=&mapped});wgpuDevicePoll(dev,1,NULL);assert(mapped);
+   const uint8_t *result=wgpuBufferGetConstMappedRange(read,0,256);assert(result[0]>=190&&result[0]<=192&&result[1]>=63&&result[1]<=65);
+   assert(result[31*4]==255&&result[31*4+1]==0);wgpuBufferUnmap(read);
+   wgpuCommandBufferRelease(finished);wgpuCommandEncoderRelease(pass);
+  }
+  fprintf(stderr,"GPU two-window transaction test: OK\n");
+ }
+ return 0;
 }

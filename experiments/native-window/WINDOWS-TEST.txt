@@ -235,3 +235,11 @@ ID/type, position, rotation, dimensions, scale, skew, pivot, opacity, visibility
 and parent ID. Narrow text may be clipped; the property area is hidden when the
 window is too short. It has no editing controls and does not modify files.
 The tree has less vertical space; mouse wheel scrolls only over the tree.
+
+Optional real GPU transaction diagnostic (does not open or modify a project):
+from this installation folder run `test-static-project-gpu.exe` in Command
+Prompt. With no arguments it checks two GPU views, injected synchronous
+failures, stale candidate rejection, staged commit and pixel readback. A pass
+prints `GPU two-window transaction test: OK` and exits with code 0. This is an
+offscreen diagnostic, not a full test of actual window lifetime, user inputs,
+OBS, device loss or asynchronous errors. Use the DLLs shipped beside it.

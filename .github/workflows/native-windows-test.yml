@@ -153,6 +153,7 @@ jobs:
           Copy-Item experiments/native-window/PRESENT-PROBE.txt out/package/
           [IO.File]::WriteAllText("$pwd/out/package/updater-protocol-2.txt",'2',[Text.Encoding]::ASCII)
           [IO.File]::WriteAllText("$pwd/out/package/updater-protocol-3.txt",'3',[Text.Encoding]::ASCII)
+          Copy-Item out/test-static-project-gpu.exe out/package/
           Copy-Item out/ui-surface.exe out/package/
           Get-ChildItem $sdlLib.DirectoryName -Filter '*.dll' | Copy-Item -Destination out/package/
           Get-ChildItem $ttfLib.DirectoryName -Filter '*.dll' | Copy-Item -Destination out/package/
