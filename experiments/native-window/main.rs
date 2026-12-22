@@ -325,8 +325,8 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
 fn main()->Result<(),String> {
     // This path does not initialize SDL, GPU, or any project-saving subsystem.
     let args:Vec<_>=std::env::args_os().skip(1).collect();
-    if args.first().is_some_and(|s|s=="--inspect-project" || s=="--inspect-meshes") {
-        if args.len()!=2 {return Err("usage: --inspect-project|--inspect-meshes <file.yappy.json>".into());}
+    if args.first().is_some_and(|s|s=="--inspect-project" || s=="--inspect-meshes" || s=="--inspect-sidecar") {
+        if args.len()!=2 {return Err("usage: --inspect-project|--inspect-meshes|--inspect-sidecar <file.yappy.json>".into());}
         let data=native_window_rig_demo::project_inspect::inspect_file(std::path::Path::new(&args[1]))
             .map_err(|e|format!("read-only project inspection failed: {e:?}"))?;
         let s=data.summary();
@@ -336,7 +336,13 @@ fn main()->Result<(),String> {
             println!("Schema-1 mesh topology only: meshes={}, meshless objects skipped={}, vertices={}, triangles={}",mesh.meshes,mesh.skipped_objects,mesh.vertices,mesh.triangles);
             println!("Rest topology only: artPose, dynamic deformation, transforms and scripts were not evaluated.");
         }
-        println!("No assets opened, project saved, model rendered, compatibility established, or modules evaluated.");
+        if args[0]=="--inspect-sidecar" {
+            let r=data.inspect_sidecar(std::path::Path::new(&args[1])).map_err(|e|format!("sidecar inspection failed: {e:?}"))?;
+            println!("Read-only sidecar: index present={}, candidate asset IDs={}, indexed entries={}, referenced in index={}, absent from index={}, unreferenced entries={}, matching sizes={}, missing files={}, size mismatches={}",
+                r.index_present,r.unique_references,r.indexed,r.referenced_in_index,r.missing_from_index,r.unreferenced_entries,r.matching_files,r.missing_files,r.wrong_size_files);
+            println!("References include unknown object fields; matching sizes do not verify contents or actual usability.");
+        }
+        println!("No asset contents opened, project saved, model rendered, compatibility established, or modules evaluated.");
         return Ok(());
     }
     #[cfg(surface)]

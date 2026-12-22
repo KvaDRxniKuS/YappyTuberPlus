@@ -111,3 +111,149 @@ pub fn inspect_file(path:&Path)->Result<Inspection,Error> {
         std::fs::remove_file(path).unwrap();
     }
 }
+
+/// Diagnostic only: checks a v1 sidecar manifest and asset metadata, never
+/// reads asset contents or writes the project. References are conservative:
+/// every `asset:` string anywhere inside an object counts, including unknown
+/// fields. This is not equivalent to the application's active asset selection.
+#[derive(Debug,PartialEq,Eq)]
+pub struct SidecarSummary {
+    pub unique_references:usize,pub index_present:bool,pub indexed:usize,
+    pub referenced_in_index:usize,pub missing_from_index:usize,pub unreferenced_entries:usize,
+    pub matching_files:usize,pub missing_files:usize,pub wrong_size_files:usize,
+}
+#[derive(Debug,PartialEq,Eq)]
+pub enum SidecarError { Io(io::ErrorKind), InvalidPath, LinkRejected, TooLarge, InvalidJson,
+    UnsupportedVersion, InvalidIndex, InvalidFileName, DuplicateId, DuplicateFile }
+fn sidecar_dir(project:&Path)->Result<std::path::PathBuf,SidecarError> {
+    let name=project.file_name().and_then(|x|x.to_str()).ok_or(SidecarError::InvalidPath)?;
+    // Match src-tauri's asset_dir, including the successive suffix removals.
+    let stem=name.strip_suffix(".yappy.json").unwrap_or(name);
+    let stem=stem.strip_suffix(".json").unwrap_or(stem);
+    let parent=project.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    Ok(parent.join(format!("{stem}.assets")))
+}
+fn is_link(meta:&std::fs::Metadata)->bool {
+    if meta.file_type().is_symlink(){return true;}
+    #[cfg(windows)] {use std::os::windows::fs::MetadataExt; if meta.file_attributes() & 0x400 != 0 {return true;}}
+    false
+}
+fn reference_ids(v:&Value,ids:&mut std::collections::BTreeSet<String>) {
+    match v {
+        Value::String(s)=>if let Some(id)=s.strip_prefix("asset:") {if !id.is_empty(){ids.insert(id.to_owned());}},
+        Value::Array(a)=>for v in a {reference_ids(v,ids)},
+        Value::Object(o)=>for v in o.values(){reference_ids(v,ids)},
+        _=>{},
+    }
+}
+fn safe_asset_filename(name:&str)->bool {
+    // Writer generates ASCII alphanumerics, '-' and '_' plus a single extension.
+    if name.is_empty() || name.contains("..") || name.ends_with('.') ||
+       !name.bytes().all(|b|b.is_ascii_alphanumeric() || matches!(b,b'-'|b'_'|b'.')) {return false;}
+    let stem=name.split('.').next().unwrap_or("").to_ascii_uppercase();
+    if matches!(stem.as_str(),"CON"|"PRN"|"AUX"|"NUL") {return false;}
+    if stem.len()==4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && matches!(stem.as_bytes()[3],b'1'..=b'9') {return false;}
+    true
+}
+impl Inspection {
+    pub fn inspect_sidecar(&self,project:&Path)->Result<SidecarSummary,SidecarError> {
+        use std::collections::{BTreeSet,HashSet};
+        let mut refs=BTreeSet::new();
+        for object in self.raw["objects"].as_array().expect("validated at inspection") {reference_ids(object,&mut refs);}
+        let mut result=SidecarSummary{unique_references:refs.len(),index_present:false,indexed:0,
+            referenced_in_index:0,missing_from_index:refs.len(),unreferenced_entries:0,
+            matching_files:0,missing_files:0,wrong_size_files:0};
+        let dir=sidecar_dir(project)?;
+        let metadata=match std::fs::symlink_metadata(&dir) {Ok(m)=>m,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(result),Err(e)=>return Err(SidecarError::Io(e.kind()))};
+        if is_link(&metadata){return Err(SidecarError::LinkRejected);}
+        if !metadata.is_dir(){return Err(SidecarError::InvalidPath);}
+        let index=dir.join("index.json");
+        let metadata=match std::fs::symlink_metadata(&index) {Ok(m)=>m,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(result),Err(e)=>return Err(SidecarError::Io(e.kind()))};
+        if is_link(&metadata){return Err(SidecarError::LinkRejected);}
+        if !metadata.is_file(){return Err(SidecarError::InvalidPath);}
+        let file=File::open(&index).map_err(|e|SidecarError::Io(e.kind()))?;
+        let bytes=read_bounded(file,MAX_BYTES).map_err(|e|match e {Error::TooLarge=>SidecarError::TooLarge,Error::Io(k)=>SidecarError::Io(k),_=>SidecarError::InvalidIndex})?;
+        let data:Value=serde_json::from_slice(&bytes).map_err(|_|SidecarError::InvalidJson)?;
+        if data.get("version").and_then(Value::as_u64)!=Some(1){return Err(SidecarError::UnsupportedVersion);}
+        let entries=data.get("assets").and_then(Value::as_array).ok_or(SidecarError::InvalidIndex)?;
+        let mut ids=HashSet::new();let mut files=HashSet::new();
+        // Validate the complete index before checking any referenced filenames.
+        let mut validated=Vec::new();
+        for entry in entries {
+            let id=entry.get("id").and_then(Value::as_str).filter(|s|!s.is_empty()).ok_or(SidecarError::InvalidIndex)?;
+            let name=entry.get("file").and_then(Value::as_str).ok_or(SidecarError::InvalidIndex)?;
+            let size=entry.get("size").and_then(Value::as_u64).ok_or(SidecarError::InvalidIndex)?;
+            if !entry.get("name").is_some_and(Value::is_string) || !entry.get("mime").is_some_and(Value::is_string) {return Err(SidecarError::InvalidIndex);}
+            if !safe_asset_filename(name){return Err(SidecarError::InvalidFileName);}
+            if !ids.insert(id){return Err(SidecarError::DuplicateId);}
+            // Portable case-insensitive check prevents collisions on Windows.
+            if !files.insert(name.to_ascii_lowercase()){return Err(SidecarError::DuplicateFile);}
+            validated.push((id,name,size));
+        }
+        result.index_present=true;result.indexed=validated.len();
+        for (id,name,size) in validated {
+            if !refs.contains(id){result.unreferenced_entries+=1;continue;}
+            result.referenced_in_index+=1;
+            match std::fs::symlink_metadata(dir.join(name)) {
+                Err(e) if e.kind()==io::ErrorKind::NotFound=>result.missing_files+=1,
+                Err(e)=>return Err(SidecarError::Io(e.kind())),
+                Ok(m) if is_link(&m)=>return Err(SidecarError::LinkRejected),
+                Ok(m) if !m.is_file()=>return Err(SidecarError::InvalidPath),
+                Ok(m) if m.len()!=size=>result.wrong_size_files+=1,
+                Ok(_)=>result.matching_files+=1,
+            }
+        }
+        result.missing_from_index=result.unique_references-result.referenced_in_index;
+        Ok(result)
+    }
+}
+
+#[cfg(test)] mod sidecar_tests {
+    use super::*;
+    use std::time::{SystemTime,UNIX_EPOCH};
+    fn dir()->std::path::PathBuf {
+        let p=std::env::temp_dir().join(format!("yappy-sidecar-test-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&p).unwrap();p
+    }
+    fn entry(id:&str,file:&str,size:u64)->Value {serde_json::json!({"id":id,"file":file,"size":size,"name":"asset.png","mime":"image/png"})}
+    #[test] fn exact_sidecar_name_matches_existing_application() {
+        assert_eq!(sidecar_dir(Path::new("models/rig.yappy.json")).unwrap(),Path::new("models/rig.assets"));
+        assert_eq!(sidecar_dir(Path::new("rig.json")).unwrap(),Path::new("./rig.assets"));
+        assert_eq!(sidecar_dir(Path::new("rig.yappy.json.json")).unwrap(),Path::new("./rig.yappy.json.assets"));
+    }
+    #[test] fn reports_missing_unindexed_wrong_size_without_touching_sources() {
+        let root=dir();let project=root.join("model.yappy.json");let folder=root.join("model.assets");
+        let original=br#"{"objects":[{"image":"asset:a","mask":"asset:b","unknown":{"future":"asset:c"}},{"image":"asset:a"}]}"#;
+        std::fs::write(&project,original).unwrap();let inspected=inspect_file(&project).unwrap();
+        let absent=inspected.inspect_sidecar(&project).unwrap();assert!(!absent.index_present);assert_eq!(absent.missing_from_index,3);
+        std::fs::create_dir(&folder).unwrap();std::fs::write(folder.join("a.png"),b"ABC").unwrap();std::fs::write(folder.join("c.png"),b"XY").unwrap();
+        let index=serde_json::json!({"version":1,"assets":[entry("a","a.png",3),entry("b","b.png",4),entry("c","c.png",4),entry("unused","extra.png",1)]});
+        let contents=serde_json::to_vec(&index).unwrap();std::fs::write(folder.join("index.json"),&contents).unwrap();
+        let summary=inspected.inspect_sidecar(&project).unwrap();
+        assert_eq!(summary,SidecarSummary{unique_references:3,index_present:true,indexed:4,referenced_in_index:3,missing_from_index:0,unreferenced_entries:1,matching_files:1,missing_files:1,wrong_size_files:1});
+        assert_eq!(std::fs::read(&project).unwrap(),original);assert_eq!(std::fs::read(folder.join("index.json")).unwrap(),contents);assert_eq!(std::fs::read(folder.join("a.png")).unwrap(),b"ABC");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test] fn rejects_malformed_unsupported_and_unsafe_entries() {
+        let root=dir();let p=root.join("m.json");let d=root.join("m.assets");std::fs::create_dir(&d).unwrap();
+        let data=inspect_reader(&br#"{"objects":[{"image":"asset:a"}]}"#[..]).unwrap();
+        for invalid in ["../outside.png","C:other","dir/file.png","dir\\file.png","NUL.png","CON","a..png","asset."] {
+            std::fs::write(d.join("index.json"),serde_json::to_vec(&serde_json::json!({"version":1,"assets":[entry("a",invalid,0)]})).unwrap()).unwrap();
+            assert_eq!(data.inspect_sidecar(&p),Err(SidecarError::InvalidFileName),"{invalid}");
+        }
+        let mut index=serde_json::json!({"version":1,"assets":[entry("a","a.png",1),entry("a","b.png",1)]});
+        std::fs::write(d.join("index.json"),serde_json::to_vec(&index).unwrap()).unwrap();assert_eq!(data.inspect_sidecar(&p),Err(SidecarError::DuplicateId));
+        index=serde_json::json!({"version":1,"assets":[entry("a","a.png",1),entry("b","A.PNG",1)]});
+        std::fs::write(d.join("index.json"),serde_json::to_vec(&index).unwrap()).unwrap();assert_eq!(data.inspect_sidecar(&p),Err(SidecarError::DuplicateFile));
+        std::fs::write(d.join("index.json"),b"{\"version\":2,\"assets\":[]}").unwrap();assert_eq!(data.inspect_sidecar(&p),Err(SidecarError::UnsupportedVersion));
+        std::fs::write(d.join("index.json"),b"{").unwrap();assert_eq!(data.inspect_sidecar(&p),Err(SidecarError::InvalidJson));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(unix)] #[test] fn refuses_linked_sidecar_and_manifest() {
+        use std::os::unix::fs::symlink;
+        let root=dir();let p=root.join("m.json");let folder=root.join("m.assets");let other=root.join("other");std::fs::create_dir(&other).unwrap();
+        let data=inspect_reader(&br#"{"objects":[]}"#[..]).unwrap();symlink(&other,&folder).unwrap();assert_eq!(data.inspect_sidecar(&p),Err(SidecarError::LinkRejected));
+        std::fs::remove_file(&folder).unwrap();std::fs::create_dir(&folder).unwrap();symlink(other.join("index.json"),folder.join("index.json")).unwrap();
+        assert_eq!(data.inspect_sidecar(&p),Err(SidecarError::LinkRejected));std::fs::remove_dir_all(root).unwrap();
+    }
+}

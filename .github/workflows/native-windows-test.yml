@@ -57,6 +57,8 @@ jobs:
           & lib.exe /nologo /OUT:out/native_host.lib out/sdl_host.obj out/wgpu_surface.obj
           if ($LASTEXITCODE -ne 0) { throw 'lib failed' }
           $env:CARGO_TARGET_DIR = "$pwd/out/cargo"
+          cargo test --manifest-path experiments/native-window/rig-demo/Cargo.toml --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'rig demo tests failed' }
           cargo build --manifest-path experiments/native-window/rig-demo/Cargo.toml --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'cargo failed' }
           rustc --target x86_64-pc-windows-msvc --edition=2021 --crate-name native_ui_core --crate-type rlib crates/native-ui-core/src/lib.rs -o out/libnative_ui_core.rlib
@@ -125,7 +127,17 @@ jobs:
           $meshes = & out/package/ui-surface.exe --inspect-meshes $fixture
           if ($LASTEXITCODE -ne 0 -or ($meshes -join ' ') -notmatch 'meshes=100' -or ($meshes -join ' ') -notmatch 'triangles=16200') { throw "Unexpected mesh inspection result: $meshes" }
           if ((Get-FileHash $fixture -Algorithm SHA256).Hash -ne $before) { throw 'Project fixture was modified' }
-          Write-Output '::notice title=Read-only inspection passed::100-object fixture inspected without modifying source; GUI/model rendering not tested.'
+          $temp=Join-Path $env:RUNNER_TEMP 'sidecar-inspection'
+          New-Item -ItemType Directory -Force "$temp/model.assets" | Out-Null
+          [IO.File]::WriteAllText("$temp/model.yappy.json",'{"objects":[{"image":"asset:a","unknown":"asset:b"},{"image":"asset:c"}]}')
+          [IO.File]::WriteAllText("$temp/model.assets/index.json",'{"version":1,"assets":[{"id":"a","name":"a.png","mime":"image/png","size":3,"file":"a.png"},{"id":"b","name":"b.png","mime":"image/png","size":5,"file":"b.png"}]}')
+          [IO.File]::WriteAllBytes("$temp/model.assets/a.png",[byte[]](1,2,3))
+          $paths=@("$temp/model.yappy.json","$temp/model.assets/index.json","$temp/model.assets/a.png")
+          $hashes=@($paths | ForEach-Object { (Get-FileHash $_ -Algorithm SHA256).Hash })
+          $sidecar=& out/package/ui-surface.exe --inspect-sidecar "$temp/model.yappy.json"
+          if ($LASTEXITCODE -ne 0 -or ($sidecar -join ' ') -notmatch 'candidate asset IDs=3' -or ($sidecar -join ' ') -notmatch 'absent from index=1' -or ($sidecar -join ' ') -notmatch 'matching sizes=1' -or ($sidecar -join ' ') -notmatch 'missing files=1') { throw "Unexpected sidecar inspection result: $sidecar" }
+          for($i=0;$i -lt $paths.Count;$i++) { if ((Get-FileHash $paths[$i] -Algorithm SHA256).Hash -ne $hashes[$i]) { throw 'Sidecar inspection modified a file' } }
+          Write-Output '::notice title=Read-only inspection passed::100-object fixture and synthetic sidecar checked without modifying files; GUI/model rendering not tested.'
       - name: Check Windows Defender availability and scan
         shell: pwsh
         run: |

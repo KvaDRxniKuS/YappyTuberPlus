@@ -43,3 +43,12 @@ Updating the prototype:
 The separate serial/parallel FIFO diagnostic is included in this package.
 After updating, run PRESENT-SERIAL.bat or PRESENT-PARALLEL.bat in the original
 bootstrap folder. Close either diagnostic window to finish. See PRESENT-PROBE.txt.
+
+Optional sidecar diagnostic from Command Prompt:
+  .\ui-surface.exe --inspect-sidecar C:\path\to\model.yappy.json
+It inspects the project and its adjacent model.assets\index.json plus file
+metadata, without reading asset contents or writing any files. Reports candidate
+asset IDs (including unknown object fields), absent index entries, missing files
+and size mismatches. Matching size does not prove contents, validity or render
+compatibility. An absent index may be normal for a project with embedded assets.
+No project migration, resource loading or model rendering is performed.

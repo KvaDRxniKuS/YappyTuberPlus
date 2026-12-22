@@ -211,3 +211,22 @@ is never automatically executed. If security software blocks a file, do not
 bypass it. Builds use the experimental branch only and are not releases of the
 WebView product. `app-update.bat` in the repository updates the working tree;
 it is not the updater for these independent binaries.
+
+### Experimental read-only sidecar inspection
+
+`ui-surface.exe --inspect-sidecar <project.yappy.json>` reads the project and
+version-1 `<project>.assets/index.json` using the existing desktop application's
+folder naming rule, then checks metadata for referenced safe filenames. It
+reports conservative candidate `asset:` IDs from all object fields, missing index
+entries, absent files and size mismatches; unknown fields may contain references
+that the current product does not actively use. Unreferenced index entries are
+counted but not opened or checked on disk. Missing index is not itself an error.
+Files are never written and asset bytes are not opened. Matching size is not a
+content integrity check or evidence that the model can open or render.
+
+Malformed/unsupported manifests, duplicate IDs or case-insensitive file names,
+unsafe filenames, and symlink/reparse points encountered for the sidecar,
+manifest or checked asset are reported as errors instead of guessed or repaired.
+This is diagnostic code for a user-selected project in a trusted local folder;
+metadata checks are not an atomic sandbox against concurrent filesystem changes.
+The existing 64 MiB bounded JSON read applies to both project and index.
