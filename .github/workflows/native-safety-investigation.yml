@@ -1,6 +1,9 @@
 name: Native test package safety investigation
 on:
   workflow_dispatch:
+  push:
+    branches: ["arena/e287965b-yappytuberplus"]
+    paths: ['.github/workflows/native-safety-investigation.yml']
 permissions:
   contents: read
 jobs:
