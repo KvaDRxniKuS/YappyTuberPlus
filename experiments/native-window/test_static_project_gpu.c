@@ -1,3 +1,5 @@
+#define SDL_MAIN_HANDLED
+#define PROJECT_TEST_FAILURES
 #define WGPU_SURFACE_LIBRARY
 #include "wgpu_surface.c"
 #include <assert.h>
@@ -14,6 +16,21 @@ int main(int argc,char **argv){
  float ui[3*8]={0};assert(upload(&g,ui,3));
  uint8_t red[4]={255,0,0,255},green[4]={0,255,0,128},mask[8]={255,255,255,255,0,0,0,0},empty_mask[8]={0};ProjectImageInput inputs[3]={{red,1,1},{green,1,1},{animated?empty_mask:mask,2,1}};ProjectDraw draws[2]={{0,3,0,0},{3,3,1,2}};
  assert(surface_project(&g,inputs,3,1,draws,2));
+ /* Failed replacement must retain old image set, binding groups and scene
+    metadata, even if some new textures or bind groups already exist. */
+ ProjectImage *old_images=shared.project_images;WGPUBindGroup *old_groups=g.project_groups;
+ const ProjectDraw *old_draws=g.project_draws;g.project_has_frame=1;
+ ProjectDraw bad_draws[2]={{0,3,99,0},{3,3,1,2}};
+ assert(!surface_project(&g,inputs,3,2,bad_draws,2));
+ for(int fail=1;fail<=2;fail++) {
+  project_test_fail_stage=fail;assert(!surface_project(&g,inputs,3,2,draws,2));
+  assert(shared.project_images==old_images && shared.project_revision==1);
+  assert(g.project_groups==old_groups && g.project_revision==1);
+  assert(g.project_enabled && g.project_has_frame && g.project_draws==old_draws && g.project_draw_count==2);
+ }
+ project_test_fail_stage=0;
+ assert(shared.project_images==old_images && shared.project_revision==1 && g.project_groups==old_groups);
+
  uint32_t reverse_order[2]={1,0};if(reverse)assert(surface_project_order(&g,reverse_order,2,1));
  if(animated){ProjectMaskUpdate update={2,mask,2,1};assert(surface_project_masks(&g,&update,1,1));}
  float all[9*8]={0};float xy[6]={-1,-1,3,-1,-1,3};

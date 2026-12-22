@@ -486,30 +486,41 @@ static int create_project_pipeline(Gpu *g) {
     WGPUBindGroupDescriptor ud=WGPU_BIND_GROUP_DESCRIPTOR_INIT;ud.layout=g->project_transform_layout;ud.entryCount=1;ud.entries=&ue;
     g->project_transform_group=wgpuDeviceCreateBindGroup(g->device,&ud);return g->project_transform_group!=NULL;
 }
+#ifdef PROJECT_TEST_FAILURES
+/* Test-only deterministic synchronous failure injection. Never enabled in app. */
+static int project_test_fail_stage;
+#endif
 int surface_project(void *ctx,const ProjectImageInput *images,uint32_t count,uint64_t revision,const ProjectDraw *draws,uint32_t draw_count) {
-    Gpu *g=ctx;if(!g)return 0;g->project_enabled=0;g->project_has_frame=0;g->project_draws=NULL;g->project_order=NULL;g->project_draw_count=0;
-    if(!revision)return 1;
+    Gpu *g=ctx;if(!g)return 0;
+    if(!revision){g->project_enabled=0;g->project_has_frame=0;g->project_draws=NULL;g->project_order=NULL;g->project_draw_count=0;return 1;}
     if(!g->shared || (count&&!images) || (draw_count&&!draws))return 0;
     SharedGpu *s=g->shared;
-    if(s->project_revision!=revision) {
+    /* Validate indices before allocating or altering a currently displayed scene. */
+    for(uint32_t i=0;i<draw_count;i++)if(draws[i].image>=count || draws[i].mask>=count || draws[i].first%3 || draws[i].count%3)return 0;
+    int replace_images=s->project_revision!=revision;
+    int replace_groups=g->project_revision!=revision || replace_images;
+    if(!replace_images && s->project_count!=count)return 0;
+    if(!replace_groups && g->project_group_count!=draw_count)return 0;
+    ProjectImage *next=NULL;WGPUBindGroup *groups=NULL;
+    if(replace_images) {
         WGPULimits limits=WGPU_LIMITS_INIT;if(wgpuDeviceGetLimits(g->device,&limits)!=WGPUStatus_Success)return 0;
-        ProjectImage *next=count?calloc(count,sizeof(*next)):NULL;if(count&&!next)return 0;
+        next=count?calloc(count,sizeof(*next)):NULL;if(count&&!next)return 0;
         for(uint32_t i=0;i<count;i++) {
             uint32_t w=images[i].width,h=images[i].height;
-            if(!images[i].rgba||!w||!h||w>limits.maxTextureDimension2D||h>limits.maxTextureDimension2D||w>UINT32_MAX/4||(size_t)h>SIZE_MAX/(w*4)){release_project_images(next,count);return 0;}
+            if(!images[i].rgba||!w||!h||w>limits.maxTextureDimension2D||h>limits.maxTextureDimension2D||w>UINT32_MAX/4||(size_t)h>SIZE_MAX/(w*4))goto fail;
             WGPUTextureDescriptor td=WGPU_TEXTURE_DESCRIPTOR_INIT;td.size=(WGPUExtent3D){w,h,1};td.dimension=WGPUTextureDimension_2D;td.format=WGPUTextureFormat_RGBA8Unorm;td.mipLevelCount=1;td.sampleCount=1;td.usage=WGPUTextureUsage_TextureBinding|WGPUTextureUsage_CopyDst;
             next[i].width=w;next[i].height=h;
-            next[i].texture=wgpuDeviceCreateTexture(g->device,&td);if(!next[i].texture){release_project_images(next,count);return 0;}
-            next[i].view=wgpuTextureCreateView(next[i].texture,NULL);if(!next[i].view){release_project_images(next,count);return 0;}
+            next[i].texture=wgpuDeviceCreateTexture(g->device,&td);if(!next[i].texture)goto fail;
+            next[i].view=wgpuTextureCreateView(next[i].texture,NULL);if(!next[i].view)goto fail;
             WGPUTexelCopyTextureInfo dst=WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;dst.texture=next[i].texture;dst.aspect=WGPUTextureAspect_All;
             WGPUTexelCopyBufferLayout layout=WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;layout.bytesPerRow=w*4;layout.rowsPerImage=h;WGPUExtent3D extent={w,h,1};
             wgpuQueueWriteTexture(g->queue,&dst,images[i].rgba,(size_t)w*h*4,&layout,&extent);
         }
-        release_project_images(s->project_images,s->project_count);s->project_images=next;s->project_count=count;s->project_revision=revision;s->project_frame_revision=0;s->project_mask_revision=0;s->project_order_revision=0;s->project_order_source=NULL;s->project_order_count=0;
     }
-    if(s->project_count!=count)return 0;
-    for(uint32_t i=0;i<draw_count;i++)if(draws[i].image>=count || draws[i].mask>=count || draws[i].first%3 || draws[i].count%3)return 0;
-    if(g->project_revision!=revision) {
+#ifdef PROJECT_TEST_FAILURES
+    if(project_test_fail_stage==1)goto fail;
+#endif
+    if(replace_groups) {
         if(!g->project_layout && !create_project_pipeline(g)) {
             if(g->project_transform_group)wgpuBindGroupRelease(g->project_transform_group);
             if(g->project_transform_layout)wgpuBindGroupLayoutRelease(g->project_transform_layout);
@@ -518,19 +529,28 @@ int surface_project(void *ctx,const ProjectImageInput *images,uint32_t count,uin
             if(g->project_layout)wgpuBindGroupLayoutRelease(g->project_layout);
             if(g->project_pipeline)wgpuRenderPipelineRelease(g->project_pipeline);
             if(g->project_shader)wgpuShaderModuleRelease(g->project_shader);
-            g->project_layout=NULL;g->project_pipeline=NULL;g->project_shader=NULL;return 0;
+            g->project_layout=NULL;g->project_pipeline=NULL;g->project_shader=NULL;goto fail;
         }
-        WGPUBindGroup *groups=draw_count?calloc(draw_count,sizeof(*groups)):NULL;if(draw_count&&!groups)return 0;
+        groups=draw_count?calloc(draw_count,sizeof(*groups)):NULL;if(draw_count&&!groups)goto fail;
+        ProjectImage *candidate=replace_images?next:s->project_images;
         for(uint32_t i=0;i<draw_count;i++) {
-            WGPUBindGroupEntry entries[3]={WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT};entries[0].binding=0;entries[0].textureView=s->project_images[draws[i].image].view;entries[1].binding=1;entries[1].sampler=g->text_sampler;entries[2].binding=2;entries[2].textureView=s->project_images[draws[i].mask].view;
+            WGPUBindGroupEntry entries[3]={WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT};entries[0].binding=0;entries[0].textureView=candidate[draws[i].image].view;entries[1].binding=1;entries[1].sampler=g->text_sampler;entries[2].binding=2;entries[2].textureView=candidate[draws[i].mask].view;
             WGPUBindGroupDescriptor bd=WGPU_BIND_GROUP_DESCRIPTOR_INIT;bd.layout=g->project_layout;bd.entryCount=3;bd.entries=entries;
-            groups[i]=wgpuDeviceCreateBindGroup(g->device,&bd);if(!groups[i]){for(uint32_t j=0;j<i;j++)wgpuBindGroupRelease(groups[j]);free(groups);return 0;}
+            groups[i]=wgpuDeviceCreateBindGroup(g->device,&bd);if(!groups[i])goto fail;
+#ifdef PROJECT_TEST_FAILURES
+            if(project_test_fail_stage==2)goto fail;
+#endif
         }
-        clear_project_groups(g);g->project_groups=groups;g->project_group_count=draw_count;g->project_revision=revision;
     }
-    if(g->project_group_count!=draw_count)return 0;
+    /* Publish only once synchronous preparation has completed. Other windows
+       still need their own bind groups; this is not an all-window transaction. */
+    if(replace_images){release_project_images(s->project_images,s->project_count);s->project_images=next;next=NULL;s->project_count=count;s->project_revision=revision;s->project_frame_revision=0;s->project_mask_revision=0;s->project_order_revision=0;s->project_order_source=NULL;s->project_order_count=0;}
+    if(replace_groups){clear_project_groups(g);g->project_groups=groups;groups=NULL;g->project_group_count=draw_count;g->project_revision=revision;}
     const float identity[4]={1.f,1.f,0.f,0.f};wgpuQueueWriteBuffer(g->queue,g->project_transform,0,identity,sizeof(identity));
-    g->project_draws=draws;g->project_draw_count=draw_count;g->project_enabled=1;return 1;
+    g->project_draws=draws;g->project_order=NULL;g->project_draw_count=draw_count;g->project_has_frame=0;g->project_enabled=1;return 1;
+fail:
+    if(groups){for(uint32_t i=0;i<draw_count;i++)if(groups[i])wgpuBindGroupRelease(groups[i]);free(groups);}
+    release_project_images(next,count);return 0;
 }
 /* Canvas-space geometry is shared by all windows of a device. Queue ordering
  * preserves earlier submissions while later frames update the same buffer. */
