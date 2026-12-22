@@ -151,3 +151,13 @@ source panel while the remaining tabs move to their new positions; the target
 continues its own transition. Both are clipped to existing windows, so there is
 still no continuous desktop-spanning drag overlay or full detach animation.
 Only synthetic dummy input has tested this addition, not OS windowing or DPI.
+
+## Read-only JSON inspection (not model loading)
+
+`ui-surface.exe --inspect-project path/to/project.yappy.json` reads at most
+64 MiB, reports structural counts without displaying file contents and exits
+without initializing SDL or a GPU. It does not open assets, normalize the
+project, evaluate modules, render, save or establish compatibility. Unknown
+fields remain in the in-memory JSON; there is deliberately no save function.
+Do not use this as a replacement for the current application. The included
+100-object project fixture has been inspected by a unit test, not rendered.

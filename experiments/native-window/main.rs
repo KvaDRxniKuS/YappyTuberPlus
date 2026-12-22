@@ -321,6 +321,17 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
     let w=&mut windows[index];w.dirty |= w.view.event(e);true
 }
 fn main()->Result<(),String> {
+    // This path does not initialize SDL, GPU, or any project-saving subsystem.
+    let args:Vec<_>=std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|s|s=="--inspect-project") {
+        if args.len()!=2 {return Err("usage: --inspect-project <file.yappy.json>".into());}
+        let data=native_window_rig_demo::project_inspect::inspect_file(std::path::Path::new(&args[1]))
+            .map_err(|e|format!("read-only project inspection failed: {e:?}"))?;
+        let s=data.summary();
+        println!("Read-only JSON inspection: format={:?}, objects={}, modules={}, sidecar references={}, inline references={}",s.version,s.objects,s.modules,s.sidecar_references,s.inline_references);
+        println!("No assets opened, project saved, model rendered, compatibility established, or modules evaluated.");
+        return Ok(());
+    }
     let main_id=unsafe {host_open()};
     if main_id==0 {unsafe{host_close()};return Err("cannot open SDL window".into());}
     let _host=Host;

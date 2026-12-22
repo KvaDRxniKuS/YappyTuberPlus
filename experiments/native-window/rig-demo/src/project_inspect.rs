@@ -62,6 +62,13 @@ pub fn inspect_file(path:&Path)->Result<Inspection,Error> {
         assert!(matches!(inspect_reader(&br#"{"version":"10","objects":[]}"#[..]),Err(Error::InvalidProject(_))));
         assert!(matches!(inspect_reader(&br#"{"objects":[],"modules":{}}"#[..]),Err(Error::InvalidProject(_))));
     }
+    #[test] fn inspects_checked_in_project_fixture_without_compiling_or_modifying_it() {
+        let bytes=include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json");
+        let inspected=inspect_reader(&bytes[..]).unwrap();let summary=inspected.summary();
+        assert_eq!(summary.version,Some(9));assert_eq!(summary.objects,100);
+        assert_eq!(summary.inline_references,100);assert_eq!(summary.sidecar_references,0);
+        assert!(inspected.raw()["objects"][0]["artMesh"].is_object());
+    }
     #[test] fn opening_never_modifies_file() {
         let path=std::env::temp_dir().join(format!("native-project-inspect-{}-{:?}.json",std::process::id(),std::thread::current().id()));
         let original=br#"{"objects":[],"future":{"x":42}}"#;
