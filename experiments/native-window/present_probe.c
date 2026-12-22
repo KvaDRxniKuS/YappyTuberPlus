@@ -82,17 +82,17 @@ static int worker(void *arg) {
     return 0;
 }
 static void usage(void) {
-    puts("present-probe.exe --serial|--parallel|--parallel-shared [1-8]\n"
+    puts("present-probe.exe --serial|--parallel|--parallel-isolated [1-8]\n"
          "Standalone FIFO diagnostic; close any window to exit.\n"
          "Compare the same count, monitor and window arrangement in both modes.");
 }
 int main(int argc,char **argv) {
     if(argc==2 && !strcmp(argv[1],"--help")){usage();return 0;}
-    if(argc<2 || argc>3 || (strcmp(argv[1],"--serial") && strcmp(argv[1],"--parallel") && strcmp(argv[1],"--parallel-shared"))){usage();return 2;}
+    if(argc<2 || argc>3 || (strcmp(argv[1],"--serial") && strcmp(argv[1],"--parallel") && strcmp(argv[1],"--parallel-isolated"))){usage();return 2;}
     char *end=NULL;long count=argc==3?strtol(argv[2],&end,10):4;
     if((argc==3 && (!*argv[2] || *end)) || count<1 || count>MAX_WINDOWS){usage();return 2;}
     int parallel=strcmp(argv[1],"--serial")!=0,rc=1,initialized=0;
-    probe_isolate_devices=!strcmp(argv[1],"--parallel");
+    probe_isolate_devices=!strcmp(argv[1],"--parallel-isolated");
     Probe p[MAX_WINDOWS]={0};
     SDL_SetMainReady();
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS|SDL_INIT_TIMER)!=0){fprintf(stderr,"SDL: %s\n",SDL_GetError());return 1;}

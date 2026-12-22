@@ -35,7 +35,7 @@ are written to disk. During Windows modal resize title updates can pause; releas
 the border to see the retained interval. This instrumentation has overhead.
 
 Parallel experiment: press F2 while a test window is focused to toggle resize
-coalescing. The title begins with I when off (default), IT when on (or P/PT in shared mode). With IT/PT,
+coalescing. The title begins with P when off (default), PT when on (or I/IT in isolated mode). With IT/PT,
 when the size changes, that one window can skip draws until 33 ms after the
 previous frame containing a surface configuration, then uses the latest size.
 Other windows keep rendering. This can make the resized window temporarily less
@@ -53,12 +53,10 @@ resize events (`gapR`) for 30 seconds, even for windows that were not resized.
 The interval can include frames before/after resize; it is not frame-by-frame
 alignment across windows. F4 toggles back to the existing API timing view.
 
-Independent-device experiment: PRESENT-PARALLEL.bat now starts one separate
-wgpu instance/adapter/device/queue per window (titles I, IT with F2). Each
-queue still has its own configure/write/submit gate. This tests whether shared
-software device/queue contention contributes to resize stutter; the physical
-GPU, compositor, driver and monitor remain shared. It may increase memory and
-GPU overhead, perform worse, or fail on some drivers; it is not a production
-solution. Close the test if it behaves badly. The old shared-device mode is
-available by running present-probe.exe --parallel-shared 4 from the installed
-version directory (titles P/PT). Do not run the modes simultaneously.
+Independent-device experiment: --parallel-isolated 4 opts into a separate
+wgpu instance/adapter/device/queue per window (titles I, IT with F2).
+This mode crashed on startup on one user's PC and its cause is not known.
+PRESENT-PARALLEL.bat uses the earlier shared-device mode (P/PT) again. The
+instance-ownership test does not test adapter/device creation or a live surface.
+Do not run the modes simultaneously. All modes share physical GPU, driver and
+compositor. The isolated mode may use more resources or fail on other drivers.
