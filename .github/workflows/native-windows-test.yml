@@ -128,6 +128,10 @@ jobs:
           $projectGpuTestOutput=& cl.exe /nologo /utf-8 /std:c11 /O2 "/I$($sdl.DirectoryName)" "/I$($wgpu.DirectoryName)" experiments/native-window/test_static_project_gpu.c /Fe:out/test-static-project-gpu.exe /Fo:out/test_static_project_gpu.obj /link "$($sdlLib.FullName)" "$($wgpuLib.FullName)" 2>&1 | Out-String
           if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Project GPU test compilation::'+$projectGpuTestOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'));throw 'project GPU test compilation failed'}
           # This offscreen test requires an available adapter and is not run on the hosted runner.
+          & cl.exe /nologo /std:c11 /O2 experiments/native-window/test_host_stage_slot.c /Fe:out/test-host-stage-slot.exe /Fo:out/test_host_stage_slot.obj
+          if ($LASTEXITCODE -ne 0) {throw 'stage token test compilation failed'}
+          & out/test-host-stage-slot.exe
+          if ($LASTEXITCODE -ne 0) {throw 'stage token test failed'}
           & cl.exe /nologo /std:c11 /O2 experiments/native-window/test_scene_clip.c /Fe:out/test-scene-clip.exe /Fo:out/test_scene_clip.obj
           if ($LASTEXITCODE -ne 0) {throw 'scene clip test compilation failed'}
           & out/test-scene-clip.exe

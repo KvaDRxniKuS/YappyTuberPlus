@@ -97,6 +97,27 @@ int host_panel_text(const char *text,int x,int y,int w,int h,int line_height) {
 void host_panel_hide(void) {if(selected && selected->surface)surface_panel_position(selected->surface,0,0,0,0);}
 typedef struct {const uint8_t *rgba;uint32_t width,height;} ProjectImageInput;
 typedef struct {uint32_t first,count,image,mask;} ProjectDraw;
+#include "host_stage_slot.h"
+static HostStageSlot host_project_stage;
+void *surface_stage_project(void *const *contexts,uint32_t count,const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const float *points,uint32_t point_count,uint64_t revision,uint64_t frame_revision);
+int surface_commit_staged_project(void *candidate);
+void surface_abort_staged_project(void *candidate);
+static void host_cancel_project_stage(void){void *p=host_stage_take_any(&host_project_stage);if(p)surface_abort_staged_project(p);}
+/* Draw/order arrays must remain immutable and alive through commit and as long
+ * as the published scene uses them. CPU project epoch is checked by caller. */
+uint64_t host_stage_project_gpu(const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const float *points,uint32_t point_count,uint64_t revision,uint64_t frame_revision){
+    if(host_project_stage.candidate||host_project_stage.next==UINT64_MAX)return 0;
+    void *surfaces[64];uint32_t count=0;for(WindowSlot *w=windows;w;w=w->next){if(!w->surface||count==64)return 0;surfaces[count++]=w->surface;}
+    if(!count)return 0;
+    void *candidate=surface_stage_project(surfaces,count,images,image_count,draws,order,draw_count,points,point_count,revision,frame_revision);if(!candidate)return 0;
+    uint64_t token=host_stage_install(&host_project_stage,candidate);if(!token)surface_abort_staged_project(candidate);return token;
+}
+int host_commit_project_gpu(uint64_t token){
+    void *candidate=host_stage_take(&host_project_stage,token);if(!candidate)return 0;
+    if(surface_commit_staged_project(candidate))return 1;
+    surface_abort_staged_project(candidate);return 0;
+}
+int host_abort_project_gpu(uint64_t token){void *p=host_stage_take(&host_project_stage,token);if(!p)return 0;surface_abort_staged_project(p);return 1;}
 int surface_project(void *ctx,const ProjectImageInput *images,uint32_t count,uint64_t revision,const ProjectDraw *draws,uint32_t draw_count);
 int host_gpu_project(const ProjectImageInput *images,uint32_t count,uint64_t revision,const ProjectDraw *draws,uint32_t draw_count){return selected?surface_project(selected->surface,images,count,revision,draws,draw_count):0;}
 int surface_project_order(void *ctx,const uint32_t *order,uint32_t count,uint64_t revision);
@@ -247,6 +268,7 @@ int host_mouse_client(uint32_t id,int *x,int *y,int *w,int *h) {
 }
 static void free_window(WindowSlot *p) {
 #ifdef HOST_WGPU
+    host_cancel_project_stage();
     if(p->surface)surface_destroy(p->surface);
 #endif
     if(p->text_texture)SDL_DestroyTexture(p->text_texture);
@@ -266,6 +288,9 @@ static Uint32 new_window(const char *title,int x,int y) {
     if(!p->surface){fprintf(stderr,"wgpu surface unavailable; no automatic fallback\n");goto fail;}
 #else
     p->renderer=SDL_CreateRenderer(p->window,-1,SDL_RENDERER_SOFTWARE);if(!p->renderer)goto fail;
+#endif
+#ifdef HOST_WGPU
+    host_cancel_project_stage();
 #endif
     p->next=windows;windows=p;selected=p;return p->id;
 fail:

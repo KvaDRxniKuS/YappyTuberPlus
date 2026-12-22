@@ -53,7 +53,7 @@ int main(void){
  assert(surface_project_frame(&b,project_points,6,2,transform));assert(vertex_writes==4);
  /* Two-window candidate stages all textures, frame and bind groups without
     touching live state. Inject allocation failures, abort and stale commit. */
- Gpu *windows[2]={&a,&b};ProjectImage *old_images=s.project_images;WGPUBuffer old_vertices=s.project_vertices;
+ Gpu *windows[2]={&a,&b};void *contexts[2]={&a,&b};ProjectImage *old_images=s.project_images;WGPUBuffer old_vertices=s.project_vertices;
  WGPUBindGroup *old_a=a.project_groups,*old_b=b.project_groups;const ProjectDraw *old_draws=a.project_draws;
  for(int stage=3;stage<=4;stage++){
   project_test_fail_stage=stage;assert(!stage_project_gpu(windows,2,project,2,draws,valid_order,2,project_points,6,2,3));
@@ -63,11 +63,12 @@ int main(void){
  project_test_fail_stage=0;
  assert(!stage_project_gpu(windows,2,project,2,draws,invalid_order,2,project_points,6,2,3));
  Gpu *duplicate[2]={&a,&a};assert(!stage_project_gpu(duplicate,2,project,2,draws,valid_order,2,project_points,6,2,3));
- StagedProjectGpu *candidate=stage_project_gpu(windows,2,project,2,draws,valid_order,2,project_points,6,2,3);assert(candidate);
+ void *candidate=surface_stage_project(contexts,2,project,2,draws,valid_order,2,project_points,6,2,3);assert(candidate);
  assert(s.project_revision==1&&a.project_draws==old_draws&&a.project_groups==old_a&&b.project_groups==old_b);
- s.project_frame_revision=99;assert(!commit_staged_project(candidate));assert(s.project_revision==1&&a.project_groups==old_a&&b.project_groups==old_b);
- s.project_frame_revision=2;discard_staged_project(candidate);assert(textures==2&&views==2&&groups==6&&buffers==3);
- candidate=stage_project_gpu(windows,2,project,2,draws,valid_order,2,project_points,6,2,3);assert(candidate&&commit_staged_project(candidate));
+ s.project_frame_revision=99;assert(!surface_commit_staged_project(candidate));assert(s.project_revision==1&&a.project_groups==old_a&&b.project_groups==old_b);
+ s.project_frame_revision=2;b.project_enabled=0;assert(!surface_commit_staged_project(candidate));b.project_enabled=1;
+ surface_abort_staged_project(candidate);assert(textures==2&&views==2&&groups==6&&buffers==3);
+ candidate=surface_stage_project(contexts,2,project,2,draws,valid_order,2,project_points,6,2,3);assert(candidate&&surface_commit_staged_project(candidate));
  assert(s.project_revision==2&&s.project_frame_revision==3&&s.project_mask_revision==3);
  assert(a.project_revision==2&&b.project_revision==2&&a.project_has_frame&&b.project_has_frame&&a.project_draws==draws&&b.project_order==valid_order);
  assert(textures==2&&views==2&&groups==6&&buffers==3);

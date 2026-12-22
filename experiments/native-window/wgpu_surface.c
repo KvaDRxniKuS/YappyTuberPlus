@@ -597,6 +597,14 @@ int surface_project_masks(void *ctx,const ProjectMaskUpdate *updates,uint32_t co
     s->project_mask_revision=revision;return 1;
 }
 #include "project_gpu_stage.h"
+/* Host adapter. The host owns window and borrowed array lifetimes; staging
+ * must be aborted before any participating surface is destroyed. */
+void *surface_stage_project(void *const *contexts,uint32_t n,const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const float *points,uint32_t point_count,uint64_t revision,uint64_t frame_revision) {
+    if(!contexts||!n||n>64)return NULL;Gpu *surfaces[64];for(uint32_t i=0;i<n;i++)surfaces[i]=(Gpu*)contexts[i];
+    return stage_project_gpu(surfaces,n,images,image_count,draws,order,draw_count,points,point_count,revision,frame_revision);
+}
+int surface_commit_staged_project(void *candidate){return commit_staged_project((StagedProjectGpu*)candidate);}
+void surface_abort_staged_project(void *candidate){discard_staged_project((StagedProjectGpu*)candidate);}
 void surface_text_position(void *ctx,int x,int y,int w,int h) {
     Gpu *g=ctx;if(g){g->clip_x=x;g->clip_y=y;g->clip_w=w;g->clip_h=h;}
 }

@@ -4,11 +4,13 @@
  * remain alive and unchanged until abort/commit, and the caller must include
  * EVERY surface sharing the device. No async GPU error/device-loss guarantee. */
 typedef struct {
-    Gpu *gpu;uint64_t revision;WGPUBindGroup *before_groups;const ProjectDraw *before_draws;
+    Gpu *gpu;uint64_t revision;WGPUBindGroup *before_groups;const ProjectDraw *before_draws;const uint32_t *before_order;
+    uint32_t before_draw_count,before_frame_count;int before_enabled,before_has_frame;
     WGPUBindGroup *groups;
 } StagedProjectWindow;
 typedef struct {
     SharedGpu *shared;uint64_t before_revision,before_frame,before_masks,before_order;
+    ProjectImage *before_images;WGPUBuffer before_vertices;const uint32_t *before_order_source;uint32_t before_order_count;
     ProjectImage *images;uint32_t image_count;WGPUBuffer vertices;uint32_t vertex_count;
     StagedProjectWindow *windows;uint32_t window_count;
     const ProjectDraw *draws;const uint32_t *order;uint32_t draw_count;
@@ -44,6 +46,7 @@ static StagedProjectGpu *stage_project_gpu(Gpu *const *windows,uint32_t window_c
     WGPULimits limits=WGPU_LIMITS_INIT;if(wgpuDeviceGetLimits(g->device,&limits)!=WGPUStatus_Success||(uint64_t)point_count*32>limits.maxBufferSize)return NULL;
     StagedProjectGpu *p=calloc(1,sizeof(*p));if(!p)return NULL;
     p->shared=shared;p->before_revision=shared->project_revision;p->before_frame=shared->project_frame_revision;p->before_masks=shared->project_mask_revision;p->before_order=shared->project_order_revision;
+    p->before_images=shared->project_images;p->before_vertices=shared->project_vertices;p->before_order_source=shared->project_order_source;p->before_order_count=shared->project_order_count;
     p->image_count=image_count;p->window_count=window_count;p->draw_count=draw_count;p->vertex_count=point_count;p->revision=revision;p->frame_revision=frame_revision;p->draws=draws;p->order=order;
     p->images=calloc(image_count,sizeof(*p->images));p->windows=calloc(window_count,sizeof(*p->windows));if(!p->images||!p->windows)goto fail;
     for(uint32_t i=0;i<image_count;i++){
@@ -62,7 +65,8 @@ static StagedProjectGpu *stage_project_gpu(Gpu *const *windows,uint32_t window_c
     if(project_test_fail_stage==3)goto fail;
 #endif
     for(uint32_t i=0;i<window_count;i++){
-        Gpu *w=windows[i];StagedProjectWindow *slot=&p->windows[i];slot->gpu=w;slot->revision=w->project_revision;slot->before_groups=w->project_groups;slot->before_draws=w->project_draws;
+        Gpu *w=windows[i];StagedProjectWindow *slot=&p->windows[i];slot->gpu=w;slot->revision=w->project_revision;slot->before_groups=w->project_groups;slot->before_draws=w->project_draws;slot->before_order=w->project_order;
+        slot->before_draw_count=w->project_draw_count;slot->before_frame_count=w->project_frame_count;slot->before_enabled=w->project_enabled;slot->before_has_frame=w->project_has_frame;
         slot->groups=calloc(draw_count,sizeof(*slot->groups));if(!slot->groups)goto fail;
         for(uint32_t j=0;j<draw_count;j++){
             WGPUBindGroupEntry entries[3]={WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT};entries[0].binding=0;entries[0].textureView=p->images[draws[j].image].view;entries[1].binding=1;entries[1].sampler=w->text_sampler;entries[2].binding=2;entries[2].textureView=p->images[draws[j].mask].view;
@@ -81,10 +85,10 @@ fail:discard_staged_project(p);return NULL;
  * consumes p; all involved window handles must still be alive. */
 static int commit_staged_project(StagedProjectGpu *p) {
     if(!p||!p->shared)return 0;SharedGpu *s=p->shared;
-    if(s->project_revision!=p->before_revision||s->project_frame_revision!=p->before_frame||s->project_mask_revision!=p->before_masks||s->project_order_revision!=p->before_order)return 0;
+    if(s->project_revision!=p->before_revision||s->project_frame_revision!=p->before_frame||s->project_mask_revision!=p->before_masks||s->project_order_revision!=p->before_order||s->project_images!=p->before_images||s->project_vertices!=p->before_vertices||s->project_order_source!=p->before_order_source||s->project_order_count!=p->before_order_count)return 0;
     for(uint32_t i=0;i<p->window_count;i++){
         StagedProjectWindow *slot=&p->windows[i];Gpu *g=slot->gpu;
-        if(!g||g->shared!=s||g->project_revision!=slot->revision||g->project_groups!=slot->before_groups||g->project_draws!=slot->before_draws)return 0;
+        if(!g||g->shared!=s||g->project_revision!=slot->revision||g->project_groups!=slot->before_groups||g->project_draws!=slot->before_draws||g->project_order!=slot->before_order||g->project_draw_count!=slot->before_draw_count||g->project_frame_count!=slot->before_frame_count||g->project_enabled!=slot->before_enabled||g->project_has_frame!=slot->before_has_frame)return 0;
     }
     /* Only non-failing ownership transfers occur after validation. */
     for(uint32_t i=0;i<p->window_count;i++){
