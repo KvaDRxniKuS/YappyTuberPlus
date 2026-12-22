@@ -69,8 +69,14 @@ pub(crate) fn migrate_current_program()->io::Result<Migration>{migrate_for_progr
     use super::*;
     use std::time::{SystemTime,UNIX_EPOCH};
     fn root()->PathBuf {
-        let dir=env::temp_dir().join(format!("yappy-launcher-test-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
-        fs::create_dir(&dir).unwrap();dir
+        use std::sync::atomic::{AtomicU64,Ordering};
+        static NEXT:AtomicU64=AtomicU64::new(0);
+        for _ in 0..100 {
+            let n=NEXT.fetch_add(1,Ordering::Relaxed);
+            let dir=env::temp_dir().join(format!("yappy-launcher-test-{}-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos(),n));
+            match fs::create_dir(&dir) {Ok(())=>return dir,Err(e) if e.kind()==io::ErrorKind::AlreadyExists=>continue,Err(e)=>panic!("test directory: {e}")}
+        }
+        panic!("could not create unique test directory")
     }
     #[test] fn launcher_is_created_once_and_never_overwrites_user_file(){
         let dir=root();let file=dir.join("START-NATIVE-DX12.bat");
