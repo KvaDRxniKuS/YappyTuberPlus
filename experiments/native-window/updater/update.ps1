@@ -17,7 +17,7 @@ function Ensure-NotReparse([string]$path) {
     }
 }
 function Install-Archive([string]$archive,[string]$destination) {
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [Reflection.Assembly]::Load('System.IO.Compression.FileSystem') | Out-Null
     $zip = [IO.Compression.ZipFile]::OpenRead($archive)
     try {
         if ($zip.Entries.Count -gt 300) { Fail 'Too many files in archive.' }
@@ -101,7 +101,10 @@ try {
     $expected=$Matches[1]
     Invoke-WebRequest -Uri $zipAsset[0].browser_download_url -Headers $headers -OutFile $archive
     if ((Get-Item -LiteralPath $archive).Length -ne [long]$zipAsset[0].size) { Fail 'Downloaded archive size mismatch.' }
-    $actual=(Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+    $hasher=[Security.Cryptography.SHA256]::Create()
+    $stream=[IO.File]::OpenRead($archive)
+    try { $digest=$hasher.ComputeHash($stream) } finally { $stream.Dispose();$hasher.Dispose() }
+    $actual=([BitConverter]::ToString($digest)).Replace('-','').ToLowerInvariant()
     if ($actual -cne $expected) { Fail 'Archive integrity check failed.' }
     $newDir=Join-Path $versions $tag
     Ensure-NotReparse $newDir
