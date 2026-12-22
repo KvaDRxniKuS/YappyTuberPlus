@@ -158,3 +158,11 @@ prepared frame count. If animation is running, it also compares two successive
 CPU frames once. Zero changes in one tick do not rule out occasional motion;
 it does not measure FPS, mask changes, GPU output or visual parity. The report
 does not contain Twitch codes or tokens; review it before sharing.
+
+F8 also reports shared CPU tick mean/max and stage means, plus the count and
+bytes of CPU-prepared mask updates since the previous F8 (or project start).
+The report resets this interval. For 1-vs-10-window comparisons, press F8,
+close the dialog, wait for a comparable interval (for example 30 seconds),
+and press F8 again in each setup. Timing includes OS scheduling but excludes
+Twitch queue draining, GPU uploads, GPU time, display and OBS. The reported
+mask bytes are prepared CPU data, not a measured GPU bandwidth.

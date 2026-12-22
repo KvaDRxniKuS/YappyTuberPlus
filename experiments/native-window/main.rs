@@ -115,7 +115,7 @@ impl GlobalMouse {
 #[cfg(surface)]
 impl Drop for GlobalMouse {fn drop(&mut self){unsafe{host_mouse_release()}}}
 #[cfg(surface)]
-struct ProjectAnimation {playback:native_window_rig_demo::project_playback::ProjectPlayback,frame:native_window_rig_demo::project_playback::PreparedFrame,revision:u64,started:Instant,running:bool,failed:bool,microphone:Option<Microphone>,trackers:Vec<native_window_rig_demo::vtube_udp::VtubeUdp>,mouse:Option<GlobalMouse>,twitch:Option<native_window_rig_demo::twitch_worker::TwitchWorker>,diagnostic_sample:Option<Vec<native_window_rig_demo::fixture_preview::Point>>}
+struct ProjectAnimation {playback:native_window_rig_demo::project_playback::ProjectPlayback,frame:native_window_rig_demo::project_playback::PreparedFrame,revision:u64,started:Instant,running:bool,failed:bool,microphone:Option<Microphone>,trackers:Vec<native_window_rig_demo::vtube_udp::VtubeUdp>,mouse:Option<GlobalMouse>,twitch:Option<native_window_rig_demo::twitch_worker::TwitchWorker>,diagnostic_sample:Option<Vec<native_window_rig_demo::fixture_preview::Point>>,costs:native_window_rig_demo::playback_diagnostics::CostStats}
 #[cfg(surface)]
 thread_local! {
     static PROJECT_ANIMATION:std::cell::RefCell<Option<ProjectAnimation>>=const {std::cell::RefCell::new(None)};
@@ -464,16 +464,20 @@ fn prepare_fixture()->Result<(),String> {
 fn project_status()->String {
     let mut text=format!("Сборка: {BUILD_VERSION}\n");
     let active=PROJECT_ANIMATION.with(|slot|{
-        let slot=slot.borrow();let a=slot.as_ref()?;
+        let mut slot=slot.borrow_mut();let a=slot.as_mut()?;
         let mode=if a.failed{"остановлена из-за ошибки"}else if a.running{"вычисляет кадры"}else{"на паузе"};
-        Some(format!("Анимация: {mode}\nПодготовленных кадров: {}\nМышь: {}\nМикрофон: {}\nVTube Studio: {} приёмников\nTwitch: {}\n",a.revision,
+        let costs=&a.costs;let perf=if costs.samples>0 {let n=costs.samples as f64;format!("CPU общего тика: среднее {:.2} мс, максимум {:.2} мс ({} тиков)\nИз среднего: входы {:.2}, rig {:.2}, геометрия {:.2}, маски {:.2} мс\nCPU подготовил масок: {} в {} тиках, всего {:.1} МиБ\n",costs.total_ms/n,costs.max_ms,costs.samples,costs.inputs_ms/n,costs.rig_ms/n,costs.geometry_ms/n,costs.masks_ms/n,costs.masks_updated,costs.frames_with_masks,costs.bytes_updated as f64/(1024.*1024.))}else{String::new()};
+        let result=format!("Анимация: {mode}\nПодготовленных кадров: {}\nМышь: {}\nМикрофон: {}\nVTube Studio: {} приёмников\nTwitch: {}\n{perf}",a.revision,
             if a.mouse.is_some(){"источник открыт"}else{"не открыт"},if a.microphone.is_some(){"источник открыт"}else{"не открыт"},a.trackers.len(),
-            if a.twitch.is_some(){"worker сообщил Live"}else{"не подключён"}))
+            if a.twitch.is_some(){"worker сообщил Live"}else{"не подключён"});
+        // F8 is an explicit interval boundary; subsequent measurements can be
+        // compared without reopening the project or reauthorizing Twitch.
+        a.costs=Default::default();Some(result)
     });
     if let Some(active)=active{text.push_str(&active);}else if PROJECT_PENDING.with(|slot|slot.borrow().is_some()){text.push_str("Анимация: ожидание входа и подписки Twitch; показана статическая сцена.\n");}
     else if PROJECT_STATIC.with(|slot|slot.borrow().is_some()){text.push_str("Анимация: статический просмотр.\n");}else{text.push_str("Пользовательский проект не открыт как анимированная сцена.\n");}
     PROJECT_STATUS.with(|status|{let status=status.borrow();if !status.is_empty(){text.push_str("Последний статус: ");text.push_str(&status);text.push('\n');}});
-    text.push_str("\nЭто состояние CPU и источников, не FPS и не подтверждение изображения. Не пересылайте код входа или токен.");text
+    text.push_str("\nВремя CPU включает ожидание планировщика и не является GPU time или FPS. Выборка с запуска или предыдущего F8; Twitch-очередь и загрузка на GPU вне измерения. Не пересылайте код входа или токен.");text
 }
 #[cfg(surface)]
 fn set_project_status(message:impl Into<String>){PROJECT_STATUS.with(|slot|*slot.borrow_mut()=message.into());}
@@ -599,7 +603,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                                 Some(native_window_rig_demo::twitch_worker::TwitchWorker::start(module)?)
                             }else{None};
                             #[cfg(not(windows))] let twitch=None;
-                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse,twitch,diagnostic_sample:None})
+                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse,twitch,diagnostic_sample:None,costs:Default::default()})
                         })();
                         let animation_error=animation_result.as_ref().err().cloned();
                         if let Some(reason)=&animation_error{set_project_status(reason.clone());}else if !twitch_modules.is_empty(){set_project_status("Twitch: ожидание кода и подписки");}else{set_project_status("Ограниченный просмотр подготовлен");}
@@ -754,7 +758,7 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
             else if !a.running && project_active && !a.failed {a.playback.play()?;a.running=true;}
             if project_active && !a.failed && now>=*next_tick {
                 let elapsed=now.saturating_duration_since(a.started).as_secs_f64();
-                let result=(|| {
+                let cost_started=Instant::now();let result=(|| {
                     if let Some(mouse)=&mut a.mouse {let owner=windows.first().ok_or("Главное окно отсутствует")?;mouse.update(owner,&mut a.playback)?;}
                     if let Some(microphone)=&a.microphone {let samples=microphone.snapshot()?;let sample_rate=unsafe{host_audio_rate()};if sample_rate<=0{return Err("Микрофон: неверная частота дискретизации".into());}a.playback.sample_microphone(&samples,elapsed,sample_rate as f64)?;}
                     for (index,tracker) in a.trackers.iter_mut().enumerate() {tracker.poll(elapsed,|packet|a.playback.ingest_vtube(index,packet,elapsed).is_ok())?;}
@@ -762,6 +766,7 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
                 })();
                 match result {
                     Ok(frame)=>{
+                        a.costs.record(frame.cost,cost_started.elapsed().as_secs_f64()*1000.);
                         if let Some(sample)=a.diagnostic_sample.take(){
                             let report=match native_window_rig_demo::playback_diagnostics::compare(&sample,&frame.points){
                                 Ok(d)=>format!("За один тик CPU: переместилось {} из {} вершин; изменились атрибуты {} вершин. Ноль за один тик не исключает редкую анимацию. Маски, GPU и изображение не сравниваются.",d.moved,d.vertices,d.attributes),

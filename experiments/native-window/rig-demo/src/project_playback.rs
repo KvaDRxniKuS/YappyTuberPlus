@@ -4,7 +4,7 @@ use crate::{twitch_events::TwitchEvents,mouse_input::{MouseInputs,MouseSample,Sc
 use rig_core::InputValues;
 use std::rc::Rc;
 
-pub struct PreparedFrame {pub points:Vec<Point>,pub order:Vec<u32>,pub masks:Vec<MaskUpdate>}
+pub struct PreparedFrame {pub points:Vec<Point>,pub order:Vec<u32>,pub masks:Vec<MaskUpdate>,pub cost:crate::playback_diagnostics::FrameCost}
 pub struct ProjectPlayback {scene:Rc<StaticProject>,inspection:Inspection,meshes:AnimatedMeshes,motion:ProjectMotion,masks:AnimatedMasks,order:AnimatedOrder,blink:BlinkInputs,manual:ManualInputs,loudness:LoudnessInputs,viseme:VisemeInputs,vtube:Vec<VtubeInput>,twitch:Vec<TwitchEvents>,mouse:MouseInputs,mouse_values:InputValues,last_time:Option<f64>}
 impl ProjectPlayback {
     pub fn new(scene:Rc<StaticProject>,inspection:Inspection)->Result<Self,String> {
@@ -69,12 +69,15 @@ impl ProjectPlayback {
     pub fn play(&mut self)->Result<(),String>{self.motion.play()}
     pub fn prepare(&mut self,now:f64,mut inputs:InputValues)->Result<PreparedFrame,String> {
         if !now.is_finite() || now<0. || self.last_time.is_some_and(|t|now<t) {return Err("animation: invalid or backward time".into());}
+        let started=std::time::Instant::now();
         inputs.values.extend(self.mouse_values.values.clone());self.manual.apply(&mut inputs);self.loudness.apply(&mut inputs);self.viseme.apply(&mut inputs);for tracker in &mut self.vtube {tracker.apply(now,&mut inputs)?;}for twitch in &mut self.twitch {twitch.apply(now,&mut inputs)?;}self.blink.apply(now*1000.,&mut inputs)?;
-        let frame=self.motion.tick(now,inputs)?;self.last_time=Some(now);
+        let input_done=std::time::Instant::now();let frame=self.motion.tick(now,inputs)?;self.last_time=Some(now);
         if !frame.diagnostics.is_empty(){return Err(format!("animation diagnostics: {}",frame.diagnostics.join("; ")));}
-        let points=animated_scene::evaluate(&self.scene,&self.inspection,&self.meshes,&frame)?;
-        let order=self.order.order(&frame)?;let masks=self.masks.prepare(&frame)?;
-        Ok(PreparedFrame{points,order,masks})
+        let rig_done=std::time::Instant::now();let points=animated_scene::evaluate(&self.scene,&self.inspection,&self.meshes,&frame)?;
+        let order=self.order.order(&frame)?;let geometry_done=std::time::Instant::now();let masks=self.masks.prepare(&frame)?;let masks_done=std::time::Instant::now();
+        let ms=|a:std::time::Instant,b:std::time::Instant|b.duration_since(a).as_secs_f64()*1000.;
+        let cost=crate::playback_diagnostics::FrameCost{inputs_ms:ms(started,input_done),rig_ms:ms(input_done,rig_done),geometry_ms:ms(rig_done,geometry_done),masks_ms:ms(geometry_done,masks_done),mask_updates:masks.len() as u64,mask_bytes:masks.iter().map(|m|m.image.rgba.len() as u64).sum()};
+        Ok(PreparedFrame{points,order,masks,cost})
     }
     pub fn commit_masks(&mut self,masks:Vec<MaskUpdate>)->Result<(),String>{self.masks.commit(masks)}
 }
