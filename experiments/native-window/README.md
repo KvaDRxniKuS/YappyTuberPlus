@@ -139,8 +139,12 @@ independent simulations or the application's window model.
 The SDL dummy smoke `bash experiments/native-window/run-linux.sh --multi-smoke`
 checks synthetic interleaved pointer events, state isolation, hide/reopen and
 creation of an additional child. It does not test real OS focus, capture or
-monitors. In the experimental GPU path **each window currently creates a
-separate adapter/device/context**, without shared resources. This is not an
-acceptable production performance strategy and has not been run or measured on
-actual windows. Multiwindow GPU ownership, lifecycle and memory must be designed
-and validated before any production use; no performance claim is made.
+monitors. The experimental GPU path now shares one instance, adapter, device and queue
+across windows; per-window surfaces, pipelines and buffers remain separate.
+If the adapter chosen for the first surface cannot support a later one, opening
+that view fails without replacing the owner. The shared context lives until the
+last surface is destroyed. A headless GPU test renders with two users, closes
+one and continues with the other, and simulates a failed third initialization.
+No real multiple surfaces have been created or measured here. Multiwindow GPU
+lifecycle, cross-adapter displays, device loss and memory still require testing;
+no performance claim is made.

@@ -7,7 +7,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+typedef struct SharedGpu {
+    WGPUInstance instance; WGPUAdapter adapter; WGPUDevice device; WGPUQueue queue;
+    size_t refs;
+} SharedGpu;
+/* Single event thread only. Every live surface holds one reference. */
+static SharedGpu *shared_gpu;
 typedef struct {
+    SharedGpu *shared;
     WGPUInstance instance; WGPUSurface surface; WGPUAdapter adapter;
     WGPUDevice device; WGPUQueue queue; WGPUTextureFormat format;
     WGPUCompositeAlphaMode alpha; int width, height, configured;
@@ -26,11 +33,47 @@ static void gpu_close(Gpu *g) {
     if(g->vertices) wgpuBufferRelease(g->vertices);
     if(g->pipeline) wgpuRenderPipelineRelease(g->pipeline);
     if(g->shader) wgpuShaderModuleRelease(g->shader);
-    if(g->queue) wgpuQueueRelease(g->queue);
-    if(g->device) wgpuDeviceRelease(g->device);
-    if(g->adapter) wgpuAdapterRelease(g->adapter);
     if(g->surface) wgpuSurfaceRelease(g->surface);
-    if(g->instance) wgpuInstanceRelease(g->instance);
+    if(g->shared) {
+        SharedGpu *s=g->shared;g->shared=NULL;
+        if(--s->refs==0) {
+            if(s->queue)wgpuQueueRelease(s->queue);
+            if(s->device)wgpuDeviceRelease(s->device);
+            if(s->adapter)wgpuAdapterRelease(s->adapter);
+            if(s->instance)wgpuInstanceRelease(s->instance);
+            shared_gpu=NULL;free(s);
+        }
+    } else {
+        /* Headless test contexts may own these directly. */
+        if(g->queue)wgpuQueueRelease(g->queue);
+        if(g->device)wgpuDeviceRelease(g->device);
+        if(g->adapter)wgpuAdapterRelease(g->adapter);
+        if(g->instance)wgpuInstanceRelease(g->instance);
+    }
+    *g=(Gpu){0};
+}
+static int share_acquire(Gpu *g,int *first) {
+    *first=shared_gpu==NULL;
+    if(*first) {
+        shared_gpu=calloc(1,sizeof(*shared_gpu));if(!shared_gpu)return 0;
+        shared_gpu->refs=1;g->shared=shared_gpu;
+        shared_gpu->instance=wgpuCreateInstance(NULL);if(!shared_gpu->instance)return 0;
+    } else {
+        if(shared_gpu->refs==SIZE_MAX)return 0;
+        shared_gpu->refs++;g->shared=shared_gpu;
+    }
+    g->instance=shared_gpu->instance;g->adapter=shared_gpu->adapter;
+    g->device=shared_gpu->device;g->queue=shared_gpu->queue;
+    return 1;
+}
+static int share_device(Gpu *g,WGPUSurface surface) {
+    WGPURequestAdapterOptions options=WGPU_REQUEST_ADAPTER_OPTIONS_INIT;options.compatibleSurface=surface;
+    /* Pinned wgpu-native invokes these callbacks synchronously. */
+    wgpuInstanceRequestAdapter(g->instance,&options,(WGPURequestAdapterCallbackInfo){.callback=adapter_cb,.userdata1=&g->shared->adapter});
+    g->adapter=g->shared->adapter;if(!g->adapter)return 0;
+    wgpuAdapterRequestDevice(g->adapter,NULL,(WGPURequestDeviceCallbackInfo){.callback=device_cb,.userdata1=&g->shared->device});
+    g->device=g->shared->device;if(!g->device)return 0;
+    g->queue=g->shared->queue=wgpuDeviceGetQueue(g->device);return g->queue!=NULL;
 }
 static WGPUSurface surface_for(SDL_Window *window,WGPUInstance instance) {
     SDL_SysWMinfo info; SDL_VERSION(&info.version);
@@ -81,17 +124,14 @@ static int make_pipeline(Gpu *g) {
 }
 static int gpu_open(Gpu *g,SDL_Window *window) {
     if(wgpuGetVersion()!=0x1d000101u) {fprintf(stderr,"requires wgpu-native 29.0.1.1\n");return 0;}
-    g->instance=wgpuCreateInstance(NULL);if(!g->instance)return 0;
+    int first=0;if(!share_acquire(g,&first))return 0;
     g->surface=surface_for(window,g->instance);if(!g->surface)return 0;
-    /* This ABI's callbacks are synchronous. Do not use with another version. */
-    WGPURequestAdapterOptions options=WGPU_REQUEST_ADAPTER_OPTIONS_INIT;options.compatibleSurface=g->surface;
-    wgpuInstanceRequestAdapter(g->instance,&options,(WGPURequestAdapterCallbackInfo){.callback=adapter_cb,.userdata1=&g->adapter});
-    if(!g->adapter)return 0;
-    wgpuAdapterRequestDevice(g->adapter,NULL,(WGPURequestDeviceCallbackInfo){.callback=device_cb,.userdata1=&g->device});
-    if(!g->device)return 0;
-    g->queue=wgpuDeviceGetQueue(g->device);if(!g->queue)return 0;
+    if(first && !share_device(g,g->surface))return 0;
+    if(!g->adapter || !g->device || !g->queue)return 0;
     WGPUSurfaceCapabilities caps=WGPU_SURFACE_CAPABILITIES_INIT;
-    if(wgpuSurfaceGetCapabilities(g->surface,g->adapter,&caps)!=WGPUStatus_Success)return 0;
+    if(wgpuSurfaceGetCapabilities(g->surface,g->adapter,&caps)!=WGPUStatus_Success) {
+        fprintf(stderr,"surface incompatible with shared GPU adapter\n");wgpuSurfaceCapabilitiesFreeMembers(caps);return 0;
+    }
     if(!caps.formatCount || !caps.alphaModeCount) {wgpuSurfaceCapabilitiesFreeMembers(caps);return 0;}
     g->format=caps.formats[0];g->alpha=caps.alphaModes[0];wgpuSurfaceCapabilitiesFreeMembers(caps);
     return make_pipeline(g);
