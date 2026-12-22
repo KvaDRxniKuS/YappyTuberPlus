@@ -24,6 +24,7 @@ unsafe extern "C" {
     #[cfg(surface)] fn host_audio_release();
     #[cfg(surface)] fn host_audio_sample(out:*mut f32,count:c_int)->c_int;
     #[cfg(surface)] fn host_audio_error()->*const i8;
+    #[cfg(surface)] fn host_audio_rate()->c_int;
     fn host_event(event:*mut Event,timeout:c_int)->c_int;
     #[cfg(surface)] fn host_event_live(event:*mut Event,timeout:c_int,callback:extern "C" fn(*mut std::ffi::c_void,u32),userdata:*mut std::ffi::c_void)->c_int;
     #[cfg(not(surface))] fn host_test_live_watch()->c_int;
@@ -481,7 +482,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                         let animation=animation_result.ok();let animated=animation.is_some();
                         PROJECT_SOURCE.with(|s|s.borrow_mut().clear());PROJECT_STATIC.with(|s|*s.borrow_mut()=Some((revision,scene)));PROJECT_ANIMATION.with(|s|*s.borrow_mut()=animation);
                         PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
-                        if animated {std::ffi::CString::new("Экспериментальная анимация ограниченного проекта: скрипты, меши и маски-фигуры без растушёвки. Микрофон по умолчанию поддерживается без шумоподавления; прочие внешние источники и управление ручными входами пока не подключены. Файл не изменяется.").unwrap()} else {
+                        if animated {std::ffi::CString::new("Экспериментальная анимация ограниченного проекта: скрипты, меши и маски-фигуры без растушёвки. Микрофон по умолчанию и виземы поддерживаются экспериментально без шумоподавления; прочие внешние источники и управление ручными входами пока не подключены. Файл не изменяется.").unwrap()} else {
                             let reason=animation_error.unwrap_or_else(||"неизвестная причина".into());
                             let reason:String=reason.chars().filter(|c|*c!='\0').take(1000).collect();
                             std::ffi::CString::new(format!("Статический просмотр: анимация недоступна ({reason}). Скрипты, состояния и модули не выполняются. Файл не изменяется.")).unwrap()
@@ -611,7 +612,7 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
             if project_active && !a.failed && now>=*next_tick {
                 let elapsed=now.saturating_duration_since(a.started).as_secs_f64();
                 let result=(|| {
-                    if let Some(microphone)=&a.microphone {let samples=microphone.snapshot()?;a.playback.sample_microphone(&samples,elapsed)?;}
+                    if let Some(microphone)=&a.microphone {let samples=microphone.snapshot()?;let sample_rate=unsafe{host_audio_rate()};if sample_rate<=0{return Err("Микрофон: неверная частота дискретизации".into());}a.playback.sample_microphone(&samples,elapsed,sample_rate as f64)?;}
                     a.playback.prepare(elapsed,Default::default())
                 })();
                 match result {

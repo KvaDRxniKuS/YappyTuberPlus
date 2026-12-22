@@ -74,3 +74,32 @@ impl VisemeAnalysis {
     assert!(frequency_bands(&[f32::NAN;512],48000.).is_err());
  }
 }
+
+/// Real 1024-sample Blackman FFT and WebAudio magnitude smoothing. One
+/// instance is shared only by microphones with identical settings.
+pub struct SpectrumAnalyzer {window:[f32;1024],smooth:[f32;512]}
+impl Default for SpectrumAnalyzer {
+ fn default()->Self {
+    let mut window=[0.;1024];for (i,w) in window.iter_mut().enumerate(){let x=std::f64::consts::TAU*i as f64/1024.;*w=(0.42-0.5*x.cos()+0.08*(2.*x).cos()) as f32;}
+    Self{window,smooth:[0.;512]}
+ }
+}
+impl SpectrumAnalyzer {
+ pub fn sample(&mut self,samples:&[f32],sample_rate:f64)->Result<Spectrum,String>{
+    if samples.len()!=1024||samples.iter().any(|s|!s.is_finite())||!sample_rate.is_finite()||sample_rate<=0.{return Err("viseme: invalid audio window".into());}
+    let mut input=[0.;1024];for i in 0..1024 {input[i]=samples[i]*self.window[i];}
+    let bins=microfft::real::rfft_1024(&mut input);let mut next=[0.;512];let mut db=[f32::NEG_INFINITY;512];
+    for i in 1..512 {let magnitude=(bins[i].re.hypot(bins[i].im))/1024.;next[i]=self.smooth[i]*0.35+magnitude*0.65;
+        if !next[i].is_finite(){return Err("viseme: FFT overflow".into());}if next[i]>0.{db[i]=20.*next[i].log10();}}
+    let bands=frequency_bands(&db,sample_rate)?;self.smooth=next;Ok(bands)
+ }
+}
+#[cfg(test)] mod fft_tests {
+ use super::*;
+ #[test] fn real_fft_blackman_places_energy_at_expected_bin_and_smooths(){
+    let mut analyzer=SpectrumAnalyzer::default();let mut input=[0f32;1024];for (i,x) in input.iter_mut().enumerate(){*x=(std::f32::consts::TAU*32.*i as f32/1024.).sin();}
+    let bands=analyzer.sample(&input,48000.).unwrap();assert!(bands.iter().all(|v|v.is_finite()));
+    let max=analyzer.smooth.iter().enumerate().max_by(|a,b|a.1.total_cmp(b.1)).unwrap();assert_eq!(max.0,32);assert!((*max.1-0.1365).abs()<1e-4);
+    let before=analyzer.smooth[32];analyzer.sample(&[0.;1024],48000.).unwrap();assert!((analyzer.smooth[32]-before*0.35).abs()<1e-6);
+ }
+}

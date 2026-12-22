@@ -1,10 +1,10 @@
 //! Read-only viseme calibration adapter. Host-side FFT integration is pending.
-use crate::viseme_analysis::{Spectrum,VisemeAnalysis,BANDS};
+use crate::{audio_level::{LevelAnalyzer,Settings},viseme_analysis::{Spectrum,SpectrumAnalyzer,VisemeAnalysis,BANDS}};
 use rig_core::InputValues;
 use serde_json::Value;
 use std::collections::HashSet;
-struct Module {name:String,names:Vec<String>,enabled:Vec<bool>,normalize:bool,model:VisemeAnalysis,values:Vec<f64>}
-pub struct VisemeInputs {modules:Vec<Module>}
+struct Module {name:String,names:Vec<String>,enabled:Vec<bool>,normalize:bool,model:VisemeAnalysis,analyzer:LevelAnalyzer,values:Vec<f64>}
+pub struct VisemeInputs {modules:Vec<Module>,spectrum:SpectrumAnalyzer,last_sample:Option<f64>}
 fn ident(s:&str)->bool {let mut b=s.bytes();b.next().is_some_and(|c|c.is_ascii_lowercase()||c==b'_')&&b.all(|c|c.is_ascii_lowercase()||c.is_ascii_digit()||c==b'_')}
 fn numeric(v:&Value)->Option<f64>{
  match v {Value::Number(n)=>n.as_f64(),Value::Bool(b)=>Some(if *b{1.}else{0.}),Value::Null=>Some(0.),Value::String(s)=>{let s=s.trim();if s.is_empty(){Some(0.)}else{s.parse().ok()}},_=>None}.filter(|v|v.is_finite())
@@ -49,12 +49,20 @@ impl VisemeInputs {
         let disabled:HashSet<&str>=m.get("disabledInputs").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
         let enabled=names.iter().map(|n|!disabled.contains(n.as_str())).collect();let values=vec![0.;names.len()];
         let gate=c.get("gate").and_then(numeric).unwrap_or(-50.);let contrast=c.get("contrast").and_then(numeric).unwrap_or(3.);
-        modules.push(Module{name,names,enabled,normalize:c.get("normalize").and_then(Value::as_bool)==Some(true),model:VisemeAnalysis::new(all,gate,contrast)?,values});
+        let settings=Settings{gain:c.get("gain").and_then(numeric).unwrap_or(1.),..Settings::default()};
+        modules.push(Module{name,names,enabled,normalize:c.get("normalize").and_then(Value::as_bool)==Some(true),model:VisemeAnalysis::new(all,gate,contrast)?,analyzer:LevelAnalyzer::new(settings,0.)?,values});
     }
-    Ok(Self{modules})
+    Ok(Self{modules,spectrum:SpectrumAnalyzer::default(),last_sample:None})
  }
  pub fn needs_capture(&self)->bool{!self.modules.is_empty()}
  pub fn sample(&mut self,bands:&Spectrum,db:f64)->Result<(),String>{for m in &mut self.modules{m.values=m.model.evaluate(bands,db,&m.enabled,m.normalize)?;}Ok(())}
+ pub fn sample_audio(&mut self,samples:&[f32],now:f64,sample_rate:f64)->Result<(),String>{
+    if !now.is_finite()||now<0.||self.last_sample.is_some_and(|t|now<t){return Err("viseme: invalid time".into());}
+    if self.last_sample.is_some_and(|t|now-t<0.04){return Ok(());}
+    let bands=self.spectrum.sample(samples,sample_rate)?;
+    for m in &mut self.modules {let db=m.analyzer.sample(samples,now)?.db;m.values=m.model.evaluate(&bands,db,&m.enabled,m.normalize)?;}
+    self.last_sample=Some(now);Ok(())
+ }
  pub fn apply(&self,values:&mut InputValues){for m in &self.modules {for ((name,value),enabled) in m.names.iter().zip(&m.values).zip(&m.enabled) {if *enabled{values.values.insert(format!("{}.{}",m.name,name),*value);}}}}
 }
 #[cfg(test)] mod tests {
