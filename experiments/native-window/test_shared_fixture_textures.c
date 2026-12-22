@@ -1,11 +1,12 @@
 /* Fixture texture-array sharing, layer uploads and failure cleanup without a GPU. */
+#define PROJECT_TEST_FAILURES
 #define WGPU_SURFACE_LIBRARY
 #include "wgpu_surface.c"
 #include <assert.h>
 static int textures,views,groups,shaders,pipelines,layouts,writes,buffers,vertex_writes,uniform_writes,project_writes,fail_view,fail_group,low_limits;
 static unsigned next_layer;
 #define H(T,n) ((T)(uintptr_t)(n))
-WGPUStatus wgpuDeviceGetLimits(WGPUDevice d,WGPULimits *l){(void)d;l->maxTextureDimension2D=64;l->maxTextureArrayLayers=low_limits?99:100;return WGPUStatus_Success;}
+WGPUStatus wgpuDeviceGetLimits(WGPUDevice d,WGPULimits *l){(void)d;l->maxTextureDimension2D=64;l->maxBufferSize=1048576;l->maxTextureArrayLayers=low_limits?99:100;return WGPUStatus_Success;}
 WGPUTexture wgpuDeviceCreateTexture(WGPUDevice d,const WGPUTextureDescriptor *x){(void)d;assert(x->size.depthOrArrayLayers==100 || x->size.depthOrArrayLayers==1);textures++;return H(WGPUTexture,x->size.depthOrArrayLayers==100?1:9);}
 WGPUTextureView wgpuTextureCreateView(WGPUTexture t,const WGPUTextureViewDescriptor *d){if(t==H(WGPUTexture,1))assert(d && d->dimension==WGPUTextureViewDimension_2DArray && d->arrayLayerCount==100);else assert(!d);if(fail_view)return NULL;views++;return H(WGPUTextureView,2);}
 void wgpuTextureRelease(WGPUTexture t){(void)t;textures--;}
@@ -24,7 +25,7 @@ void wgpuBufferRelease(WGPUBuffer b){(void)b;buffers--;}
 void wgpuQueueWriteBuffer(WGPUQueue q,WGPUBuffer b,uint64_t offset,const void *p,size_t size){(void)q;(void)offset;(void)p;if(b==H(WGPUBuffer,7)){assert(size==16);uniform_writes++;}else{assert(size==100*486*32 || size==6*32);vertex_writes++;}}
 
 int main(void){
- static uint8_t pixels[100*64*64*4];SharedGpu s={0};Gpu a={0},b={0};a.shared=b.shared=&s;a.device=b.device=H(WGPUDevice,1);
+ static uint8_t pixels[100*64*64*4];SharedGpu s={0};Gpu a={0},b={0};a.shared=b.shared=&s;a.device=b.device=H(WGPUDevice,1);a.queue=b.queue=H(WGPUQueue,1);a.text_sampler=b.text_sampler=H(WGPUSampler,1);
  low_limits=1;assert(!surface_fixture_textures(&a,pixels,sizeof pixels,1));assert(!textures);low_limits=0;
  fail_view=1;assert(!surface_fixture_textures(&a,pixels,sizeof pixels,1));assert(!textures&&!views);fail_view=0;
  fail_group=1;assert(!surface_fixture_textures(&a,pixels,sizeof pixels,1));assert(textures==1&&views==1&&writes==100&&!groups&&!shaders&&!pipelines&&!layouts);fail_group=0;
@@ -50,7 +51,27 @@ int main(void){
  static float project_points[6*8];assert(!surface_project_frame(&a,project_points,3,1,transform));
  assert(surface_project_frame(&a,project_points,6,1,transform));assert(surface_project_frame(&b,project_points,6,1,transform));assert(vertex_writes==3);
  assert(surface_project_frame(&b,project_points,6,2,transform));assert(vertex_writes==4);
- ProjectImageInput bad={pixels,65,1};assert(!surface_project(&a,&bad,1,2,draws,2));assert(s.project_revision==1&&textures==2&&views==2);
+ /* Two-window candidate stages all textures, frame and bind groups without
+    touching live state. Inject allocation failures, abort and stale commit. */
+ Gpu *windows[2]={&a,&b};ProjectImage *old_images=s.project_images;WGPUBuffer old_vertices=s.project_vertices;
+ WGPUBindGroup *old_a=a.project_groups,*old_b=b.project_groups;const ProjectDraw *old_draws=a.project_draws;
+ for(int stage=3;stage<=4;stage++){
+  project_test_fail_stage=stage;assert(!stage_project_gpu(windows,2,project,2,draws,valid_order,2,project_points,6,2,3));
+  assert(s.project_revision==1&&s.project_images==old_images&&s.project_vertices==old_vertices&&a.project_groups==old_a&&b.project_groups==old_b);
+  assert(textures==2&&views==2&&groups==6&&buffers==3);
+ }
+ project_test_fail_stage=0;
+ assert(!stage_project_gpu(windows,2,project,2,draws,invalid_order,2,project_points,6,2,3));
+ Gpu *duplicate[2]={&a,&a};assert(!stage_project_gpu(duplicate,2,project,2,draws,valid_order,2,project_points,6,2,3));
+ StagedProjectGpu *candidate=stage_project_gpu(windows,2,project,2,draws,valid_order,2,project_points,6,2,3);assert(candidate);
+ assert(s.project_revision==1&&a.project_draws==old_draws&&a.project_groups==old_a&&b.project_groups==old_b);
+ s.project_frame_revision=99;assert(!commit_staged_project(candidate));assert(s.project_revision==1&&a.project_groups==old_a&&b.project_groups==old_b);
+ s.project_frame_revision=2;discard_staged_project(candidate);assert(textures==2&&views==2&&groups==6&&buffers==3);
+ candidate=stage_project_gpu(windows,2,project,2,draws,valid_order,2,project_points,6,2,3);assert(candidate&&commit_staged_project(candidate));
+ assert(s.project_revision==2&&s.project_frame_revision==3&&s.project_mask_revision==3);
+ assert(a.project_revision==2&&b.project_revision==2&&a.project_has_frame&&b.project_has_frame&&a.project_draws==draws&&b.project_order==valid_order);
+ assert(textures==2&&views==2&&groups==6&&buffers==3);
+ ProjectImageInput bad={pixels,65,1};assert(!surface_project(&a,&bad,1,3,draws,2));assert(s.project_revision==2&&textures==2&&views==2);
  assert(surface_project(&a,NULL,0,0,NULL,0));assert(!a.project_enabled);
  clear_project_groups(&a);clear_project_groups(&b);wgpuBindGroupRelease(a.project_transform_group);wgpuBindGroupRelease(b.project_transform_group);
  wgpuBindGroupLayoutRelease(a.project_transform_layout);wgpuBindGroupLayoutRelease(b.project_transform_layout);wgpuBufferRelease(a.project_transform);wgpuBufferRelease(b.project_transform);

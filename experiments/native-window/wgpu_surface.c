@@ -596,6 +596,7 @@ int surface_project_masks(void *ctx,const ProjectMaskUpdate *updates,uint32_t co
     }
     s->project_mask_revision=revision;return 1;
 }
+#include "project_gpu_stage.h"
 void surface_text_position(void *ctx,int x,int y,int w,int h) {
     Gpu *g=ctx;if(g){g->clip_x=x;g->clip_y=y;g->clip_w=w;g->clip_h=h;}
 }
