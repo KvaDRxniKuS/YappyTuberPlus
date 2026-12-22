@@ -766,7 +766,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         let view=&mut windows[index].view;
         if let Some((panel,list))=project_list(view) {if panel.contains(e.x as f32,e.y as f32) {
             let count=PROJECT_ANIMATION.with(|slot|slot.borrow_mut().as_mut().map(|a|a.playback.preview_visibility().len()).unwrap_or(0));
-            view.list_scroll.set(list.scroll(e.start.saturating_mul(3),count));if view.list_press.take().is_some(){unsafe{host_capture(0)};}view.dirty=true;return true;
+            view.list_scroll.set(list.scroll(e.start.saturating_mul(3),count));if view.list_press.take().is_some(){unsafe{host_capture(0)};}windows[index].dirty=true;return true;
         }}
     }
     #[cfg(surface)]
@@ -779,7 +779,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
             if pressed==hit {if let Some(hit)=hit {PROJECT_ANIMATION.with(|slot| {if let Some(a)=slot.borrow_mut().as_mut() {
                 let v=a.playback.preview_visibility();match hit {native_ui_core::object_list::Hit::Select(i)=>{v.select_index(i);},native_ui_core::object_list::Hit::Toggle(i)=>{if v.select_index(i){v.toggle();}}}
             }});}}
-            view.dirty=true;return true;
+            windows[index].dirty=true;return true;
         }
     }
     if e.kind==7 || e.kind==6 {workspace.cancel();sync_tabs(windows,workspace);}
