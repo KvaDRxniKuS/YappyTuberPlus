@@ -21,8 +21,8 @@ relative to the viewport center; a small window clips the scene. No resize
 changes its simulation trajectory. Physical size across mixed DPI displays is
 not yet verified. Live resize must be checked on a real Windows desktop.
 
-The parallel test synchronizes GPU queue writes/submissions with surface resize
-configuration but leaves present calls outside the gate. This is an experimental
+Both parallel modes synchronize GPU queue writes/submissions with surface resize
+configuration but leave present calls outside the gate. This is an experimental
 race mitigation, not proof of the cause or a production-ready concurrency design.
 
 The title reports per-window CPU wall timings in milliseconds. `acq` and `pres`
@@ -35,7 +35,7 @@ are written to disk. During Windows modal resize title updates can pause; releas
 the border to see the retained interval. This instrumentation has overhead.
 
 Parallel experiment: press F2 while a test window is focused to toggle resize
-coalescing. The title begins with P when off (default), PT when on. With PT,
+coalescing. The title begins with I when off (default), IT when on (or P/PT in shared mode). With IT/PT,
 when the size changes, that one window can skip draws until 33 ms after the
 previous frame containing a surface configuration, then uses the latest size.
 Other windows keep rendering. This can make the resized window temporarily less
@@ -52,3 +52,13 @@ After resizing any window, each title holds the last report interval containing
 resize events (`gapR`) for 30 seconds, even for windows that were not resized.
 The interval can include frames before/after resize; it is not frame-by-frame
 alignment across windows. F4 toggles back to the existing API timing view.
+
+Independent-device experiment: PRESENT-PARALLEL.bat now starts one separate
+wgpu instance/adapter/device/queue per window (titles I, IT with F2). Each
+queue still has its own configure/write/submit gate. This tests whether shared
+software device/queue contention contributes to resize stutter; the physical
+GPU, compositor, driver and monitor remain shared. It may increase memory and
+GPU overhead, perform worse, or fail on some drivers; it is not a production
+solution. Close the test if it behaves badly. The old shared-device mode is
+available by running present-probe.exe --parallel-shared 4 from the installed
+version directory (titles P/PT). Do not run the modes simultaneously.

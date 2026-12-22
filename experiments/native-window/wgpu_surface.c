@@ -19,6 +19,10 @@ typedef struct SharedGpu {
 } SharedGpu;
 /* Single event thread only. Every live surface holds one reference. */
 static SharedGpu *shared_gpu;
+#ifdef NATIVE_PROBE_QUEUE_GATE
+/* Probe only; set before any GPU initialization, never changed while live. */
+static int probe_isolate_devices;
+#endif
 typedef struct {
     SharedGpu *shared;
     WGPUInstance instance; WGPUSurface surface; WGPUAdapter adapter;
@@ -65,7 +69,8 @@ static void gpu_close(Gpu *g) {
 #ifdef NATIVE_PROBE_QUEUE_GATE
             probe_gate_destroy(&s->queue_gate);
 #endif
-            shared_gpu=NULL;free(s);
+            if(shared_gpu==s)shared_gpu=NULL;
+            free(s);
         }
     } else {
         /* Headless test contexts may own these directly. */
@@ -77,20 +82,26 @@ static void gpu_close(Gpu *g) {
     *g=(Gpu){0};
 }
 static int share_acquire(Gpu *g,int *first) {
-    *first=shared_gpu==NULL;
-    if(*first) {
-        shared_gpu=calloc(1,sizeof(*shared_gpu));if(!shared_gpu)return 0;
-        shared_gpu->refs=1;g->shared=shared_gpu;
+    int isolated=0;
 #ifdef NATIVE_PROBE_QUEUE_GATE
-        if(!probe_gate_init(&shared_gpu->queue_gate))return 0;
+    isolated=probe_isolate_devices;
 #endif
-        shared_gpu->instance=wgpuCreateInstance(NULL);if(!shared_gpu->instance)return 0;
+    *first=isolated || shared_gpu==NULL;
+    SharedGpu *s=isolated?NULL:shared_gpu;
+    if(*first) {
+        s=calloc(1,sizeof(*s));if(!s)return 0;
+        if(!isolated)shared_gpu=s;
+        s->refs=1;g->shared=s;
+#ifdef NATIVE_PROBE_QUEUE_GATE
+        if(!probe_gate_init(&s->queue_gate))return 0;
+#endif
+        s->instance=wgpuCreateInstance(NULL);if(!s->instance)return 0;
     } else {
-        if(shared_gpu->refs==SIZE_MAX)return 0;
-        shared_gpu->refs++;g->shared=shared_gpu;
+        if(s->refs==SIZE_MAX)return 0;
+        s->refs++;g->shared=s;
     }
-    g->instance=shared_gpu->instance;g->adapter=shared_gpu->adapter;
-    g->device=shared_gpu->device;g->queue=shared_gpu->queue;
+    g->instance=s->instance;g->adapter=s->adapter;
+    g->device=s->device;g->queue=s->queue;
     return 1;
 }
 static int share_device(Gpu *g,WGPUSurface surface) {

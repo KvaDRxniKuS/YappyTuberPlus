@@ -109,6 +109,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'probe resize test failed' }
           Copy-Item out/package/SDL2.dll out/present-probe/
           Copy-Item out/package/wgpu_native.dll out/present-probe/
+          & cl.exe /nologo /std:c11 /O2 /DSDL_MAIN_HANDLED "/I$($sdl.DirectoryName)" "/I$($wgpu.DirectoryName)" experiments/native-window/test_probe_device_ownership.c /Fe:out/test-probe-device-ownership.exe /Fo:out/test_probe_device_ownership.obj /link "$($sdlLib.FullName)" "$($wgpuLib.FullName)"
+          if ($LASTEXITCODE -ne 0) { throw 'probe device ownership test compilation failed' }
+          Copy-Item out/package/wgpu_native.dll out/wgpu_native.dll
+          & out/test-probe-device-ownership.exe
+          if ($LASTEXITCODE -ne 0) { throw 'probe device ownership tests failed' }
           & out/present-probe/present-probe.exe --help
           if ($LASTEXITCODE -ne 0) { throw 'present probe help failed' }
           & out/present-probe/present-probe.exe --parallel 9

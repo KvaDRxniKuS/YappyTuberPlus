@@ -82,16 +82,17 @@ static int worker(void *arg) {
     return 0;
 }
 static void usage(void) {
-    puts("present-probe.exe --serial|--parallel [1-8]\n"
+    puts("present-probe.exe --serial|--parallel|--parallel-shared [1-8]\n"
          "Standalone FIFO diagnostic; close any window to exit.\n"
          "Compare the same count, monitor and window arrangement in both modes.");
 }
 int main(int argc,char **argv) {
     if(argc==2 && !strcmp(argv[1],"--help")){usage();return 0;}
-    if(argc<2 || argc>3 || (strcmp(argv[1],"--serial") && strcmp(argv[1],"--parallel"))){usage();return 2;}
+    if(argc<2 || argc>3 || (strcmp(argv[1],"--serial") && strcmp(argv[1],"--parallel") && strcmp(argv[1],"--parallel-shared"))){usage();return 2;}
     char *end=NULL;long count=argc==3?strtol(argv[2],&end,10):4;
     if((argc==3 && (!*argv[2] || *end)) || count<1 || count>MAX_WINDOWS){usage();return 2;}
-    int parallel=!strcmp(argv[1],"--parallel"),rc=1,initialized=0;
+    int parallel=strcmp(argv[1],"--serial")!=0,rc=1,initialized=0;
+    probe_isolate_devices=!strcmp(argv[1],"--parallel");
     Probe p[MAX_WINDOWS]={0};
     SDL_SetMainReady();
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS|SDL_INIT_TIMER)!=0){fprintf(stderr,"SDL: %s\n",SDL_GetError());return 1;}
@@ -143,7 +144,7 @@ int main(int argc,char **argv) {
                 if(resize)snprintf(info,sizeof(info),"RG%.1f C%.1f/%.1fx%llu",
                     resize->gate_max,resize->cfg_sum/(double)resize->cfg_count,resize->cfg_max,resize->cfg_count);
                 else snprintf(info,sizeof(info),"R--");
-                char title[256];const char *mode=parallel?(SDL_AtomicGet(&coalesce_resize)?"PT":"P"):"S";
+                char title[256];const char *mode=parallel?(probe_isolate_devices?(SDL_AtomicGet(&coalesce_resize)?"IT":"I"):(SDL_AtomicGet(&coalesce_resize)?"PT":"P")):"S";
                 double rate=(double)m.frames*1000.0/(double)(now-last);
                 if(saw_resize) {
                     if(m.gap_count) {p[i].last_gap_resize=m;p[i].last_gap_resize_at=now;p[i].last_gap_resize_rate=rate;}
