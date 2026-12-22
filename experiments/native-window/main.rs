@@ -441,7 +441,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                         if let Err(e)=prepare_fixture() {if let Ok(msg)=std::ffi::CString::new(format!("Тестовый проект не загружен: {e}")) {unsafe{host_preview_notice(1,msg.as_ptr())};}return true;}
                         PROJECT_SOURCE.with(|s|s.borrow_mut().clear());PROJECT_STATIC.with(|s|*s.borrow_mut()=None);PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);
                         PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);
-                        c"Тестовый проект: встроенные текстуры и веса состояний. Файл не изменяется."
+                        std::ffi::CString::new("Тестовый проект: встроенные текстуры и веса состояний. Файл не изменяется.").unwrap()
                     }
                     Loaded::Static(scene,inspection)=>{
                         let revision=PROJECT_REVISION.with(|r|{let n=r.get().checked_add(1).expect("project revision exhausted");r.set(n);n});
@@ -450,20 +450,25 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                             return true;
                         }
                         let scene=std::rc::Rc::new(scene);
-                        let animation=native_window_rig_demo::project_playback::ProjectPlayback::new(scene.clone(),inspection).and_then(|mut playback|{
+                        let animation_result=native_window_rig_demo::project_playback::ProjectPlayback::new(scene.clone(),inspection).and_then(|mut playback|{
                             let frame=playback.prepare(0.,Default::default())?;
                             if frame.points.is_empty(){return Err("empty animated scene".into());}
                             Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false})
-                        }).ok();
-                        let animated=animation.is_some();
+                        });
+                        let animation_error=animation_result.as_ref().err().cloned();
+                        let animation=animation_result.ok();let animated=animation.is_some();
                         PROJECT_SOURCE.with(|s|s.borrow_mut().clear());PROJECT_STATIC.with(|s|*s.borrow_mut()=Some((revision,scene)));PROJECT_ANIMATION.with(|s|*s.borrow_mut()=animation);
                         PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
-                        if animated {c"Экспериментальная анимация ограниченного проекта: скрипты, меши и маски-фигуры без растушёвки. Внешние источники и управление ручными входами пока не подключены. Файл не изменяется."} else {c"Статический просмотр спрайтов, мешей и PNG. Скрипты, состояния и модули не выполняются; поддерживаются только статические маски-фигуры без растушёвки. Наследование деформации пока ограничено. Файл не изменяется."}
+                        if animated {std::ffi::CString::new("Экспериментальная анимация ограниченного проекта: скрипты, меши и маски-фигуры без растушёвки. Внешние источники и управление ручными входами пока не подключены. Файл не изменяется.").unwrap()} else {
+                            let reason=animation_error.unwrap_or_else(||"неизвестная причина".into());
+                            let reason:String=reason.chars().filter(|c|*c!='\0').take(1000).collect();
+                            std::ffi::CString::new(format!("Статический просмотр: анимация недоступна ({reason}). Скрипты, состояния и модули не выполняются. Файл не изменяется.")).unwrap()
+                        }
                     }
                     Loaded::Legacy(scene)=>{
                         PROJECT_SOURCE.with(|s|s.borrow_mut().replace(scene));PROJECT_STATIC.with(|s|*s.borrow_mut()=None);PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);
                         PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
-                        c"Показана только геометрия rest-мешей. Текстуры, позы, скрипты, состояния и модули не отображаются. Файл проекта не изменяется."
+                        std::ffi::CString::new("Показана только геометрия rest-мешей. Текстуры, позы, скрипты, состояния и модули не отображаются. Файл проекта не изменяется.").unwrap()
                     }
                 };
                 for w in windows.iter_mut() {w.view.fixture_mode=true;w.view.fixture_scale.set(None);*w.view.fixture_cache.borrow_mut()=None;w.dirty=true;}
