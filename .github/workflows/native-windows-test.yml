@@ -63,6 +63,7 @@ jobs:
           Get-ChildItem "$env:RUNNER_TEMP/wgpu" -Filter 'wgpu_native.dll' -Recurse | Copy-Item -Destination out/package/
           foreach ($name in @('SDL2.dll','SDL2_ttf.dll','wgpu_native.dll')) { if (!(Test-Path "out/package/$name")) { throw "Missing $name" } }
           Copy-Item experiments/native-window/WINDOWS-TEST.txt out/package/README.txt
+          Copy-Item experiments/native-window/compare_metrics.py out/package/compare_metrics.py
           foreach ($sdk in @('sdl','ttf','wgpu')) {
             $licenseDir = "out/package/licenses/$sdk"
             New-Item -ItemType Directory -Force $licenseDir | Out-Null
@@ -82,6 +83,8 @@ jobs:
           $output = & out/package/ui-surface.exe --inspect-project $fixture
           if ($LASTEXITCODE -ne 0) { throw "Read-only inspection failed: $output" }
           if (($output -join ' ') -notmatch 'objects=100' -or ($output -join ' ') -notmatch 'inline references=100') { throw "Unexpected inspection result: $output" }
+          $meshes = & out/package/ui-surface.exe --inspect-meshes $fixture
+          if ($LASTEXITCODE -ne 0 -or ($meshes -join ' ') -notmatch 'meshes=100' -or ($meshes -join ' ') -notmatch 'triangles=16200') { throw "Unexpected mesh inspection result: $meshes" }
           if ((Get-FileHash $fixture -Algorithm SHA256).Hash -ne $before) { throw 'Project fixture was modified' }
           Write-Output '::notice title=Read-only inspection passed::100-object fixture inspected without modifying source; GUI/model rendering not tested.'
       - name: Check Windows Defender availability and scan

@@ -10,3 +10,20 @@ not a performance benchmark or a replacement for the current application.
 The build uses upstream SDL2 2.32.10, SDL2_ttf 2.22.0 and wgpu-native 29.0.1.1
 Windows release SDKs. It is not code signed. Report errors and actual results;
 if security software blocks it do not bypass protection.
+
+Per-window diagnostics: the title shows successful present calls per second and
+draw wall time (not display FPS, GPU time, or OBS output). To record opt-in CSV,
+choose a new filename (existing files are not overwritten):
+
+  .\ui-surface.exe --metrics-csv .\test-no-obs.csv
+
+For another run use a different filename, e.g. test-with-obs.csv. If Python 3
+is installed, compare interval summaries with:
+
+  python .\compare_metrics.py .\test-no-obs.csv .\test-with-obs.csv
+
+This does not read OBS metrics or automatically match windows across runs.
+Optional, read-only JSON/topology inspection (does not render or load assets):
+
+  .\ui-surface.exe --inspect-project C:\path\to\project.yappy.json
+  .\ui-surface.exe --inspect-meshes C:\path\to\project.yappy.json
