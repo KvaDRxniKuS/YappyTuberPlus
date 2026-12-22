@@ -235,6 +235,14 @@ jobs:
               if (!(Test-Path $target)) { Copy-Item $_.FullName $target }
             }
           }
+          # Separate optional diagnostic: never add its executable to the
+          # updater archive, whose installed allowlist cannot accept it.
+          New-Item -ItemType Directory -Force out/gpu-diagnostic | Out-Null
+          Copy-Item out/test-static-project-gpu.exe out/gpu-diagnostic/
+          Copy-Item out/package/SDL2.dll,out/package/wgpu_native.dll out/gpu-diagnostic/
+          Copy-Item out/package/licenses out/gpu-diagnostic/ -Recurse
+          Copy-Item experiments/native-window/GPU-DIAGNOSTIC.txt out/gpu-diagnostic/README.txt
+          Compress-Archive out/gpu-diagnostic/* out/native-gpu-diagnostic.zip
           Compress-Archive out/package/* out/YappyTuberPlus-native-windows-test.zip
           # Compatibility with the already-installed protocol-3 updater: new
           # executables cannot be shipped until that updater can accept them.
@@ -324,6 +332,8 @@ jobs:
             $before = @(Get-MpThreatDetection | ForEach-Object { $_.ThreatID.ToString() + ':' + $_.InitialDetectionTime.ToString('o') })
             $started = Get-Date
             Start-MpScan -ScanType CustomScan -ScanPath (Resolve-Path out/package).Path
+            Start-MpScan -ScanType CustomScan -ScanPath (Resolve-Path out/gpu-diagnostic).Path
+            Start-MpScan -ScanType CustomScan -ScanPath (Resolve-Path out/native-gpu-diagnostic.zip).Path
             Start-MpScan -ScanType CustomScan -ScanPath (Resolve-Path out/YappyTuberPlus-native-windows-test.zip).Path
             $detected = @(Get-MpThreatDetection | Where-Object { $_.InitialDetectionTime -ge $started -and ($_.ThreatID.ToString() + ':' + $_.InitialDetectionTime.ToString('o')) -notin $before })
             if ($detected.Count -gt 0) { throw 'Windows Defender reported a new detection during the scan; archive will not be uploaded.' }
@@ -343,13 +353,16 @@ jobs:
           if ($head -ne '${{ github.sha }}') { throw 'Branch moved since build started; refusing stale publication.' }
           New-Item -ItemType Directory -Force native-test-build | Out-Null
           Copy-Item out/YappyTuberPlus-native-windows-test.zip native-test-build/
+          Copy-Item out/native-gpu-diagnostic.zip native-test-build/
+          $gpuHash=(Get-FileHash out/native-gpu-diagnostic.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText("$pwd/native-test-build/native-gpu-diagnostic-sha256.txt", "$gpuHash  native-gpu-diagnostic.zip", [Text.Encoding]::ASCII)
           $file=Get-Item native-test-build/YappyTuberPlus-native-windows-test.zip
           $hash=(Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $manifest=@{version="native-test-e287965b-${{ github.run_id }}-${{ github.run_attempt }}";sha256=$hash;size=$file.Length;source_commit='${{ github.sha }}'} | ConvertTo-Json -Compress
           [IO.File]::WriteAllText("$pwd/native-test-build/manifest.json",$manifest,[Text.Encoding]::ASCII)
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add native-test-build/YappyTuberPlus-native-windows-test.zip native-test-build/manifest.json
+          git add native-test-build/YappyTuberPlus-native-windows-test.zip native-test-build/manifest.json native-test-build/native-gpu-diagnostic.zip native-test-build/native-gpu-diagnostic-sha256.txt
           git commit -m 'Update experimental Windows test build'
           if ($LASTEXITCODE -ne 0) { throw 'Build commit failed' }
           git push origin HEAD:refs/heads/arena/e287965b-yappytuberplus

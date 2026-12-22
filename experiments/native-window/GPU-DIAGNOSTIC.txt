@@ -1,0 +1,18 @@
+Optional offscreen GPU diagnostic for the native prototype
+
+Extract this entire archive to an empty folder, open Command Prompt in that
+folder, and run:
+
+  test-static-project-gpu.exe
+
+No project or installation is opened or modified. With no arguments the test
+uses two GPU views, injects synchronous failures, rejects a stale candidate,
+commits a staged candidate, and reads pixels back. Success prints:
+
+  GPU two-window transaction test: OK
+
+It exits with code 0 on success. Please report all output or any error. This
+is an offscreen test, not a test of actual window lifetime, OBS, device loss or
+asynchronous GPU errors; it may select any available backend/adapter. The DLLs
+and license files must remain alongside the test executable. This unsigned test
+is not a malware-safety verdict; do not bypass Windows security warnings.
