@@ -36,7 +36,7 @@ struct Instance {
 }
 
 /// Expected and desired bases for a compare-and-apply operation.
-#[derive(Clone,Debug)] pub struct BaseChange {pub id:String,pub before:BasePose,pub after:BasePose}
+#[derive(Clone,Debug,PartialEq)] pub struct BaseChange {pub id:String,pub before:BasePose,pub after:BasePose}
 
 #[derive(Default)]
 pub struct Instances {
