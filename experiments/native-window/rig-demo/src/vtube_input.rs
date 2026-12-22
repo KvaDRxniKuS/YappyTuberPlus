@@ -33,13 +33,18 @@ pub fn parse_frame(bytes:&[u8])->Result<Frame,String>{
 }
 fn ident(s:&str)->bool {let mut b=s.bytes();b.next().is_some_and(|c|c.is_ascii_lowercase()||c==b'_')&&b.all(|c|c.is_ascii_lowercase()||c.is_ascii_digit()||c==b'_')}
 struct Rule {input:String,path:String,min:Option<f64>,max:Option<f64>,fallback:Option<f64>,offset:f64}
-pub struct VtubeInput {name:String,rules:Vec<Rule>,disabled:HashSet<String>,values:Frame,previous:Option<Frame>,changed_at:Option<f64>,stale_seconds:f64}
+#[derive(Clone,Debug)] pub struct Endpoint {pub listen_port:u16,pub target:std::net::IpAddr,pub port:u16}
+pub struct VtubeInput {name:String,endpoint:Endpoint,rules:Vec<Rule>,disabled:HashSet<String>,values:Frame,previous:Option<Frame>,changed_at:Option<f64>,stale_seconds:f64}
 impl VtubeInput {
  pub fn compile(module:&Value)->Result<Self,String>{
     let name=module.get("name").and_then(Value::as_str).filter(|s|ident(s)).ok_or("VTube Studio: invalid module name")?.to_owned();
     let source=module.get("config").and_then(|c|c.get("source")).filter(|v|v.is_object()).ok_or("VTube Studio: invalid source")?;
     if source.get("transport").and_then(Value::as_str)!=Some("vtuberstudio"){return Err("VTube Studio: unsupported transport".into());}
     let stale=source.get("trackerStaleMs").and_then(number).unwrap_or(3000.).max(0.)/1000.;
+    let port=|key:&str|->Result<u16,String>{match source.get(key) {None|Some(Value::Null)=>Ok(21412),Some(v)=>number(v).filter(|n|n.fract()==0. && *n>=1. && *n<=65535.).map(|n|n as u16).ok_or_else(||format!("VTube Studio: invalid {key}"))}};
+    let host=source.get("host").and_then(Value::as_str).unwrap_or("").trim();let target=if host.is_empty(){std::net::IpAddr::V4(std::net::Ipv4Addr::BROADCAST)}else{host.parse().map_err(|_|"VTube Studio: host must be an IP address")?};
+    if !target.is_ipv4(){return Err("VTube Studio: IPv6 not supported yet".into());}
+    let endpoint=Endpoint{listen_port:port("listenPort")?,target,port:port("port")?};
     let offsets=source.get("calibration").and_then(|c|c.get("offsets")).and_then(Value::as_object);
     let disabled=module.get("disabledInputs").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
     let mapping=source.get("mapping").and_then(Value::as_array).ok_or("VTube Studio: invalid mapping")?;let mut rules=Vec::new();let mut values=Frame::new();
@@ -53,8 +58,9 @@ impl VtubeInput {
         let offset=if calibratable{offsets.and_then(|o|o.get(&path)).and_then(number).unwrap_or(0.)}else{0.};
         values.insert(input.clone(),0.);rules.push(Rule{input,path,min,max,fallback,offset});
     }
-    Ok(Self{name,rules,disabled,values,previous:None,changed_at:None,stale_seconds:stale})
+    Ok(Self{name,endpoint,rules,disabled,values,previous:None,changed_at:None,stale_seconds:stale})
  }
+ pub fn endpoint(&self)->Endpoint{self.endpoint.clone()}
  pub fn ingest(&mut self,bytes:&[u8],now:f64)->Result<(),String>{
     if !now.is_finite()||now<0.||self.changed_at.is_some_and(|t|now<t){return Err("VTube Studio: invalid time".into());}
     let frame=parse_frame(bytes)?;

@@ -121,8 +121,11 @@ project save is performed.
 
 Experimental limited animation supports live loudness and calibrated visemes
 from the default microphone without audio processing. The FFT uses microfft.
-Device selection, following default-device changes and other external inputs are
-not supported; they cause static fallback.
+Device selection, following default-device changes and unsupported external inputs
+cause static fallback. VTube Studio has an experimental UDP receiver using IPv4
+or broadcast, simple mappings and stale resets. Conditional/count/hold mappings
+are rejected. Local UDP tests do not verify a real phone or Windows firewall;
+while switching projects, an existing receiver may still occupy the same port.
 Microphone capture runs only for an accepted animated project and is stopped on
 project close, replacement or frame failure. No audio is sent or saved. SDL dummy
 capture tests do not establish that a physical microphone works on Windows.
