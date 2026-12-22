@@ -1,5 +1,4 @@
 @echo off
 cd /d "%~dp0"
-echo Standalone FIFO SERIAL diagnostic, 4 windows. Close any window to stop.
-present-probe.exe --serial 4
+"%~dp0native-test-manager.exe" probe-serial
 if errorlevel 1 pause

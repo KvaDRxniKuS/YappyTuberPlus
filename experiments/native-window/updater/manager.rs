@@ -13,23 +13,42 @@ fn valid_tag(s:&str)->bool {
     let valid=|p:&str|!p.is_empty() && p.len()<=20 && p.bytes().all(|b|b.is_ascii_digit());
     matches!((parts.next(),parts.next(),parts.next()),(Some(a),Some(b),None) if valid(a)&&valid(b))
 }
-fn start(root:&Path)->Result<(),String>{
+fn selected_dir(root:&Path)->Result<PathBuf,String>{
     let updater=root.join(".yappytuber-native-test");let pointer=updater.join("current.txt");
-    let program=if pointer.exists(){
-        let meta=fs::symlink_metadata(&pointer).map_err(|e|e.to_string())?;
-        if meta.len()>128 || meta.file_type().is_symlink(){return Err("Invalid version pointer".into());}
-        let tag=fs::read_to_string(&pointer).map_err(|e|e.to_string())?;
-        if !valid_tag(&tag){return Err("Invalid version identifier".into());}
-        updater.join("versions").join(tag).join("ui-surface.exe")
-    } else {root.join("ui-surface.exe")};
-    if !program.is_file(){return Err("No prototype found. Run UPDATE-NATIVE-TEST.bat.".into());}
+    if !pointer.exists(){return Ok(root.to_path_buf());}
+    let meta=fs::symlink_metadata(&pointer).map_err(|e|e.to_string())?;
+    if meta.len()>128 || meta.file_type().is_symlink(){return Err("Invalid version pointer".into());}
+    let tag=fs::read_to_string(&pointer).map_err(|e|e.to_string())?;
+    if !valid_tag(&tag){return Err("Invalid version identifier".into());}
+    Ok(updater.join("versions").join(tag))
+}
+fn start(root:&Path,probe:Option<&str>)->Result<(),String>{
+    let program=selected_dir(root)?.join(if probe.is_some(){"present-probe.exe"}else{"ui-surface.exe"});
+    if !program.is_file(){return Err("Program not found. Run UPDATE-NATIVE-TEST.bat.".into());}
     if let Some(win)=env::var_os("WINDIR"){env::set_var("NATIVE_UI_FONT",PathBuf::from(win).join("Fonts").join("arial.ttf"));}
     let parent=program.parent().ok_or("Invalid program directory")?;
     let open=wide(OsStr::new("open"));let path=wide(program.as_os_str());let dir=wide(parent.as_os_str());
-    // ShellExecute allows Windows to apply its normal security checks to the
-    // Internet-marked executable. Never disable or bypass those checks.
-    let result=unsafe{ShellExecuteW(std::ptr::null_mut(),open.as_ptr(),path.as_ptr(),std::ptr::null(),dir.as_ptr(),1)};
-    if result<=32 {return Err(format!("Windows could not open the prototype (code {result})"));}Ok(())
+    let params=probe.map(|p|wide(OsStr::new(p)));
+    // Do not bypass Windows security checks on downloaded executables.
+    let result=unsafe{ShellExecuteW(std::ptr::null_mut(),open.as_ptr(),path.as_ptr(),params.as_ref().map_or(std::ptr::null(),|p|p.as_ptr()),dir.as_ptr(),1)};
+    if result<=32 {return Err(format!("Windows could not open the program (code {result})"));}Ok(())
+}
+fn update_latest(root:PathBuf)->Result<(),String>{
+    let directory=selected_dir(&root)?;
+    let manager=directory.join("native-test-manager.exe");
+    let this=env::current_exe().map_err(|e|e.to_string())?;
+    if directory.join("updater-protocol-2.txt").is_file() && manager.is_file() && fs::canonicalize(&manager).ok()!=fs::canonicalize(&this).ok() {
+        let status=Command::new(manager).arg("update-delegated").env("YAPPY_NATIVE_DELEGATE_ROOT",&root).status().map_err(|e|e.to_string())?;
+        return if status.success(){Ok(())}else{Err(format!("Update failed: {status}"))};
+    }
+    update(root)
+}
+fn delegated_update()->Result<(),String>{
+    let root=PathBuf::from(env::var_os("YAPPY_NATIVE_DELEGATE_ROOT").ok_or("Missing update root")?);
+    let expected=selected_dir(&root)?.join("native-test-manager.exe");
+    let this=env::current_exe().map_err(|e|e.to_string())?;
+    if fs::canonicalize(expected).ok()!=fs::canonicalize(this).ok(){return Err("Invalid update delegation".into());}
+    update(root)
 }
 fn update(root:PathBuf)->Result<(),String>{
     let status=Command::new("powershell.exe")
@@ -40,8 +59,11 @@ fn update(root:PathBuf)->Result<(),String>{
 fn main()->ExitCode {
     let args:Vec<OsString>=env::args_os().skip(1).collect();
     let result=root().and_then(|root|match args.as_slice(){
-        [action] if action=="update"=>update(root),
-        [action] if action=="run"=>start(&root),
+        [action] if action=="update"=>update_latest(root),
+        [action] if action=="update-delegated"=>delegated_update(),
+        [action] if action=="run"=>start(&root,None),
+        [action] if action=="probe-serial"=>start(&root,Some("--serial 4")),
+        [action] if action=="probe-parallel"=>start(&root,Some("--parallel 4")),
         _=>Err("Use UPDATE-NATIVE-TEST.bat or START-NATIVE-TEST.bat.".into()),
     });
     match result{Ok(())=>ExitCode::SUCCESS,Err(e)=>{eprintln!("{e}");ExitCode::from(1)}}

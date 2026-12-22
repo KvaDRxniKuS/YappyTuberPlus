@@ -27,7 +27,7 @@ function Install-Archive([string]$archive,[string]$destination) {
             $name = $entry.FullName.Replace('\','/')
             if ($name.EndsWith('/')) { continue }
             if (-not $seen.Add($name)) { Fail "Duplicate archive entry: $name" }
-            $valid = ($name -match '^(?i:ui-surface\.exe|native-test-manager\.exe|UPDATE-NATIVE-TEST\.bat|START-NATIVE-TEST\.bat|README\.txt|compare_metrics\.py|[a-z0-9_.-]+\.dll)$') -or
+            $valid = ($name -match '^(?i:ui-surface\.exe|present-probe\.exe|native-test-manager\.exe|UPDATE-NATIVE-TEST\.bat|START-NATIVE-TEST\.bat|PRESENT-SERIAL\.bat|PRESENT-PARALLEL\.bat|PRESENT-PROBE\.txt|updater-protocol-2\.txt|README\.txt|compare_metrics\.py|[a-z0-9_.-]+\.dll)$') -or
                      ($name -match '^(?i:licenses)/(sdl|ttf|wgpu)/[a-zA-Z0-9_.-]+$')
             if (!$valid -or $name.Contains('..')) { Fail "Unexpected archive entry: $name" }
             if ($entry.Length -gt 67108864) { Fail 'Archive member is too large.' }

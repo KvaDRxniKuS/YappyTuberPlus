@@ -39,3 +39,7 @@ Updating the prototype:
 - Downloads use the repository's experimental branch and a SHA-256 integrity check;
   the hash is not a signature or an antivirus verdict. This unsigned prototype
   keeps Windows security checks enabled. If antivirus blocks it, do not bypass it.
+
+The separate serial/parallel FIFO diagnostic is included in this package.
+After updating, run PRESENT-SERIAL.bat or PRESENT-PARALLEL.bat in the original
+bootstrap folder. Close either diagnostic window to finish. See PRESENT-PROBE.txt.
