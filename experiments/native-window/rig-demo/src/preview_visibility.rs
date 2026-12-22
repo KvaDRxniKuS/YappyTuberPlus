@@ -38,6 +38,10 @@ impl PreviewVisibility {
     pub fn len(&self)->usize {self.labels.len()}
     pub fn item(&self,i:usize)->Option<(&str,bool,bool)> {Some((self.labels.get(i)?,*self.hidden.get(i)?,self.selected==Some(i)))}
     pub fn select_index(&mut self,i:usize)->bool {if i>=self.labels.len(){return false;}self.selected=Some(i);if let Some(t)=&mut self.tree {t.select_draw(i);self.rows_revision=self.rows_revision.wrapping_add(1);}true}
+    pub fn selected_id<'a>(&'a self,scene:&'a StaticProject)->Option<&'a str> {
+        match &self.tree {Some(t)=>Some(t.tree.nodes().get(t.selected_node?)?.id.as_str()),None=>Some(scene.draw_ids.get(self.selected?)?.as_str())}
+    }
+    pub fn selected_tree(&self)->Option<(&ObjectTree,usize)> {let t=self.tree.as_ref()?;Some((&t.tree,t.selected_node?))}
     pub fn has_tree(&self)->bool {self.tree.is_some()}
     pub fn rows_revision(&self)->u64 {self.rows_revision}
     pub fn row_count(&self)->usize {self.tree.as_ref().map_or(self.labels.len(),|t|t.rows.len())}

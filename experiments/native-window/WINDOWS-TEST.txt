@@ -183,16 +183,15 @@ hiding that sprite; F12 clears all temporary hides and selection. The override i
 all views and is lost on closing/reopening the project. It does not change or
 save the project, rig, scripts or masks; returning an item to "по модели" does
 not force it visible if its animation hides it. Initially disabled/base-hidden
-objects and groups cannot be selected here. This is not the model editor.
+objects are not cycled by F10. This is not the model editor.
 
 Experimental native object list: when an animated project is open, the left
-pane lists drawable sprites. Click a name to select it or the [+]/[-] area to
+pane lists project objects in a hierarchy. Click a name to select it or the [+]/[-] area to
 temporarily hide/restore it without changing the selection. Scroll over the list with the mouse wheel. Selection
 and hides are shared across windows; scroll position belongs to each window.
-The list is not a model editor: it excludes groups and initially disabled or
-base-hidden objects, cannot force animation-hidden items visible, and never
-writes project files. Drag-to-reorder, hierarchy, accessibility and DPI/IME
-are not implemented or verified. F10/F11/F12 remain available.
+The list is not a model editor: visibility controls apply only to drawable
+sprites, cannot force animation-hidden items visible, and never write project
+files. Drag-to-reorder, accessibility and DPI/IME are not implemented or verified. F10/F11/F12 remain available.
 
 Ctrl+left click inside a model view selects the topmost non-hidden sprite
 triangle under the pointer, or clears selection on empty space; normal clicks
@@ -214,11 +213,18 @@ groups, figures, and non-drawable/disabled objects. Click v / > to collapse or
 expand a branch and click its name to select it. A figure used as a shape mask
 shows the number of dependent objects. [+]/[-] still temporarily hides or
 restores drawable sprites only; [ ] indicates visibility is not editable for
-that row. Selecting a group or nondrawing figure does not yet show its outline
-or change its visibility. No project fields are modified or saved. If tree data
+that row. Selecting a group or figure does not change its visibility. No project fields are modified or saved. If tree data
 cannot be represented, the existing flat sprite list remains available.
 
 Objects with a direct shape-mask reference show the mask name in their row.
 A missing reference is marked with its ID. This describes the project link,
 not its current animated effect, and does not change mask behavior. Long labels
 may be clipped in a narrow panel.
+
+Selecting a shape now shows an approximate oriented content outline based on
+its current transform, including non-drawing mask shapes. Selecting a group
+shows a world-axis-aligned union of its available descendant bounds; unlike
+the original's static group bounds, this approximation follows the evaluated
+frame. Empty groups, missing frame data, unsupported/deformed shapes or
+descendants that cannot be evaluated do not produce a group outline. These
+are visual aids, not editable handles; Bezier bounds may be conservative.

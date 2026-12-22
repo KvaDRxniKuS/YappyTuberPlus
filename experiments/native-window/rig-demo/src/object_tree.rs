@@ -39,6 +39,12 @@ impl ObjectTree {
         Ok(Self{nodes,children,roots})
     }
     pub fn nodes(&self)->&[ObjectNode] {&self.nodes}
+    /// Descendants in source order, with cycles guarded and bounded work.
+    pub fn descendants(&self,node:usize)->Option<Vec<usize>> {
+        if node>=self.nodes.len() || self.nodes.len()>10_000{return None;}
+        let mut seen=vec![false;self.nodes.len()];seen[node]=true;let mut stack=self.children[node].clone();let mut result=Vec::new();
+        while let Some(i)=stack.pop(){if seen[i]{continue;}seen[i]=true;result.push(i);stack.extend(self.children[i].iter().copied());}Some(result)
+    }
     /// Same source-order traversal as treeRows in the existing UI; collapse
     /// hides entire subtrees, and disconnected/cyclic objects remain listed.
     pub fn rows(&self,collapsed:&HashSet<String>)->Vec<TreeRow> {

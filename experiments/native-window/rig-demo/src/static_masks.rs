@@ -7,7 +7,7 @@ const MAX_MASK_BYTES:usize=64*1024*1024;
 fn number(v:&Value,k:&str)->Result<f64,String>{v.get(k).and_then(Value::as_f64).filter(|x|x.is_finite()).ok_or_else(||format!("mask: invalid {k}"))}
 fn as_f32(v:f64)->Result<f32,String>{let v=v as f32;if v.is_finite(){Ok(v)}else{Err("mask: coordinate out of range".into())}}
 fn point(v:&Value)->Result<(f64,f64),String>{Ok((number(v,"x")?,number(v,"y")?))}
-fn add_path(builder:&mut PathBuilder,item:&Value)->Result<(),String>{
+pub(crate) fn add_path(builder:&mut PathBuilder,item:&Value)->Result<(),String>{
     let kind=item.get("kind").and_then(Value::as_str).ok_or("mask: invalid shape item")?;
     if kind=="rect"||kind=="ellipse" {
         let (x,y,w,h)=(number(item,"x")?,number(item,"y")?,number(item,"width")?,number(item,"height")?);

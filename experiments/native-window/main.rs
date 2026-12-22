@@ -385,8 +385,9 @@ impl View {
                     // deformed frame, with a distinct projection per window.
                     let selected=PROJECT_ANIMATION.with(|slot| {
                         let mut slot=slot.borrow_mut();let a=slot.as_mut()?;
-                        let selected=a.playback.preview_visibility().selected_index()?;
-                        a.frame.selection.filter(|(index,_)|*index==selected).map(|(_,corners)|corners)
+                        let (_,scene)=static_project.as_ref()?;
+                        let selected=a.playback.preview_visibility().selected_id(scene)?;
+                        a.frame.selection.as_ref().filter(|(id,_)|id==selected).map(|(_,corners)|*corners)
                     });
                     if let Some(corners)=selected {
                         let tr=fixture_preview::clip_transform(fixture,viewport,panel,scale)?;
