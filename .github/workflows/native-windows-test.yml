@@ -29,8 +29,8 @@ jobs:
       - name: Check full updater archive validation on Windows PowerShell
         shell: pwsh
         run: |
-          & powershell.exe -NoLogo -NoProfile -NonInteractive -File experiments/native-window/updater/test_archive.ps1
-          if ($LASTEXITCODE -ne 0) { throw 'Archive validation tests failed' }
+          $output=& powershell.exe -NoLogo -NoProfile -NonInteractive -File experiments/native-window/updater/test_archive.ps1 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { Write-Output ('::error title=Archive validation::'+$output.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')); throw 'Archive validation tests failed' }
       - name: Fetch upstream SDK releases
         shell: pwsh
         run: |
