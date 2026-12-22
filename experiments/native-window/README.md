@@ -184,3 +184,10 @@ count of meshless objects it skipped. It does not apply artPose, states,
 transforms, scripts or assets and does not render. It is not a compatibility
 check. The checked-in 100-object synthetic fixture has 10,000 vertices and
 16,200 triangles; compiling it is not a benchmark or an object limit.
+
+The window title additionally shows mean CPU wall time inside surface acquire
+and inside present separately (`acquire` and `present` in milliseconds). An
+unobserved call is `n/a`; acquire timeouts count as acquire observations but
+not as present observations. These averages are not GPU execution time and do
+not establish why a call blocks. They are currently shown only in the title,
+not in the optional CSV.

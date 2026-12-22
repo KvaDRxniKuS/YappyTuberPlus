@@ -22,6 +22,7 @@ typedef struct {
     WGPUShaderModule text_shader;WGPURenderPipeline text_pipeline;WGPUSampler text_sampler;
     WGPUBindGroupLayout text_layout;WGPUBindGroup text_group;WGPUTexture text_texture;WGPUTextureView text_view;
     WGPUBuffer text_vertices;uint32_t text_width,text_height;int clip_x,clip_y,clip_w,clip_h;
+    double acquire_wall_ms,present_wall_ms;
 } Gpu;
 static void adapter_cb(WGPURequestAdapterStatus status,WGPUAdapter adapter,WGPUStringView msg,void *out,void *unused) {
     (void)unused; if (status==WGPURequestAdapterStatus_Success) *(WGPUAdapter*)out=adapter;
@@ -250,7 +251,11 @@ static int draw(Gpu *g,SDL_Window *window,const float *vertices,uint32_t count) 
     int w,h;SDL_GetWindowSize(window,&w,&h);if(w<=0 || h<=0)return 0;
     if(w!=g->width || h!=g->height)configure(g,w,h);
     if(!upload(g,vertices,count) || !upload_text_quad(g))return -1;
-    WGPUSurfaceTexture texture=WGPU_SURFACE_TEXTURE_INIT;wgpuSurfaceGetCurrentTexture(g->surface,&texture);
+    WGPUSurfaceTexture texture=WGPU_SURFACE_TEXTURE_INIT;
+    Uint64 frequency=SDL_GetPerformanceFrequency(),before=SDL_GetPerformanceCounter();
+    wgpuSurfaceGetCurrentTexture(g->surface,&texture);
+    Uint64 after=SDL_GetPerformanceCounter();
+    if(frequency && after>=before)g->acquire_wall_ms=(double)(after-before)*1000.0/(double)frequency;
     if(texture.status==WGPUSurfaceGetCurrentTextureStatus_Timeout) {if(texture.texture)wgpuTextureRelease(texture.texture);return 0;}
     if(texture.status==WGPUSurfaceGetCurrentTextureStatus_Outdated) {if(texture.texture)wgpuTextureRelease(texture.texture);g->width=0;return 0;}
     if(texture.status!=WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal && texture.status!=WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {
@@ -263,7 +268,9 @@ static int draw(Gpu *g,SDL_Window *window,const float *vertices,uint32_t count) 
     WGPUCommandBuffer commands=wgpuCommandEncoderFinish(encoder,NULL);wgpuCommandEncoderRelease(encoder);
     if(!commands) {wgpuTextureViewRelease(view);wgpuTextureRelease(texture.texture);return -1;}
     wgpuQueueSubmit(g->queue,1,&commands);wgpuCommandBufferRelease(commands);
-    WGPUStatus result=wgpuSurfacePresent(g->surface);wgpuTextureViewRelease(view);wgpuTextureRelease(texture.texture);
+    before=SDL_GetPerformanceCounter();WGPUStatus result=wgpuSurfacePresent(g->surface);after=SDL_GetPerformanceCounter();
+    if(frequency && after>=before)g->present_wall_ms=(double)(after-before)*1000.0/(double)frequency;
+    wgpuTextureViewRelease(view);wgpuTextureRelease(texture.texture);
     if(texture.status==WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal)g->width=0;
     return result==WGPUStatus_Success?1:-1;
 }
@@ -274,6 +281,10 @@ void *surface_create(SDL_Window *window) {
 }
 int surface_draw(void *ctx,SDL_Window *window,const float *vertices,uint32_t count) {
     return ctx && window ? draw(ctx,window,vertices,count) : -1;
+}
+void surface_reset_timings(void *ctx) {Gpu *g=ctx;if(g){g->acquire_wall_ms=-1.0;g->present_wall_ms=-1.0;}}
+void surface_get_timings(void *ctx,double *acquire,double *present) {
+    Gpu *g=ctx;*acquire=g?g->acquire_wall_ms:-1.0;*present=g?g->present_wall_ms:-1.0;
 }
 void surface_destroy(void *ctx) {Gpu *g=ctx;if(g){gpu_close(g);free(g);}}
 #ifndef WGPU_SURFACE_LIBRARY

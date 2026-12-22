@@ -40,3 +40,28 @@ mod tests {
         let r=a.record(Duration::from_secs(2),Duration::ZERO,true).unwrap();assert_eq!(r.retries,1);assert_eq!(r.presents_per_second,1.);
     }
 }
+
+/// Mean duration of observed CPU-side API calls, not GPU time or vsync proof.
+#[derive(Default)]
+pub struct ApiTimings {acquire_total:f64,acquire_count:u64,present_total:f64,present_count:u64}
+impl ApiTimings {
+    pub fn reset(&mut self) {*self=Self::default();}
+    pub fn record(&mut self,acquire_ms:f64,present_ms:f64) {
+        if acquire_ms.is_finite() && acquire_ms>=0. {self.acquire_total+=acquire_ms;self.acquire_count+=1;}
+        if present_ms.is_finite() && present_ms>=0. {self.present_total+=present_ms;self.present_count+=1;}
+    }
+    pub fn take(&mut self)->(Option<f64>,Option<f64>) {
+        let a=(self.acquire_count>0).then(||self.acquire_total/self.acquire_count as f64);
+        let p=(self.present_count>0).then(||self.present_total/self.present_count as f64);
+        self.reset();(a,p)
+    }
+}
+#[cfg(test)] mod api_tests {
+    use super::*;
+    #[test] fn missing_and_nonfinite_timings_do_not_pollute_means() {
+        let mut a=ApiTimings::default();let mut b=ApiTimings::default();
+        a.record(4.,-1.);a.record(6.,8.);a.record(f64::NAN,f64::INFINITY);
+        b.record(1.,2.);assert_eq!(a.take(),(Some(5.),Some(8.)));assert_eq!(a.take(),(None,None));
+        assert_eq!(b.take(),(Some(1.),Some(2.)));
+    }
+}

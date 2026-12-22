@@ -25,6 +25,8 @@ unsafe extern "C" {
     fn host_test_text(text:*const i8,editing:c_int,start:c_int,length:c_int)->c_int; fn host_test_backspace()->c_int;
     fn host_test_text_pixels()->c_int; fn host_test_measure_count()->u64; fn host_test_raster_count()->u64; fn host_test_position(x:c_int,y:c_int); fn host_test_fail_window();
     #[cfg(surface)] fn host_gpu_draw(vertices:*const f32,count:u32)->c_int;
+    #[cfg(surface)] fn host_gpu_reset_timings();
+    #[cfg(surface)] fn host_gpu_timings(acquire:*mut f64,present:*mut f64);
 }
 struct Host;
 impl Drop for Host { fn drop(&mut self) { unsafe { host_close() } } }
@@ -195,9 +197,9 @@ impl View {
         }
     }
 }
-struct WindowView { id:u32, view:View, visible:bool, minimized:bool, dirty:bool, stats:native_window_rig_demo::frame_stats::FrameStats }
+struct WindowView { id:u32, view:View, visible:bool, minimized:bool, dirty:bool, stats:native_window_rig_demo::frame_stats::FrameStats, api_timings:native_window_rig_demo::frame_stats::ApiTimings }
 impl WindowView {
-    fn new(id:u32,text:std::rc::Rc<std::cell::RefCell<native_window_rig_demo::text::TextField>>)->Self {let mut view=View::new(text);view.refresh_size();Self{id,view,visible:true,minimized:false,dirty:true,stats:Default::default()}}
+    fn new(id:u32,text:std::rc::Rc<std::cell::RefCell<native_window_rig_demo::text::TextField>>)->Self {let mut view=View::new(text);view.refresh_size();Self{id,view,visible:true,minimized:false,dirty:true,stats:Default::default(),api_timings:Default::default()}}
     fn active(&self)->bool {self.visible && !self.minimized}
 }
 fn sync_tabs(windows:&mut [WindowView],workspace:&Workspace) {
@@ -270,7 +272,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         if !windows.iter().any(|w|w.id==e.window_id && w.visible) {return true;}
         workspace.cancel();sync_tabs(windows,workspace);
         if let Some(child)=windows.iter_mut().find(|w|w.id!=main_id && !w.visible) {
-            if unsafe{host_select(child.id)}!=0 {unsafe{host_show()};child.visible=true;child.minimized=false;child.stats.reset();child.view.refresh_size();child.dirty=true;}
+            if unsafe{host_select(child.id)}!=0 {unsafe{host_show()};child.visible=true;child.minimized=false;child.stats.reset();child.api_timings.reset();child.view.refresh_size();child.dirty=true;}
         } else {
             let id=unsafe{host_open_child()};
             if id!=0 {if workspace.add_group(group(id)).is_ok(){windows.push(WindowView::new(id,windows[0].view.text.clone()));sync_tabs(windows,workspace);}}
@@ -286,10 +288,10 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         }
     }
     if unsafe{host_select(e.window_id)}==0 {return true;}
-    if e.kind==1 {workspace.cancel();let w=&mut windows[index];w.view.router.cancel_all();if w.view.active_tab==Some(101){w.view.text.borrow_mut().blur();}unsafe{host_capture(0);host_text_focus(0);host_hide()};w.visible=false;w.dirty=false;w.stats.reset();sync_tabs(windows,workspace);return true;}
+    if e.kind==1 {workspace.cancel();let w=&mut windows[index];w.view.router.cancel_all();if w.view.active_tab==Some(101){w.view.text.borrow_mut().blur();}unsafe{host_capture(0);host_text_focus(0);host_hide()};w.visible=false;w.dirty=false;w.stats.reset();w.api_timings.reset();sync_tabs(windows,workspace);return true;}
     if e.kind==7 || e.kind==6 {workspace.cancel();sync_tabs(windows,workspace);}
-    if e.kind==7 {let w=&mut windows[index];w.minimized=true;w.stats.reset();w.view.router.cancel_all();if w.view.active_tab==Some(101){w.view.text.borrow_mut().blur();}unsafe{host_capture(0);host_text_focus(0)};}
-    if e.kind==8 {let w=&mut windows[index];w.minimized=false;w.stats.reset();w.view.refresh_size();w.dirty=true;}
+    if e.kind==7 {let w=&mut windows[index];w.minimized=true;w.stats.reset();w.api_timings.reset();w.view.router.cancel_all();if w.view.active_tab==Some(101){w.view.text.borrow_mut().blur();}unsafe{host_capture(0);host_text_focus(0)};}
+    if e.kind==8 {let w=&mut windows[index];w.minimized=false;w.stats.reset();w.api_timings.reset();w.view.refresh_size();w.dirty=true;}
     if e.kind==3 {
         let (layout,_)=windows[index].view.layout();
         if let Some(native_ui_core::Hit::Target(id))=layout.hit_test(e.x as f32,e.y as f32) {
@@ -388,14 +390,19 @@ fn main()->Result<(),String> {
         }
         for w in windows.iter_mut().filter(|w|w.active() && w.dirty) {
             if unsafe{host_select(w.id)}==0 {return Err("window disappeared".into());}
+            #[cfg(surface)] unsafe{host_gpu_reset_timings()};
             let draw_start=Instant::now();
             let drawn=w.view.draw()?;
             #[cfg(not(surface))] if drawn {unsafe{host_present()};}
             #[cfg(surface)] {
                 let end=Instant::now();
+                let(mut acquire,mut present)=(-1.,-1.);unsafe{host_gpu_timings(&mut acquire,&mut present)};
+                w.api_timings.record(acquire,present);
                 if let Some(report)=w.stats.record(end.duration_since(started),end.duration_since(draw_start),drawn) {
                     if let Some(log)=metrics.as_mut() {log.sample(end.duration_since(started).as_secs_f64(),w.id,report).map_err(|e|format!("metrics write failed: {e}"))?;}
-                    let title=format!("Window {} | present {:.1}/s | draw wall avg {:.2} max {:.2} ms | retries {}",w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,report.retries);
+                    let(a,p)=w.api_timings.take();
+                    let value=|v:Option<f64>|v.map(|x|format!("{x:.2}")).unwrap_or_else(||"n/a".into());
+                    let title=format!("Window {} | present {:.1}/s | draw avg/max {:.2}/{:.2} ms | acquire {} ms | present {} ms | retries {}",w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,value(a),value(p),report.retries);
                     if let Ok(title)=std::ffi::CString::new(title) {unsafe{host_set_title(title.as_ptr())};}
                 }
             }
