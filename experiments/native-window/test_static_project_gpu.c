@@ -14,7 +14,7 @@ int main(int argc,char **argv){
  float ui[3*8]={0};assert(upload(&g,ui,3));
  uint8_t red[4]={255,0,0,255},green[4]={0,255,0,128},mask[8]={255,255,255,255,0,0,0,0},empty_mask[8]={0};ProjectImageInput inputs[3]={{red,1,1},{green,1,1},{animated?empty_mask:mask,2,1}};ProjectDraw draws[2]={{0,3,0,0},{3,3,1,2}};
  assert(surface_project(&g,inputs,3,1,draws,2));
- uint32_t reverse_order[2]={1,0};if(reverse)assert(surface_project_order(&g,reverse_order,2));
+ uint32_t reverse_order[2]={1,0};if(reverse)assert(surface_project_order(&g,reverse_order,2,1));
  if(animated){ProjectMaskUpdate update={2,mask,2,1};assert(surface_project_masks(&g,&update,1,1));}
  float all[9*8]={0};float xy[6]={-1,-1,3,-1,-1,3};
  for(int layer=0;layer<2;layer++)for(int i=0;i<3;i++){float *p=all+(3+layer*3+i)*8;p[0]=xy[2*i];p[1]=xy[2*i+1];p[2]=p[0]+1;p[3]=.5f;p[4]=layer?(half?(inverted?4.5f:2.5f):(float)inverted):-1.f;p[5]=layer?.5f:1.f;p[6]=p[7]=.5f;}

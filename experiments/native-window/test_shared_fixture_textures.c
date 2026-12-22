@@ -42,7 +42,7 @@ int main(void){
  assert(surface_project(&a,project,2,1,draws,2));assert(surface_project(&b,project,2,1,draws,2));
  assert(textures==2&&views==2&&project_writes==2&&groups==6&&shaders==2&&pipelines==2&&layouts==4);
  assert(surface_project(&a,project,2,1,draws,2));assert(project_writes==2);
- uint32_t valid_order[2]={1,0},invalid_order[2]={1,1};assert(!surface_project_order(&a,invalid_order,2));assert(surface_project_order(&a,valid_order,2));
+ uint32_t valid_order[2]={1,0},invalid_order[2]={1,1};assert(!surface_project_order(&a,invalid_order,2,1));assert(surface_project_order(&a,valid_order,2,1));
  ProjectMaskUpdate update={1,pixels,2,2},bad_update[2]={{0,pixels,2,2},{1,pixels,1,2}};
  assert(!surface_project_masks(&a,bad_update,2,1));assert(project_writes==2);
  assert(surface_project_masks(&a,&update,1,1));assert(surface_project_masks(&b,&update,1,1));assert(project_writes==3);

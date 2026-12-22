@@ -112,11 +112,16 @@ native-test-e287965b-123456789-1. It matches the published manifest version.
 The title does not check for newer builds online. Local builds show dev-local
 unless NATIVE_BUILD_VERSION was set at compile time.
 
-Windows: Ctrl+O opens a native project file selector for the restricted
-read-only rest-mesh preview described above. Unsupported input shows an error
-and leaves the previous preview in place. F6 hides/shows the active preview;
-F7 clears the chosen project and returns to the bundled test mode (F6 to show).
-The dialog and parse currently run synchronously. No project save is performed.
+Windows: Ctrl+O opens a native project file selector for a restricted read-only
+preview. Supported sprites and meshes use embedded or indexed sidecar PNGs,
+static transforms and supported zero-feather shape masks. Unsupported input
+shows an error and leaves the previous preview in place. F6 hides/shows the
+active preview; F7 clears the chosen project. Parsing is synchronous. No
+project save is performed.
 
-A separately opened non-fixture project remains a static, untextured limited
-preview; its scripts and states are not evaluated.
+Experimental limited animation is attempted only for projects without enabled
+external input modules and without unsupported bindings or deformation. The
+window title says PROJECT ANIMATION (LIMITED) if selected; otherwise PROJECT
+STATIC (NO ANIMATION). The actual GUI, physical GPU and visual parity have not
+been tested by CI. Input modules, complex effects and inherited deformations
+are not generally supported. A static fallback is not full project playback.

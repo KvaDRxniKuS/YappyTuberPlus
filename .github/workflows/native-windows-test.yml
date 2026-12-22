@@ -262,6 +262,8 @@ jobs:
           $meshHash=(Get-FileHash $meshPath -Algorithm SHA256).Hash
           $meshOutput=& out/package/ui-surface.exe --static-check $meshPath
           if ($LASTEXITCODE -ne 0 -or ($meshOutput -join ' ') -notmatch 'vertices=486' -or (Get-FileHash $meshPath -Algorithm SHA256).Hash -cne $meshHash) {throw "Static mesh inspection failed: $meshOutput"}
+          $animated=& out/package/ui-surface.exe --animation-check $meshPath
+          if ($LASTEXITCODE -ne 0 -or ($animated -join ' ') -notmatch 'vertices=486' -or ($animated -join ' ') -match 'changed=0' -or (Get-FileHash $meshPath -Algorithm SHA256).Hash -cne $meshHash) {throw "Animation preparation failed: $animated"}
           $images = & out/package/ui-surface.exe --inspect-images $fixture
           if ($LASTEXITCODE -ne 0 -or ($images -join ' ') -notmatch 'objects with images=100') { throw "Unexpected PNG inspection result: $images" }
           if ((Get-FileHash $fixture -Algorithm SHA256).Hash -ne $before) { throw 'Project fixture was modified' }

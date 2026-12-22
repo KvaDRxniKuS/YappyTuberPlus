@@ -1,0 +1,68 @@
+//! Transactional CPU preparation for the narrow animated-project experiment.
+//! This does not own a GPU, window, file, scheduler, or external input adapters.
+use crate::{animated_masks::{AnimatedMasks,MaskUpdate},animated_meshes::AnimatedMeshes,animated_order::AnimatedOrder,animated_scene,fixture_preview::Point,project_inspect::Inspection,project_motion::ProjectMotion,static_project::StaticProject};
+use rig_core::InputValues;
+use std::rc::Rc;
+
+pub struct PreparedFrame {pub points:Vec<Point>,pub order:Vec<u32>,pub masks:Vec<MaskUpdate>}
+pub struct ProjectPlayback {scene:Rc<StaticProject>,inspection:Inspection,meshes:AnimatedMeshes,motion:ProjectMotion,masks:AnimatedMasks,order:AnimatedOrder}
+impl ProjectPlayback {
+    pub fn new(scene:Rc<StaticProject>,inspection:Inspection)->Result<Self,String> {
+        let objects=inspection.raw()["objects"].as_array().ok_or("missing objects")?;
+        let object_ids:std::collections::HashSet<&str>=objects.iter().filter_map(|o|o.get("id").and_then(|v|v.as_str())).collect();
+        for object in objects {
+            for name in ["baseBindings","dataBindings"] {if object.get(name).and_then(|v|v.as_object()).is_some_and(|v|!v.is_empty()) {return Err(format!("animation: {name} not supported"));}}
+            if object["kind"]=="sprite" && object["base"]["visible"].as_f64()==Some(0.) {return Err("animation: initially hidden sprites not supported".into());}
+        }
+        if let Some(modules)=inspection.raw().get("modules").and_then(|v|v.as_array()) {
+            for m in modules {
+                let enabled=m.get("enabled").and_then(|v|v.as_bool()).ok_or("animation: module enabled flag missing")?;
+                if !enabled {continue;}
+                if !matches!(m.get("type").and_then(|v|v.as_str()),Some("physics"|"oscillator")) {
+                    return Err(format!("animation: input module {} not connected",m.get("type").and_then(|v|v.as_str()).unwrap_or("unknown")));
+                }
+                // Frontend asks the core to watch locals referenced by module
+                // configs. Until that watch compilation is ported, decline
+                // rather than silently evaluating an object local as zero.
+                fn references_object(v:&serde_json::Value,ids:&std::collections::HashSet<&str>)->bool {
+                    match v {serde_json::Value::String(s)=>s.split_once('.').is_some_and(|(id,_)|ids.contains(id)),serde_json::Value::Array(a)=>a.iter().any(|v|references_object(v,ids)),serde_json::Value::Object(o)=>o.values().any(|v|references_object(v,ids)),_=>false}
+                }
+                if references_object(&m["config"],&object_ids){return Err("animation: module object-local watches not connected".into());}
+            }
+        }
+        let meshes=AnimatedMeshes::compile(&inspection)?;let motion=ProjectMotion::with_physics(&inspection)?;
+        let masks=AnimatedMasks::compile(&scene,&inspection)?;let order=AnimatedOrder::compile(&scene,&inspection)?;
+        Ok(Self{scene,inspection,meshes,motion,masks,order})
+    }
+    pub fn pause(&mut self)->Result<(),String>{self.motion.pause()}
+    pub fn play(&mut self)->Result<(),String>{self.motion.play()}
+    pub fn prepare(&mut self,now:f64,inputs:InputValues)->Result<PreparedFrame,String> {
+        let frame=self.motion.tick(now,inputs)?;
+        if !frame.diagnostics.is_empty(){return Err(format!("animation diagnostics: {}",frame.diagnostics.join("; ")));}
+        let points=animated_scene::evaluate(&self.scene,&self.inspection,&self.meshes,&frame)?;
+        let order=self.order.order(&frame)?;let masks=self.masks.prepare(&frame)?;
+        Ok(PreparedFrame{points,order,masks})
+    }
+    pub fn commit_masks(&mut self,masks:Vec<MaskUpdate>)->Result<(),String>{self.masks.commit(masks)}
+}
+#[cfg(test)] mod tests {
+ use super::*;
+ #[test] fn one_frame_drives_sprite_moving_shape_and_mask_strength(){
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["script"]="x = time\nmask = 0.5".into();a["mask"]=serde_json::json!({"kind":"shape","shapeId":"cut","feather":0});
+    let shape=serde_json::json!({"id":"cut","kind":"shape","enabled":true,"parentId":null,"image":null,"width":40,"height":40,"pivot":{"x":0,"y":0},"base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"visible":1,"layer":0},"script":"x = time","shape":{"draw":false,"items":[{"kind":"rect","x":0,"y":0,"width":40,"height":40}]}});
+    p["canvas"]=serde_json::json!({"width":100,"height":100});p["objects"]=serde_json::json!([a,shape]);
+    let bytes=serde_json::to_vec(&p).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&data).unwrap());let mut playback=ProjectPlayback::new(scene,data).unwrap();
+    let mut a=playback.prepare(0.,Default::default()).unwrap();let first=a.masks[0].image.clone();playback.commit_masks(std::mem::take(&mut a.masks)).unwrap();
+    let b=playback.prepare(10.,Default::default()).unwrap();assert!((b.points[0].x-a.points[0].x-10.).abs()<1e-5);assert_eq!(b.points[0].color[2],2.5);assert_eq!(b.masks.len(),1);
+    assert_eq!(first.rgba[(10*100+5)*4+3],255);assert_eq!(b.masks[0].image.rgba[(10*100+5)*4+3],0);
+ }
+ #[test] fn same_tick_yields_project_geometry_and_can_reject_unsupported_inputs(){
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();p["objects"]=serde_json::json!([p["objects"][0].clone()]);
+    let bytes=serde_json::to_vec(&p).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&data).unwrap());
+    let mut playback=ProjectPlayback::new(scene,data).unwrap();let a=playback.prepare(0.,Default::default()).unwrap();let b=playback.prepare(std::f64::consts::PI/6.,Default::default()).unwrap();
+    assert!((a.points[0].y-13.5).abs()<1e-5);assert!((b.points[0].y-17.).abs()<1e-5);assert_eq!(a.order,[0]);
+    p["modules"]=serde_json::json!([{"type":"mouse","enabled":true}]);let bytes=serde_json::to_vec(&p).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&data).unwrap());
+    assert!(ProjectPlayback::new(scene,data).is_err());
+ }
+}

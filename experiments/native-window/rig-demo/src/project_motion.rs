@@ -27,6 +27,8 @@ impl ProjectMotion {
         instances.play(id).map_err(|e|format!("rig start: {e:?}"))?;
         Ok(Self{instances,id})
     }
+    pub fn pause(&mut self)->Result<(),String>{self.instances.pause(self.id).map_err(|e|format!("rig pause: {e:?}"))}
+    pub fn play(&mut self)->Result<(),String>{self.instances.play(self.id).map_err(|e|format!("rig play: {e:?}"))}
     pub fn tick(&mut self,now:f64,inputs:InputValues)->Result<Frame,String> {
         self.instances.tick(self.id,now,inputs).map_err(|e|format!("rig tick: {e:?}"))?.ok_or_else(||"rig not playing".into())
     }

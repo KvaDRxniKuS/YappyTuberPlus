@@ -37,6 +37,9 @@ unsafe extern "C" {
     #[cfg(surface)] fn host_gpu_scene_clip(first:u32,x:c_int,y:c_int,w:c_int,h:c_int);
     #[cfg(surface)] fn host_gpu_fixture_frame(points:*const f32,count:u32,revision:u64,transform:*const f32)->c_int;
     #[cfg(surface)] fn host_gpu_project(images:*const ProjectImageInput,count:u32,revision:u64,draws:*const native_window_rig_demo::static_project::Draw,draw_count:u32)->c_int;
+    #[cfg(surface)] fn host_gpu_project_frame(points:*const f32,count:u32,revision:u64,transform:*const f32)->c_int;
+    #[cfg(surface)] fn host_gpu_project_order(order:*const u32,count:u32,revision:u64)->c_int;
+    #[cfg(surface)] fn host_gpu_project_masks(updates:*const ProjectMaskInput,count:u32,revision:u64)->c_int;
     #[cfg(surface)] fn host_gpu_fixture_textures(rgba:*const u8,len:usize,enabled:c_int)->c_int;
     #[cfg(surface)] fn host_gpu_reset_timings();
     #[cfg(surface)] fn host_gpu_timings(acquire:*mut f64,present:*mut f64);
@@ -56,6 +59,15 @@ static PROJECT_PREVIEW:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBo
 thread_local! {static PROJECT_SOURCE:std::cell::RefCell<native_window_rig_demo::preview_source::PreviewSource>=std::cell::RefCell::new(Default::default());}
 #[cfg(surface)]
 #[repr(C)] struct ProjectImageInput {rgba:*const u8,width:u32,height:u32}
+#[cfg(surface)]
+#[repr(C)] struct ProjectMaskInput {index:u32,rgba:*const u8,width:u32,height:u32}
+#[cfg(surface)]
+struct ProjectAnimation {playback:native_window_rig_demo::project_playback::ProjectPlayback,frame:native_window_rig_demo::project_playback::PreparedFrame,revision:u64,running:bool,failed:bool}
+#[cfg(surface)]
+thread_local! {
+    static PROJECT_ANIMATION:std::cell::RefCell<Option<ProjectAnimation>>=const {std::cell::RefCell::new(None)};
+    static PROJECT_ANIMATION_ERROR:std::cell::RefCell<Option<String>>=const {std::cell::RefCell::new(None)};
+}
 #[cfg(surface)]
 thread_local! {
     static PROJECT_STATIC:std::cell::RefCell<Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>>=const {std::cell::RefCell::new(None)};
@@ -255,7 +267,24 @@ impl View {
                 let scale=self.fixture_scale.get().or_else(||fixture_preview::initial_scale(fixture,panel));
                 if let Some(scale)=scale {self.fixture_scale.set(Some(scale));}
                 let scale=scale.unwrap_or(1.);
-                if PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {
+                let project_animated=if static_project.is_some() && panel.width>0. && panel.height>0. {
+                    PROJECT_ANIMATION.with(|slot|->Result<bool,String>{
+                        let mut slot=slot.borrow_mut();let Some(animation)=slot.as_mut() else{return Ok(false)};
+                        let transform=fixture_preview::clip_transform(fixture,viewport,panel,scale)?;
+                        let count=u32::try_from(animation.frame.points.len()).map_err(|_|"too many animated vertices")?;
+                        let order_count=u32::try_from(animation.frame.order.len()).map_err(|_|"too many animated draws")?;
+                        if unsafe{host_gpu_project_order(animation.frame.order.as_ptr(),order_count,animation.revision)}==0{return Err("project draw order upload failed".into());}
+                        if unsafe{host_gpu_project_frame(animation.frame.points.as_ptr().cast(),count,animation.revision,transform.as_ptr())}==0{return Err("project frame upload failed".into());}
+                        let masks:Vec<_>=animation.frame.masks.iter().map(|u|ProjectMaskInput{index:u.index,rgba:u.image.rgba.as_ptr(),width:u.image.width,height:u.image.height}).collect();
+                        let mask_count=u32::try_from(masks.len()).map_err(|_|"too many mask updates")?;
+                        if unsafe{host_gpu_project_masks(masks.as_ptr(),mask_count,animation.revision)}==0{return Err("project mask upload failed".into());}
+                        let updates=std::mem::take(&mut animation.frame.masks);animation.playback.commit_masks(updates)?;
+                        Ok(true)
+                    })?
+                } else {false};
+                if project_animated {
+                    // Scene vertices are already shared on the device.
+                } else if PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {
                     let mut cache=self.fixture_cache.borrow_mut();
                     if !cache.as_ref().is_some_and(|v|v.viewport==viewport && v.panel==panel) {
                         let points=if let Some((_,ref scene))=static_project {native_window_rig_demo::static_project::project(scene,viewport,panel,scale)?} else {fixture_preview::project_at_scale(fixture,viewport,panel,scale)?};
@@ -382,7 +411,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         if !windows.iter().any(|w|w.id==e.window_id && w.visible) {return true;}
         if e.kind==18 {
             PROJECT_SOURCE.with(|source|source.borrow_mut().clear());
-            PROJECT_STATIC.with(|source|*source.borrow_mut()=None);
+            PROJECT_STATIC.with(|source|*source.borrow_mut()=None);PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);
             PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);
             for w in windows.iter_mut() {w.view.fixture_mode=false;w.view.fixture_scale.set(None);*w.view.fixture_cache.borrow_mut()=None;w.dirty=true;}
             return true;
@@ -391,14 +420,14 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         let mut path=vec![0u8;131072];
         let chosen=unsafe{host_choose_project(path.as_mut_ptr().cast(),path.len() as c_int)};
         if chosen==0 {return true;}
-        enum Loaded {Fixture,Static(native_window_rig_demo::static_project::StaticProject),Legacy(native_window_rig_demo::fixture_preview::FixtureGeometry)}
+        enum Loaded {Fixture,Static(native_window_rig_demo::static_project::StaticProject,native_window_rig_demo::project_inspect::Inspection),Legacy(native_window_rig_demo::fixture_preview::FixtureGeometry)}
         let result=if chosen<0 {Err("Не удалось открыть системный выбор файла.".to_string())} else {
             let cpath=unsafe{std::ffi::CStr::from_ptr(path.as_ptr().cast())};
             match cpath.to_str() {
                 Ok(path)=>native_window_rig_demo::preview_source::read_file(std::path::Path::new(path)).and_then(|bytes|{
                     if bytes.as_slice()==include_bytes!("../../benchmarks/mesh-stress-100x100.yappy.json") {return Ok(Loaded::Fixture);}
                     match native_window_rig_demo::static_project::from_bytes_at(&bytes,Some(std::path::Path::new(path))) {
-                        Ok(scene)=>Ok(Loaded::Static(scene)),
+                        Ok(scene)=>native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).map(|i|Loaded::Static(scene,i)).map_err(|e|format!("project inspection: {e:?}")),
                         Err(static_error)=>native_window_rig_demo::fixture_preview::from_bytes(&bytes).map(Loaded::Legacy).map_err(|legacy|format!("Изображения: {static_error}. Геометрия: {legacy}")),
                     }
                 }),
@@ -410,22 +439,29 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                 let message=match loaded {
                     Loaded::Fixture=>{
                         if let Err(e)=prepare_fixture() {if let Ok(msg)=std::ffi::CString::new(format!("Тестовый проект не загружен: {e}")) {unsafe{host_preview_notice(1,msg.as_ptr())};}return true;}
-                        PROJECT_SOURCE.with(|s|s.borrow_mut().clear());PROJECT_STATIC.with(|s|*s.borrow_mut()=None);
+                        PROJECT_SOURCE.with(|s|s.borrow_mut().clear());PROJECT_STATIC.with(|s|*s.borrow_mut()=None);PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);
                         PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);
                         c"Тестовый проект: встроенные текстуры и веса состояний. Файл не изменяется."
                     }
-                    Loaded::Static(scene)=>{
+                    Loaded::Static(scene,inspection)=>{
                         let revision=PROJECT_REVISION.with(|r|{let n=r.get().checked_add(1).expect("project revision exhausted");r.set(n);n});
                         if let Err(e)=prepare_project_gpu(revision,&scene) {
                             if let Ok(msg)=std::ffi::CString::new(format!("Предыдущая сцена сохранена. Проект не загружен: {e}")) {unsafe{host_preview_notice(1,msg.as_ptr())};}
                             return true;
                         }
-                        PROJECT_SOURCE.with(|s|s.borrow_mut().clear());PROJECT_STATIC.with(|s|*s.borrow_mut()=Some((revision,std::rc::Rc::new(scene))));
+                        let scene=std::rc::Rc::new(scene);
+                        let animation=native_window_rig_demo::project_playback::ProjectPlayback::new(scene.clone(),inspection).and_then(|mut playback|{
+                            let frame=playback.prepare(0.,Default::default())?;
+                            if frame.points.is_empty(){return Err("empty animated scene".into());}
+                            Ok(ProjectAnimation{playback,frame,revision:1,running:true,failed:false})
+                        }).ok();
+                        let animated=animation.is_some();
+                        PROJECT_SOURCE.with(|s|s.borrow_mut().clear());PROJECT_STATIC.with(|s|*s.borrow_mut()=Some((revision,scene)));PROJECT_ANIMATION.with(|s|*s.borrow_mut()=animation);
                         PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
-                        c"Статический просмотр спрайтов, мешей и PNG. Скрипты, состояния и модули не выполняются; поддерживаются только статические маски-фигуры без растушёвки. Наследование деформации пока ограничено. Файл не изменяется."
+                        if animated {c"Экспериментальная анимация ограниченного проекта: скрипты, меши и маски-фигуры без растушёвки. Не все функции и внешние источники поддерживаются. Файл не изменяется."} else {c"Статический просмотр спрайтов, мешей и PNG. Скрипты, состояния и модули не выполняются; поддерживаются только статические маски-фигуры без растушёвки. Наследование деформации пока ограничено. Файл не изменяется."}
                     }
                     Loaded::Legacy(scene)=>{
-                        PROJECT_SOURCE.with(|s|s.borrow_mut().replace(scene));PROJECT_STATIC.with(|s|*s.borrow_mut()=None);
+                        PROJECT_SOURCE.with(|s|s.borrow_mut().replace(scene));PROJECT_STATIC.with(|s|*s.borrow_mut()=None);PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);
                         PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
                         c"Показана только геометрия rest-мешей. Текстуры, позы, скрипты, состояния и модули не отображаются. Файл проекта не изменяется."
                     }
@@ -540,6 +576,19 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
         }
         Ok(())
     })?;
+    let project_active=sim_active && windows.iter().any(|w|w.active() && w.view.fixture_mode);
+    PROJECT_ANIMATION.with(|slot|->Result<(),String>{
+        if let Some(a)=slot.borrow_mut().as_mut() {
+            if a.running && !project_active {a.playback.pause()?;a.running=false;}
+            else if !a.running && project_active && !a.failed {a.playback.play()?;a.running=true;}
+            if project_active && !a.failed && now>=*next_tick {
+                match a.playback.prepare(now.duration_since(started).as_secs_f64(),Default::default()) {
+                    Ok(frame)=>{a.frame=frame;a.revision=a.revision.checked_add(1).ok_or("project frame revision exhausted")?;}
+                    Err(e)=>{a.failed=true;PROJECT_ANIMATION_ERROR.with(|slot|*slot.borrow_mut()=Some(format!("Анимация остановлена; сохранён последний кадр. {e}")));}
+                }
+            }
+        }Ok(())
+    })?;
     if sim_active && now>=*next_tick {
         let pose=demo.tick(now.duration_since(started).as_secs_f64())?;
         for w in windows.iter_mut().filter(|w|w.active()) {w.view.pose_x=pose;w.dirty=true;}
@@ -557,7 +606,7 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
             let(a,p)=w.api_timings.take();
             let value=|v:Option<f64>|v.map(|x|format!("{x:.2}")).unwrap_or_else(||"n/a".into());
             let backend=unsafe{std::ffi::CStr::from_ptr(host_gpu_backend())}.to_string_lossy();
-            let title=format!("{} | {} {}| Window {} | present {:.1}/s | draw avg/max {:.2}/{:.2} ms | acquire {} ms | present {} ms | retries {}",BUILD_VERSION,backend,if w.view.fixture_mode && PROJECT_STATIC.with(|p|p.borrow().is_some()) {"PROJECT STATIC (NO ANIMATION) "} else if w.view.fixture_mode && PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {"PROJECT REST (NO ASSETS) "} else if w.view.fixture_mode {"MESH STATES + TEXTURES "} else {""},w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,value(a),value(p),report.retries);
+            let title=format!("{} | {} {}| Window {} | present {:.1}/s | draw avg/max {:.2}/{:.2} ms | acquire {} ms | present {} ms | retries {}",BUILD_VERSION,backend,if w.view.fixture_mode && PROJECT_ANIMATION.with(|p|p.borrow().is_some()) {"PROJECT ANIMATION (LIMITED) "} else if w.view.fixture_mode && PROJECT_STATIC.with(|p|p.borrow().is_some()) {"PROJECT STATIC (NO ANIMATION) "} else if w.view.fixture_mode && PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {"PROJECT REST (NO ASSETS) "} else if w.view.fixture_mode {"MESH STATES + TEXTURES "} else {""},w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,value(a),value(p),report.retries);
             if let Ok(title)=std::ffi::CString::new(title) {unsafe{host_set_title(title.as_ptr())};}
         }
         w.dirty=!drawn;
@@ -598,6 +647,16 @@ fn main()->Result<(),String> {
         let projected=native_window_rig_demo::fixture_preview::project(&fixture,[800.,600.],native_window_rig_demo::fixture_preview::Panel{x:320.,y:0.,width:480.,height:600.})?;
         println!("Fixture geometry: meshes={}, triangles={}, projected vertices={}; no textures, scripts, poses, GPU or files tested",fixture.meshes,fixture.triangles.len()/3,projected.len());
         return Ok(());
+    }
+    if args.first().is_some_and(|s|s=="--animation-check") {
+        if args.len()!=2 {return Err("usage: --animation-check <file.yappy.json>".into());}
+        let path=std::path::Path::new(&args[1]);let inspection=native_window_rig_demo::project_inspect::inspect_file(path).map_err(|e|format!("project inspection: {e:?}"))?;
+        let scene=std::rc::Rc::new(native_window_rig_demo::static_project::from_inspection_at(&inspection,Some(path))?);
+        let mut playback=native_window_rig_demo::project_playback::ProjectPlayback::new(scene,inspection)?;
+        let mut first=playback.prepare(0.,Default::default())?;playback.commit_masks(std::mem::take(&mut first.masks))?;
+        let second=playback.prepare(std::f64::consts::PI/6.,Default::default())?;
+        let changed=first.points.iter().zip(&second.points).filter(|(a,b)|a.x!=b.x||a.y!=b.y).count();
+        println!("Limited animation CPU check: draws={}, vertices={}, changed={}; no GUI, GPU or file modifications",second.order.len(),second.points.len(),changed);return Ok(());
     }
     if args.first().is_some_and(|s|s=="--motion-check") {
         if args.len()!=2 {return Err("usage: --motion-check <file.yappy.json>".into());}
@@ -699,6 +758,10 @@ fn main()->Result<(),String> {
     loop {
         #[cfg(surface)]
         let animating=surface_frame(&mut windows,&mut demo,started,&mut next_tick,sim_active,&mut metrics)?;
+        #[cfg(surface)]
+        if let Some(message)=PROJECT_ANIMATION_ERROR.with(|slot|slot.borrow_mut().take()) {
+            if let Ok(message)=std::ffi::CString::new(message){unsafe{host_preview_notice(1,message.as_ptr())};}
+        }
         #[cfg(not(surface))]
         let animating={
             let now=Instant::now();let mut animating=false;

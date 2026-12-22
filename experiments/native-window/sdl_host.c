@@ -56,8 +56,8 @@ typedef struct {const uint8_t *rgba;uint32_t width,height;} ProjectImageInput;
 typedef struct {uint32_t first,count,image,mask;} ProjectDraw;
 int surface_project(void *ctx,const ProjectImageInput *images,uint32_t count,uint64_t revision,const ProjectDraw *draws,uint32_t draw_count);
 int host_gpu_project(const ProjectImageInput *images,uint32_t count,uint64_t revision,const ProjectDraw *draws,uint32_t draw_count){return selected?surface_project(selected->surface,images,count,revision,draws,draw_count):0;}
-int surface_project_order(void *ctx,const uint32_t *order,uint32_t count);
-int host_gpu_project_order(const uint32_t *order,uint32_t count) {return selected?surface_project_order(selected->surface,order,count):0;}
+int surface_project_order(void *ctx,const uint32_t *order,uint32_t count,uint64_t revision);
+int host_gpu_project_order(const uint32_t *order,uint32_t count,uint64_t revision) {return selected?surface_project_order(selected->surface,order,count,revision):0;}
 typedef struct {uint32_t index;const uint8_t *rgba;uint32_t width,height;} ProjectMaskUpdate;
 int surface_project_masks(void *ctx,const ProjectMaskUpdate *updates,uint32_t count,uint64_t revision);
 int host_gpu_project_masks(const ProjectMaskUpdate *updates,uint32_t count,uint64_t revision) {return selected?surface_project_masks(selected->surface,updates,count,revision):0;}

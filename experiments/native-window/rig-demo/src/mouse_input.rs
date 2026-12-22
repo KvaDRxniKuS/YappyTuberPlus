@@ -1,0 +1,59 @@
+//! Platform-independent mouse module mapping. Screen data must be sampled by
+//! the host; this module does not install a global hook or choose monitors.
+use rig_core::InputValues;
+use serde_json::Value;
+use std::collections::{BTreeMap,HashSet};
+#[derive(Clone,Copy,Debug)] pub struct Rect {pub x:f64,pub y:f64,pub width:f64,pub height:f64}
+#[derive(Default)] pub struct MouseSample {pub x:f64,pub y:f64,pub dx:f64,pub dy:f64,pub wheel:f64,pub buttons:BTreeMap<String,f64>}
+struct Module {name:String,space:String,monitor:i32,offset_x:f64,offset_y:f64,invert_y:bool,disabled:HashSet<String>,buttons:Vec<(String,String)>}
+pub struct MouseInputs {modules:Vec<Module>}
+pub struct Screen<'a> {pub window:Rect,pub scene:Option<Rect>,pub monitors:&'a [(i32,bool,Rect)]}
+fn signed(v:f64,start:f64,size:f64,offset:f64)->f64 {
+    if !v.is_finite()||!start.is_finite()||!size.is_finite()||size<=0.{return 0.;}
+    let origin=start+size*((offset.clamp(-1.,1.)+1.)/2.);
+    if v>=origin {let span=start+size-origin;if span>0.{((v-origin)/span).clamp(0.,1.)}else{0.}}
+    else {let span=origin-start;if span>0.{((v-origin)/span).clamp(-1.,0.)}else{0.}}
+}
+fn numeric(v:Option<&Value>,default:f64)->f64 {v.and_then(|v|v.as_f64().or_else(||v.as_str().and_then(|s|s.trim().parse().ok()))).filter(|v|v.is_finite()).unwrap_or(default)}
+impl MouseInputs {
+ pub fn compile(raw:&Value)->Result<Self,String> {
+    let mut modules=Vec::new();let mut names=HashSet::new();let empty=vec![];
+    for m in raw.get("modules").and_then(Value::as_array).unwrap_or(&empty) {
+        if m.get("type").and_then(Value::as_str)!=Some("mouse"){continue;}
+        if !m.get("enabled").and_then(Value::as_bool).ok_or("mouse: missing enabled flag")?{continue;}
+        let name=m.get("name").and_then(Value::as_str).filter(|s|!s.is_empty()).ok_or("mouse: invalid name")?.to_owned();
+        if !names.insert(name.clone()){return Err("mouse: duplicate module name".into());}
+        let c=m.get("config").filter(|v|v.is_object()).ok_or("mouse: invalid config")?;
+        let space=match c.get("space").and_then(Value::as_str){Some("window")=>"window",Some("scene")=>"scene",_=>"monitor"}.to_owned();
+        let monitor=numeric(c.get("monitor"),0.);if monitor.fract()!=0.||monitor<i32::MIN as f64||monitor>i32::MAX as f64{return Err("mouse: invalid monitor".into());}let monitor=monitor as i32;let offset_x=numeric(c.get("offsetX"),0.);let offset_y=numeric(c.get("offsetY"),0.);let invert_y=c.get("invertY").and_then(Value::as_bool)==Some(true);
+        let disabled=m.get("disabledInputs").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+        let mut buttons=Vec::new();let mut seen_names=HashSet::new();let mut seen_buttons=HashSet::new();
+        if let Some(raw_buttons)=c.get("buttons").and_then(Value::as_array){for b in raw_buttons {
+            let button=b.get("button").and_then(Value::as_str).unwrap_or("").trim();let name=b.get("name").and_then(Value::as_str).unwrap_or("").trim();
+            if !button.is_empty()&&!name.is_empty()&&seen_names.insert(name.to_owned())&&seen_buttons.insert(button.to_owned()){buttons.push((name.to_owned(),button.to_owned()));}
+        }}
+        modules.push(Module{name,space,monitor,offset_x,offset_y,invert_y,disabled,buttons});
+    }Ok(Self{modules})
+ }
+ /// Writes one input snapshot. Only explicitly enabled channels are emitted.
+ pub fn apply(&self,sample:Option<&MouseSample>,screen:Option<&Screen<'_>>,inputs:&mut InputValues) {
+    for m in &self.modules {
+        let area=screen.map(|s|match m.space.as_str(){"window"=>s.window,"scene"=>s.scene.unwrap_or(s.window),_=>s.monitors.iter().find(|(i,_,_)|*i==m.monitor).or_else(||s.monitors.iter().find(|(_,p,_)|*p)).or_else(||s.monitors.first()).map(|(_,_,r)|*r).unwrap_or(s.window)});
+        let mut set=|name:&str,v:f64|{if !m.disabled.contains(name){inputs.values.insert(format!("{}.{}",m.name,name),if v.is_finite(){v}else{0.});}};
+        let sx=sample.map_or(0.,|s|area.map_or(0.,|r|signed(s.x,r.x,r.width,m.offset_x)));let sy=sample.map_or(0.,|s|area.map_or(0.,|r|signed(s.y,r.y,r.height,m.offset_y)));
+        set("x",sx);set("y",if m.invert_y{-sy}else{sy});set("dx",sample.map_or(0.,|s|s.dx));set("dy",sample.map_or(0.,|s|if m.invert_y{-s.dy}else{s.dy}));set("wheel",sample.map_or(0.,|s|s.wheel));
+        for button in ["left","right","middle"] {set(button,sample.and_then(|s|s.buttons.get(button)).copied().unwrap_or(0.));}
+        // The frontend reads custom entries by their exposed input name.
+        for (name,_) in &m.buttons {set(name,sample.and_then(|s|s.buttons.get(name)).copied().unwrap_or(0.));}
+    }
+ }
+}
+#[cfg(test)] mod tests {
+ use super::*;
+ #[test] fn shifted_origin_inverted_y_and_monitor_fallback(){
+    let p=serde_json::json!({"modules":[{"type":"mouse","name":"cursor","enabled":true,"config":{"space":"monitor","monitor":"7","offsetX":0.5,"invertY":true,"buttons":[]},"disabledInputs":["wheel"]}]});
+    let m=MouseInputs::compile(&p).unwrap();let monitor=Rect{x:100.,y:0.,width:200.,height:100.};let monitors=[(0,true,monitor)];let screen=Screen{window:monitor,scene:None,monitors:&monitors};
+    let sample=MouseSample{x:150.,y:100.,dy:3.,..Default::default()};let mut inputs=InputValues::default();m.apply(Some(&sample),Some(&screen),&mut inputs);
+    assert!((inputs.values["cursor.x"]+2./3.).abs()<1e-9);assert_eq!(inputs.values["cursor.y"],-1.);assert_eq!(inputs.values["cursor.dy"],-3.);assert!(!inputs.values.contains_key("cursor.wheel"));
+ }
+}

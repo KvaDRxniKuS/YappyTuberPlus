@@ -30,7 +30,8 @@ typedef struct SharedGpu {
     WGPUTexture fixture_texture;WGPUTextureView fixture_view;int fixture_ready;
     WGPUBuffer fixture_vertices;uint64_t fixture_revision;
     ProjectImage *project_images;uint32_t project_count;uint64_t project_revision;
-    WGPUBuffer project_vertices;uint32_t project_vertex_capacity;uint64_t project_frame_revision,project_mask_revision;
+    WGPUBuffer project_vertices;uint32_t project_vertex_capacity;uint64_t project_frame_revision,project_mask_revision,project_order_revision;
+    const uint32_t *project_order_source;uint32_t project_order_count;
 #ifdef NATIVE_PROBE_QUEUE_GATE
     ProbeQueueGate queue_gate;
 #endif
@@ -487,7 +488,7 @@ int surface_project(void *ctx,const ProjectImageInput *images,uint32_t count,uin
             WGPUTexelCopyBufferLayout layout=WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;layout.bytesPerRow=w*4;layout.rowsPerImage=h;WGPUExtent3D extent={w,h,1};
             wgpuQueueWriteTexture(g->queue,&dst,images[i].rgba,(size_t)w*h*4,&layout,&extent);
         }
-        release_project_images(s->project_images,s->project_count);s->project_images=next;s->project_count=count;s->project_revision=revision;s->project_frame_revision=0;s->project_mask_revision=0;
+        release_project_images(s->project_images,s->project_count);s->project_images=next;s->project_count=count;s->project_revision=revision;s->project_frame_revision=0;s->project_mask_revision=0;s->project_order_revision=0;s->project_order_source=NULL;s->project_order_count=0;
     }
     if(s->project_count!=count)return 0;
     for(uint32_t i=0;i<draw_count;i++)if(draws[i].image>=count || draws[i].mask>=count || draws[i].first%3 || draws[i].count%3)return 0;
@@ -531,11 +532,15 @@ int surface_project_frame(void *ctx,const float *points,uint32_t count,uint64_t 
     wgpuQueueWriteBuffer(g->queue,g->project_transform,0,transform,16);g->project_frame_count=count;g->project_has_frame=1;return 1;
 }
 /* order borrows a complete permutation until the next draw on this window. */
-int surface_project_order(void *ctx,const uint32_t *order,uint32_t count) {
-    Gpu *g=ctx;if(!g||!g->project_enabled||count!=g->project_draw_count||(count&&!order))return 0;
-    uint8_t *seen=count?calloc((size_t)count,1):NULL;if(count&&!seen)return 0;
-    for(uint32_t i=0;i<count;i++){if(order[i]>=count||seen[order[i]]){free(seen);return 0;}seen[order[i]]=1;}
-    free(seen);g->project_order=order;return 1;
+int surface_project_order(void *ctx,const uint32_t *order,uint32_t count,uint64_t revision) {
+    Gpu *g=ctx;if(!g||!g->shared||!g->project_enabled||!revision||count!=g->project_draw_count||(count&&!order))return 0;
+    SharedGpu *s=g->shared;
+    if(s->project_order_revision!=revision||s->project_order_source!=order||s->project_order_count!=count){
+        uint8_t *seen=count?calloc((size_t)count,1):NULL;if(count&&!seen)return 0;
+        for(uint32_t i=0;i<count;i++){if(order[i]>=count||seen[order[i]]){free(seen);return 0;}seen[order[i]]=1;}
+        free(seen);s->project_order_revision=revision;s->project_order_source=order;s->project_order_count=count;
+    }
+    g->project_order=order;return 1;
 }
 /* Validate the complete update before writing any texture. As with all queue
  * writes, asynchronous device loss must still be handled by the caller. */
