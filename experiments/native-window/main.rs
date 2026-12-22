@@ -329,6 +329,8 @@ impl View {
             for row in &list.rows {nodes.push(node(row.index as u64+2,Some(0),row.bounds,PointerBehavior::PassThrough));}
             let list_layout=Layout::new(layout.viewport(),nodes).map_err(|e|format!("invalid object list: {e:?}"))?;
             let mut list_commands=vec![Rectangle{node:0,color:[0.13,0.17,0.22,1.]}];
+            let full=project_panel_bounds(self);
+            let show_properties=full.height-panel.height>=260.;
             let mut text=String::new();
             PROJECT_ANIMATION.with(|slot| {
                 let mut slot=slot.borrow_mut();if let Some(a)=slot.as_mut() {let visibility=a.playback.preview_visibility();
@@ -337,10 +339,14 @@ impl View {
                         list_commands.push(Rectangle{node:j+1,color:if selected {[0.25,0.37,0.50,1.]}else if j%2==0 {[0.17,0.21,0.27,1.]}else{[0.14,0.18,0.24,1.]}});
                         text.push_str(if !can_toggle {"[ ] "}else if hidden {"[-] "}else{"[+] "});text.push(expand);text.push(' ');text.push_str(&label);text.push('\n');
                     }}
+                    if show_properties {
+                        for _ in list.rows.len()..list.capacity {text.push('\n');}
+                        for line in a.playback.property_lines() {text.push_str(&line);text.push('\n');}
+                    }
                 }
             });
             vertices.extend(rectangles(&list_layout,&list_commands).map_err(|e|format!("invalid list geometry: {e:?}"))?);
-            panel_text=Some((panel,text));
+            panel_text=Some((full,text));
         }
         let scene_first=u32::try_from(vertices.len()).map_err(|_|"too many UI vertices")?;
         let mut scene_clip=(0,0,0,0);
@@ -433,11 +439,17 @@ impl View {
     }
 }
 #[cfg(surface)]
+fn project_panel_bounds(view:&View)->Rect {
+    let (_,bounds)=view.layout();let left=bounds[0];
+    rect(left.x+8.,82.,(left.width-16.).clamp(0.,4096.),(left.height-90.).clamp(0.,4096.))
+}
+#[cfg(surface)]
 fn project_list(view:&View)->Option<(Rect,native_ui_core::object_list::List)> {
     if !view.fixture_mode {return None;}
     let count=PROJECT_ANIMATION.with(|slot|slot.borrow_mut().as_mut().filter(|a|a.running && !a.failed).map(|a|a.playback.preview_visibility().row_count()))?;
-    let (_,bounds)=view.layout();let left=*bounds.first()?;
-    let panel=rect(left.x+8.,82.,(left.width-16.).clamp(0.,4096.),(left.height-90.).clamp(0.,4096.));
+    let full=project_panel_bounds(view);
+    let height=if full.height>=390. {((full.height-260.)/26.).floor()*26.} else {full.height};
+    let panel=rect(full.x,full.y,full.width,height);
     let list=native_ui_core::object_list::List::new(panel,count,view.list_scroll.get(),26.);
     view.list_scroll.set(list.offset);Some((panel,list))
 }

@@ -228,3 +228,10 @@ the original's static group bounds, this approximation follows the evaluated
 frame. Singular group transforms, empty groups, missing frame data, unsupported/deformed shapes or
 descendants that cannot be evaluated do not produce a group outline. These
 are visual aids, not editable handles; Bezier bounds may be conservative.
+
+Read-only properties: beneath the tree on sufficiently tall windows, select an
+object to see base values from the project (not current animated values): name,
+ID/type, position, rotation, dimensions, scale, skew, pivot, opacity, visibility
+and parent ID. Narrow text may be clipped; the property area is hidden when the
+window is too short. It has no editing controls and does not modify files.
+The tree has less vertical space; mouse wheel scrolls only over the tree.
