@@ -1,7 +1,7 @@
-//! Read-only decoding of embedded PNG resources for the native project preview.
-//! This is not yet a renderer or support for scripts, sidecars, or other formats.
+//! Read-only decoding of embedded and sidecar PNG resources for the native preview.
+//! This is not general project playback or support for other image formats.
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use std::{collections::HashMap,io::Cursor,rc::Rc};
+use std::{collections::{HashMap,HashSet},io::{Cursor,Read},path::{Path,PathBuf},rc::Rc};
 use crate::project_inspect::Inspection;
 
 const MAX_ENCODED:usize=32*1024*1024;
@@ -18,6 +18,9 @@ fn decode(source:&str)->Result<Image,&'static str> {
     let encoded=source.strip_prefix("data:image/png;base64,").ok_or("only embedded PNG images are supported")?;
     if encoded.len()>MAX_ENCODED{return Err("encoded image exceeds preview memory budget");}
     let bytes=STANDARD.decode(encoded).map_err(|_|"invalid base64 image")?;
+    decode_png(bytes)
+}
+fn decode_png(bytes:Vec<u8>)->Result<Image,&'static str>{
     let mut decoder=png::Decoder::new_with_limits(Cursor::new(bytes),png::Limits{bytes:MAX_IMAGE_BYTES});
     decoder.set_transformations(png::Transformations::EXPAND|png::Transformations::STRIP_16);
     let mut reader=decoder.read_info().map_err(|_|"invalid PNG image")?;
@@ -37,14 +40,65 @@ fn decode(source:&str)->Result<Image,&'static str> {
     }
     if rgba.len()!=rgba_len{return Err("invalid PNG pixel data");}Ok(Image{width,height,rgba})
 }
+struct AssetEntry {file:String,mime:String,size:u64}
+struct Sidecar {dir:PathBuf,entries:HashMap<String,AssetEntry>}
+fn ordinary(path:&Path,want_dir:bool)->Result<std::fs::Metadata,&'static str>{
+    let metadata=std::fs::symlink_metadata(path).map_err(|_|"папка ресурсов, индекс или файл отсутствует либо недоступен")?;
+    if crate::project_inspect::is_link(&metadata) {return Err("ссылки и reparse points в папке ресурсов не поддерживаются");}
+    if (want_dir && !metadata.is_dir()) || (!want_dir && !metadata.is_file()) {return Err("неверный тип файла ресурсов");}Ok(metadata)
+}
+fn read_file(path:&Path,limit:usize)->Result<Vec<u8>,&'static str>{
+    let metadata=ordinary(path,false)?;if metadata.len()>limit as u64{return Err("файл ресурсов превышает бюджет памяти");}
+    let mut options=std::fs::OpenOptions::new();options.read(true);
+    // Do not follow a last-component reparse point on Windows. Parent directory
+    // metadata is checked separately; this does not promise a race-free sandbox.
+    #[cfg(windows)] {use std::os::windows::fs::OpenOptionsExt;options.custom_flags(0x0020_0000);}
+    let file=options.open(path).map_err(|_|"файл ресурсов недоступен")?;
+    let opened=file.metadata().map_err(|_|"файл ресурсов недоступен")?;
+    if crate::project_inspect::is_link(&opened)||!opened.is_file(){return Err("ссылки в папке ресурсов не поддерживаются");}
+    let mut bytes=Vec::new();file.take(limit as u64+1).read_to_end(&mut bytes).map_err(|_|"ошибка чтения ресурса")?;
+    if bytes.len()>limit{return Err("файл ресурсов превышает бюджет памяти");}Ok(bytes)
+}
+impl Sidecar {
+    fn open(project:&Path)->Result<Self,&'static str>{
+        let dir=crate::project_inspect::sidecar_dir(project).map_err(|_|"неверное имя проекта")?;
+        if !dir.exists(){return Err("не найдена папка <имя>.assets рядом с файлом проекта");}ordinary(&dir,true)?;
+        let index=read_file(&dir.join("index.json"),8*1024*1024)?;
+        let v:serde_json::Value=serde_json::from_slice(&index).map_err(|_|"неверный index.json ресурсов")?;
+        if v.get("version").and_then(|v|v.as_u64())!=Some(1){return Err("неподдерживаемая версия index.json ресурсов");}
+        let entries=v.get("assets").and_then(|v|v.as_array()).ok_or("неверный index.json ресурсов")?;
+        let(mut parsed,mut names)=(HashMap::new(),HashSet::new());
+        for e in entries {
+            let id=e.get("id").and_then(|x|x.as_str()).filter(|x|!x.is_empty()).ok_or("неверный id ресурса")?;
+            let file=e.get("file").and_then(|x|x.as_str()).filter(|x|crate::project_inspect::safe_asset_filename(x)).ok_or("небезопасное имя файла ресурса")?;
+            let mime=e.get("mime").and_then(|x|x.as_str()).ok_or("неверный тип ресурса")?;
+            let size=e.get("size").and_then(|x|x.as_u64()).ok_or("неверный размер ресурса")?;
+            if !names.insert(file.to_ascii_lowercase()) || parsed.insert(id.to_string(),AssetEntry{file:file.to_string(),mime:mime.to_string(),size}).is_some(){return Err("повтор id или имени файла в index.json");}
+        }
+        Ok(Self{dir,entries:parsed})
+    }
+    fn image(&self,id:&str)->Result<Image,&'static str>{
+        let e=self.entries.get(id).ok_or("ресурс отсутствует в index.json")?;
+        if e.mime!="image/png" {return Err("пока поддерживаются только PNG изображения");}
+        if e.size>MAX_ENCODED as u64{return Err("файл PNG превышает бюджет памяти");}
+        ordinary(&self.dir,true)?;let bytes=read_file(&self.dir.join(&e.file),MAX_ENCODED)?;
+        if bytes.len() as u64!=e.size{return Err("размер файла ресурса не совпадает с index.json");}decode_png(bytes)
+    }
+}
 /// No partial result on failure. The caller retains ownership of the source file.
-pub fn embedded_pngs(inspection:&Inspection)->Result<ProjectImages,ImageError>{
+pub fn embedded_pngs(inspection:&Inspection)->Result<ProjectImages,ImageError>{project_pngs(inspection,None)}
+pub fn project_pngs(inspection:&Inspection,project:Option<&Path>)->Result<ProjectImages,ImageError>{
     let objects=inspection.raw()["objects"].as_array().expect("inspection validates objects");
-    let mut images=Vec::with_capacity(objects.len());let mut cache:HashMap<&str,Rc<Image>>=HashMap::new();let mut total=0usize;
+    let mut images=Vec::with_capacity(objects.len());let mut cache:HashMap<&str,Rc<Image>>=HashMap::new();let mut total=0usize;let mut sidecar=None;
     for (i,object) in objects.iter().enumerate() {
         let source=match object.get("image") {None|Some(serde_json::Value::Null)=>{images.push(None);continue},Some(v)=>v.as_str().filter(|s|!s.is_empty()).ok_or(ImageError{object:i,reason:"invalid image reference"})?};
         let image=if let Some(image)=cache.get(source) {image.clone()} else {
-            let image=Rc::new(decode(source).map_err(|reason|ImageError{object:i,reason})?);
+            let decoded=if let Some(id)=source.strip_prefix("asset:") {
+                let path=project.ok_or(ImageError{object:i,reason:"для asset: нужна папка <имя>.assets рядом с проектом"})?;
+                if sidecar.is_none(){sidecar=Some(Sidecar::open(path).map_err(|reason|ImageError{object:i,reason})?);}
+                sidecar.as_ref().expect("initialized").image(id)
+            }else{decode(source)};
+            let image=Rc::new(decoded.map_err(|reason|ImageError{object:i,reason})?);
             total=total.checked_add(image.rgba.len()).filter(|n|*n<=MAX_TOTAL_BYTES).ok_or(ImageError{object:i,reason:"project images exceed preview memory budget"})?;
             cache.insert(source,image.clone());image
         };
@@ -62,10 +116,31 @@ pub fn embedded_pngs(inspection:&Inspection)->Result<ProjectImages,ImageError>{
         for (i,image) in result.images.iter().enumerate(){let image=image.as_ref().unwrap();assert_eq!((image.width,image.height),(64,64));assert_eq!(&image.rgba[..],&expected[i*16384..(i+1)*16384]);}
     }
     #[test] fn rejects_invalid_and_unsupported_instead_of_partial_output() {
-        for (source,reason) in [("asset:a","only embedded PNG images are supported"),("data:image/png;base64,!!","invalid base64 image"),("data:image/png;base64,AAAA","invalid PNG image")] {
+        for (source,reason) in [("asset:a","для asset: нужна папка <имя>.assets рядом с проектом"),("data:image/png;base64,!!","invalid base64 image"),("data:image/png;base64,AAAA","invalid PNG image")] {
             let value=serde_json::json!({"objects":[{"image":null},{"image":source}]});let bytes=serde_json::to_vec(&value).unwrap();let i=crate::project_inspect::inspect_reader(&bytes[..]).unwrap();
             assert_eq!(embedded_pngs(&i).unwrap_err(),ImageError{object:1,reason});
         }
+    }
+    #[test] fn sidecar_png_loads_read_only_and_rejects_bad_indexes() {
+        use std::sync::atomic::{AtomicU64,Ordering};static NEXT:AtomicU64=AtomicU64::new(0);
+        let root=std::env::temp_dir().join(format!("yappy-png-sidecar-{}-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),NEXT.fetch_add(1,Ordering::Relaxed)));
+        std::fs::create_dir(&root).unwrap();let project=root.join("модель.yappy.json");let dir=root.join("модель.assets");
+        let p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+        let source=p["objects"][0]["image"].as_str().unwrap().strip_prefix("data:image/png;base64,").unwrap();let png=STANDARD.decode(source).unwrap();
+        let raw=serde_json::to_vec(&serde_json::json!({"objects":[{"image":"asset:one"},{"image":"asset:one"}]})).unwrap();std::fs::write(&project,&raw).unwrap();
+        let inspection=crate::project_inspect::inspect_reader(&raw[..]).unwrap();
+        assert!(project_pngs(&inspection,Some(&project)).unwrap_err().reason.contains("не найдена папка"));
+        std::fs::create_dir(&dir).unwrap();std::fs::write(dir.join("one.png"),&png).unwrap();
+        let entry=serde_json::json!({"id":"one","file":"one.png","size":png.len(),"name":"one.png","mime":"image/png"});
+        let index=serde_json::to_vec(&serde_json::json!({"version":1,"assets":[entry]})).unwrap();std::fs::write(dir.join("index.json"),&index).unwrap();
+        let images=project_pngs(&inspection,Some(&project)).unwrap();assert_eq!(images.unique,1);assert_eq!(images.images[0].as_ref().unwrap().rgba.len(),64*64*4);
+        assert_eq!(std::fs::read(&project).unwrap(),raw);assert_eq!(std::fs::read(dir.join("one.png")).unwrap(),png);assert_eq!(std::fs::read(dir.join("index.json")).unwrap(),index);
+        let mut invalid:serde_json::Value=serde_json::from_slice(&index).unwrap();invalid["assets"][0]["file"]="../outside.png".into();std::fs::write(dir.join("index.json"),serde_json::to_vec(&invalid).unwrap()).unwrap();
+        assert!(project_pngs(&inspection,Some(&project)).unwrap_err().reason.contains("небезопасное"));
+        invalid["assets"][0]["file"]="one.png".into();invalid["assets"][0]["size"]=0.into();std::fs::write(dir.join("index.json"),serde_json::to_vec(&invalid).unwrap()).unwrap();
+        assert!(project_pngs(&inspection,Some(&project)).unwrap_err().reason.contains("размер"));
+        #[cfg(unix)] {use std::os::unix::fs::symlink;std::fs::remove_file(dir.join("one.png")).unwrap();symlink(&project,dir.join("one.png")).unwrap();invalid["assets"][0]["size"]=png.len().into();std::fs::write(dir.join("index.json"),serde_json::to_vec(&invalid).unwrap()).unwrap();assert!(project_pngs(&inspection,Some(&project)).unwrap_err().reason.contains("ссылки"));}
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test] fn identical_images_share_one_decoded_allocation() {
         let value:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let img=value["objects"][0]["image"].clone();

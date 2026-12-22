@@ -397,7 +397,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
             match cpath.to_str() {
                 Ok(path)=>native_window_rig_demo::preview_source::read_file(std::path::Path::new(path)).and_then(|bytes|{
                     if bytes.as_slice()==include_bytes!("../../benchmarks/mesh-stress-100x100.yappy.json") {return Ok(Loaded::Fixture);}
-                    match native_window_rig_demo::static_project::from_bytes(&bytes) {
+                    match native_window_rig_demo::static_project::from_bytes_at(&bytes,Some(std::path::Path::new(path))) {
                         Ok(scene)=>Ok(Loaded::Static(scene)),
                         Err(static_error)=>native_window_rig_demo::fixture_preview::from_bytes(&bytes).map(Loaded::Legacy).map_err(|legacy|format!("Изображения: {static_error}. Геометрия: {legacy}")),
                     }
@@ -422,7 +422,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                         }
                         PROJECT_SOURCE.with(|s|s.borrow_mut().clear());PROJECT_STATIC.with(|s|*s.borrow_mut()=Some((revision,std::rc::Rc::new(scene))));
                         PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
-                        c"Статический просмотр спрайтов и встроенных PNG. Скрипты, состояния и модули не выполняются. Другие виды объектов и меши не поддерживаются. Файл не изменяется."
+                        c"Статический просмотр спрайтов и PNG. Скрипты, состояния и модули не выполняются. Другие виды объектов и меши не поддерживаются. Файл не изменяется."
                     }
                     Loaded::Legacy(scene)=>{
                         PROJECT_SOURCE.with(|s|s.borrow_mut().replace(scene));PROJECT_STATIC.with(|s|*s.borrow_mut()=None);
@@ -602,7 +602,7 @@ fn main()->Result<(),String> {
     if args.first().is_some_and(|s|s=="--static-check") {
         if args.len()!=2 {return Err("usage: --static-check <file.yappy.json>".into());}
         let inspection=native_window_rig_demo::project_inspect::inspect_file(std::path::Path::new(&args[1])).map_err(|e|format!("project inspection: {e:?}"))?;
-        let scene=native_window_rig_demo::static_project::from_inspection(&inspection)?;
+        let scene=native_window_rig_demo::static_project::from_inspection_at(&inspection,Some(std::path::Path::new(&args[1])))?;
         println!("Static sprites only: draws={}, unique images={}, vertices={}; no animation, GPU or project files modified",scene.draws.len(),scene.images.len(),scene.geometry.triangles.len());return Ok(());
     }
     if args.first().is_some_and(|s|s=="--inspect-project" || s=="--inspect-meshes" || s=="--inspect-sidecar" || s=="--inspect-images") {
@@ -623,8 +623,8 @@ fn main()->Result<(),String> {
             println!("References include unknown object fields; matching sizes do not verify contents or actual usability.");
         }
         if args[0]=="--inspect-images" {
-            let images=native_window_rig_demo::project_images::embedded_pngs(&data).map_err(|e|format!("embedded image inspection failed: object {}: {}",e.object,e.reason))?;
-            println!("Read-only embedded PNG decoding: objects with images={}, unique images={}, decoded RGBA bytes={}; no sidecars or other formats",images.images.iter().filter(|v|v.is_some()).count(),images.unique,images.decoded_bytes);
+            let images=native_window_rig_demo::project_images::project_pngs(&data,Some(std::path::Path::new(&args[1]))).map_err(|e|format!("embedded image inspection failed: object {}: {}",e.object,e.reason))?;
+            println!("Read-only PNG decoding: objects with images={}, unique images={}, decoded RGBA bytes={}; embedded and indexed sidecar PNG only",images.images.iter().filter(|v|v.is_some()).count(),images.unique,images.decoded_bytes);
         } else {println!("No asset contents opened.");}
         println!("No project saved, model rendered, compatibility established, or modules evaluated.");
         return Ok(());

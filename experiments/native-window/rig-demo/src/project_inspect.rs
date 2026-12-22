@@ -125,7 +125,7 @@ pub struct SidecarSummary {
 #[derive(Debug,PartialEq,Eq)]
 pub enum SidecarError { Io(io::ErrorKind), InvalidPath, LinkRejected, TooLarge, InvalidJson,
     UnsupportedVersion, InvalidIndex, InvalidFileName, DuplicateId, DuplicateFile }
-fn sidecar_dir(project:&Path)->Result<std::path::PathBuf,SidecarError> {
+pub(crate) fn sidecar_dir(project:&Path)->Result<std::path::PathBuf,SidecarError> {
     let name=project.file_name().and_then(|x|x.to_str()).ok_or(SidecarError::InvalidPath)?;
     // Match src-tauri's asset_dir, including the successive suffix removals.
     let stem=name.strip_suffix(".yappy.json").unwrap_or(name);
@@ -133,7 +133,7 @@ fn sidecar_dir(project:&Path)->Result<std::path::PathBuf,SidecarError> {
     let parent=project.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     Ok(parent.join(format!("{stem}.assets")))
 }
-fn is_link(meta:&std::fs::Metadata)->bool {
+pub(crate) fn is_link(meta:&std::fs::Metadata)->bool {
     if meta.file_type().is_symlink(){return true;}
     #[cfg(windows)] {use std::os::windows::fs::MetadataExt; if meta.file_attributes() & 0x400 != 0 {return true;}}
     false
@@ -146,7 +146,7 @@ fn reference_ids(v:&Value,ids:&mut std::collections::BTreeSet<String>) {
         _=>{},
     }
 }
-fn safe_asset_filename(name:&str)->bool {
+pub(crate) fn safe_asset_filename(name:&str)->bool {
     // Writer generates ASCII alphanumerics, '-' and '_' plus a single extension.
     if name.is_empty() || name.contains("..") || name.ends_with('.') ||
        !name.bytes().all(|b|b.is_ascii_alphanumeric() || matches!(b,b'-'|b'_'|b'.')) {return false;}

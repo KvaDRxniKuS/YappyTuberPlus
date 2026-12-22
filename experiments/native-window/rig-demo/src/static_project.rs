@@ -30,7 +30,8 @@ fn frontness(a:&[usize],b:&[usize])->Ordering{
     for (x,y) in a.iter().zip(b) {if x!=y{return y.cmp(x);}}
     a.len().cmp(&b.len())
 }
-pub fn from_inspection(inspection:&Inspection)->Result<StaticProject,String>{
+pub fn from_inspection(inspection:&Inspection)->Result<StaticProject,String>{from_inspection_at(inspection,None)}
+pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path>)->Result<StaticProject,String>{
     if !matches!(inspection.summary().version,Some(6|9)){return Err("static preview supports project format 6 or 9".into());}
     let raw=inspection.raw();let cw=num(&raw["canvas"],"width")?;let ch=num(&raw["canvas"],"height")?;
     if cw<=0.||ch<=0.||cw>f32::MAX as f64||ch>f32::MAX as f64{return Err("invalid canvas".into());}
@@ -40,7 +41,7 @@ pub fn from_inspection(inspection:&Inspection)->Result<StaticProject,String>{
     let parents=objects.iter().map(|o|parent_index(o,&ids)).collect::<Result<Vec<_>,_>>()?;
     let mut paths=Vec::with_capacity(objects.len());let mut path_entries=0usize;
     for i in 0..objects.len() {let path=path_for(i,&parents,&enabled)?;path_entries=path_entries.checked_add(path.0.len()).filter(|n|*n<=4_000_000).ok_or("hierarchy exceeds preview memory budget")?;paths.push(path);}
-    let images=project_images::embedded_pngs(inspection).map_err(|e|format!("image object {}: {}",e.object,e.reason))?;
+    let images=project_images::project_pngs(inspection,project).map_err(|e|format!("image object {}: {}",e.object,e.reason))?;
     let mut items=Vec::new();
     for (i,o) in objects.iter().enumerate(){
         let kind=o["kind"].as_str().ok_or("invalid object kind")?;
@@ -78,7 +79,8 @@ pub fn project(scene:&StaticProject,viewport:[f32;2],panel:crate::fixture_previe
     for p in &scene.geometry.triangles {let mut p=*p;p.x=p.x*t[0]+t[2];p.y=p.y*t[1]+t[3];if !p.x.is_finite()||!p.y.is_finite(){return Err("invalid projection".into());}out.push(p);}
     Ok(out)
 }
-pub fn from_bytes(bytes:&[u8])->Result<StaticProject,String>{let inspection=project_inspect::inspect_reader(bytes).map_err(|e|format!("project inspection: {e:?}"))?;from_inspection(&inspection)}
+pub fn from_bytes(bytes:&[u8])->Result<StaticProject,String>{from_bytes_at(bytes,None)}
+pub fn from_bytes_at(bytes:&[u8],path:Option<&std::path::Path>)->Result<StaticProject,String>{let inspection=project_inspect::inspect_reader(bytes).map_err(|e|format!("project inspection: {e:?}"))?;from_inspection_at(&inspection,path)}
 #[cfg(test)] mod tests {
  use super::*;
  #[test] fn neutral_sprite_transform_order_and_disabled_parent(){
