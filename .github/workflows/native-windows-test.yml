@@ -116,15 +116,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'probe device ownership tests failed' }
           & out/present-probe/present-probe.exe --help
           if ($LASTEXITCODE -ne 0) { throw 'present probe help failed' }
-          $oldTemp=$env:TEMP
+          $oldTemp=$env:TEMP; $oldTmp=$env:TMP
           $env:TEMP=Join-Path $env:RUNNER_TEMP 'probe-log-test'
+          $env:TMP=$env:TEMP
           New-Item -ItemType Directory -Force $env:TEMP | Out-Null
           try {
             & out/present-probe/present-probe.exe --diagnostic-log-test
             if ($LASTEXITCODE -ne 0) { throw 'probe log test failed' }
             $logs=@(Get-ChildItem $env:TEMP -Filter 'YappyTuberPlus-probe-*.log')
-            if ($logs.Count -ne 1 -or !(Select-String -Path $logs[0].FullName -SimpleMatch 'diagnostic log test' -Quiet)) { throw 'probe diagnostic log was not captured' }
-          } finally { $env:TEMP=$oldTemp }
+            if ($logs.Count -ne 1) { throw "Expected one diagnostic log, found $($logs.Count)" }
+            if (!(Select-String -Path $logs[0].FullName -SimpleMatch 'diagnostic log test' -Quiet)) { throw "Diagnostic marker missing; file size $($logs[0].Length)" }
+          } finally { $env:TEMP=$oldTemp; $env:TMP=$oldTmp }
           & out/present-probe/present-probe.exe --parallel 9
           if ($LASTEXITCODE -ne 2) { throw 'present probe accepted invalid window count' }
           $global:LASTEXITCODE=0
