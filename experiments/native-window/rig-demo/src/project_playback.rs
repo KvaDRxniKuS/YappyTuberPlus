@@ -4,7 +4,7 @@ use crate::{twitch_events::TwitchEvents,mouse_input::{MouseInputs,MouseSample,Sc
 use rig_core::InputValues;
 use std::rc::Rc;
 
-pub struct PreparedFrame {pub points:Vec<Point>,pub order:Vec<u32>,pub masks:Vec<MaskUpdate>,pub cost:crate::playback_diagnostics::FrameCost}
+pub struct PreparedFrame {pub points:Vec<Point>,pub order:Vec<u32>,pub masks:Vec<MaskUpdate>,pub selection:Option<(usize,[[f32;2];4])>,pub cost:crate::playback_diagnostics::FrameCost}
 pub struct ProjectPlayback {scene:Rc<StaticProject>,inspection:Inspection,visibility:crate::preview_visibility::PreviewVisibility,meshes:AnimatedMeshes,motion:ProjectMotion,masks:AnimatedMasks,order:AnimatedOrder,blink:BlinkInputs,manual:ManualInputs,loudness:LoudnessInputs,viseme:VisemeInputs,vtube:Vec<VtubeInput>,twitch:Vec<TwitchEvents>,mouse:MouseInputs,mouse_values:InputValues,last_time:Option<f64>}
 impl ProjectPlayback {
     pub fn new(scene:Rc<StaticProject>,inspection:Inspection)->Result<Self,String> {
@@ -80,10 +80,11 @@ impl ProjectPlayback {
         let input_done=std::time::Instant::now();let frame=self.motion.tick(now,inputs)?;self.last_time=Some(now);
         if !frame.diagnostics.is_empty(){return Err(format!("animation diagnostics: {}",frame.diagnostics.join("; ")));}
         let rig_done=std::time::Instant::now();let mut points=animated_scene::evaluate(&self.scene,&self.inspection,&self.meshes,&frame)?;self.visibility.apply(&self.scene,&mut points)?;
+        let selection=self.visibility.selected_index().and_then(|i|crate::selection_frame::selected(&self.scene,&self.inspection,&frame,&points,i).map(|corners|(i,corners)));
         let order=self.order.order(&frame)?;let geometry_done=std::time::Instant::now();let masks=self.masks.prepare(&frame)?;let masks_done=std::time::Instant::now();
         let ms=|a:std::time::Instant,b:std::time::Instant|b.duration_since(a).as_secs_f64()*1000.;
         let cost=crate::playback_diagnostics::FrameCost{inputs_ms:ms(started,input_done),rig_ms:ms(input_done,rig_done),geometry_ms:ms(rig_done,geometry_done),masks_ms:ms(geometry_done,masks_done),mask_updates:masks.len() as u64,mask_bytes:masks.iter().map(|m|m.image.rgba.len() as u64).sum()};
-        Ok(PreparedFrame{points,order,masks,cost})
+        Ok(PreparedFrame{points,order,masks,selection,cost})
     }
     pub fn commit_masks(&mut self,masks:Vec<MaskUpdate>)->Result<(),String>{self.masks.commit(masks)}
 }
@@ -95,8 +96,8 @@ impl ProjectPlayback {
     let bytes=serde_json::to_vec(&raw).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&data).unwrap());
     let mut playback=ProjectPlayback::new(scene,data).unwrap();let before=playback.prepare(0.,Default::default()).unwrap();assert!(before.points[0].color[3]>0.);
     playback.preview_visibility().select(false);playback.preview_visibility().toggle();let hidden=playback.prepare(1.,Default::default()).unwrap();
-    assert_eq!(hidden.points[0].color[3],0.);assert!((hidden.points[0].x-before.points[0].x-1.).abs()<1e-5);
-    playback.preview_visibility().reset();let shown=playback.prepare(2.,Default::default()).unwrap();assert!(shown.points[0].color[3]>0.);assert!((shown.points[0].x-before.points[0].x-2.).abs()<1e-5);
+    assert_eq!(hidden.points[0].color[3],0.);assert_eq!(hidden.selection.as_ref().map(|x|x.0),Some(0));assert!((hidden.points[0].x-before.points[0].x-1.).abs()<1e-5);
+    playback.preview_visibility().reset();let shown=playback.prepare(2.,Default::default()).unwrap();assert!(shown.points[0].color[3]>0.);assert!(shown.selection.is_none());assert!((shown.points[0].x-before.points[0].x-2.).abs()<1e-5);
     assert_eq!(serde_json::to_vec(playback.inspection.raw()).unwrap(),bytes);
  }
  #[test] fn synthetic_twitch_reward_reaches_rig_frame_but_production_refuses(){

@@ -368,24 +368,18 @@ impl View {
                     })?
                 } else {false};
                 if project_animated {
-                    // Compute only the selected draw's AABB from the same shared,
-                    // deformed frame. Each window applies its own projection.
-                    if let Some((_,ref scene))=static_project {
-                        let selected_bounds=PROJECT_ANIMATION.with(|slot| {
-                            let mut slot=slot.borrow_mut();let a=slot.as_mut()?;
-                            a.playback.preview_visibility().selected_bounds(scene,&a.frame.points)
-                        });
-                        if let Some([x0,y0,x1,y1])=selected_bounds {
-                            let tr=fixture_preview::clip_transform(fixture,viewport,panel,scale)?;
-                            let x=|v:f32| (v*tr[0]+tr[2]+1.)*viewport[0]*0.5;
-                            let y=|v:f32| (1.-(v*tr[1]+tr[3]))*viewport[1]*0.5;
-                            let (l,r,t,b)=(x(x0),x(x1),y(y0),y(y1));
-                            if [l,r,t,b].iter().all(|v|v.is_finite()) {
-                                let area=rect(l.min(r),t.min(b),(r-l).abs(),(b-t).abs());
-                                // The outline is an approximation, never a fatal scene error.
-                                scene_overlay=native_ui_core::selection::outline(rect(0.,0.,viewport[0],viewport[1]),bounds,area).unwrap_or_default();
-                            }
-                        }
+                    // Selection uses the same evaluated object transform and
+                    // deformed frame, with a distinct projection per window.
+                    let selected=PROJECT_ANIMATION.with(|slot| {
+                        let mut slot=slot.borrow_mut();let a=slot.as_mut()?;
+                        let selected=a.playback.preview_visibility().selected_index()?;
+                        a.frame.selection.filter(|(index,_)|*index==selected).map(|(_,corners)|corners)
+                    });
+                    if let Some(corners)=selected {
+                        let tr=fixture_preview::clip_transform(fixture,viewport,panel,scale)?;
+                        let mapped=corners.map(|p|[(p[0]*tr[0]+tr[2]+1.)*viewport[0]*0.5,(1.-(p[1]*tr[1]+tr[3]))*viewport[1]*0.5]);
+                        // Approximate selection overlay; clipping is applied by the GPU.
+                        scene_overlay=native_ui_core::selection::oriented_outline(rect(0.,0.,viewport[0],viewport[1]),mapped).unwrap_or_default();
                     }
                 } else if PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {
                     let mut cache=self.fixture_cache.borrow_mut();
@@ -466,8 +460,8 @@ fn select_canvas_at(view:&View,x:i32,y:i32)->bool {
         let mut slot=slot.borrow_mut();let Some(a)=slot.as_mut().filter(|a|a.running && !a.failed) else{return false;};
         let hit=native_window_rig_demo::preview_hit::hit(&scene.draws,&scene.images,&a.frame.order,&a.frame.points,x,y,|index| {
             a.frame.masks.iter().find(|m|m.index==index).map(|m|m.image.as_ref()).or_else(||a.playback.mask_image(index))
-        }).ok().flatten();
-        hit.is_some_and(|i|a.playback.preview_visibility().select_index(i))
+        });
+        match hit {Ok(Some(i))=>a.playback.preview_visibility().select_index(i),Ok(None)=>{a.playback.preview_visibility().clear_selection();true},Err(_)=>false}
     })
 }
 fn sync_tabs(windows:&mut [WindowView],workspace:&Workspace) {
@@ -810,9 +804,10 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         else {
             let pressed=view.list_press.take();unsafe{host_capture(0)};
             if pressed==hit {if let Some(hit)=hit {PROJECT_ANIMATION.with(|slot| {if let Some(a)=slot.borrow_mut().as_mut() {
-                let v=a.playback.preview_visibility();match hit {native_ui_core::object_list::Hit::Select(i)=>{v.select_index(i);},native_ui_core::object_list::Hit::Toggle(i)=>{if v.select_index(i){v.toggle();}}}
+                let v=a.playback.preview_visibility();match hit {native_ui_core::object_list::Hit::Select(i)=>{v.select_index(i);},native_ui_core::object_list::Hit::Toggle(i)=>{v.toggle_index(i);}}
             }});}}
-            windows[index].dirty=true;reveal_selection(windows);return true;
+            for w in windows.iter_mut(){w.dirty=true;}
+            if matches!(hit,Some(native_ui_core::object_list::Hit::Select(_))) && pressed==hit {reveal_selection(windows);}return true;
         }
     }
     #[cfg(surface)]
@@ -825,7 +820,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
     #[cfg(surface)]
     if e.kind==5 && windows[index].view.canvas_press.is_some() {
         let (x,y)=windows[index].view.canvas_press.take().unwrap();unsafe{host_capture(0)};
-        if (e.x as i64-x as i64).abs()<=6 && (e.y as i64-y as i64).abs()<=6 && select_canvas_at(&windows[index].view,e.x,e.y) {reveal_selection(windows);}
+        if (e.x as i64-x as i64).abs()<=6 && (e.y as i64-y as i64).abs()<=6 && select_canvas_at(&windows[index].view,e.x,e.y) {for w in windows.iter_mut(){w.dirty=true;}reveal_selection(windows);}
         return true;
     }
     if e.kind==7 || e.kind==6 {workspace.cancel();sync_tabs(windows,workspace);}

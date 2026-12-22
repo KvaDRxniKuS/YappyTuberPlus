@@ -176,8 +176,8 @@ timings are not GPU timings or FPS.
 Experimental preview-only sprite visibility (animated project only): press F10
 to select the next drawable sprite, Shift+F10 for the previous one. Its name
 and temporary override appear at the start of the window title. A yellow
-axis-aligned bounding box follows the selected sprite, including when hidden;
-it is an approximate editor overlay, not its exact silhouette. It appears in
+outline follows the selected sprite's current transform, including its rotation
+and when hidden; it is an approximate editor overlay, not an editable gizmo. It appears in
 all model views and can be captured by OBS/window capture. F11 toggles
 hiding that sprite; F12 clears all temporary hides and selection. The override is shared by
 all views and is lost on closing/reopening the project. It does not change or
@@ -187,7 +187,7 @@ objects and groups cannot be selected here. This is not the model editor.
 
 Experimental native object list: when an animated project is open, the left
 pane lists drawable sprites. Click a name to select it or the [+]/[-] area to
-temporarily hide/restore it. Scroll over the list with the mouse wheel. Selection
+temporarily hide/restore it without changing the selection. Scroll over the list with the mouse wheel. Selection
 and hides are shared across windows; scroll position belongs to each window.
 The list is not a model editor: it excludes groups and initially disabled or
 base-hidden objects, cannot force animation-hidden items visible, and never
@@ -195,7 +195,8 @@ writes project files. Drag-to-reorder, hierarchy, accessibility and DPI/IME
 are not implemented or verified. F10/F11/F12 remain available.
 
 Ctrl+left click inside a model view selects the topmost non-hidden sprite
-triangle under the pointer; normal clicks still reach the model mouse input.
+triangle under the pointer, or clears selection on empty space; normal clicks
+still reach the model mouse input.
 The hit test approximates the current shader on the CPU, including texture alpha,
 animated mask, inversion and strength. It uses a 1/255 alpha threshold and may
 differ at edges or semitransparent pixels; this is not a GPU pixel readback. F10 and canvas

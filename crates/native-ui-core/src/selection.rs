@@ -16,6 +16,18 @@ pub fn outline(viewport:Rect,panel:Rect,bounds:Rect)->Result<Vec<Vertex>,String>
     let commands=(1..5).map(|node|Rectangle{node,color:[1.,0.78,0.1,1.]}).collect::<Vec<_>>();
     paint::rectangles(&layout,&commands).map_err(|e|format!("invalid selection geometry: {e:?}"))
 }
+/// Emit a two-pixel oriented quad outline in logical screen space. The caller
+/// clips it to the scene panel in the GPU pass, preserving the real edges.
+pub fn oriented_outline(viewport:Rect,corners:[[f32;2];4])->Result<Vec<Vertex>,String> {
+    if !viewport.width.is_finite() || !viewport.height.is_finite() || viewport.width<=0. || viewport.height<=0. || !viewport.x.is_finite() || !viewport.y.is_finite() || corners.iter().flatten().any(|v|!v.is_finite() || v.abs()>10_000_000.) {return Err("invalid outline".into());}
+    let point=|x:f32,y:f32|Vertex{x:(x-viewport.x)/viewport.width*2.-1.,y:1.-(y-viewport.y)/viewport.height*2.,r:1.,g:0.78,b:0.1,a:1.,u:0.5,v:0.5};
+    let mut out=Vec::with_capacity(24);
+    for i in 0..4 {let a=corners[i];let b=corners[(i+1)%4];let dx=b[0]-a[0];let dy=b[1]-a[1];let len=dx.hypot(dy);
+        if len<=f32::EPSILON {continue;}let (nx,ny)=(-dy/len,dx/len);
+        let (p0,p1,p2,p3)=(point(a[0]+nx,a[1]+ny),point(b[0]+nx,b[1]+ny),point(b[0]-nx,b[1]-ny),point(a[0]-nx,a[1]-ny));
+        out.extend([p0,p1,p2,p0,p2,p3]);
+    }Ok(out)
+}
 #[cfg(test)] mod tests {
     use super::*;
     fn r(x:f32,y:f32,width:f32,height:f32)->Rect{Rect{x,y,width,height}}
@@ -23,6 +35,10 @@ pub fn outline(viewport:Rect,panel:Rect,bounds:Rect)->Result<Vec<Vertex>,String>
         let v=outline(r(0.,0.,100.,100.),r(20.,20.,60.,60.),r(10.,30.,40.,30.)).unwrap();
         // Left edge lies fully outside. Top, bottom and right still draw.
         assert_eq!(v.len(),18);assert!(v.iter().all(|p|p.x>=-0.60001 && p.x<=0.60001 && p.y>=-0.60001 && p.y<=0.60001));
+    }
+    #[test] fn oriented_quad_tracks_rotation_and_rejects_invalid(){
+        let v=oriented_outline(r(0.,0.,100.,100.),[[10.,10.],[30.,30.],[20.,40.],[0.,20.]]).unwrap();assert_eq!(v.len(),24);
+        assert!(v[0].x<v[1].x && v[0].y>v[1].y);assert!(oriented_outline(r(0.,0.,0.,100.),[[0.,0.];4]).is_err());
     }
     #[test] fn hidden_outside_and_degenerate_and_invalid_are_safe(){
         assert!(outline(r(0.,0.,100.,100.),r(0.,0.,100.,100.),r(200.,200.,3.,3.)).unwrap().is_empty());

@@ -20,7 +20,9 @@ impl PreviewVisibility {
     pub fn len(&self)->usize {self.labels.len()}
     pub fn item(&self,i:usize)->Option<(&str,bool,bool)> {Some((self.labels.get(i)?,*self.hidden.get(i)?,self.selected==Some(i)))}
     pub fn select_index(&mut self,i:usize)->bool {if i>=self.labels.len(){return false;}self.selected=Some(i);true}
-    pub fn toggle(&mut self) {if let Some(i)=self.selected {self.hidden[i]=!self.hidden[i];}}
+    pub fn toggle_index(&mut self,i:usize)->bool {if let Some(hidden)=self.hidden.get_mut(i) {*hidden=!*hidden;true}else{false}}
+    pub fn toggle(&mut self) {if let Some(i)=self.selected {self.toggle_index(i);}}
+    pub fn clear_selection(&mut self) {self.selected=None;}
     pub fn reset(&mut self) {self.hidden.fill(false);self.selected=None;}
     /// Canvas-space AABB of current deformed triangles, including a hidden
     /// preview item. This is an editor aid, not an exact silhouette or hit test.
@@ -52,7 +54,7 @@ impl PreviewVisibility {
         let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
         p["objects"]=serde_json::json!([p["objects"][0].clone(),p["objects"][1].clone()]);
         let bytes=serde_json::to_vec(&p).unwrap();let inspection=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=crate::static_project::from_inspection(&inspection).unwrap();
-        let mut visibility=PreviewVisibility::new(&scene,&inspection).unwrap();assert!(!visibility.select_index(2));assert!(visibility.select_index(0));assert_eq!(visibility.item(0).unwrap().1,false);visibility.toggle();assert!(visibility.item(0).unwrap().1);
+        let mut visibility=PreviewVisibility::new(&scene,&inspection).unwrap();assert!(!visibility.select_index(2));assert!(visibility.select_index(0));assert_eq!(visibility.item(0).unwrap().1,false);visibility.toggle();assert!(visibility.item(0).unwrap().1);assert!(visibility.toggle_index(1));assert_eq!(visibility.selected_index(),Some(0));assert!(!visibility.toggle_index(9));visibility.toggle_index(1);
         let original=scene.geometry.triangles.clone();let bounds=visibility.selected_bounds(&scene,&original).unwrap();let mut points=original.clone();visibility.apply(&scene,&mut points).unwrap();assert_eq!(visibility.selected_bounds(&scene,&points),Some(bounds));points[scene.draws[0].first as usize].x=bounds[0]-10.;assert_eq!(visibility.selected_bounds(&scene,&points).unwrap()[0],bounds[0]-10.);
         let a=scene.draws[0];let b=scene.draws[1];assert!(points[a.first as usize..(a.first+a.count) as usize].iter().all(|p|p.color[3]==0.));
         assert_eq!(points[b.first as usize].color[3],original[b.first as usize].color[3]);
