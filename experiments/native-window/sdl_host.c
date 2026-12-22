@@ -71,6 +71,52 @@ void surface_scene_clip(void *ctx,uint32_t first,int x,int y,int w,int h);
 void host_gpu_scene_clip(uint32_t first,int x,int y,int w,int h) {if(selected)surface_scene_clip(selected->surface,first,x,y,w,h);}
 int host_gpu_draw(const float *vertices, uint32_t count) {return surface_draw(selected->surface,selected->window,vertices,count);}
 #endif
+/* One shared bounded microphone ring for all views and all loudness modules.
+ * SDL calls the callback under the device lock; snapshot uses the same lock.
+ * No audio samples leave the process or touch project files. */
+#define HOST_AUDIO_WINDOW 1024
+static SDL_AudioDeviceID audio_device;
+static unsigned audio_users, audio_pos, audio_count;
+static float audio_ring[HOST_AUDIO_WINDOW];
+static Uint64 audio_started, audio_last;
+static void SDLCALL host_audio_callback(void *userdata,Uint8 *stream,int bytes) {
+    (void)userdata;
+    for(int i=0;i+(int)sizeof(float)<=bytes;i+=(int)sizeof(float)) {
+        float sample;memcpy(&sample,stream+i,sizeof(sample));
+        audio_ring[audio_pos]=sample;audio_pos=(audio_pos+1)%HOST_AUDIO_WINDOW;
+        if(audio_count<HOST_AUDIO_WINDOW)audio_count++;
+    }
+    audio_last=SDL_GetTicks64();
+}
+int host_audio_acquire(void) {
+    if(audio_users){audio_users++;return 1;}
+    if(SDL_InitSubSystem(SDL_INIT_AUDIO)!=0)return 0;
+    SDL_AudioSpec want,have;SDL_zero(want);SDL_zero(have);
+    want.freq=48000;want.format=AUDIO_F32SYS;want.channels=1;want.samples=1024;want.callback=host_audio_callback;
+    memset(audio_ring,0,sizeof(audio_ring));audio_pos=audio_count=0;audio_last=0;
+    audio_device=SDL_OpenAudioDevice(NULL,1,&want,&have,SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
+    if(!audio_device){SDL_QuitSubSystem(SDL_INIT_AUDIO);return 0;}
+    audio_users=1;audio_started=SDL_GetTicks64();SDL_PauseAudioDevice(audio_device,0);return 1;
+}
+void host_audio_release(void) {
+    if(!audio_users)return;
+    if(--audio_users)return;
+    SDL_CloseAudioDevice(audio_device);audio_device=0;SDL_QuitSubSystem(SDL_INIT_AUDIO);
+    memset(audio_ring,0,sizeof(audio_ring));audio_pos=audio_count=0;audio_last=0;
+}
+/* Returns a fixed zero-padded oldest-to-newest snapshot. Silence is valid;
+ * a stalled or closed device is not silently mistaken for silence. */
+int host_audio_sample(float *out,int count) {
+    if(!out || count!=HOST_AUDIO_WINDOW || !audio_device || SDL_GetAudioDeviceStatus(audio_device)!=SDL_AUDIO_PLAYING)return 0;
+    SDL_LockAudioDevice(audio_device);
+    Uint64 last=audio_last;unsigned used=audio_count,pos=audio_pos;
+    memset(out,0,HOST_AUDIO_WINDOW*sizeof(*out));
+    for(unsigned i=0;i<used;i++)out[HOST_AUDIO_WINDOW-used+i]=audio_ring[(pos+HOST_AUDIO_WINDOW-used+i)%HOST_AUDIO_WINDOW];
+    SDL_UnlockAudioDevice(audio_device);
+    Uint64 now=SDL_GetTicks64();if(now-(last?last:audio_started)>2000)return 0;
+    return 1;
+}
+const char *host_audio_error(void) {return SDL_GetError();}
 static WindowSlot *find_window(Uint32 id) {
     for(WindowSlot *p=windows;p;p=p->next)if(p->id==id)return p;
     return NULL;
@@ -136,6 +182,7 @@ int host_select(uint32_t id) {WindowSlot *p=find_window(id);if(!p)return 0;selec
 void host_hide(void) {SDL_HideWindow(selected->window);}
 void host_show(void) {SDL_ShowWindow(selected->window);SDL_RaiseWindow(selected->window);}
 void host_close(void) {
+    while(audio_users)host_audio_release();
     while(windows){WindowSlot *next=windows->next;free_window(windows);windows=next;}
     selected=NULL;text_owner=0;if(font){TTF_CloseFont(font);font=NULL;}if(ttf_initialized){TTF_Quit();ttf_initialized=0;}SDL_Quit();
 }

@@ -20,6 +20,10 @@ unsafe extern "C" {
     #[cfg(surface)] fn host_gpu_backend()->*const i8;
     #[cfg(surface)] fn host_choose_project(out:*mut i8,cap:c_int)->c_int;
     #[cfg(surface)] fn host_preview_notice(failed:c_int,message:*const i8);
+    #[cfg(surface)] fn host_audio_acquire()->c_int;
+    #[cfg(surface)] fn host_audio_release();
+    #[cfg(surface)] fn host_audio_sample(out:*mut f32,count:c_int)->c_int;
+    #[cfg(surface)] fn host_audio_error()->*const i8;
     fn host_event(event:*mut Event,timeout:c_int)->c_int;
     #[cfg(surface)] fn host_event_live(event:*mut Event,timeout:c_int,callback:extern "C" fn(*mut std::ffi::c_void,u32),userdata:*mut std::ffi::c_void)->c_int;
     #[cfg(not(surface))] fn host_test_live_watch()->c_int;
@@ -62,7 +66,24 @@ thread_local! {static PROJECT_SOURCE:std::cell::RefCell<native_window_rig_demo::
 #[cfg(surface)]
 #[repr(C)] struct ProjectMaskInput {index:u32,rgba:*const u8,width:u32,height:u32}
 #[cfg(surface)]
-struct ProjectAnimation {playback:native_window_rig_demo::project_playback::ProjectPlayback,frame:native_window_rig_demo::project_playback::PreparedFrame,revision:u64,started:Instant,running:bool,failed:bool}
+struct Microphone;
+#[cfg(surface)]
+impl Microphone {
+    fn open()->Result<Self,String> {
+        if unsafe{host_audio_acquire()}==0 {
+            let p=unsafe{host_audio_error()};let detail=if p.is_null(){"unknown audio error".into()}else{unsafe{std::ffi::CStr::from_ptr(p)}.to_string_lossy().into_owned()};
+            return Err(format!("Не удалось открыть микрофон по умолчанию: {detail}"));
+        }
+        Ok(Self)
+    }
+    fn snapshot(&self)->Result<[f32;1024],String> {
+        let mut samples=[0.;1024];if unsafe{host_audio_sample(samples.as_mut_ptr(),1024)}==0{return Err("Микрофон недоступен или перестал передавать данные".into());}Ok(samples)
+    }
+}
+#[cfg(surface)]
+impl Drop for Microphone {fn drop(&mut self){unsafe{host_audio_release()}}}
+#[cfg(surface)]
+struct ProjectAnimation {playback:native_window_rig_demo::project_playback::ProjectPlayback,frame:native_window_rig_demo::project_playback::PreparedFrame,revision:u64,started:Instant,running:bool,failed:bool,microphone:Option<Microphone>}
 #[cfg(surface)]
 thread_local! {
     static PROJECT_ANIMATION:std::cell::RefCell<Option<ProjectAnimation>>=const {std::cell::RefCell::new(None)};
@@ -451,15 +472,16 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                         }
                         let scene=std::rc::Rc::new(scene);
                         let animation_result=native_window_rig_demo::project_playback::ProjectPlayback::new(scene.clone(),inspection).and_then(|mut playback|{
+                            let microphone=if playback.needs_microphone(){Some(Microphone::open()?)}else{None};
                             let frame=playback.prepare(0.,Default::default())?;
                             if frame.points.is_empty(){return Err("empty animated scene".into());}
-                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false})
+                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone})
                         });
                         let animation_error=animation_result.as_ref().err().cloned();
                         let animation=animation_result.ok();let animated=animation.is_some();
                         PROJECT_SOURCE.with(|s|s.borrow_mut().clear());PROJECT_STATIC.with(|s|*s.borrow_mut()=Some((revision,scene)));PROJECT_ANIMATION.with(|s|*s.borrow_mut()=animation);
                         PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
-                        if animated {std::ffi::CString::new("Экспериментальная анимация ограниченного проекта: скрипты, меши и маски-фигуры без растушёвки. Внешние источники и управление ручными входами пока не подключены. Файл не изменяется.").unwrap()} else {
+                        if animated {std::ffi::CString::new("Экспериментальная анимация ограниченного проекта: скрипты, меши и маски-фигуры без растушёвки. Микрофон по умолчанию поддерживается без шумоподавления; прочие внешние источники и управление ручными входами пока не подключены. Файл не изменяется.").unwrap()} else {
                             let reason=animation_error.unwrap_or_else(||"неизвестная причина".into());
                             let reason:String=reason.chars().filter(|c|*c!='\0').take(1000).collect();
                             std::ffi::CString::new(format!("Статический просмотр: анимация недоступна ({reason}). Скрипты, состояния и модули не выполняются. Файл не изменяется.")).unwrap()
@@ -587,9 +609,14 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
             if a.running && !project_active {a.playback.pause()?;a.running=false;}
             else if !a.running && project_active && !a.failed {a.playback.play()?;a.running=true;}
             if project_active && !a.failed && now>=*next_tick {
-                match a.playback.prepare(now.saturating_duration_since(a.started).as_secs_f64(),Default::default()) {
+                let elapsed=now.saturating_duration_since(a.started).as_secs_f64();
+                let result=(|| {
+                    if let Some(microphone)=&a.microphone {let samples=microphone.snapshot()?;a.playback.sample_microphone(&samples,elapsed)?;}
+                    a.playback.prepare(elapsed,Default::default())
+                })();
+                match result {
                     Ok(frame)=>{a.frame=frame;a.revision=a.revision.checked_add(1).ok_or("project frame revision exhausted")?;}
-                    Err(e)=>{a.failed=true;PROJECT_ANIMATION_ERROR.with(|slot|*slot.borrow_mut()=Some(format!("Анимация остановлена; сохранён последний кадр. {e}")));}
+                    Err(e)=>{a.failed=true;a.microphone.take();PROJECT_ANIMATION_ERROR.with(|slot|*slot.borrow_mut()=Some(format!("Анимация остановлена; сохранён последний кадр. {e}")));}
                 }
             }
         }Ok(())
@@ -661,7 +688,7 @@ fn main()->Result<(),String> {
         let mut first=playback.prepare(0.,Default::default())?;playback.commit_masks(std::mem::take(&mut first.masks))?;
         let second=playback.prepare(std::f64::consts::PI/6.,Default::default())?;
         let changed=first.points.iter().zip(&second.points).filter(|(a,b)|a.x!=b.x||a.y!=b.y).count();
-        println!("Limited animation CPU check: draws={}, vertices={}, changed={}; no GUI, GPU or file modifications",second.order.len(),second.points.len(),changed);return Ok(());
+        println!("Limited animation CPU check: draws={}, vertices={}, changed={}; no live audio, GUI, GPU or file modifications",second.order.len(),second.points.len(),changed);return Ok(());
     }
     if args.first().is_some_and(|s|s=="--motion-check") {
         if args.len()!=2 {return Err("usage: --motion-check <file.yappy.json>".into());}
@@ -812,6 +839,7 @@ fn main()->Result<(),String> {
         }
     }
     for w in &mut windows {unsafe{host_select(w.id)};w.view.router.cancel_all();unsafe{host_capture(0)};}
+    #[cfg(surface)] PROJECT_ANIMATION.with(|slot|*slot.borrow_mut()=None);
     Ok(())
 }
 #[cfg(not(surface))]

@@ -119,8 +119,15 @@ shows an error and leaves the previous preview in place. F6 hides/shows the
 active preview; F7 clears the chosen project. Parsing is synchronous. No
 project save is performed.
 
-Experimental limited animation is attempted only for projects without enabled
-external input modules and without unsupported bindings or deformation. The
+Experimental limited animation supports live loudness from the default microphone
+without audio processing. Device selection, following default-device changes,
+visemes and other external inputs are not supported; they cause static fallback.
+Microphone capture runs only for an accepted animated project and is stopped on
+project close, replacement or frame failure. No audio is sent or saved. SDL dummy
+capture tests do not establish that a physical microphone works on Windows.
+
+Experimental limited animation is attempted only for supported modules and
+without unsupported bindings or deformation. The
 window title says PROJECT ANIMATION (LIMITED) if selected; otherwise PROJECT
 STATIC (NO ANIMATION). The actual GUI, physical GPU and visual parity have not
 been tested by CI. Input modules, complex effects and inherited deformations

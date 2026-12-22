@@ -22,6 +22,7 @@ pub mod mouse_input;
 pub mod blink_input;
 pub mod manual_input;
 pub mod audio_level;
+pub mod loudness_input;
 pub mod preview_source;
 use rig_core::{instances::{InstanceId,Instances},InputValues,RigPreset};
 
