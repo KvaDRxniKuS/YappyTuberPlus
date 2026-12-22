@@ -599,6 +599,16 @@ fn main()->Result<(),String> {
         println!("Fixture geometry: meshes={}, triangles={}, projected vertices={}; no textures, scripts, poses, GPU or files tested",fixture.meshes,fixture.triangles.len()/3,projected.len());
         return Ok(());
     }
+    if args.first().is_some_and(|s|s=="--motion-check") {
+        if args.len()!=2 {return Err("usage: --motion-check <file.yappy.json>".into());}
+        let inspection=native_window_rig_demo::project_inspect::inspect_file(std::path::Path::new(&args[1])).map_err(|e|format!("project inspection: {e:?}"))?;
+        let mut motion=native_window_rig_demo::project_motion::ProjectMotion::from_inspection(&inspection)?;
+        let first=motion.tick(0.,Default::default())?;let next=motion.tick(1.,Default::default())?;
+        println!("Experimental rig evaluation only: objects={}, watched objects={}, diagnostics at t=0: {}, t=1: {}",next.objects.len(),next.vars.len(),first.diagnostics.len(),next.diagnostics.len());
+        for d in first.diagnostics.iter().chain(next.diagnostics.iter()) {eprintln!("rig diagnostic: {d}");}
+        println!("Default inputs only; modules, input adapters, module physics and rendering are not tested. No files modified.");
+        return Ok(());
+    }
     if args.first().is_some_and(|s|s=="--static-check") {
         if args.len()!=2 {return Err("usage: --static-check <file.yappy.json>".into());}
         let inspection=native_window_rig_demo::project_inspect::inspect_file(std::path::Path::new(&args[1])).map_err(|e|format!("project inspection: {e:?}"))?;

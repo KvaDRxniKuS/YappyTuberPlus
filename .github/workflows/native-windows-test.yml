@@ -242,6 +242,8 @@ jobs:
           $output = & out/package/ui-surface.exe --inspect-project $fixture
           if ($LASTEXITCODE -ne 0) { throw "Read-only inspection failed: $output" }
           if (($output -join ' ') -notmatch 'objects=100' -or ($output -join ' ') -notmatch 'inline references=100') { throw "Unexpected inspection result: $output" }
+          $motion = & out/package/ui-surface.exe --motion-check $fixture
+          if ($LASTEXITCODE -ne 0 -or ($motion -join ' ') -notmatch 'objects=100' -or ($motion -join ' ') -notmatch 'diagnostics at t=0: 0, t=1: 0') { throw "Unexpected rig evaluation result: $motion" }
           $meshes = & out/package/ui-surface.exe --inspect-meshes $fixture
           if ($LASTEXITCODE -ne 0 -or ($meshes -join ' ') -notmatch 'meshes=100' -or ($meshes -join ' ') -notmatch 'triangles=16200') { throw "Unexpected mesh inspection result: $meshes" }
           $staticData=Get-Content $fixture -Raw | ConvertFrom-Json
