@@ -323,12 +323,17 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
 fn main()->Result<(),String> {
     // This path does not initialize SDL, GPU, or any project-saving subsystem.
     let args:Vec<_>=std::env::args_os().skip(1).collect();
-    if args.first().is_some_and(|s|s=="--inspect-project") {
-        if args.len()!=2 {return Err("usage: --inspect-project <file.yappy.json>".into());}
+    if args.first().is_some_and(|s|s=="--inspect-project" || s=="--inspect-meshes") {
+        if args.len()!=2 {return Err("usage: --inspect-project|--inspect-meshes <file.yappy.json>".into());}
         let data=native_window_rig_demo::project_inspect::inspect_file(std::path::Path::new(&args[1]))
             .map_err(|e|format!("read-only project inspection failed: {e:?}"))?;
         let s=data.summary();
         println!("Read-only JSON inspection: format={:?}, objects={}, modules={}, sidecar references={}, inline references={}",s.version,s.objects,s.modules,s.sidecar_references,s.inline_references);
+        if args[0]=="--inspect-meshes" {
+            let mesh=data.inspect_meshes().map_err(|e|format!("mesh topology inspection failed: {e:?}"))?;
+            println!("Schema-1 mesh topology only: meshes={}, meshless objects skipped={}, vertices={}, triangles={}",mesh.meshes,mesh.skipped_objects,mesh.vertices,mesh.triangles);
+            println!("Rest topology only: artPose, dynamic deformation, transforms and scripts were not evaluated.");
+        }
         println!("No assets opened, project saved, model rendered, compatibility established, or modules evaluated.");
         return Ok(());
     }

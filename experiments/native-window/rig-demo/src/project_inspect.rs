@@ -12,11 +12,36 @@ const MAX_BYTES:u64=64*1024*1024;
 pub enum Error { Io(io::ErrorKind), TooLarge, InvalidJson, InvalidProject(&'static str) }
 #[derive(Debug,PartialEq,Eq)]
 pub struct Summary {pub version:Option<u64>,pub objects:usize,pub modules:usize,pub sidecar_references:usize,pub inline_references:usize}
+#[derive(Debug,PartialEq,Eq)]
+pub struct MeshSummary {pub meshes:usize,pub skipped_objects:usize,pub vertices:usize,pub triangles:usize}
+#[derive(Debug,PartialEq,Eq)]
+pub enum MeshError { InvalidObject(usize), UnsupportedSchema(usize), InvalidMesh(usize), InvalidTopology }
 pub struct Inspection { raw:Value, summary:Summary }
 impl Inspection {
     pub fn summary(&self)->&Summary {&self.summary}
     /// Untouched semantic JSON, not a supported serialization/save format.
     pub fn raw(&self)->&Value {&self.raw}
+    /// Compiles all explicitly present schema-1 art meshes or returns an error.
+    /// No assets, transforms, artPose, states, scripts or modules are evaluated.
+    /// Meshless objects are counted as skipped, never represented by substitutes.
+    pub fn inspect_meshes(&self)->Result<MeshSummary,MeshError> {
+        use rig_core::{mesh::MeshInput,mesh_scene::NativeMeshScene};
+        let objects=self.raw["objects"].as_array().expect("validated at inspection");
+        let mut inputs=Vec::new();let mut skipped=0;
+        for (index,object) in objects.iter().enumerate() {
+            let object=object.as_object().ok_or(MeshError::InvalidObject(index))?;
+            let Some(mesh)=object.get("artMesh").filter(|v|!v.is_null()) else {skipped+=1;continue};
+            if mesh.get("schema").and_then(Value::as_u64)!=Some(1) {return Err(MeshError::UnsupportedSchema(index));}
+            let id=object.get("id").and_then(Value::as_str).filter(|s|!s.is_empty()).ok_or(MeshError::InvalidObject(index))?;
+            let input:MeshInput=serde_json::from_value(mesh.clone()).map_err(|_|MeshError::InvalidMesh(index))?;
+            inputs.push((id.to_string(),input));
+        }
+        let scene=NativeMeshScene::new([0;16],1,&inputs).map_err(|_|MeshError::InvalidTopology)?;
+        let manifest=scene.manifest();
+        Ok(MeshSummary{meshes:manifest.len(),skipped_objects:skipped,
+            vertices:manifest.iter().map(|entry|entry.uv.len()).sum(),
+            triangles:manifest.iter().map(|entry|entry.triangles.len()/3).sum()})
+    }
 }
 fn read_bounded<R:Read>(reader:R,limit:u64)->Result<Vec<u8>,Error> {
     let mut bytes=Vec::new();reader.take(limit.saturating_add(1)).read_to_end(&mut bytes).map_err(|e|Error::Io(e.kind()))?;
@@ -68,6 +93,15 @@ pub fn inspect_file(path:&Path)->Result<Inspection,Error> {
         assert_eq!(summary.version,Some(9));assert_eq!(summary.objects,100);
         assert_eq!(summary.inline_references,100);assert_eq!(summary.sidecar_references,0);
         assert!(inspected.raw()["objects"][0]["artMesh"].is_object());
+        assert_eq!(inspected.inspect_meshes().unwrap(),MeshSummary{meshes:100,skipped_objects:0,vertices:10000,triangles:16200});
+    }
+    #[test] fn mesh_inspection_reports_unsupported_and_invalid_without_partial_result() {
+        let project=inspect_reader(&br#"{"objects":[{"id":"ok","artMesh":{"schema":1,"vertices":[],"triangles":[]}},{"id":"bad","artMesh":{"schema":2,"vertices":[],"triangles":[]}}]}"#[..]).unwrap();
+        assert_eq!(project.inspect_meshes(),Err(MeshError::UnsupportedSchema(1)));
+        let invalid=inspect_reader(&br#"{"objects":[{"id":"x","artMesh":{"schema":1,"vertices":[],"triangles":[["x","y","z"]]}}]}"#[..]).unwrap();
+        assert_eq!(invalid.inspect_meshes(),Err(MeshError::InvalidTopology));
+        let absent=inspect_reader(&br#"{"objects":[{"id":"meshless"}]}"#[..]).unwrap();
+        assert_eq!(absent.inspect_meshes().unwrap(),MeshSummary{meshes:0,skipped_objects:1,vertices:0,triangles:0});
     }
     #[test] fn opening_never_modifies_file() {
         let path=std::env::temp_dir().join(format!("native-project-inspect-{}-{:?}.json",std::process::id(),std::thread::current().id()));

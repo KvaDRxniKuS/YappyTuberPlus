@@ -176,3 +176,11 @@ with.csv` prints JSON summaries for each run and each window. IDs are not
 matched across runs. Reported p50/p95 are of interval-level summaries, **not**
 per-frame latency quantiles. Neither the CSV nor this script reads OBS stats;
 collect those independently. The script only reads inputs and prints to stdout.
+
+`--inspect-meshes path/to/project.yappy.json` additionally compiles every
+present schema-1 art-mesh topology in isolation, rejects unsupported schemas or
+invalid/duplicate topology without returning a partial result, and reports the
+count of meshless objects it skipped. It does not apply artPose, states,
+transforms, scripts or assets and does not render. It is not a compatibility
+check. The checked-in 100-object synthetic fixture has 10,000 vertices and
+16,200 triangles; compiling it is not a benchmark or an object limit.
