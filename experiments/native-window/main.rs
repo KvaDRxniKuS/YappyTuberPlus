@@ -532,6 +532,15 @@ fn poll_pending_twitch(windows:&mut [WindowView])->Option<(bool,String)> {
 fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:&Event)->bool {
     if e.kind==1 && (e.window_id==0 || e.window_id==main_id) {workspace.cancel();return false;}
     #[cfg(surface)]
+    if (21..=23).contains(&e.kind) {
+        if !windows.iter().any(|w|w.id==e.window_id && w.visible && w.view.fixture_mode) {return true;}
+        PROJECT_ANIMATION.with(|slot| {if let Some(a)=slot.borrow_mut().as_mut().filter(|a|a.running && !a.failed) {
+            let visibility=a.playback.preview_visibility();
+            match e.kind {21=>visibility.select(e.shift!=0),22=>visibility.toggle(),23=>visibility.reset(),_=>{}}
+        }});
+        return true;
+    }
+    #[cfg(surface)]
     if e.kind==20 {
         if windows.iter().any(|w|w.id==e.window_id && w.visible) && activate_pending_without_twitch(windows,"вход отменён пользователем") {
             if unsafe{host_select(e.window_id)}!=0 {let message=std::ffi::CString::new("Вход отменён. Анимация продолжится без событий Twitch.").unwrap();unsafe{host_preview_notice(0,message.as_ptr())};}
@@ -822,7 +831,8 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
             let(a,p)=w.api_timings.take();
             let value=|v:Option<f64>|v.map(|x|format!("{x:.2}")).unwrap_or_else(||"n/a".into());
             let backend=unsafe{std::ffi::CStr::from_ptr(host_gpu_backend())}.to_string_lossy();
-            let title=format!("{} | {} {}| Window {} | present {:.1}/s | draw avg/max {:.2}/{:.2} ms | acquire {} ms | present {} ms | retries {}",BUILD_VERSION,backend,if w.view.fixture_mode && PROJECT_ANIMATION.with(|p|p.borrow().as_ref().is_some_and(|a|a.failed)) {"PROJECT ANIMATION STOPPED "} else if w.view.fixture_mode && PROJECT_ANIMATION.with(|p|p.borrow().is_some()) {"PROJECT ANIMATION (LIMITED) "} else if w.view.fixture_mode && PROJECT_STATIC.with(|p|p.borrow().is_some()) {"PROJECT STATIC (NO ANIMATION) "} else if w.view.fixture_mode && PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {"PROJECT REST (NO ASSETS) "} else if w.view.fixture_mode {"MESH STATES + TEXTURES "} else {""},w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,value(a),value(p),report.retries);
+            let visibility=if w.view.fixture_mode {PROJECT_ANIMATION.with(|p|p.borrow_mut().as_mut().and_then(|a|a.playback.preview_visibility().status()).unwrap_or_default())}else{String::new()};
+            let title=format!("{}{}{} | {} {}| Window {} | present {:.1}/s | draw avg/max {:.2}/{:.2} ms | acquire {} ms | present {} ms | retries {}",visibility,if visibility.is_empty(){""}else{" | "},BUILD_VERSION,backend,if w.view.fixture_mode && PROJECT_ANIMATION.with(|p|p.borrow().as_ref().is_some_and(|a|a.failed)) {"PROJECT ANIMATION STOPPED "} else if w.view.fixture_mode && PROJECT_ANIMATION.with(|p|p.borrow().is_some()) {"PROJECT ANIMATION (LIMITED) "} else if w.view.fixture_mode && PROJECT_STATIC.with(|p|p.borrow().is_some()) {"PROJECT STATIC (NO ANIMATION) "} else if w.view.fixture_mode && PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {"PROJECT REST (NO ASSETS) "} else if w.view.fixture_mode {"MESH STATES + TEXTURES "} else {""},w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,value(a),value(p),report.retries);
             if let Ok(title)=std::ffi::CString::new(title) {unsafe{host_set_title(title.as_ptr())};}
         }
         w.dirty=!drawn;

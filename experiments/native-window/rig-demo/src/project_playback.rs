@@ -5,7 +5,7 @@ use rig_core::InputValues;
 use std::rc::Rc;
 
 pub struct PreparedFrame {pub points:Vec<Point>,pub order:Vec<u32>,pub masks:Vec<MaskUpdate>,pub cost:crate::playback_diagnostics::FrameCost}
-pub struct ProjectPlayback {scene:Rc<StaticProject>,inspection:Inspection,meshes:AnimatedMeshes,motion:ProjectMotion,masks:AnimatedMasks,order:AnimatedOrder,blink:BlinkInputs,manual:ManualInputs,loudness:LoudnessInputs,viseme:VisemeInputs,vtube:Vec<VtubeInput>,twitch:Vec<TwitchEvents>,mouse:MouseInputs,mouse_values:InputValues,last_time:Option<f64>}
+pub struct ProjectPlayback {scene:Rc<StaticProject>,inspection:Inspection,visibility:crate::preview_visibility::PreviewVisibility,meshes:AnimatedMeshes,motion:ProjectMotion,masks:AnimatedMasks,order:AnimatedOrder,blink:BlinkInputs,manual:ManualInputs,loudness:LoudnessInputs,viseme:VisemeInputs,vtube:Vec<VtubeInput>,twitch:Vec<TwitchEvents>,mouse:MouseInputs,mouse_values:InputValues,last_time:Option<f64>}
 impl ProjectPlayback {
     pub fn new(scene:Rc<StaticProject>,inspection:Inspection)->Result<Self,String> {
         Self::build(scene,inspection,false)
@@ -47,9 +47,11 @@ impl ProjectPlayback {
         let mut twitch=Vec::new();if synthetic_twitch {if let Some(modules)=inspection.raw().get("modules").and_then(|v|v.as_array()) {for module in modules {
             if module.get("type").and_then(|v|v.as_str())==Some("twitch") && module.get("enabled").and_then(|v|v.as_bool())==Some(true){twitch.push(TwitchEvents::compile(module)?);}
         }}}
+        let visibility=crate::preview_visibility::PreviewVisibility::new(&scene,&inspection)?;
         let mouse=MouseInputs::compile(inspection.raw())?;let mut mouse_values=InputValues::default();mouse.apply(None,None,&mut mouse_values);
-        Ok(Self{scene,inspection,meshes,motion,masks,order,blink,manual,loudness,viseme,vtube,twitch,mouse,mouse_values,last_time:None})
+        Ok(Self{scene,inspection,visibility,meshes,motion,masks,order,blink,manual,loudness,viseme,vtube,twitch,mouse,mouse_values,last_time:None})
     }
+    pub fn preview_visibility(&mut self)->&mut crate::preview_visibility::PreviewVisibility {&mut self.visibility}
     pub fn set_manual(&mut self,name:&str,value:f64)->Result<(),String>{self.manual.set(name,value)}
     pub fn vtube_endpoints(&self)->Vec<Endpoint>{self.vtube.iter().map(VtubeInput::endpoint).collect()}
     pub fn ingest_vtube(&mut self,index:usize,packet:&[u8],now:f64)->Result<(),String>{self.vtube.get_mut(index).ok_or("VTube Studio: unknown input")?.ingest(packet,now)}
@@ -76,7 +78,7 @@ impl ProjectPlayback {
         inputs.values.extend(self.mouse_values.values.clone());self.manual.apply(&mut inputs);self.loudness.apply(&mut inputs);self.viseme.apply(&mut inputs);for tracker in &mut self.vtube {tracker.apply(now,&mut inputs)?;}for twitch in &mut self.twitch {twitch.apply(now,&mut inputs)?;}self.blink.apply(now*1000.,&mut inputs)?;
         let input_done=std::time::Instant::now();let frame=self.motion.tick(now,inputs)?;self.last_time=Some(now);
         if !frame.diagnostics.is_empty(){return Err(format!("animation diagnostics: {}",frame.diagnostics.join("; ")));}
-        let rig_done=std::time::Instant::now();let points=animated_scene::evaluate(&self.scene,&self.inspection,&self.meshes,&frame)?;
+        let rig_done=std::time::Instant::now();let mut points=animated_scene::evaluate(&self.scene,&self.inspection,&self.meshes,&frame)?;self.visibility.apply(&self.scene,&mut points)?;
         let order=self.order.order(&frame)?;let geometry_done=std::time::Instant::now();let masks=self.masks.prepare(&frame)?;let masks_done=std::time::Instant::now();
         let ms=|a:std::time::Instant,b:std::time::Instant|b.duration_since(a).as_secs_f64()*1000.;
         let cost=crate::playback_diagnostics::FrameCost{inputs_ms:ms(started,input_done),rig_ms:ms(input_done,rig_done),geometry_ms:ms(rig_done,geometry_done),masks_ms:ms(geometry_done,masks_done),mask_updates:masks.len() as u64,mask_bytes:masks.iter().map(|m|m.image.rgba.len() as u64).sum()};
@@ -86,6 +88,16 @@ impl ProjectPlayback {
 }
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn preview_visibility_survives_ticks_without_changing_rig_or_inspection(){
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut a=raw["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["script"]="x = time".into();raw["objects"]=serde_json::json!([a]);
+    let bytes=serde_json::to_vec(&raw).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&data).unwrap());
+    let mut playback=ProjectPlayback::new(scene,data).unwrap();let before=playback.prepare(0.,Default::default()).unwrap();assert!(before.points[0].color[3]>0.);
+    playback.preview_visibility().select(false);playback.preview_visibility().toggle();let hidden=playback.prepare(1.,Default::default()).unwrap();
+    assert_eq!(hidden.points[0].color[3],0.);assert!((hidden.points[0].x-before.points[0].x-1.).abs()<1e-5);
+    playback.preview_visibility().reset();let shown=playback.prepare(2.,Default::default()).unwrap();assert!(shown.points[0].color[3]>0.);assert!((shown.points[0].x-before.points[0].x-2.).abs()<1e-5);
+    assert_eq!(serde_json::to_vec(playback.inspection.raw()).unwrap(),bytes);
+ }
  #[test] fn synthetic_twitch_reward_reaches_rig_frame_but_production_refuses(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
     let mut sprite=p["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="x = twitch.redeem_test * 20".into();p["objects"]=serde_json::json!([sprite]);

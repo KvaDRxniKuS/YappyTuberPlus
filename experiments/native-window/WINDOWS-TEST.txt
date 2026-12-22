@@ -172,3 +172,12 @@ Performance note: the Windows test build now uses optimized Rust code for the ri
 and UI; previous test builds used the Cargo debug profile. Please compare F8
 timings on the same project and check animation and masks visually. F8 CPU
 timings are not GPU timings or FPS.
+
+Experimental preview-only sprite visibility (animated project only): press F10
+to select the next drawable sprite, Shift+F10 for the previous one. Its name
+and temporary override appear at the start of the window title. F11 toggles
+hiding that sprite; F12 clears all temporary hides. The override is shared by
+all views and is lost on closing/reopening the project. It does not change or
+save the project, rig, scripts or masks; returning an item to "по модели" does
+not force it visible if its animation hides it. Initially disabled/base-hidden
+objects and groups cannot be selected here. This is not the model editor.
