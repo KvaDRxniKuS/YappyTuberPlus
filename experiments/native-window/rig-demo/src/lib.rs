@@ -23,6 +23,7 @@ pub mod blink_input;
 pub mod manual_input;
 pub mod audio_level;
 pub mod loudness_input;
+pub mod viseme_analysis;
 pub mod preview_source;
 use rig_core::{instances::{InstanceId,Instances},InputValues,RigPreset};
 
