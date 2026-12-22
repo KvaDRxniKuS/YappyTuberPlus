@@ -4,8 +4,8 @@
 use crate::{project_images::{self,Image},project_inspect::{self,Inspection},fixture_preview::{Point,FixtureGeometry}};
 use std::{cmp::Ordering,collections::HashMap,rc::Rc};
 #[repr(C)]
-#[derive(Debug)] pub struct Draw {pub first:u32,pub count:u32,pub image:u32,pub mask:u32}
-pub struct StaticProject {pub geometry:FixtureGeometry,pub draws:Vec<Draw>,pub images:Vec<Rc<Image>>}
+#[derive(Debug,Clone,Copy)] pub struct Draw {pub first:u32,pub count:u32,pub image:u32,pub mask:u32}
+pub struct StaticProject {pub geometry:FixtureGeometry,pub draws:Vec<Draw>,pub images:Vec<Rc<Image>>,pub draw_ids:Vec<String>}
 fn num(v:&serde_json::Value,key:&str)->Result<f64,String>{v.get(key).and_then(|x|x.as_f64()).filter(|x|x.is_finite()).ok_or_else(||format!("invalid {key}"))}
 fn parent_index(v:&serde_json::Value,ids:&HashMap<String,usize>)->Result<Option<usize>,String>{
     match v.get("parentId") {None|Some(serde_json::Value::Null)=>Ok(None),Some(p)=>{let id=p.as_str().ok_or("invalid parent")?;Ok(Some(*ids.get(id).ok_or("missing parent")?))}}
@@ -61,7 +61,7 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
         items.push((i,layer_for(i,objects,&parents)?));
     }
     items.sort_by(|(a,la),(b,lb)|la.total_cmp(lb).then_with(||frontness(&paths[*a].0,&paths[*b].0)));
-    let mut triangles=Vec::new();let mut draws=Vec::new();
+    let mut triangles=Vec::new();let mut draws=Vec::new();let mut draw_ids=Vec::new();
     // A harmless dummy binding is used for draws without a mask.
     let mut unique=vec![Rc::new(Image{width:1,height:1,rgba:vec![255,255,255,255]})];
     let mut mask_cache=HashMap::<usize,usize>::new();let mut mask_bytes=0usize;
@@ -109,6 +109,8 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
             let evaluated=compiled.evaluate(&offsets,&rig_core::mesh::MeshOffsets::new());
             local.try_reserve(evaluated.triangles.len()).map_err(|_|"preview vertex allocation failed")?;
             for &j in evaluated.triangles {let p=evaluated.targets[j];let uv=evaluated.uv[j];local.push((p.x,p.y,uv.x,uv.y));}
+            // Loose editor points without faces do not clip the image.
+            if evaluated.triangles.is_empty(){local.extend([(0.,0.,0.,0.),(w,0.,1.,0.),(w,h,1.,1.),(0.,0.,0.,0.),(w,h,1.,1.),(0.,h,0.,1.)]);}
         }else{local.extend([(0.,0.,0.,0.),(w,0.,1.,0.),(w,h,1.,1.),(0.,0.,0.,0.),(w,h,1.,1.),(0.,h,0.,1.)]);}
         triangles.try_reserve(local.len()).map_err(|_|"preview vertex allocation failed")?;
         for (u,v,tx,ty) in local {
@@ -116,9 +118,10 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
             if !point.x.is_finite()||!point.y.is_finite()||!point.uv[0].is_finite()||!point.uv[1].is_finite(){return Err(format!("object {i}: nonfinite transform or UV"));}triangles.push(point);
         }
         let count=u32::try_from(triangles.len()).map_err(|_|"too many preview vertices")?.checked_sub(first).ok_or("invalid preview draw")?;
+        draw_ids.push(o["id"].as_str().ok_or("invalid object id")?.to_owned());
         draws.push(Draw{first,count,image:u32::try_from(image_index).map_err(|_|"too many images")?,mask:u32::try_from(mask_index).map_err(|_|"too many masks")?});
     }
-    Ok(StaticProject{geometry:FixtureGeometry{canvas:[cw as f32,ch as f32],triangles,meshes:draws.len()},draws,images:unique})
+    Ok(StaticProject{geometry:FixtureGeometry{canvas:[cw as f32,ch as f32],triangles,meshes:draws.len()},draws,images:unique,draw_ids})
 }
 pub fn project(scene:&StaticProject,viewport:[f32;2],panel:crate::fixture_preview::Panel,scale:f64)->Result<Vec<Point>,String>{
     let t=crate::fixture_preview::clip_transform(&scene.geometry,viewport,panel,scale)?;
@@ -143,6 +146,11 @@ pub fn from_bytes_at(bytes:&[u8],path:Option<&std::path::Path>)->Result<StaticPr
     let projected=project(&scene,[200.,200.],crate::fixture_preview::Panel{x:0.,y:0.,width:200.,height:200.},1.).unwrap();let i=scene.draws[0].first as usize;
     assert!((projected[i].color[0]-scene.geometry.triangles[i].x/100.).abs()<1e-6);
     p["objects"][0]["mask"]["feather"]=2.into();assert!(from_bytes(&serde_json::to_vec(&p).unwrap()).is_err());
+ }
+ #[test] fn mesh_without_faces_keeps_full_image(){
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    p["objects"]=serde_json::json!([p["objects"][0].clone()]);p["objects"][0]["artMesh"]["triangles"]=serde_json::json!([]);
+    let scene=from_bytes(&serde_json::to_vec(&p).unwrap()).unwrap();assert_eq!(scene.draws[0].count,6);assert_eq!(scene.geometry.triangles[2].uv,[1.,1.]);
  }
  #[test] fn mesh_uses_authored_pose_and_uv_with_stable_topology(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();

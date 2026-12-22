@@ -11,6 +11,8 @@ pub mod fixture_motion;
 pub mod project_motion;
 pub mod art_states;
 pub mod animated_meshes;
+pub mod frame_transform;
+pub mod animated_scene;
 pub mod preview_source;
 use rig_core::{instances::{InstanceId,Instances},InputValues,RigPreset};
 
