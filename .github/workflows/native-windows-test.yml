@@ -162,6 +162,7 @@ jobs:
           git push origin HEAD:refs/heads/arena/e287965b-yappytuberplus
           if ($LASTEXITCODE -ne 0) { throw 'Branch moved or build publication failed; no force push attempted.' }
       - name: Upload test archive
+        if: ${{ false }} # Suspended with the distribution channel.
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: YappyTuberPlus-native-windows-test
