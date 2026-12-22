@@ -160,8 +160,7 @@ int main(int argc,char **argv) {
                 if(e.window.event==SDL_WINDOWEVENT_CLOSE)SDL_AtomicSet(&quit_flag,1);
                 if(e.window.event==SDL_WINDOWEVENT_MINIMIZED)SDL_AtomicSet(&p[i].active,0);
                 if(e.window.event==SDL_WINDOWEVENT_RESTORED || e.window.event==SDL_WINDOWEVENT_MAXIMIZED)SDL_AtomicSet(&p[i].active,1);
-                fprintf(stderr,"window %d: GPU initialized\n",i+1);
-        int w,h;SDL_GetWindowSize(p[i].window,&w,&h);
+                int w,h;SDL_GetWindowSize(p[i].window,&w,&h);
                 if(!probe_size_set(p[i].mutex,&p[i].width,&p[i].height,w,h)){SDL_AtomicSet(&fatal_flag,1);SDL_AtomicSet(&quit_flag,1);}
             }
         }
