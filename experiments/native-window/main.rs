@@ -124,6 +124,7 @@ thread_local! {
     static PROJECT_ANIMATION_ERROR:std::cell::RefCell<Option<String>>=const {std::cell::RefCell::new(None)};
     static PROJECT_STATUS:std::cell::RefCell<String>=const {std::cell::RefCell::new(String::new())};
     static PROJECT_DIAGNOSTIC_NOTICE:std::cell::RefCell<Option<String>>=const {std::cell::RefCell::new(None)};
+    static PROJECT_INFO_NOTICE:std::cell::RefCell<Option<String>>=const {std::cell::RefCell::new(None)};
 }
 #[cfg(surface)]
 thread_local! {
@@ -480,7 +481,21 @@ fn project_status()->String {
     text.push_str("\nВремя CPU включает ожидание планировщика и не является GPU time или FPS. Выборка с запуска или предыдущего F8; Twitch-очередь и загрузка на GPU вне измерения. Не пересылайте код входа или токен.");text
 }
 #[cfg(surface)]
-fn set_project_status(message:impl Into<String>){PROJECT_STATUS.with(|slot|*slot.borrow_mut()=message.into());}
+fn set_project_status(message:impl Into<String>){let message:String=message.into().chars().filter(|c|*c!='\0').take(1000).collect();PROJECT_STATUS.with(|slot|*slot.borrow_mut()=message);}
+
+// Leave the optional Twitch source offline without discarding the prepared
+// project or other input adapters. Preserve the same shared frame for windows.
+#[cfg(surface)]
+fn activate_pending_without_twitch(windows:&mut [WindowView],reason:&str)->bool {
+    let candidate=PROJECT_PENDING.with(|slot|slot.borrow_mut().take());
+    if let Some(mut animation)=candidate {
+        animation.twitch.take();animation.playback.disconnect_twitch();animation.started=Instant::now();
+        for tracker in &mut animation.trackers {tracker.restart_clock();}
+        PROJECT_ANIMATION.with(|slot|*slot.borrow_mut()=Some(animation));
+        set_project_status(format!("Twitch не подключён: {reason}"));
+        for window in windows {window.dirty=true;}true
+    }else{false}
+}
 
 // Handle worker messages on the GUI thread. The staged project remains static
 // until the worker has completed authentication and all subscriptions.
@@ -493,7 +508,7 @@ fn poll_pending_twitch(windows:&mut [WindowView])->Option<(bool,String)> {
         Some(pending.twitch.as_ref().expect("pending worker").try_recv())
     })?;
     match event {
-        Ok(WorkerEvent::AuthorizationCode(code))=>{set_project_status("Twitch: ожидается подтверждение кода пользователем");Some((false,format!("Запомните код: {code}\n\nНажмите OK, затем откройте вручную https://www.twitch.tv/activate и введите его. Код действует ограниченное время. Не вводите токен в приложение. F7 отменяет вход.")))},
+        Ok(WorkerEvent::AuthorizationCode(code))=>{set_project_status("Twitch: ожидается подтверждение кода пользователем");Some((false,format!("Запомните код: {code}\n\nНажмите OK, затем откройте вручную https://www.twitch.tv/activate и введите его. Код действует ограниченное время. Не вводите токен в приложение. F9 продолжает без Twitch, F7 закрывает проект.")))},
         Ok(WorkerEvent::Live)=>{
             let candidate=PROJECT_PENDING.with(|slot|slot.borrow_mut().take());
             if let Some(mut animation)=candidate {
@@ -506,16 +521,23 @@ fn poll_pending_twitch(windows:&mut [WindowView])->Option<(bool,String)> {
                 None
             } else {None}
         }
-        Ok(WorkerEvent::Error(error))=>{PROJECT_PENDING.with(|slot|*slot.borrow_mut()=None);set_project_status(format!("Twitch не подключён: {error}"));Some((true,format!("Twitch не подключён; сохранён статический просмотр. {error}")))},
-        Ok(WorkerEvent::Notification(_))=>{PROJECT_PENDING.with(|slot|*slot.borrow_mut()=None);set_project_status("Twitch: событие до подтверждения подключения");Some((true,"Twitch: событие пришло до подтверждения подключения; сохранён статический просмотр.".into()))},
+        Ok(WorkerEvent::Error(error))=>{activate_pending_without_twitch(windows,&error);Some((false,format!("Twitch не подключён: {error}\n\nАнимация продолжится без событий Twitch.")))},
+        Ok(WorkerEvent::Notification(_))=>{activate_pending_without_twitch(windows,"событие до подтверждения подключения");Some((false,"Twitch: событие до подтверждения подключения. Анимация продолжится без событий Twitch.".into()))},
         Err(TryRecvError::Empty)=>None,
-        Err(TryRecvError::Disconnected)=>{PROJECT_PENDING.with(|slot|*slot.borrow_mut()=None);set_project_status("Twitch: worker остановлен");Some((true,"Twitch: соединение остановлено; сохранён статический просмотр.".into()))},
+        Err(TryRecvError::Disconnected)=>{activate_pending_without_twitch(windows,"соединение остановлено");Some((false,"Twitch: соединение остановлено. Анимация продолжится без событий Twitch.".into()))},
     }
 }
 
 // Returns false only when the owner window or the application closes.
 fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:&Event)->bool {
     if e.kind==1 && (e.window_id==0 || e.window_id==main_id) {workspace.cancel();return false;}
+    #[cfg(surface)]
+    if e.kind==20 {
+        if windows.iter().any(|w|w.id==e.window_id && w.visible) && activate_pending_without_twitch(windows,"вход отменён пользователем") {
+            if unsafe{host_select(e.window_id)}!=0 {let message=std::ffi::CString::new("Вход отменён. Анимация продолжится без событий Twitch.").unwrap();unsafe{host_preview_notice(0,message.as_ptr())};}
+        }
+        return true;
+    }
     #[cfg(surface)]
     if e.kind==19 {
         if !windows.iter().any(|w|w.id==e.window_id && w.visible) {return true;}
@@ -579,10 +601,8 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                         let scene=std::rc::Rc::new(scene);
                         let twitch_modules:Vec<_>=inspection.raw().get("modules").and_then(|v|v.as_array()).into_iter().flatten()
                             .filter(|m|m.get("type").and_then(|v|v.as_str())==Some("twitch") && m.get("enabled").and_then(|v|v.as_bool())==Some(true)).cloned().collect();
+                        let mut twitch_offline:Option<String>=None;
                         let animation_result=(|| {
-                            if twitch_modules.len()>1{return Err("Twitch: пока поддерживается один модуль".to_string());}
-                            #[cfg(not(windows))]
-                            if !twitch_modules.is_empty(){return Err("Twitch: подключение пока доступно только на Windows".to_string());}
                             let mut playback=if twitch_modules.is_empty(){native_window_rig_demo::project_playback::ProjectPlayback::new(scene.clone(),inspection)?}else{native_window_rig_demo::project_playback::ProjectPlayback::new_with_twitch(scene.clone(),inspection)?};
                             let mouse=if playback.needs_mouse(){Some(GlobalMouse::open()?)}else{None};
                             let microphone=if playback.needs_microphone(){Some(Microphone::open()?)}else{None};
@@ -598,23 +618,24 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                             let frame=playback.prepare(0.,Default::default())?;
                             if frame.points.is_empty(){return Err("empty animated scene".into());}
                             #[cfg(windows)]
-                            let twitch=if let Some(module)=twitch_modules.first(){
-                                if unsafe{host_confirm_twitch()}==0{return Err("Twitch: вход не запущен пользователем".into());}
-                                Some(native_window_rig_demo::twitch_worker::TwitchWorker::start(module)?)
+                            let twitch=if twitch_modules.len()>1 {twitch_offline=Some("подключение нескольких Twitch-модулей пока не поддерживается".into());None}
+                            else if let Some(module)=twitch_modules.first(){
+                                if unsafe{host_confirm_twitch()}==0 {twitch_offline=Some("вход не запущен пользователем".into());None}
+                                else {match native_window_rig_demo::twitch_worker::TwitchWorker::start(module){Ok(worker)=>Some(worker),Err(e)=>{twitch_offline=Some(e.chars().filter(|c|*c!='\0').take(1000).collect());None}}}
                             }else{None};
-                            #[cfg(not(windows))] let twitch=None;
+                            #[cfg(not(windows))] let twitch={if !twitch_modules.is_empty(){twitch_offline=Some("подключение доступно только на Windows".into());}None};
                             Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse,twitch,diagnostic_sample:None,costs:Default::default()})
                         })();
                         let animation_error=animation_result.as_ref().err().cloned();
-                        if let Some(reason)=&animation_error{set_project_status(reason.clone());}else if !twitch_modules.is_empty(){set_project_status("Twitch: ожидание кода и подписки");}else{set_project_status("Ограниченный просмотр подготовлен");}
+                        if let Some(reason)=&animation_error{set_project_status(reason.clone());}else if let Some(reason)=&twitch_offline{set_project_status(format!("Twitch не подключён: {reason}"));}else if !twitch_modules.is_empty(){set_project_status("Twitch: ожидание кода и подписки");}else{set_project_status("Ограниченный просмотр подготовлен");}
                         let mut animation=animation_result.ok();let pending=animation.as_ref().is_some_and(|a|a.twitch.is_some());let animated=animation.is_some()&&!pending;
                         if animated {if let Some(a)=&mut animation {for tracker in &mut a.trackers {tracker.restart_clock();}}}
                         PROJECT_SOURCE.with(|s|s.borrow_mut().clear());PROJECT_STATIC.with(|s|*s.borrow_mut()=Some((revision,scene)));
                         PROJECT_PENDING.with(|s|*s.borrow_mut()=None);PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);
                         if pending {PROJECT_PENDING.with(|s|*s.borrow_mut()=animation);}else{PROJECT_ANIMATION.with(|s|*s.borrow_mut()=animation);}
                         PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
-                        if pending {std::ffi::CString::new("Ожидание Twitch: пока показан статический проект. Код входа появится отдельно. F7 закрывает проект и отменяет вход. Файл не изменяется.").unwrap()}
-                        else if animated {std::ffi::CString::new("Экспериментальная анимация ограниченного проекта: скрипты, меши и маски-фигуры без растушёвки. Мышь, микрофон по умолчанию, виземы и VTube Studio поддерживаются экспериментально; прочие внешние источники и управление ручными входами пока не подключены. Файл не изменяется.").unwrap()} else {
+                        if pending {std::ffi::CString::new("Ожидание Twitch: пока показан статический проект. Код входа появится отдельно. F9 продолжает без Twitch, F7 закрывает проект. Файл не изменяется.").unwrap()}
+                        else if animated {let prefix=twitch_offline.as_ref().map(|reason|format!("Twitch не подключён: {reason}. События Twitch недоступны; остальные входы продолжают работать.\n\n")).unwrap_or_default();std::ffi::CString::new(format!("{prefix}Экспериментальная анимация ограниченного проекта: скрипты, меши и маски-фигуры без растушёвки. Мышь, микрофон по умолчанию, виземы и VTube Studio поддерживаются экспериментально; прочие внешние источники и управление ручными входами пока не подключены. Файл не изменяется.")).unwrap()} else {
                             let reason=animation_error.unwrap_or_else(||"неизвестная причина".into());
                             let reason:String=reason.chars().filter(|c|*c!='\0').take(1000).collect();
                             std::ffi::CString::new(format!("Статический просмотр: анимация недоступна ({reason}). Скрипты, состояния и модули не выполняются. Файл не изменяется.")).unwrap()
@@ -743,16 +764,20 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
             // silently lose network events. A bounded backlog fails explicitly.
             if !a.failed {
                 let elapsed=now.saturating_duration_since(a.started).as_secs_f64();
-                let incoming=(||->Result<(),String>{
+                let incoming=(||->Result<Option<String>,String>{
                     if let Some(worker)=&a.twitch {for _ in 0..32 {match worker.try_recv() {
                         Ok(native_window_rig_demo::twitch_worker::WorkerEvent::Notification(packet))=>a.playback.ingest_twitch_bytes(0,&packet,elapsed)?,
-                        Ok(native_window_rig_demo::twitch_worker::WorkerEvent::Error(error))=>return Err(error),
+                        Ok(native_window_rig_demo::twitch_worker::WorkerEvent::Error(error))=>return Ok(Some(error)),
                         Ok(_)=>return Err("Twitch: неожиданный статус после подключения".into()),
                         Err(std::sync::mpsc::TryRecvError::Empty)=>break,
-                        Err(std::sync::mpsc::TryRecvError::Disconnected)=>return Err("Twitch: соединение остановлено".into()),
-                    }}}Ok(())
+                        Err(std::sync::mpsc::TryRecvError::Disconnected)=>return Ok(Some("соединение остановлено".into())),
+                    }}}Ok(None)
                 })();
-                if let Err(e)=incoming {set_project_status(format!("Анимация остановлена: {e}"));a.failed=true;a.diagnostic_sample=None;a.mouse.take();a.microphone.take();a.trackers.clear();a.twitch.take();PROJECT_ANIMATION_ERROR.with(|slot|*slot.borrow_mut()=Some(format!("Анимация остановлена; сохранён последний кадр. {e}")));}
+                match incoming {
+                    Ok(Some(reason))=>{a.twitch.take();a.playback.disconnect_twitch();set_project_status(format!("Twitch не подключён: {reason}"));PROJECT_INFO_NOTICE.with(|slot|*slot.borrow_mut()=Some(format!("Twitch отключён: {reason}\n\nАнимация продолжится без событий Twitch. Для повторного входа откройте проект заново.")));}
+                    Ok(None)=>{},
+                    Err(e)=>{set_project_status(format!("Анимация остановлена: {e}"));a.failed=true;a.diagnostic_sample=None;a.mouse.take();a.microphone.take();a.trackers.clear();a.twitch.take();PROJECT_ANIMATION_ERROR.with(|slot|*slot.borrow_mut()=Some(format!("Анимация остановлена; сохранён последний кадр. {e}")));}
+                }
             }
             if a.running && !project_active {a.playback.pause()?;a.running=false;}
             else if !a.running && project_active && !a.failed {a.playback.play()?;a.running=true;}
@@ -958,6 +983,11 @@ fn main()->Result<(),String> {
         if let Some(report)=PROJECT_DIAGNOSTIC_NOTICE.with(|slot|slot.borrow_mut().take()) {
             let text=format!("{}\n\n{report}",project_status());unsafe{host_select(main_id)};
             if let Ok(text)=std::ffi::CString::new(text){unsafe{host_preview_notice(0,text.as_ptr())};}
+        }
+        #[cfg(surface)]
+        if let Some(message)=PROJECT_INFO_NOTICE.with(|slot|slot.borrow_mut().take()) {
+            unsafe{host_select(main_id)};
+            if let Ok(message)=std::ffi::CString::new(message){unsafe{host_preview_notice(0,message.as_ptr())};}
         }
         #[cfg(surface)]
         if let Some(message)=PROJECT_ANIMATION_ERROR.with(|slot|slot.borrow_mut().take()) {

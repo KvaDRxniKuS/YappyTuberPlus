@@ -146,12 +146,13 @@ Twitch playback is experimental and has NOT been tested against Twitch or in
 the GUI. For one supported Twitch module, Ctrl+O prompts for consent; after
 consent, enter the displayed user code yourself at https://www.twitch.tv/activate.
 Never enter an access token in the app. While waiting the project stays static;
-a successful subscription enables animation. F7 cancels and closes the project;
-Ctrl+O reloads it to retry. Tokens are memory-only, not stored in the project.
-On rejection or setup failure the scene stays static; on a later connection or
-queue failure playback stops at the last frame. Automatic reconnect after an
-ordinary disconnect, multiple Twitch modules and real-service testing remain
-open. Mouse, audio, phone, images, GUI and visual parity also require testing.
+a successful subscription enables animation. Choose "Без Twitch" to animate
+without connecting; F9 skips a pending login, and F7 closes the project. Ctrl+O
+reloads it to retry. Tokens are memory-only, not stored in the project.
+If login fails or a live connection/queue fails, animation continues without
+Twitch events; live values and holds are cleared, recent history ages normally.
+Other preparation errors can still prevent animation. Automatic reconnect after
+an ordinary disconnect and live multiple-Twitch-module support remain open. Mouse, audio, phone, images, GUI and visual parity also require testing.
 
 Press F8 to inspect the preview mode, last preparation error, opened inputs and
 prepared frame count. If animation is running, it also compares two successive

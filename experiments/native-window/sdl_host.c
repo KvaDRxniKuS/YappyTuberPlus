@@ -52,14 +52,14 @@ int host_choose_project(char *out,int cap) {
 int host_confirm_twitch(void) {
     if(!selected)return 0;
     const SDL_MessageBoxButtonData buttons[] = {
-        {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT,0,"Открыть статически"},
+        {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT,0,"Без Twitch"},
         {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT,1,"Войти в Twitch"}
     };
     const SDL_MessageBoxData data = {SDL_MESSAGEBOX_INFORMATION,selected->window,
         "Экспериментальный Twitch",
         "Подключить Twitch для анимации? Приложение обратится к Twitch и покажет код для ввода на twitch.tv/activate. "
         "Вход и токен сохраняются только до закрытия проекта. Реальное соединение ещё не проверено. "
-        "При отказе проект останется статичным.", 2,buttons,NULL};
+        "Без подключения анимация продолжится, но события Twitch поступать не будут.", 2,buttons,NULL};
     int choice=0;if(SDL_ShowMessageBox(&data,&choice)!=0)return 0;return choice==1;
 }
 void host_preview_notice(int failed,const char *message) {
@@ -336,6 +336,7 @@ int host_event(HostEvent *out,int timeout) {
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_o && (e.key.keysym.mod & KMOD_CTRL))out->kind=17;
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_F7)out->kind=18;
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_F8)out->kind=19;
+        else if(!e.key.repeat && e.key.keysym.sym==SDLK_F9)out->kind=20;
 #endif
     } else if(e.type==SDL_TEXTINPUT) {out->kind=10;memcpy(out->text,e.text.text,sizeof(out->text));}
     else if(e.type==SDL_TEXTEDITING) {out->kind=11;memcpy(out->text,e.edit.text,sizeof(out->text));out->start=e.edit.start;out->length=e.edit.length;}

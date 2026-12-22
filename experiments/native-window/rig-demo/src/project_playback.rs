@@ -10,9 +10,9 @@ impl ProjectPlayback {
     pub fn new(scene:Rc<StaticProject>,inspection:Inspection)->Result<Self,String> {
         Self::build(scene,inspection,false)
     }
-    /// Prepares Twitch mappings but does not connect to Twitch. The host must
-    /// keep this playback hidden until all required workers report Live and
-    /// must stop advancing it immediately if a worker fails.
+    /// Prepares Twitch mappings independently of a live connection. Until a
+    /// notification arrives, enabled inputs use their normal idle values; the
+    /// host must report connection state and clear live values on disconnect.
     pub fn new_with_twitch(scene:Rc<StaticProject>,inspection:Inspection)->Result<Self,String> {
         Self::build(scene,inspection,true)
     }
@@ -58,6 +58,9 @@ impl ProjectPlayback {
         let payload=serde_json::from_slice(packet).map_err(|_|"Twitch: неверное событие")?;
         self.twitch.get_mut(index).ok_or("Twitch: unknown input")?.ingest(&payload,now)
     }
+    /// Clear current Twitch values/holds on loss of the optional connection;
+    /// preserve recent marks and chat history as in the existing source host.
+    pub fn disconnect_twitch(&mut self){for twitch in &mut self.twitch {twitch.disconnect();}}
     pub fn needs_mouse(&self)->bool{self.mouse.needs_input()}
     pub fn sample_mouse(&mut self,sample:&MouseSample,screen:&Screen<'_>){let mut values=InputValues::default();self.mouse.apply(Some(sample),Some(screen),&mut values);self.mouse_values=values;}
     pub fn needs_microphone(&self)->bool{self.loudness.needs_capture()||self.viseme.needs_capture()}
@@ -92,6 +95,15 @@ impl ProjectPlayback {
     let mut playback=ProjectPlayback::build(scene,data,true).unwrap();let before=playback.prepare(0.,Default::default()).unwrap();
     playback.ingest_twitch_bytes(0,br#"{"payload":{"event":{"reward":{"title":"Reward"}}}}"#,1.).unwrap();let active=playback.prepare(1.,Default::default()).unwrap();assert!((active.points[0].x-before.points[0].x-20.).abs()<1e-5);
     let expired=playback.prepare(4.,Default::default()).unwrap();assert!((expired.points[0].x-before.points[0].x).abs()<1e-5);
+ }
+ #[test] fn optional_twitch_idle_and_disconnect_do_not_stop_other_animation(){
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=p["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="x = time + twitch.redeem_test * 20".into();p["objects"]=serde_json::json!([sprite]);
+    p["modules"]=serde_json::json!([{"type":"twitch","name":"twitch","enabled":true,"config":{"source":{"transport":"twitch","mapping":[{"input":"redeem_test","path":"$.payload.event.reward.title","fallback":1,"holdMs":3000,"rewardMode":"timed-toggle","event":"channel.channel_points_custom_reward_redemption.add","when":{"path":"$.payload.event.reward.title","equals":"Reward"}}]}}}]);
+    let bytes=serde_json::to_vec(&p).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&data).unwrap());let mut playback=ProjectPlayback::new_with_twitch(scene,data).unwrap();
+    let a=playback.prepare(0.,Default::default()).unwrap();let b=playback.prepare(1.,Default::default()).unwrap();assert!((b.points[0].x-a.points[0].x-1.).abs()<1e-5);
+    playback.ingest_twitch_bytes(0,br#"{"payload":{"event":{"reward":{"title":"Reward"}}}}"#,2.).unwrap();let live=playback.prepare(2.,Default::default()).unwrap();assert!((live.points[0].x-a.points[0].x-22.).abs()<1e-5);
+    playback.disconnect_twitch();let offline=playback.prepare(3.,Default::default()).unwrap();assert!((offline.points[0].x-a.points[0].x-3.).abs()<1e-5);
  }
  #[test] fn one_frame_drives_sprite_moving_shape_and_mask_strength(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
