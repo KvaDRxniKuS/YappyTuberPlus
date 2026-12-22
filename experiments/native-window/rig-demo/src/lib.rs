@@ -4,6 +4,7 @@ pub mod frame_stats;
 pub mod diagnostic_log;
 pub mod project_inspect;
 pub mod fixture_preview;
+pub mod preview_source;
 use rig_core::{instances::{InstanceId,Instances},InputValues,RigPreset};
 
 pub struct Demo {instances:Instances,id:InstanceId}

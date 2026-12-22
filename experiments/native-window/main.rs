@@ -18,6 +18,8 @@ unsafe extern "C" {
     fn host_open()->u32; fn host_open_child()->u32; fn host_open_child_at(id:u32,x:c_int,y:c_int)->u32; fn host_destroy_window(id:u32); fn host_drop_outside(id:u32,x:c_int,y:c_int)->c_int; fn host_select(id:u32)->c_int; fn host_hide(); fn host_show(); fn host_close(); fn host_size(w:*mut c_int,h:*mut c_int);
     #[cfg(surface)] fn host_set_title(title:*const i8);
     #[cfg(surface)] fn host_gpu_backend()->*const i8;
+    #[cfg(surface)] fn host_choose_project(out:*mut i8,cap:c_int)->c_int;
+    #[cfg(surface)] fn host_preview_notice(failed:c_int,message:*const i8);
     fn host_event(event:*mut Event,timeout:c_int)->c_int;
     #[cfg(surface)] fn host_event_live(event:*mut Event,timeout:c_int,callback:extern "C" fn(*mut std::ffi::c_void,u32),userdata:*mut std::ffi::c_void)->c_int;
     #[cfg(not(surface))] fn host_test_live_watch()->c_int;
@@ -45,6 +47,8 @@ struct Ghost { id:u64, motion:Motion, active:bool }
 static FIXTURE_GEOMETRY:std::sync::OnceLock<Result<native_window_rig_demo::fixture_preview::FixtureGeometry,String>>=std::sync::OnceLock::new();
 #[cfg(surface)]
 static PROJECT_PREVIEW:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+#[cfg(surface)]
+thread_local! {static PROJECT_SOURCE:std::cell::RefCell<native_window_rig_demo::preview_source::PreviewSource>=std::cell::RefCell::new(Default::default());}
 #[cfg(surface)]
 struct FixtureCache {viewport:[f32;2],panel:native_window_rig_demo::fixture_preview::Panel,points:Vec<native_window_rig_demo::fixture_preview::Point>}
 struct View { ratio:f32, router:Router, width:i32, height:i32, text:std::rc::Rc<std::cell::RefCell<native_window_rig_demo::text::TextField>>,
@@ -211,7 +215,8 @@ impl View {
         if self.fixture_mode {
             use native_window_rig_demo::fixture_preview::{self,Panel};
             use native_ui_core::paint::Vertex;
-            let fixture=FIXTURE_GEOMETRY.get_or_init(fixture_preview::bundled).as_ref().map_err(|e|e.clone())?;
+            let project=PROJECT_SOURCE.with(|source|source.borrow().current());
+            let fixture=if let Some(ref project)=project {project.as_ref()} else {FIXTURE_GEOMETRY.get_or_init(fixture_preview::bundled).as_ref().map_err(|e|e.clone())?};
             if let Some(bounds)=layout.clip(2) {
                 let viewport=[self.width as f32,self.height as f32];
                 let panel=Panel{x:bounds.x,y:bounds.y,width:bounds.width,height:bounds.height};
@@ -321,10 +326,44 @@ fn tab_target(windows:&[WindowView],id:u32,x:i32,y:i32)->Option<Target> {
 fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:&Event)->bool {
     if e.kind==1 && (e.window_id==0 || e.window_id==main_id) {workspace.cancel();return false;}
     #[cfg(surface)]
+    if e.kind==17 || e.kind==18 {
+        if !windows.iter().any(|w|w.id==e.window_id && w.visible) {return true;}
+        if e.kind==18 {
+            PROJECT_SOURCE.with(|source|source.borrow_mut().clear());
+            PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);
+            for w in windows.iter_mut() {w.view.fixture_mode=false;w.view.fixture_scale.set(None);*w.view.fixture_cache.borrow_mut()=None;w.dirty=true;}
+            return true;
+        }
+        if unsafe{host_select(e.window_id)}==0 {return true;}
+        let mut path=vec![0u8;131072];
+        let chosen=unsafe{host_choose_project(path.as_mut_ptr().cast(),path.len() as c_int)};
+        if chosen==0 {return true;}
+        let result=if chosen<0 {Err("Не удалось открыть системный выбор файла.".to_string())} else {
+            let cpath=unsafe{std::ffi::CStr::from_ptr(path.as_ptr().cast())};
+            match cpath.to_str() {
+                Ok(path)=>PROJECT_SOURCE.with(|source|source.borrow_mut().load(std::path::Path::new(path))),
+                Err(_)=>Err("Недопустимый путь к файлу.".into()),
+            }
+        };
+        match result {
+            Ok(())=>{
+                PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
+                for w in windows.iter_mut() {w.view.fixture_mode=true;w.view.fixture_scale.set(None);*w.view.fixture_cache.borrow_mut()=None;w.dirty=true;}
+                let message=c"Показана только геометрия rest-мешей. Текстуры, позы, скрипты, состояния и модули не отображаются. Файл проекта не изменяется.";
+                unsafe{host_preview_notice(0,message.as_ptr())};
+            }
+            Err(e)=>{
+                let message=format!("Предыдущая сцена сохранена. Проект не поддерживается этим экспериментальным просмотром или не читается.\n\n{e}");
+                if let Ok(message)=std::ffi::CString::new(message) {unsafe{host_preview_notice(1,message.as_ptr())};}
+            }
+        }
+        return true;
+    }
+    #[cfg(surface)]
     if e.kind==16 {
         if !windows.iter().any(|w|w.id==e.window_id && w.visible) {return true;}
         let enabled=!windows[0].view.fixture_mode;
-        if enabled {
+        if enabled && !PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {
             if let Err(e)=FIXTURE_GEOMETRY.get_or_init(native_window_rig_demo::fixture_preview::bundled) {
                 eprintln!("fixture preview unavailable: {e}");return true;
             }
@@ -491,7 +530,7 @@ fn main()->Result<(),String> {
         let geometry=native_window_rig_demo::fixture_preview::from_file(std::path::Path::new(&args[1]))?;
         println!("Rest geometry only: meshes={}, triangles={}; textures, poses, scripts, modules and assets are not rendered or evaluated; no project files changed",geometry.meshes,geometry.triangles.len()/3);
         if args[0]=="--preview-check" {return Ok(());}
-        FIXTURE_GEOMETRY.set(Ok(geometry)).map_err(|_|"preview already initialized")?;
+        PROJECT_SOURCE.with(|source|source.borrow_mut().replace(geometry));
         PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
         true
     } else {false};

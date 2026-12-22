@@ -5,6 +5,11 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(HOST_WGPU) && defined(_WIN32)
+#include <windows.h>
+#include <commdlg.h>
+#include <SDL_syswm.h>
+#endif
 
 typedef struct { int kind, x, y, width, height; uint32_t window_id; char text[32]; int start,length,shift; } HostEvent;
 typedef struct WindowSlot {
@@ -27,6 +32,26 @@ void host_gpu_reset_timings(void) {if(selected)surface_reset_timings(selected->s
 void host_gpu_timings(double *acquire,double *present) {surface_get_timings(selected?selected->surface:NULL,acquire,present);}
 int surface_set_text(void *ctx,const uint8_t *rgba,uint32_t width,uint32_t height);
 void surface_text_position(void *ctx,int x,int y,int w,int h);
+/* Dialog runs only in response to explicit user input, on the SDL thread. */
+int host_choose_project(char *out,int cap) {
+    if(!out || cap<=0 || !selected)return -1;
+#ifdef _WIN32
+    WCHAR path[32768]={0};SDL_SysWMinfo info;SDL_VERSION(&info.version);
+    if(!SDL_GetWindowWMInfo(selected->window,&info) || info.subsystem!=SDL_SYSWM_WINDOWS)return -1;
+    OPENFILENAMEW dialog={0};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=info.info.win.window;
+    dialog.lpstrFilter=L"Yappy projects (*.yappy.json)\0*.yappy.json\0JSON (*.json)\0*.json\0All files (*.*)\0*.*\0\0";
+    dialog.lpstrFile=path;dialog.nMaxFile=(DWORD)(sizeof(path)/sizeof(path[0]));
+    dialog.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_EXPLORER;
+    if(!GetOpenFileNameW(&dialog))return CommDlgExtendedError()? -1:0;
+    return WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,path,-1,out,cap,NULL,NULL)>0 ? 1:-1;
+#else
+    (void)cap;return -1;
+#endif
+}
+void host_preview_notice(int failed,const char *message) {
+    if(selected && message)SDL_ShowSimpleMessageBox(failed?SDL_MESSAGEBOX_ERROR:SDL_MESSAGEBOX_INFORMATION,
+        failed?"Project preview unavailable":"Read-only project preview",message,selected->window);
+}
 void surface_scene_clip(void *ctx,uint32_t first,int x,int y,int w,int h);
 void host_gpu_scene_clip(uint32_t first,int x,int y,int w,int h) {if(selected)surface_scene_clip(selected->surface,first,x,y,w,h);}
 int host_gpu_draw(const float *vertices, uint32_t count) {return surface_draw(selected->surface,selected->window,vertices,count);}
@@ -148,6 +173,8 @@ int host_event(HostEvent *out,int timeout) {
         else if(e.key.keysym.sym==SDLK_DELETE)out->kind=15;
 #ifdef HOST_WGPU
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_F6)out->kind=16;
+        else if(!e.key.repeat && e.key.keysym.sym==SDLK_o && (e.key.keysym.mod & KMOD_CTRL))out->kind=17;
+        else if(!e.key.repeat && e.key.keysym.sym==SDLK_F7)out->kind=18;
 #endif
     } else if(e.type==SDL_TEXTINPUT) {out->kind=10;memcpy(out->text,e.text.text,sizeof(out->text));}
     else if(e.type==SDL_TEXTEDITING) {out->kind=11;memcpy(out->text,e.edit.text,sizeof(out->text));out->start=e.edit.start;out->length=e.edit.length;}
