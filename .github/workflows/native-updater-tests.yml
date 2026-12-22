@@ -1,0 +1,45 @@
+name: Windows prototype updater tests
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Test actual release update and preservation on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $vswhere="${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs=& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC missing' }
+          $vars=cmd /c "`"$vs\Common7\Tools\VsDevCmd.bat`" -arch=x64 >nul && set"
+          foreach($line in $vars) { if($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($matches[1],$matches[2],'Process') } }
+          $test=Join-Path $env:RUNNER_TEMP 'native-updater-test'
+          New-Item -ItemType Directory $test | Out-Null
+          rustc --edition=2021 --target x86_64-pc-windows-msvc experiments/native-window/updater/manager.rs -o "$test/native-test-manager.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not compile updater' }
+          [IO.File]::WriteAllText("$test/project.yappy.json",'{"keep":true}')
+          [IO.File]::WriteAllText("$test/metrics.csv",'keep this')
+          & "$test/native-test-manager.exe" update
+          if ($LASTEXITCODE -ne 0) { throw 'First update failed' }
+          $tag=[IO.File]::ReadAllText("$test/.yappytuber-native-test/current.txt")
+          if ($tag -notmatch '^native-test-e287965b-[0-9]+-[0-9]+$') { throw 'Invalid selected version' }
+          $program=Join-Path $test ".yappytuber-native-test/versions/$tag/ui-surface.exe"
+          if (!(Test-Path -LiteralPath $program)) { throw 'Installed executable missing' }
+          $zone=Get-Content -LiteralPath $program -Stream Zone.Identifier -Raw
+          if ($zone -notmatch 'ZoneId=3') { throw 'Internet origin mark missing' }
+          if ([IO.File]::ReadAllText("$test/project.yappy.json") -cne '{"keep":true}' -or [IO.File]::ReadAllText("$test/metrics.csv") -cne 'keep this') { throw 'User file modified' }
+          & "$test/native-test-manager.exe" update
+          if ($LASTEXITCODE -ne 0) { throw 'Repeat update failed' }
+          if ([IO.File]::ReadAllText("$test/.yappytuber-native-test/current.txt") -cne $tag) { throw 'Repeat update changed tag unexpectedly' }
+          $collision=Join-Path $env:RUNNER_TEMP 'native-updater-collision'
+          New-Item -ItemType Directory "$collision/.yappytuber-native-test" -Force | Out-Null
+          Copy-Item "$test/native-test-manager.exe" "$collision/native-test-manager.exe"
+          [IO.File]::WriteAllText("$collision/.yappytuber-native-test/keep.txt",'keep')
+          & "$collision/native-test-manager.exe" update
+          if ($LASTEXITCODE -eq 0) { throw 'Updater accepted directory without ownership marker' }
+          if ([IO.File]::ReadAllText("$collision/.yappytuber-native-test/keep.txt") -cne 'keep') { throw 'Updater modified unowned directory' }
+          Write-Output '::notice title=Updater integration passed::Release download, digest, install, repeat update, Internet marking, user file preservation and unowned directory refusal passed on Windows CI. No GPU or OBS was tested.'
