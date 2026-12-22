@@ -153,7 +153,6 @@ jobs:
           Copy-Item experiments/native-window/PRESENT-PROBE.txt out/package/
           [IO.File]::WriteAllText("$pwd/out/package/updater-protocol-2.txt",'2',[Text.Encoding]::ASCII)
           [IO.File]::WriteAllText("$pwd/out/package/updater-protocol-3.txt",'3',[Text.Encoding]::ASCII)
-          Copy-Item out/test-static-project-gpu.exe out/package/
           Copy-Item out/ui-surface.exe out/package/
           Get-ChildItem $sdlLib.DirectoryName -Filter '*.dll' | Copy-Item -Destination out/package/
           Get-ChildItem $ttfLib.DirectoryName -Filter '*.dll' | Copy-Item -Destination out/package/
@@ -237,6 +236,18 @@ jobs:
             }
           }
           Compress-Archive out/package/* out/YappyTuberPlus-native-windows-test.zip
+          # Compatibility with the already-installed protocol-3 updater: new
+          # executables cannot be shipped until that updater can accept them.
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive=[IO.Compression.ZipFile]::OpenRead("$pwd/out/YappyTuberPlus-native-windows-test.zip")
+          try {
+            foreach ($entry in $archive.Entries) {
+              $name=$entry.FullName.Replace('\','/')
+              if ($name.EndsWith('/')) { continue }
+              $valid=($name -match '^(?i:ui-surface\.exe|present-probe\.exe|native-test-manager\.exe|UPDATE-NATIVE-TEST\.bat|START-NATIVE-TEST\.bat|START-NATIVE-DX12\.bat|PRESENT-SERIAL\.bat|PRESENT-PARALLEL\.bat|PRESENT-PROBE\.txt|updater-protocol-2\.txt|updater-protocol-3\.txt|README\.txt|compare_metrics\.py|[a-z0-9_.-]+\.dll)$') -or ($name -match '^(?i:licenses)/(sdl|ttf|wgpu)/[a-zA-Z0-9_.-]+$')
+              if (!$valid -or $name.Contains('..')) { throw "Incompatible with installed updater: $name" }
+            }
+          } finally { $archive.Dispose() }
           $hash=(Get-FileHash out/YappyTuberPlus-native-windows-test.zip -Algorithm SHA256).Hash.ToLowerInvariant()
           [IO.File]::WriteAllText("$pwd/out/SHA256SUMS.txt", "$hash  YappyTuberPlus-native-windows-test.zip", [Text.Encoding]::ASCII)
           Write-Output "SHA256: $hash"
