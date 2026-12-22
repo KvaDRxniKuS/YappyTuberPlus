@@ -14,14 +14,16 @@
 typedef struct {
     SDL_Window *window; Gpu gpu; SDL_Thread *thread; SDL_mutex *mutex; Uint32 gpu_window_id;
     int width,height; SDL_atomic_t active,stop;
-    ProbeMetrics metrics,last_resize; Uint64 last_resize_at,last_config_finish;
+    ProbeMetrics metrics,last_resize,last_gap_resize;
+    Uint64 last_resize_at,last_gap_resize_at,last_config_finish,last_present_counter;
+    double last_gap_resize_rate;
 } Probe;
-static SDL_atomic_t quit_flag,fatal_flag,coalesce_resize;
+static SDL_atomic_t quit_flag,fatal_flag,coalesce_resize,show_intervals,resize_event_pending;
 static void tick(Probe *p) {
-    if(!SDL_AtomicGet(&p->active)) {SDL_Delay(10);return;}
+    if(!SDL_AtomicGet(&p->active)) {p->last_present_counter=0;SDL_Delay(10);return;}
     int w,h;
     if(!probe_size_get(p->mutex,&p->width,&p->height,&w,&h)) {SDL_AtomicSet(&fatal_flag,1);SDL_AtomicSet(&quit_flag,1);return;}
-    if(w<=0 || h<=0){SDL_Delay(10);return;}
+    if(w<=0 || h<=0){p->last_present_counter=0;SDL_Delay(10);return;}
     Uint64 now=SDL_GetTicks64();
     if(probe_resize_defer(SDL_AtomicGet(&coalesce_resize),p->gpu.configured,
             w!=p->gpu.width || h!=p->gpu.height,now,p->last_config_finish)) {SDL_Delay(2);return;}
@@ -32,8 +34,16 @@ static void tick(Probe *p) {
     p->gpu.gate_wait_wall_ms=SDL_GetPerformanceFrequency()?0:-1; p->gpu.configure_wall_ms=-1;
     int result=draw_size(&p->gpu,w,h,&vertices[0][0],3);
     if(p->gpu.configure_wall_ms>=0)p->last_config_finish=SDL_GetTicks64();
+    double gap=-1;
+    if(result>0) {
+        Uint64 frequency=SDL_GetPerformanceFrequency(),end=SDL_GetPerformanceCounter();
+        if(frequency && p->last_present_counter && end>=p->last_present_counter)
+            gap=(double)(end-p->last_present_counter)*1000.0/(double)frequency;
+        p->last_present_counter=end;
+    }
     SDL_LockMutex(p->mutex);
     probe_metrics_record(&p->metrics,result,p->gpu.acquire_wall_ms,p->gpu.present_wall_ms,p->gpu.gate_wait_wall_ms,p->gpu.configure_wall_ms);
+    probe_metrics_gap(&p->metrics,gap);
     if(result<0){SDL_AtomicSet(&fatal_flag,1);SDL_AtomicSet(&quit_flag,1);}
     SDL_UnlockMutex(p->mutex);
     if(result==0)SDL_Delay(1);
@@ -45,7 +55,7 @@ typedef struct {
 /* Windows SDL sends EXPOSED from its modal live-resize timer, even while
  * SDL_PollEvent has not returned. Do not invoke SDL window APIs here.
  * Only the main thread may draw the serial contexts; parallel workers own
- * their contexts and observe the dimensions through atomics. */
+ * their contexts and observe each consistent size pair through a mutex. */
 static int SDLCALL resize_watch(void *userdata,SDL_Event *event) {
     ResizeWatch *watch=userdata;
     if(event->type!=SDL_WINDOWEVENT || SDL_ThreadID()!=watch->main_thread)return 1;
@@ -53,6 +63,7 @@ static int SDLCALL resize_watch(void *userdata,SDL_Event *event) {
     if(kind!=SDL_WINDOWEVENT_RESIZED && kind!=SDL_WINDOWEVENT_SIZE_CHANGED && kind!=SDL_WINDOWEVENT_EXPOSED)return 1;
     for(int i=0;i<watch->count;i++)if(event->window.windowID==watch->probes[i].gpu_window_id) {
         if(kind==SDL_WINDOWEVENT_RESIZED || kind==SDL_WINDOWEVENT_SIZE_CHANGED) {
+            SDL_AtomicSet(&resize_event_pending,1);
             if(!probe_size_set(watch->probes[i].mutex,&watch->probes[i].width,&watch->probes[i].height,event->window.data1,event->window.data2)) {
                 SDL_AtomicSet(&fatal_flag,1);SDL_AtomicSet(&quit_flag,1);
             }
@@ -106,8 +117,10 @@ int main(int argc,char **argv) {
         SDL_Event e;
         while(SDL_PollEvent(&e)) {
             if(e.type==SDL_QUIT)SDL_AtomicSet(&quit_flag,1);
-            if(parallel && e.type==SDL_KEYDOWN && !e.key.repeat && e.key.keysym.sym==SDLK_F2)
-                SDL_AtomicSet(&coalesce_resize,!SDL_AtomicGet(&coalesce_resize));
+            if(e.type==SDL_KEYDOWN && !e.key.repeat) {
+                if(parallel && e.key.keysym.sym==SDLK_F2)SDL_AtomicSet(&coalesce_resize,!SDL_AtomicGet(&coalesce_resize));
+                if(e.key.keysym.sym==SDLK_F4)SDL_AtomicSet(&show_intervals,!SDL_AtomicGet(&show_intervals));
+            }
             if(e.type==SDL_WINDOWEVENT)for(int i=0;i<count;i++)if(e.window.windowID==SDL_GetWindowID(p[i].window)) {
                 if(e.window.event==SDL_WINDOWEVENT_CLOSE)SDL_AtomicSet(&quit_flag,1);
                 if(e.window.event==SDL_WINDOWEVENT_MINIMIZED)SDL_AtomicSet(&p[i].active,0);
@@ -119,6 +132,7 @@ int main(int argc,char **argv) {
         if(!parallel)for(int i=0;i<count && !SDL_AtomicGet(&quit_flag);i++)tick(&p[i]);
         Uint64 now=SDL_GetTicks64();
         if(now-last>=1000) {
+            int saw_resize=SDL_AtomicSet(&resize_event_pending,0);
             for(int i=0;i<count;i++) {
                 SDL_LockMutex(p[i].mutex);
                 ProbeMetrics m=p[i].metrics;p[i].metrics=(ProbeMetrics){0};
@@ -129,9 +143,25 @@ int main(int argc,char **argv) {
                 if(resize)snprintf(info,sizeof(info),"RG%.1f C%.1f/%.1fx%llu",
                     resize->gate_max,resize->cfg_sum/(double)resize->cfg_count,resize->cfg_max,resize->cfg_count);
                 else snprintf(info,sizeof(info),"R--");
-                char title[256];snprintf(title,sizeof(title),"%s%d %.1f/s A%.1f P%.1f G%.1f/%.1f %s R%llu E%llu",
-                    parallel?(SDL_AtomicGet(&coalesce_resize)?"PT":"P"):"S",i+1,(double)m.frames*1000.0/(double)(now-last),
-                    m.acq_count?m.acq_sum/(double)m.acq_count:0.,m.pres_count?m.pres_sum/(double)m.pres_count:0.,
+                char title[256];const char *mode=parallel?(SDL_AtomicGet(&coalesce_resize)?"PT":"P"):"S";
+                double rate=(double)m.frames*1000.0/(double)(now-last);
+                if(saw_resize) {
+                    if(m.gap_count) {p[i].last_gap_resize=m;p[i].last_gap_resize_at=now;p[i].last_gap_resize_rate=rate;}
+                    else p[i].last_gap_resize_at=0;
+                }
+                if(SDL_AtomicGet(&show_intervals)) {
+                    int held=p[i].last_gap_resize_at && now-p[i].last_gap_resize_at<=30000;
+                    const ProbeMetrics *gaps=held?&p[i].last_gap_resize:&m;
+                    double displayed_rate=held?p[i].last_gap_resize_rate:rate;
+                    double p95=probe_gap_p95_upper(gaps);char pct[24];
+                    if(p95==-2)snprintf(pct,sizeof(pct),">=127.5");
+                    else if(p95<0)snprintf(pct,sizeof(pct),"n/a");
+                    else snprintf(pct,sizeof(pct),"<%.1f",p95);
+                    if(gaps->gap_count)snprintf(title,sizeof(title),"%s%d %.1f/s gap%s avg/p95/max %.1f/%s/%.1fms n%llu R%llu E%llu",
+                        mode,i+1,displayed_rate,held?"R":"",gaps->gap_sum/(double)gaps->gap_count,pct,gaps->gap_max,gaps->gap_count,gaps->retries,gaps->errors);
+                    else snprintf(title,sizeof(title),"%s%d %.1f/s gap n/a R%llu E%llu",mode,i+1,rate,gaps->retries,gaps->errors);
+                } else snprintf(title,sizeof(title),"%s%d %.1f/s A%.1f P%.1f G%.1f/%.1f %s R%llu E%llu",
+                    mode,i+1,rate,m.acq_count?m.acq_sum/(double)m.acq_count:0.,m.pres_count?m.pres_sum/(double)m.pres_count:0.,
                     m.gate_count?m.gate_sum/(double)m.gate_count:0.,m.gate_max,info,m.retries,m.errors);
                 SDL_SetWindowTitle(p[i].window,title);
             }

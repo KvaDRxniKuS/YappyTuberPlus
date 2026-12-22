@@ -41,3 +41,14 @@ previous frame containing a surface configuration, then uses the latest size.
 Other windows keep rendering. This can make the resized window temporarily less
 smooth or briefly stretched; it is an optional comparison, not a general fix.
 F2 does not affect Serial, normal prototype behavior, or project files.
+
+F4 switches all titles between API timings and per-window completion intervals.
+`gap avg/p95/max` is the CPU wall interval in ms between consecutive successful
+presenting draw completions for THAT window. The p95 is an upper half-ms bucket
+bound (>=127.5 is an overflow bucket), n is the number of intervals, and R/E are
+retry/error counts. It includes blocking, scheduling and this instrumentation;
+it is not display/OBS frame time or GPU time. A long delay is retained in max.
+After resizing any window, each title holds the last report interval containing
+resize events (`gapR`) for 30 seconds, even for windows that were not resized.
+The interval can include frames before/after resize; it is not frame-by-frame
+alignment across windows. F4 toggles back to the existing API timing view.
