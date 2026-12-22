@@ -1,0 +1,12 @@
+EXPERIMENTAL PROTOTYPE: not the application. Does not load or save projects.
+Extract the complete archive to a separate folder. Open PowerShell in that
+folder and run:
+
+  $env:NATIVE_UI_FONT = "$env:WINDIR\Fonts\arial.ttf"
+  .\ui-surface.exe
+
+Test the divider, tabs, text, Ctrl+N, and moving tabs between windows. This is
+not a performance benchmark or a replacement for the current application.
+The build uses upstream SDL2 2.32.10, SDL2_ttf 2.22.0 and wgpu-native 29.0.1.1
+Windows release SDKs. It is not code signed. Report errors and actual results;
+if security software blocks it do not bypass protection.

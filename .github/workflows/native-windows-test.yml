@@ -1,0 +1,71 @@
+name: Experimental Windows native prototype
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Fetch upstream SDK releases
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $downloads = @(
+            @{ name='sdl'; url='https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-devel-2.32.10-VC.zip' },
+            @{ name='ttf'; url='https://github.com/libsdl-org/SDL_ttf/releases/download/release-2.22.0/SDL2_ttf-devel-2.22.0-VC.zip' },
+            @{ name='wgpu'; url='https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-windows-x86_64-msvc-release.zip' }
+          )
+          foreach ($item in $downloads) {
+            Invoke-WebRequest $item.url -OutFile "$env:RUNNER_TEMP/$($item.name).zip"
+            Expand-Archive "$env:RUNNER_TEMP/$($item.name).zip" "$env:RUNNER_TEMP/$($item.name)"
+          }
+      - name: Build with Windows Rust and MSVC
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC not found' }
+          $vars = cmd /c "`"$vs\Common7\Tools\VsDevCmd.bat`" -arch=x64 >nul && set"
+          foreach ($line in $vars) { if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($matches[1],$matches[2], 'Process') } }
+          rustup target add x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'rustup failed' }
+          $sdl = Get-ChildItem "$env:RUNNER_TEMP/sdl" -Filter SDL.h -Recurse | Select-Object -First 1
+          $ttf = Get-ChildItem "$env:RUNNER_TEMP/ttf" -Filter SDL_ttf.h -Recurse | Select-Object -First 1
+          $wgpu = Get-ChildItem "$env:RUNNER_TEMP/wgpu" -Filter webgpu.h -Recurse | Select-Object -First 1
+          $sdlLib = Get-ChildItem "$env:RUNNER_TEMP/sdl" -Filter SDL2.lib -Recurse | Where-Object { $_.FullName -match '[\\/]x64[\\/]' } | Select-Object -First 1
+          $ttfLib = Get-ChildItem "$env:RUNNER_TEMP/ttf" -Filter SDL2_ttf.lib -Recurse | Where-Object { $_.FullName -match '[\\/]x64[\\/]' } | Select-Object -First 1
+          $wgpuLib = Get-ChildItem "$env:RUNNER_TEMP/wgpu" -Filter '*.lib' -Recurse | Where-Object { $_.Name -match '^wgpu_native(\.dll)?\.lib$' } | Select-Object -First 1
+          if (!$sdl -or !$ttf -or !$wgpu -or !$sdlLib -or !$ttfLib -or !$wgpuLib) { throw 'Missing SDK headers or x64 import libraries' }
+          New-Item -ItemType Directory -Force out | Out-Null
+          & cl.exe /nologo /std:c11 /O2 /DHOST_WGPU "/I$($sdl.DirectoryName)" "/I$($ttf.DirectoryName)" /c experiments/native-window/sdl_host.c /Foout/sdl_host.obj
+          if ($LASTEXITCODE -ne 0) { throw 'SDL host compile failed' }
+          & cl.exe /nologo /std:c11 /O2 /DWGPU_SURFACE_LIBRARY "/I$($sdl.DirectoryName)" "/I$($wgpu.DirectoryName)" /c experiments/native-window/wgpu_surface.c /Foout/wgpu_surface.obj
+          if ($LASTEXITCODE -ne 0) { throw 'wgpu surface compile failed' }
+          & lib.exe /nologo /OUT:out/native_host.lib out/sdl_host.obj out/wgpu_surface.obj
+          if ($LASTEXITCODE -ne 0) { throw 'lib failed' }
+          $env:CARGO_TARGET_DIR = "$pwd/out/cargo"
+          cargo build --manifest-path experiments/native-window/rig-demo/Cargo.toml --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'cargo failed' }
+          rustc --target x86_64-pc-windows-msvc --edition=2021 --crate-name native_ui_core --crate-type rlib crates/native-ui-core/src/lib.rs -o out/native_ui_core.rlib
+          if ($LASTEXITCODE -ne 0) { throw 'UI core failed' }
+          rustc --target x86_64-pc-windows-msvc --edition=2021 --cfg surface -A dead_code experiments/native-window/main.rs --extern "native_ui_core=$pwd/out/native_ui_core.rlib" --extern "native_window_rig_demo=$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/debug/native_window_rig_demo.rlib" -L "dependency=$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/debug/deps" -L "dependency=$env:CARGO_TARGET_DIR/debug/deps" -L "native=$pwd/out" -l static=native_host -C "link-arg=$($sdlLib.FullName)" -C "link-arg=$($ttfLib.FullName)" -C "link-arg=$($wgpuLib.FullName)" -o out/ui-surface.exe
+          if ($LASTEXITCODE -ne 0) { throw 'prototype link failed' }
+          New-Item -ItemType Directory -Force out/package | Out-Null
+          Copy-Item out/ui-surface.exe out/package/
+          Get-ChildItem $sdlLib.DirectoryName -Filter '*.dll' | Copy-Item -Destination out/package/
+          Get-ChildItem $ttfLib.DirectoryName -Filter '*.dll' | Copy-Item -Destination out/package/
+          Get-ChildItem "$env:RUNNER_TEMP/wgpu" -Filter 'wgpu_native.dll' -Recurse | Copy-Item -Destination out/package/
+          foreach ($name in @('SDL2.dll','SDL2_ttf.dll','wgpu_native.dll')) { if (!(Test-Path "out/package/$name")) { throw "Missing $name" } }
+          Copy-Item experiments/native-window/WINDOWS-TEST.txt out/package/README.txt
+          Compress-Archive out/package/* out/YappyTuberPlus-native-windows-test.zip
+          Get-FileHash out/YappyTuberPlus-native-windows-test.zip -Algorithm SHA256
+      - name: Upload test archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: YappyTuberPlus-native-windows-test
+          path: out/YappyTuberPlus-native-windows-test.zip
+          if-no-files-found: error
+          retention-days: 14
