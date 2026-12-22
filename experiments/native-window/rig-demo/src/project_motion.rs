@@ -6,8 +6,13 @@ use crate::project_inspect::Inspection;
 
 pub struct ProjectMotion { instances:Instances, id:InstanceId }
 impl ProjectMotion {
-    pub fn from_inspection(inspection:&Inspection)->Result<Self,String> {
+    pub fn from_inspection(inspection:&Inspection)->Result<Self,String> {Self::build(inspection,false)}
+    /// Opt-in only: expects canonical physics module data; other module and
+    /// input normalization is still the responsibility of the caller.
+    pub fn with_physics(inspection:&Inspection)->Result<Self,String> {Self::build(inspection,true)}
+    fn build(inspection:&Inspection,physics:bool)->Result<Self,String> {
         let mut preset:RigPreset=serde_json::from_value(inspection.raw().clone()).map_err(|e|format!("rig preset: {e}"))?;
+        if physics {preset.physics=crate::module_physics::extract(inspection.raw())?;preset.pulses=crate::module_pulse::extract(inspection.raw())?;}
         // The frontend canonicalizes layer/key order before generating weight
         // names. Reuse the same compiled point states used by mesh playback.
         let watched=crate::animated_meshes::AnimatedMeshes::compile(inspection)?.watch_names();
@@ -38,6 +43,19 @@ impl ProjectMotion {
         assert!((first.vars["detail_0"]["states_art_w0_1"]-0.5).abs()<1e-6);
         assert!((next.vars["detail_0"]["states_art_w0_1"]-1.).abs()<1e-6);
         assert!(motion.tick(0.,InputValues::default()).is_err());
+    }
+    #[test] fn opt_in_module_physics_uses_rig_core_solver() {
+        let p=serde_json::json!({"version":9,"objects":[{"id":"o","script":"x = physics.tail.tip"}],"modules":[{"type":"physics","name":"physics","enabled":true,"config":{"chains":[{"name":"tail","x":[],"y":[],"rotation":[],"gainX":100,"gainY":100,"gainRotation":45,"nodes":[{"name":"tip","parent":null,"length":60,"rest":40,"restSpace":"parent","min":-90,"max":90,"limitSpace":"parent","stiffness":30,"damping":6,"output":"sin","outputSpace":"parent"}]}]}}]});
+        let bytes=serde_json::to_vec(&p).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();
+        let mut motion=ProjectMotion::with_physics(&data).unwrap();let f=motion.tick(0.,Default::default()).unwrap();
+        assert!((f.physics["physics.tail"][1].value-40_f64.to_radians().sin()).abs()<1e-9);
+        assert!((f.objects["o"]["x"]-40_f64.to_radians().sin()).abs()<1e-9,"{:?}",f.diagnostics);
+    }
+    #[test] fn oscillator_modules_advance_on_same_rig_clock() {
+        let p=serde_json::json!({"version":9,"objects":[{"id":"o","script":"x = osc.value"}],"modules":[{"type":"oscillator","name":"osc","enabled":true,"config":{"frequency":1}}]});
+        let bytes=serde_json::to_vec(&p).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();
+        let mut motion=ProjectMotion::with_physics(&data).unwrap();motion.tick(0.,Default::default()).unwrap();let f=motion.tick(0.25,Default::default()).unwrap();
+        assert!((f.objects["o"]["x"]-1.).abs()<1e-9,"{:?}",f.diagnostics);
     }
     #[test] fn bad_state_metadata_is_an_error_not_a_silent_fallback() {
         let raw=br#"{"version":9,"objects":[{"id":"o","script":"// @states {bad}","artMesh":{"vertices":[],"triangles":[]}}]}"#;

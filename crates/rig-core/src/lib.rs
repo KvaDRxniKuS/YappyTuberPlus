@@ -8,7 +8,9 @@ pub mod mesh_scene;
 pub mod mesh_stream;
 mod model;
 mod physics;
+pub use physics::Chain as PhysicsChain;
 mod pulse;
+pub use pulse::Pulse;
 mod parser;
 mod runtime;
 

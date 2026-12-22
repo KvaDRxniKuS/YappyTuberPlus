@@ -23,6 +23,8 @@ impl Transform {
         if [result.a,result.b,result.c,result.d,result.x,result.y,result.left,result.top].iter().any(|v|!v.is_finite()){return Err("nonfinite object transform".into());}
         Ok(result)
     }
+    /// Affine mapping from unpivoted object coordinates into canvas space.
+    pub fn matrix(&self)->[f64;6] { [self.a,self.b,self.c,self.d,self.x+self.a*self.left+self.c*self.top,self.y+self.b*self.left+self.d*self.top] }
     pub fn point(&self,p:Vec2)->Result<Vec2,String> {
         let(x,y)=(p.x+self.left,p.y+self.top);let v=Vec2{x:self.a*x+self.c*y+self.x,y:self.b*x+self.d*y+self.y};
         if !v.x.is_finite()||!v.y.is_finite(){return Err("nonfinite transformed point".into());}Ok(v)

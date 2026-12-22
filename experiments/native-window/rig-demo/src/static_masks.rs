@@ -36,14 +36,23 @@ fn add_path(builder:&mut PathBuilder,item:&Value)->Result<(),String>{
 /// Mask is stored in canvas space at one pixel per canvas unit. Large projects
 /// fail explicitly; this is an experimental memory budget, not a model limit.
 pub fn rasterize_shape(shape:&Value,canvas:[f32;2])->Result<Image,String>{
-    let (cw,ch)=(canvas[0].ceil(),canvas[1].ceil());
-    if !cw.is_finite()||!ch.is_finite()||cw<=0.||ch<=0.||cw>8192.||ch>8192.||(cw as usize).checked_mul(ch as usize).and_then(|n|n.checked_mul(4)).is_none_or(|n|n>MAX_MASK_BYTES){return Err("mask exceeds preview memory budget".into());}
-    if shape.get("artMesh").is_some_and(|v|!v.is_null()) || shape.get("deformParent").and_then(Value::as_bool)==Some(true){return Err("mask: deformed shape not supported".into());}
     let b=&shape["base"];let (x,y)=(number(b,"x")?,number(b,"y")?);let rad=number(b,"rotation")?.to_radians();
     let (sx,sy)=(number(b,"sizeX")?,number(b,"sizeY")?);let (kx,ky)=(number(b,"skewX")?.to_radians().tan(),number(b,"skewY")?.to_radians().tan());let(co,si)=(rad.cos(),rad.sin());
     let(a,bb,c,d)=(co*sx-si*sy*ky,si*sx+co*sy*ky,co*sx*kx-si*sy,si*sx*kx+co*sy);
     let (left,top)=(-number(&shape["pivot"],"x")?*number(shape,"width")?,-number(&shape["pivot"],"y")?*number(shape,"height")?);
-    let transform=Transform::from_row(as_f32(a)?,as_f32(bb)?,as_f32(c)?,as_f32(d)?,as_f32(x+a*left+c*top)?,as_f32(y+bb*left+d*top)?);
+    rasterize_with_matrix(shape,canvas,[a,bb,c,d,x+a*left+c*top,y+bb*left+d*top])
+}
+/// Rasterize a shape at its evaluated frame pose. It remains a CPU building
+/// block; callers must stage GPU resources transactionally before display.
+pub fn rasterize_frame(shape:&Value,canvas:[f32;2],values:&std::collections::BTreeMap<String,f64>)->Result<Image,String>{
+    let matrix=crate::frame_transform::Transform::from_frame(shape,values)?.matrix();
+    rasterize_with_matrix(shape,canvas,matrix)
+}
+fn rasterize_with_matrix(shape:&Value,canvas:[f32;2],matrix:[f64;6])->Result<Image,String>{
+    let (cw,ch)=(canvas[0].ceil(),canvas[1].ceil());
+    if !cw.is_finite()||!ch.is_finite()||cw<=0.||ch<=0.||cw>8192.||ch>8192.||(cw as usize).checked_mul(ch as usize).and_then(|n|n.checked_mul(4)).is_none_or(|n|n>MAX_MASK_BYTES){return Err("mask exceeds preview memory budget".into());}
+    if shape.get("artMesh").is_some_and(|v|!v.is_null()) || shape.get("deformParent").and_then(Value::as_bool)==Some(true){return Err("mask: deformed shape not supported".into());}
+    let transform=Transform::from_row(as_f32(matrix[0])?,as_f32(matrix[1])?,as_f32(matrix[2])?,as_f32(matrix[3])?,as_f32(matrix[4])?,as_f32(matrix[5])?);
     let mut pb=PathBuilder::new();let items=shape.get("shape").and_then(|s|s.get("items")).and_then(Value::as_array).ok_or("mask: missing shape items")?;
     for item in items {add_path(&mut pb,item)?;}
     let mut pixmap=Pixmap::new(cw as u32,ch as u32).ok_or("mask allocation failed")?;
@@ -52,6 +61,12 @@ pub fn rasterize_shape(shape:&Value,canvas:[f32;2])->Result<Image,String>{
 }
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn frame_mask_moves_with_shape_even_if_visible_zero(){
+    let shape=serde_json::json!({"width":10,"height":10,"pivot":{"x":0,"y":0},"base":{"x":3,"y":2,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1},"shape":{"items":[{"kind":"rect","x":0,"y":0,"width":4,"height":4}]}});
+    let values=std::collections::BTreeMap::from([("x".into(),5.),("visible".into(),0.)]);
+    let image=rasterize_frame(&shape,[16.,16.],&values).unwrap();let alpha=|x:usize,y:usize|image.rgba[(y*16+x)*4+3];
+    assert_eq!(alpha(4,3),0);assert_eq!(alpha(9,3),255);assert_eq!(alpha(15,15),0);
+ }
  #[test] fn shape_evenodd_masks_and_transform(){
     let shape=serde_json::json!({"width":10,"height":10,"pivot":{"x":0,"y":0},"base":{"x":3,"y":2,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0},"shape":{"items":[{"kind":"rect","x":0,"y":0,"width":8,"height":8},{"kind":"rect","x":2,"y":2,"width":4,"height":4}]}});
     let image=rasterize_shape(&shape,[16.,16.]).unwrap();let alpha=|x:usize,y:usize|image.rgba[(y*16+x)*4+3];
