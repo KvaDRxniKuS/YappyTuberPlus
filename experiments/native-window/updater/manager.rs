@@ -1,7 +1,7 @@
 //! Minimal Windows bootstrap for the isolated test build. No dependencies.
 //! Update logic is a local PowerShell command, not a downloaded script. This
 //! executable never changes PowerShell policy, antivirus or SmartScreen settings.
-use std::{env,ffi::{OsStr,OsString,c_void},fs,os::windows::ffi::OsStrExt,path::{Path,PathBuf},process::{Command,ExitCode}};
+use std::{env,ffi::{OsStr,OsString,c_void},fs,io::{self,Write},os::windows::ffi::OsStrExt,path::{Path,PathBuf},process::{Command,ExitCode}};
 const PREFIX:&str="native-test-e287965b-";
 #[link(name="shell32")]
 unsafe extern "system" {fn ShellExecuteW(window:*mut c_void,operation:*const u16,file:*const u16,parameters:*const u16,directory:*const u16,show:i32)->isize;}
@@ -50,11 +50,38 @@ fn delegated_update()->Result<(),String>{
     if fs::canonicalize(expected).ok()!=fs::canonicalize(this).ok(){return Err("Invalid update delegation".into());}
     update(root)
 }
+/// Create only a missing launcher; never change a pre-existing file/link.
+/// The bytes are compiled into the selected manager, not downloaded separately.
+fn ensure_dx12_launcher(root:&Path)->io::Result<bool>{
+    let path=root.join("START-NATIVE-DX12.bat");
+    let mut file=match fs::OpenOptions::new().write(true).create_new(true).open(&path){
+        Ok(file)=>file,
+        Err(e) if e.kind()==io::ErrorKind::AlreadyExists=>return Ok(false),
+        Err(e)=>return Err(e),
+    };
+    file.write_all(include_bytes!("START-NATIVE-DX12.bat"))?;
+    file.flush()?;drop(file);
+    // Preserve an Internet origin indication, as with installed batch files.
+    // Some filesystems do not support alternate streams: report, do not bypass
+    // security software or treat this as an antivirus verdict.
+    let mut stream=path.as_os_str().to_os_string();stream.push(":Zone.Identifier");
+    if let Err(e)=(||->io::Result<()>{
+        let mut file=fs::OpenOptions::new().write(true).create_new(true).open(PathBuf::from(stream))?;
+        file.write_all(b"[ZoneTransfer]\r\nZoneId=3\r\n")?;file.flush()
+    })(){eprintln!("Warning: could not mark DX12 launcher Internet-zone origin: {e}");}
+    Ok(true)
+}
 fn update(root:PathBuf)->Result<(),String>{
     let status=Command::new("powershell.exe")
         .args(["-NoLogo","-NoProfile","-NonInteractive","-Command",include_str!("update.ps1")])
-        .env("YAPPY_NATIVE_UPDATER_ROOT",root).status().map_err(|e|format!("Cannot start Windows PowerShell: {e}"))?;
-    if status.success(){Ok(())}else{Err(format!("Update failed: {status}"))}
+        .env("YAPPY_NATIVE_UPDATER_ROOT",&root).status().map_err(|e|format!("Cannot start Windows PowerShell: {e}"))?;
+    if !status.success(){return Err(format!("Update failed: {status}"));}
+    match ensure_dx12_launcher(&root) {
+        Ok(true)=>println!("Created START-NATIVE-DX12.bat next to the updater."),
+        Ok(false)=>println!("START-NATIVE-DX12.bat already exists; left unchanged."),
+        Err(e)=>eprintln!("Warning: could not create START-NATIVE-DX12.bat: {e}"),
+    }
+    Ok(())
 }
 fn main()->ExitCode {
     let args:Vec<OsString>=env::args_os().skip(1).collect();
@@ -70,6 +97,17 @@ fn main()->ExitCode {
 }
 #[cfg(test)] mod tests{
     use super::*;
+    #[test] fn dx12_launcher_is_created_once_and_never_overwrites_user_file(){
+        use std::time::{SystemTime,UNIX_EPOCH};
+        let dir=env::temp_dir().join(format!("yappy-launcher-test-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir(&dir).unwrap();let file=dir.join("START-NATIVE-DX12.bat");
+        assert!(ensure_dx12_launcher(&dir).unwrap());
+        assert_eq!(fs::read(&file).unwrap(),include_bytes!("START-NATIVE-DX12.bat"));
+        fs::write(&file,b"user data").unwrap();
+        assert!(!ensure_dx12_launcher(&dir).unwrap());
+        assert_eq!(fs::read(&file).unwrap(),b"user data");
+        fs::remove_file(file).unwrap();fs::remove_dir(dir).unwrap();
+    }
     #[test] fn only_expected_release_tags_are_accepted(){
         assert!(valid_tag("native-test-e287965b-12345-1"));
         for s in ["native-test-e287965b-123-1\n","../native-test-e287965b-1-1","native-test-e287965b-1-1\\evil","native-test-e287965b-1-1-2","native-test-e287965b--1","native-test-e287965b-1-1 & calc"] {assert!(!valid_tag(s),"{s}");}

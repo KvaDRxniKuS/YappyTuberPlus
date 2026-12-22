@@ -75,6 +75,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'updater tests did not compile' }
           & out/updater-tests.exe
           if ($LASTEXITCODE -ne 0) { throw 'updater tests failed' }
+          $launcherTest=Join-Path $env:RUNNER_TEMP 'native launcher test'
+          New-Item -ItemType Directory -Force $launcherTest | Out-Null
+          $stub='fn main(){use std::{env,fs,process};if env::var("NATIVE_WGPU_BACKEND").as_deref()!=Ok("dx12") || env::args().nth(1).as_deref()!=Some("run"){process::exit(3)}fs::write(env::var_os("YAPPY_LAUNCH_TEST_OUT").unwrap(),b"ok").unwrap();}'
+          [IO.File]::WriteAllText("$launcherTest/stub.rs",$stub)
+          rustc --edition=2021 --target x86_64-pc-windows-msvc "$launcherTest/stub.rs" -o "$launcherTest/native-test-manager.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'launcher stub compile failed' }
+          Copy-Item experiments/native-window/updater/START-NATIVE-DX12.bat $launcherTest/
+          $oldBackend=$env:NATIVE_WGPU_BACKEND;$oldMarker=$env:YAPPY_LAUNCH_TEST_OUT
+          $env:NATIVE_WGPU_BACKEND='sentinel';$env:YAPPY_LAUNCH_TEST_OUT="$launcherTest/result.txt"
+          try {
+            & cmd.exe /d /c "call `"$launcherTest/START-NATIVE-DX12.bat`" < NUL"
+            if ($LASTEXITCODE -ne 0 -or !(Test-Path "$launcherTest/result.txt") -or [IO.File]::ReadAllText("$launcherTest/result.txt") -ne 'ok' -or $env:NATIVE_WGPU_BACKEND -ne 'sentinel') { throw 'DX12 batch launcher behavior failed' }
+          } finally { $env:NATIVE_WGPU_BACKEND=$oldBackend;$env:YAPPY_LAUNCH_TEST_OUT=$oldMarker }
           Copy-Item experiments/native-window/updater/UPDATE-NATIVE-TEST.bat out/package/
           Copy-Item experiments/native-window/updater/START-NATIVE-TEST.bat out/package/
           & cl.exe /nologo /std:c11 /O2 experiments/native-window/test_probe_metrics.c /Fe:out/test-probe-metrics.exe /Fo:out/test_probe_metrics.obj
