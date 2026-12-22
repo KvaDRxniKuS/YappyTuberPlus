@@ -191,3 +191,24 @@ unobserved call is `n/a`; acquire timeouts count as acquire observations but
 not as present observations. These averages are not GPU execution time and do
 not establish why a call blocks. They are currently shown only in the title,
 not in the optional CSV.
+
+## Windows prototype updater
+
+`UPDATE-NATIVE-TEST.bat` uses the bundled `native-test-manager.exe` and Windows
+PowerShell to find the newest *prerelease* produced from the current experimental
+branch, download the archive and verify its SHA-256 against the accompanying
+release manifest. This is an integrity check from the same GitHub repository,
+not a signature, independent verification or malware scan. No token, Git, Node,
+PowerShell policy change or disabling of Windows protection is required.
+
+Each update is unpacked into a fresh, dedicated `.yappytuber-native-test/versions`
+directory. The active pointer changes only after validation; old versions,
+project files, CSVs and the original extraction are not overwritten. An existing
+unrecognized updater directory is left alone and causes an error. The launcher
+`START-NATIVE-TEST.bat` opens the selected version; close older running windows
+before testing an update. Downloaded executable files retain an Internet-zone
+mark and Windows applies its usual protections. A malicious or damaged archive
+is never automatically executed. If security software blocks a file, do not
+bypass it. Releases use the experimental branch only and are not releases of the
+WebView product. `app-update.bat` in the repository updates the working tree;
+it is not the updater for these independent binaries.
