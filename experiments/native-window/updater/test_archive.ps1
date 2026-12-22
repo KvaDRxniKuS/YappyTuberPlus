@@ -12,7 +12,7 @@ function Make-Zip([string]$path,[string[]]$entries,[string]$linked='') {
     $env:YAPPY_TEST_ZIP=$path
     $env:YAPPY_TEST_ENTRIES=ConvertTo-Json -InputObject @($entries) -Compress
     $env:YAPPY_TEST_LINKED=$linked
-    python -c 'import json,os,zipfile; z=zipfile.ZipFile(os.environ["YAPPY_TEST_ZIP"],"w"); names=json.loads(os.environ["YAPPY_TEST_ENTRIES"]); [(lambda i: (setattr(i,"create_system",3),setattr(i,"external_attr",0xa2000000 if n==os.environ["YAPPY_TEST_LINKED"] else 0x01800000),z.writestr(i,b"" if n.endswith("/") else b"A")))(zipfile.ZipInfo(n)) for n in names]; z.close()'
+    python experiments/native-window/updater/test_make_zip.py
     if ($LASTEXITCODE -ne 0) { throw 'Could not create test ZIP' }
 
 }
