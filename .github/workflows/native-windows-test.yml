@@ -89,6 +89,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'present probe help failed' }
           & out/present-probe/present-probe.exe --parallel 9
           if ($LASTEXITCODE -ne 2) { throw 'present probe accepted invalid window count' }
+          $global:LASTEXITCODE=0
           Copy-Item experiments/native-window/WINDOWS-TEST.txt out/package/README.txt
           Copy-Item experiments/native-window/compare_metrics.py out/package/compare_metrics.py
           foreach ($sdk in @('sdl','ttf','wgpu')) {
