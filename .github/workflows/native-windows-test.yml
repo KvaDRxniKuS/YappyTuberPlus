@@ -62,9 +62,9 @@ jobs:
           $wgpuLib = Get-ChildItem "$env:RUNNER_TEMP/wgpu" -Filter '*.lib' -Recurse | Where-Object { $_.Name -match '^wgpu_native(\.dll)?\.lib$' } | Select-Object -First 1
           if (!$sdl -or !$ttf -or !$wgpu -or !$sdlLib -or !$ttfLib -or !$wgpuLib) { throw 'Missing SDK headers or x64 import libraries' }
           New-Item -ItemType Directory -Force out | Out-Null
-          & cl.exe /nologo /std:c11 /O2 /DHOST_WGPU "/I$($sdl.DirectoryName)" "/I$($ttf.DirectoryName)" /c experiments/native-window/sdl_host.c /Foout/sdl_host.obj
+          & cl.exe /nologo /utf-8 /std:c11 /O2 /DHOST_WGPU "/I$($sdl.DirectoryName)" "/I$($ttf.DirectoryName)" /c experiments/native-window/sdl_host.c /Foout/sdl_host.obj
           if ($LASTEXITCODE -ne 0) { throw 'SDL host compile failed' }
-          & cl.exe /nologo /std:c11 /O2 /DWGPU_SURFACE_LIBRARY "/I$($sdl.DirectoryName)" "/I$($wgpu.DirectoryName)" /c experiments/native-window/wgpu_surface.c /Foout/wgpu_surface.obj
+          & cl.exe /nologo /utf-8 /std:c11 /O2 /DWGPU_SURFACE_LIBRARY "/I$($sdl.DirectoryName)" "/I$($wgpu.DirectoryName)" /c experiments/native-window/wgpu_surface.c /Foout/wgpu_surface.obj
           if ($LASTEXITCODE -ne 0) { throw 'wgpu surface compile failed' }
           & lib.exe /nologo /OUT:out/native_host.lib out/sdl_host.obj out/wgpu_surface.obj
           if ($LASTEXITCODE -ne 0) { throw 'lib failed' }

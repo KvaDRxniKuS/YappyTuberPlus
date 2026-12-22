@@ -20,6 +20,7 @@ unsafe extern "C" {
     #[cfg(surface)] fn host_gpu_backend()->*const i8;
     #[cfg(surface)] fn host_choose_project(out:*mut i8,cap:c_int)->c_int;
     #[cfg(surface)] fn host_preview_notice(failed:c_int,message:*const i8);
+    #[cfg(surface)] fn host_confirm_twitch()->c_int;
     #[cfg(surface)] fn host_mouse_acquire()->c_int;
     #[cfg(surface)] fn host_mouse_release();
     #[cfg(surface)] fn host_mouse_error()->*const i8;
@@ -114,10 +115,12 @@ impl GlobalMouse {
 #[cfg(surface)]
 impl Drop for GlobalMouse {fn drop(&mut self){unsafe{host_mouse_release()}}}
 #[cfg(surface)]
-struct ProjectAnimation {playback:native_window_rig_demo::project_playback::ProjectPlayback,frame:native_window_rig_demo::project_playback::PreparedFrame,revision:u64,started:Instant,running:bool,failed:bool,microphone:Option<Microphone>,trackers:Vec<native_window_rig_demo::vtube_udp::VtubeUdp>,mouse:Option<GlobalMouse>}
+struct ProjectAnimation {playback:native_window_rig_demo::project_playback::ProjectPlayback,frame:native_window_rig_demo::project_playback::PreparedFrame,revision:u64,started:Instant,running:bool,failed:bool,microphone:Option<Microphone>,trackers:Vec<native_window_rig_demo::vtube_udp::VtubeUdp>,mouse:Option<GlobalMouse>,twitch:Option<native_window_rig_demo::twitch_worker::TwitchWorker>}
 #[cfg(surface)]
 thread_local! {
     static PROJECT_ANIMATION:std::cell::RefCell<Option<ProjectAnimation>>=const {std::cell::RefCell::new(None)};
+    // A staged animation is never displayed until its Twitch worker is Live.
+    static PROJECT_PENDING:std::cell::RefCell<Option<ProjectAnimation>>=const {std::cell::RefCell::new(None)};
     static PROJECT_ANIMATION_ERROR:std::cell::RefCell<Option<String>>=const {std::cell::RefCell::new(None)};
 }
 #[cfg(surface)]
@@ -455,6 +458,34 @@ fn prepare_fixture()->Result<(),String> {
         Ok(())
     })
 }
+// Handle worker messages on the GUI thread. The staged project remains static
+// until the worker has completed authentication and all subscriptions.
+#[cfg(surface)]
+fn poll_pending_twitch(windows:&mut [WindowView])->Option<(bool,String)> {
+    use native_window_rig_demo::twitch_worker::WorkerEvent;
+    use std::sync::mpsc::TryRecvError;
+    let event=PROJECT_PENDING.with(|slot|{
+        let slot=slot.borrow();let pending=slot.as_ref()?;
+        Some(pending.twitch.as_ref().expect("pending worker").try_recv())
+    })?;
+    match event {
+        Ok(WorkerEvent::AuthorizationCode(code))=>Some((false,format!("Откройте вручную https://www.twitch.tv/activate и введите код: {code}\n\nКод подтверждения действует ограниченное время. Не вводите токен в приложение. F7 отменяет вход."))),
+        Ok(WorkerEvent::Live)=>{
+            let candidate=PROJECT_PENDING.with(|slot|slot.borrow_mut().take());
+            if let Some(mut animation)=candidate {
+                animation.started=Instant::now();for tracker in &mut animation.trackers{tracker.restart_clock();}
+                PROJECT_ANIMATION.with(|slot|*slot.borrow_mut()=Some(animation));
+                for window in windows {window.dirty=true;}
+                Some((false,"Twitch подключён: экспериментальное воспроизведение запущено. Реальная совместимость и поведение сети ещё требуют проверки.".into()))
+            } else {None}
+        }
+        Ok(WorkerEvent::Error(error))=>{PROJECT_PENDING.with(|slot|*slot.borrow_mut()=None);Some((true,format!("Twitch не подключён; сохранён статический просмотр. {error}")))},
+        Ok(WorkerEvent::Notification(_))=>{PROJECT_PENDING.with(|slot|*slot.borrow_mut()=None);Some((true,"Twitch: событие пришло до подтверждения подключения; сохранён статический просмотр.".into()))},
+        Err(TryRecvError::Empty)=>None,
+        Err(TryRecvError::Disconnected)=>{PROJECT_PENDING.with(|slot|*slot.borrow_mut()=None);Some((true,"Twitch: соединение остановлено; сохранён статический просмотр.".into()))},
+    }
+}
+
 // Returns false only when the owner window or the application closes.
 fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:&Event)->bool {
     if e.kind==1 && (e.window_id==0 || e.window_id==main_id) {workspace.cancel();return false;}
@@ -463,7 +494,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         if !windows.iter().any(|w|w.id==e.window_id && w.visible) {return true;}
         if e.kind==18 {
             PROJECT_SOURCE.with(|source|source.borrow_mut().clear());
-            PROJECT_STATIC.with(|source|*source.borrow_mut()=None);PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);
+            PROJECT_STATIC.with(|source|*source.borrow_mut()=None);PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);PROJECT_PENDING.with(|s|*s.borrow_mut()=None);
             PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);
             for w in windows.iter_mut() {w.view.fixture_mode=false;w.view.fixture_scale.set(None);*w.view.fixture_cache.borrow_mut()=None;w.dirty=true;}
             return true;
@@ -491,7 +522,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                 let message=match loaded {
                     Loaded::Fixture=>{
                         if let Err(e)=prepare_fixture() {if let Ok(msg)=std::ffi::CString::new(format!("Тестовый проект не загружен: {e}")) {unsafe{host_preview_notice(1,msg.as_ptr())};}return true;}
-                        PROJECT_SOURCE.with(|s|s.borrow_mut().clear());PROJECT_STATIC.with(|s|*s.borrow_mut()=None);PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);
+                        PROJECT_SOURCE.with(|s|s.borrow_mut().clear());PROJECT_STATIC.with(|s|*s.borrow_mut()=None);PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);PROJECT_PENDING.with(|s|*s.borrow_mut()=None);
                         PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);
                         std::ffi::CString::new("Тестовый проект: встроенные текстуры и веса состояний. Файл не изменяется.").unwrap()
                     }
@@ -502,7 +533,13 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                             return true;
                         }
                         let scene=std::rc::Rc::new(scene);
-                        let animation_result=native_window_rig_demo::project_playback::ProjectPlayback::new(scene.clone(),inspection).and_then(|mut playback|{
+                        let twitch_modules:Vec<_>=inspection.raw().get("modules").and_then(|v|v.as_array()).into_iter().flatten()
+                            .filter(|m|m.get("type").and_then(|v|v.as_str())==Some("twitch") && m.get("enabled").and_then(|v|v.as_bool())==Some(true)).cloned().collect();
+                        let animation_result=(|| {
+                            if twitch_modules.len()>1{return Err("Twitch: пока поддерживается один модуль".to_string());}
+                            #[cfg(not(windows))]
+                            if !twitch_modules.is_empty(){return Err("Twitch: подключение пока доступно только на Windows".to_string());}
+                            let mut playback=if twitch_modules.is_empty(){native_window_rig_demo::project_playback::ProjectPlayback::new(scene.clone(),inspection)?}else{native_window_rig_demo::project_playback::ProjectPlayback::new_with_twitch(scene.clone(),inspection)?};
                             let mouse=if playback.needs_mouse(){Some(GlobalMouse::open()?)}else{None};
                             let microphone=if playback.needs_microphone(){Some(Microphone::open()?)}else{None};
                             let endpoints=playback.vtube_endpoints();
@@ -516,21 +553,30 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                             }
                             let frame=playback.prepare(0.,Default::default())?;
                             if frame.points.is_empty(){return Err("empty animated scene".into());}
-                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse})
-                        });
+                            #[cfg(windows)]
+                            let twitch=if let Some(module)=twitch_modules.first(){
+                                if unsafe{host_confirm_twitch()}==0{return Err("Twitch: вход не запущен пользователем".into());}
+                                Some(native_window_rig_demo::twitch_worker::TwitchWorker::start(module)?)
+                            }else{None};
+                            #[cfg(not(windows))] let twitch=None;
+                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse,twitch})
+                        })();
                         let animation_error=animation_result.as_ref().err().cloned();
-                        let mut animation=animation_result.ok();let animated=animation.is_some();
-                        if let Some(a)=&mut animation {for tracker in &mut a.trackers {tracker.restart_clock();}}
-                        PROJECT_SOURCE.with(|s|s.borrow_mut().clear());PROJECT_STATIC.with(|s|*s.borrow_mut()=Some((revision,scene)));PROJECT_ANIMATION.with(|s|*s.borrow_mut()=animation);
+                        let mut animation=animation_result.ok();let pending=animation.as_ref().is_some_and(|a|a.twitch.is_some());let animated=animation.is_some()&&!pending;
+                        if animated {if let Some(a)=&mut animation {for tracker in &mut a.trackers {tracker.restart_clock();}}}
+                        PROJECT_SOURCE.with(|s|s.borrow_mut().clear());PROJECT_STATIC.with(|s|*s.borrow_mut()=Some((revision,scene)));
+                        PROJECT_PENDING.with(|s|*s.borrow_mut()=None);PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);
+                        if pending {PROJECT_PENDING.with(|s|*s.borrow_mut()=animation);}else{PROJECT_ANIMATION.with(|s|*s.borrow_mut()=animation);}
                         PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
-                        if animated {std::ffi::CString::new("Экспериментальная анимация ограниченного проекта: скрипты, меши и маски-фигуры без растушёвки. Мышь, микрофон по умолчанию, виземы и VTube Studio поддерживаются экспериментально; прочие внешние источники и управление ручными входами пока не подключены. Файл не изменяется.").unwrap()} else {
+                        if pending {std::ffi::CString::new("Ожидание Twitch: пока показан статический проект. Код входа появится отдельно. F7 закрывает проект и отменяет вход. Файл не изменяется.").unwrap()}
+                        else if animated {std::ffi::CString::new("Экспериментальная анимация ограниченного проекта: скрипты, меши и маски-фигуры без растушёвки. Мышь, микрофон по умолчанию, виземы и VTube Studio поддерживаются экспериментально; прочие внешние источники и управление ручными входами пока не подключены. Файл не изменяется.").unwrap()} else {
                             let reason=animation_error.unwrap_or_else(||"неизвестная причина".into());
                             let reason:String=reason.chars().filter(|c|*c!='\0').take(1000).collect();
                             std::ffi::CString::new(format!("Статический просмотр: анимация недоступна ({reason}). Скрипты, состояния и модули не выполняются. Файл не изменяется.")).unwrap()
                         }
                     }
                     Loaded::Legacy(scene)=>{
-                        PROJECT_SOURCE.with(|s|s.borrow_mut().replace(scene));PROJECT_STATIC.with(|s|*s.borrow_mut()=None);PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);
+                        PROJECT_SOURCE.with(|s|s.borrow_mut().replace(scene));PROJECT_STATIC.with(|s|*s.borrow_mut()=None);PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);PROJECT_PENDING.with(|s|*s.borrow_mut()=None);
                         PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
                         std::ffi::CString::new("Показана только геометрия rest-мешей. Текстуры, позы, скрипты, состояния и модули не отображаются. Файл проекта не изменяется.").unwrap()
                     }
@@ -648,6 +694,21 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
     let project_active=sim_active && windows.iter().any(|w|w.active() && w.view.fixture_mode);
     PROJECT_ANIMATION.with(|slot|->Result<(),String>{
         if let Some(a)=slot.borrow_mut().as_mut() {
+            // Drain even while views are hidden so a paused view does not
+            // silently lose network events. A bounded backlog fails explicitly.
+            if !a.failed {
+                let elapsed=now.saturating_duration_since(a.started).as_secs_f64();
+                let incoming=(||->Result<(),String>{
+                    if let Some(worker)=&a.twitch {for _ in 0..32 {match worker.try_recv() {
+                        Ok(native_window_rig_demo::twitch_worker::WorkerEvent::Notification(packet))=>a.playback.ingest_twitch_bytes(0,&packet,elapsed)?,
+                        Ok(native_window_rig_demo::twitch_worker::WorkerEvent::Error(error))=>return Err(error),
+                        Ok(_)=>return Err("Twitch: неожиданный статус после подключения".into()),
+                        Err(std::sync::mpsc::TryRecvError::Empty)=>break,
+                        Err(std::sync::mpsc::TryRecvError::Disconnected)=>return Err("Twitch: соединение остановлено".into()),
+                    }}}Ok(())
+                })();
+                if let Err(e)=incoming {a.failed=true;a.mouse.take();a.microphone.take();a.trackers.clear();a.twitch.take();PROJECT_ANIMATION_ERROR.with(|slot|*slot.borrow_mut()=Some(format!("Анимация остановлена; сохранён последний кадр. {e}")));}
+            }
             if a.running && !project_active {a.playback.pause()?;a.running=false;}
             else if !a.running && project_active && !a.failed {a.playback.play()?;a.running=true;}
             if project_active && !a.failed && now>=*next_tick {
@@ -660,7 +721,7 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
                 })();
                 match result {
                     Ok(frame)=>{a.frame=frame;a.revision=a.revision.checked_add(1).ok_or("project frame revision exhausted")?;}
-                    Err(e)=>{a.failed=true;a.mouse.take();a.microphone.take();a.trackers.clear();PROJECT_ANIMATION_ERROR.with(|slot|*slot.borrow_mut()=Some(format!("Анимация остановлена; сохранён последний кадр. {e}")));}
+                    Err(e)=>{a.failed=true;a.mouse.take();a.microphone.take();a.trackers.clear();a.twitch.take();PROJECT_ANIMATION_ERROR.with(|slot|*slot.borrow_mut()=Some(format!("Анимация остановлена; сохранён последний кадр. {e}")));}
                 }
             }
         }Ok(())
@@ -682,7 +743,7 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
             let(a,p)=w.api_timings.take();
             let value=|v:Option<f64>|v.map(|x|format!("{x:.2}")).unwrap_or_else(||"n/a".into());
             let backend=unsafe{std::ffi::CStr::from_ptr(host_gpu_backend())}.to_string_lossy();
-            let title=format!("{} | {} {}| Window {} | present {:.1}/s | draw avg/max {:.2}/{:.2} ms | acquire {} ms | present {} ms | retries {}",BUILD_VERSION,backend,if w.view.fixture_mode && PROJECT_ANIMATION.with(|p|p.borrow().is_some()) {"PROJECT ANIMATION (LIMITED) "} else if w.view.fixture_mode && PROJECT_STATIC.with(|p|p.borrow().is_some()) {"PROJECT STATIC (NO ANIMATION) "} else if w.view.fixture_mode && PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {"PROJECT REST (NO ASSETS) "} else if w.view.fixture_mode {"MESH STATES + TEXTURES "} else {""},w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,value(a),value(p),report.retries);
+            let title=format!("{} | {} {}| Window {} | present {:.1}/s | draw avg/max {:.2}/{:.2} ms | acquire {} ms | present {} ms | retries {}",BUILD_VERSION,backend,if w.view.fixture_mode && PROJECT_ANIMATION.with(|p|p.borrow().as_ref().is_some_and(|a|a.failed)) {"PROJECT ANIMATION STOPPED "} else if w.view.fixture_mode && PROJECT_ANIMATION.with(|p|p.borrow().is_some()) {"PROJECT ANIMATION (LIMITED) "} else if w.view.fixture_mode && PROJECT_STATIC.with(|p|p.borrow().is_some()) {"PROJECT STATIC (NO ANIMATION) "} else if w.view.fixture_mode && PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {"PROJECT REST (NO ASSETS) "} else if w.view.fixture_mode {"MESH STATES + TEXTURES "} else {""},w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,value(a),value(p),report.retries);
             if let Ok(title)=std::ffi::CString::new(title) {unsafe{host_set_title(title.as_ptr())};}
         }
         w.dirty=!drawn;
@@ -835,6 +896,11 @@ fn main()->Result<(),String> {
         #[cfg(surface)]
         let animating=surface_frame(&mut windows,&mut demo,started,&mut next_tick,sim_active,&mut metrics)?;
         #[cfg(surface)]
+        if let Some((failed,message))=poll_pending_twitch(&mut windows) {
+            unsafe{host_select(main_id)};
+            if let Ok(message)=std::ffi::CString::new(message){unsafe{host_preview_notice(if failed{1}else{0},message.as_ptr())};}
+        }
+        #[cfg(surface)]
         if let Some(message)=PROJECT_ANIMATION_ERROR.with(|slot|slot.borrow_mut().take()) {
             if let Ok(message)=std::ffi::CString::new(message){unsafe{host_preview_notice(1,message.as_ptr())};}
         }
@@ -883,7 +949,7 @@ fn main()->Result<(),String> {
         }
     }
     for w in &mut windows {unsafe{host_select(w.id)};w.view.router.cancel_all();unsafe{host_capture(0)};}
-    #[cfg(surface)] PROJECT_ANIMATION.with(|slot|*slot.borrow_mut()=None);
+    #[cfg(surface)] {PROJECT_ANIMATION.with(|slot|*slot.borrow_mut()=None);PROJECT_PENDING.with(|slot|*slot.borrow_mut()=None);}
     Ok(())
 }
 #[cfg(not(surface))]

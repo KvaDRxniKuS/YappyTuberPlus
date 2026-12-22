@@ -48,6 +48,20 @@ int host_choose_project(char *out,int cap) {
     (void)cap;return -1;
 #endif
 }
+/* This is consent to initiate the Twitch device flow; never accepts a token. */
+int host_confirm_twitch(void) {
+    if(!selected)return 0;
+    const SDL_MessageBoxButtonData buttons[] = {
+        {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT,0,"Открыть статически"},
+        {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT,1,"Войти в Twitch"}
+    };
+    const SDL_MessageBoxData data = {SDL_MESSAGEBOX_INFORMATION,selected->window,
+        "Экспериментальный Twitch",
+        "Подключить Twitch для анимации? Приложение обратится к Twitch и покажет код для ввода на twitch.tv/activate. "
+        "Вход и токен сохраняются только до закрытия проекта. Реальное соединение ещё не проверено. "
+        "При отказе проект останется статичным.", 2,buttons,NULL};
+    int choice=0;if(SDL_ShowMessageBox(&data,&choice)!=0)return 0;return choice==1;
+}
 void host_preview_notice(int failed,const char *message) {
     if(selected && message)SDL_ShowSimpleMessageBox(failed?SDL_MESSAGEBOX_ERROR:SDL_MESSAGEBOX_INFORMATION,
         failed?"Project preview unavailable":"Read-only project preview",message,selected->window);

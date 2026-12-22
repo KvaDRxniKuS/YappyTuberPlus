@@ -10,8 +10,12 @@ impl ProjectPlayback {
     pub fn new(scene:Rc<StaticProject>,inspection:Inspection)->Result<Self,String> {
         Self::build(scene,inspection,false)
     }
-    // Only tests can exercise unconnected synthetic Twitch events. Production
-    // must keep refusing Twitch until an authenticated transport is available.
+    /// Prepares Twitch mappings but does not connect to Twitch. The host must
+    /// keep this playback hidden until all required workers report Live and
+    /// must stop advancing it immediately if a worker fails.
+    pub fn new_with_twitch(scene:Rc<StaticProject>,inspection:Inspection)->Result<Self,String> {
+        Self::build(scene,inspection,true)
+    }
     fn build(scene:Rc<StaticProject>,inspection:Inspection,synthetic_twitch:bool)->Result<Self,String> {
         let objects=inspection.raw()["objects"].as_array().ok_or("missing objects")?;
         for object in objects {
@@ -49,8 +53,11 @@ impl ProjectPlayback {
     pub fn set_manual(&mut self,name:&str,value:f64)->Result<(),String>{self.manual.set(name,value)}
     pub fn vtube_endpoints(&self)->Vec<Endpoint>{self.vtube.iter().map(VtubeInput::endpoint).collect()}
     pub fn ingest_vtube(&mut self,index:usize,packet:&[u8],now:f64)->Result<(),String>{self.vtube.get_mut(index).ok_or("VTube Studio: unknown input")?.ingest(packet,now)}
-    #[cfg(test)]
-    fn ingest_twitch(&mut self,index:usize,payload:&serde_json::Value,now:f64)->Result<(),String>{self.twitch.get_mut(index).ok_or("Twitch: unknown input")?.ingest(payload,now)}
+    pub fn ingest_twitch_bytes(&mut self,index:usize,packet:&[u8],now:f64)->Result<(),String>{
+        if packet.len()>1024*1024{return Err("Twitch: сообщение слишком велико".into());}
+        let payload=serde_json::from_slice(packet).map_err(|_|"Twitch: неверное событие")?;
+        self.twitch.get_mut(index).ok_or("Twitch: unknown input")?.ingest(&payload,now)
+    }
     pub fn needs_mouse(&self)->bool{self.mouse.needs_input()}
     pub fn sample_mouse(&mut self,sample:&MouseSample,screen:&Screen<'_>){let mut values=InputValues::default();self.mouse.apply(Some(sample),Some(screen),&mut values);self.mouse_values=values;}
     pub fn needs_microphone(&self)->bool{self.loudness.needs_capture()||self.viseme.needs_capture()}
@@ -80,7 +87,7 @@ impl ProjectPlayback {
     let bytes=serde_json::to_vec(&p).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&data).unwrap());
     assert!(ProjectPlayback::new(scene.clone(),crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap()).err().unwrap().contains("twitch"));
     let mut playback=ProjectPlayback::build(scene,data,true).unwrap();let before=playback.prepare(0.,Default::default()).unwrap();
-    playback.ingest_twitch(0,&serde_json::json!({"payload":{"event":{"reward":{"title":"Reward"}}}}),1.).unwrap();let active=playback.prepare(1.,Default::default()).unwrap();assert!((active.points[0].x-before.points[0].x-20.).abs()<1e-5);
+    playback.ingest_twitch_bytes(0,br#"{"payload":{"event":{"reward":{"title":"Reward"}}}}"#,1.).unwrap();let active=playback.prepare(1.,Default::default()).unwrap();assert!((active.points[0].x-before.points[0].x-20.).abs()<1e-5);
     let expired=playback.prepare(4.,Default::default()).unwrap();assert!((expired.points[0].x-before.points[0].x).abs()<1e-5);
  }
  #[test] fn one_frame_drives_sprite_moving_shape_and_mask_strength(){

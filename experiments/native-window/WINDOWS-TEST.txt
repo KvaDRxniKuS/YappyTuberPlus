@@ -125,7 +125,8 @@ Device selection, following default-device changes and unsupported external inpu
 cause static fallback. VTube Studio has an experimental UDP receiver using IPv4
 or broadcast, simple mappings and stale resets. Conditional/count/hold mappings
 are rejected. Local UDP tests do not verify a real phone or Windows firewall;
-while switching projects, an existing receiver may still occupy the same port.
+matching VTube settings can share a receiver during a project transition, but
+changed settings on the same port cannot yet do so.
 Microphone capture runs only for an accepted animated project and is stopped on
 project close, replacement or frame failure. No audio is sent or saved. SDL dummy
 capture tests do not establish that a physical microphone works on Windows.
@@ -139,5 +140,15 @@ are not generally supported. A static fallback is not full project playback.
 
 Windows global mouse capture is experimental: position, buttons and wheel feed
 one shared project frame, relative to the owner window, scene or monitor. The
-Windows hook, DPI and real monitors have not yet been tested. Twitch remains
-unsupported, so a project with Twitch enabled still uses static fallback.
+Windows hook, DPI and real monitors have not yet been tested.
+
+Twitch playback is experimental and has NOT been tested against Twitch or in
+the GUI. For one supported Twitch module, Ctrl+O prompts for consent; after
+consent, enter the displayed user code yourself at https://www.twitch.tv/activate.
+Never enter an access token in the app. While waiting the project stays static;
+a successful subscription enables animation. F7 cancels and closes the project;
+Ctrl+O reloads it to retry. Tokens are memory-only, not stored in the project.
+On rejection or setup failure the scene stays static; on a later connection or
+queue failure playback stops at the last frame. Automatic reconnect after an
+ordinary disconnect, multiple Twitch modules and real-service testing remain
+open. Mouse, audio, phone, images, GUI and visual parity also require testing.
