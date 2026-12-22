@@ -8,26 +8,13 @@ pub struct ProjectMotion { instances:Instances, id:InstanceId }
 impl ProjectMotion {
     pub fn from_inspection(inspection:&Inspection)->Result<Self,String> {
         let mut preset:RigPreset=serde_json::from_value(inspection.raw().clone()).map_err(|e|format!("rig preset: {e}"))?;
-        // Renderer needs point-only weights too: rig-core only returns watched
-        // locals. Names are based on the same layer and pose indexes as the UI.
+        // The frontend canonicalizes layer/key order before generating weight
+        // names. Reuse the same compiled point states used by mesh playback.
+        let watched=crate::animated_meshes::AnimatedMeshes::compile(inspection)?.watch_names();
         for object in &mut preset.objects {
-            let mut added=0usize;
-            let mut watched:std::collections::HashSet<String>=object.watch.iter().cloned().collect();
-            for line in object.script.lines() {
-                let Some(meta)=line.trim().strip_prefix("// @states ") else {continue};
-                let states:serde_json::Value=serde_json::from_str(meta).map_err(|_|format!("object {}: invalid states metadata",object.id))?;
-                let layers=states.get("layers").and_then(|v|v.as_array()).ok_or_else(||format!("object {}: invalid state layers",object.id))?;
-                let mut i=0usize;
-                for layer in layers {
-                    let poses=layer.get("poses").and_then(|v|v.as_array()).ok_or_else(||format!("object {}: invalid state poses",object.id))?;
-                    for (j,_) in poses.iter().enumerate() {
-                        added=added.checked_add(1).filter(|n|*n<=65536).ok_or("state weight budget exceeded")?;
-                        let name=format!("states_art_w{i}_{j}");
-                        if watched.insert(name.clone()) {object.watch.push(name);}
-                    }
-                    if !poses.is_empty() {i+=1;}
-                }
-                break; // readStates uses only the first metadata line.
+            let mut seen:std::collections::HashSet<String>=object.watch.iter().cloned().collect();
+            if let Some(names)=watched.get(&object.id) {
+                for name in names {if seen.insert(name.clone()){object.watch.push(name.clone());}}
             }
         }
         let mut instances=Instances::new();
@@ -53,7 +40,7 @@ impl ProjectMotion {
         assert!(motion.tick(0.,InputValues::default()).is_err());
     }
     #[test] fn bad_state_metadata_is_an_error_not_a_silent_fallback() {
-        let raw=br#"{"version":9,"objects":[{"id":"o","script":"// @states {bad}"}]}"#;
+        let raw=br#"{"version":9,"objects":[{"id":"o","script":"// @states {bad}","artMesh":{"vertices":[],"triangles":[]}}]}"#;
         let data=crate::project_inspect::inspect_reader(&raw[..]).unwrap();
         assert!(ProjectMotion::from_inspection(&data).is_err());
     }

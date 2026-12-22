@@ -9,6 +9,8 @@ pub mod static_masks;
 pub mod fixture_preview;
 pub mod fixture_motion;
 pub mod project_motion;
+pub mod art_states;
+pub mod animated_meshes;
 pub mod preview_source;
 use rig_core::{instances::{InstanceId,Instances},InputValues,RigPreset};
 
