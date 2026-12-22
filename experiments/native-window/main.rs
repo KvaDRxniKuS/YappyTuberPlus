@@ -558,8 +558,8 @@ fn main()->Result<(),String> {
         println!("Fixture geometry: meshes={}, triangles={}, projected vertices={}; no textures, scripts, poses, GPU or files tested",fixture.meshes,fixture.triangles.len()/3,projected.len());
         return Ok(());
     }
-    if args.first().is_some_and(|s|s=="--inspect-project" || s=="--inspect-meshes" || s=="--inspect-sidecar") {
-        if args.len()!=2 {return Err("usage: --inspect-project|--inspect-meshes|--inspect-sidecar <file.yappy.json>".into());}
+    if args.first().is_some_and(|s|s=="--inspect-project" || s=="--inspect-meshes" || s=="--inspect-sidecar" || s=="--inspect-images") {
+        if args.len()!=2 {return Err("usage: --inspect-project|--inspect-meshes|--inspect-sidecar|--inspect-images <file.yappy.json>".into());}
         let data=native_window_rig_demo::project_inspect::inspect_file(std::path::Path::new(&args[1]))
             .map_err(|e|format!("read-only project inspection failed: {e:?}"))?;
         let s=data.summary();
@@ -575,7 +575,11 @@ fn main()->Result<(),String> {
                 r.index_present,r.unique_references,r.indexed,r.referenced_in_index,r.missing_from_index,r.unreferenced_entries,r.matching_files,r.missing_files,r.wrong_size_files);
             println!("References include unknown object fields; matching sizes do not verify contents or actual usability.");
         }
-        println!("No asset contents opened, project saved, model rendered, compatibility established, or modules evaluated.");
+        if args[0]=="--inspect-images" {
+            let images=native_window_rig_demo::project_images::embedded_pngs(&data).map_err(|e|format!("embedded image inspection failed: object {}: {}",e.object,e.reason))?;
+            println!("Read-only embedded PNG decoding: objects with images={}, unique images={}, decoded RGBA bytes={}; no sidecars or other formats",images.images.iter().filter(|v|v.is_some()).count(),images.unique,images.decoded_bytes);
+        } else {println!("No asset contents opened.");}
+        println!("No project saved, model rendered, compatibility established, or modules evaluated.");
         return Ok(());
     }
     #[cfg(surface)]

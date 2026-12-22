@@ -244,6 +244,8 @@ jobs:
           if (($output -join ' ') -notmatch 'objects=100' -or ($output -join ' ') -notmatch 'inline references=100') { throw "Unexpected inspection result: $output" }
           $meshes = & out/package/ui-surface.exe --inspect-meshes $fixture
           if ($LASTEXITCODE -ne 0 -or ($meshes -join ' ') -notmatch 'meshes=100' -or ($meshes -join ' ') -notmatch 'triangles=16200') { throw "Unexpected mesh inspection result: $meshes" }
+          $images = & out/package/ui-surface.exe --inspect-images $fixture
+          if ($LASTEXITCODE -ne 0 -or ($images -join ' ') -notmatch 'objects with images=100') { throw "Unexpected PNG inspection result: $images" }
           if ((Get-FileHash $fixture -Algorithm SHA256).Hash -ne $before) { throw 'Project fixture was modified' }
           $temp=Join-Path $env:RUNNER_TEMP 'sidecar-inspection'
           New-Item -ItemType Directory -Force "$temp/model.assets" | Out-Null
