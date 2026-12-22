@@ -44,12 +44,27 @@ impl Rect {
 /// Nodes are listed in paint order, with every parent before its descendants.
 /// Bounds are window-local logical pixels; scaling to physical pixels is the
 /// platform adapter's responsibility. Each node clips its descendants.
+/// Transparent decorations may pass through, while modal backdrops must block
+/// underlying controls even though they do not handle a pointer themselves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerBehavior {
+    Target,
+    Block,
+    PassThrough,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hit {
+    Target(u64),
+    Blocked(u64),
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Node {
     pub id: u64,
     pub parent: Option<usize>,
     pub bounds: Rect,
-    pub interactive: bool,
+    pub pointer: PointerBehavior,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,11 +105,15 @@ impl Layout {
         self.clips.get(index).copied().flatten()
     }
 
-    /// Topmost interactive node under the point; later nodes paint on top.
-    pub fn hit_test(&self, x: f32, y: f32) -> Option<u64> {
+    /// Topmost target or explicit blocker; later nodes paint on top.
+    pub fn hit_test(&self, x: f32, y: f32) -> Option<Hit> {
         self.nodes.iter().zip(&self.clips).rev().find_map(|(node, clip)| {
-            (node.interactive && clip.is_some_and(|rect| rect.contains(x, y)))
-                .then_some(node.id)
+            if !clip.is_some_and(|rect| rect.contains(x, y)) { return None; }
+            match node.pointer {
+                PointerBehavior::Target => Some(Hit::Target(node.id)),
+                PointerBehavior::Block => Some(Hit::Blocked(node.id)),
+                PointerBehavior::PassThrough => None,
+            }
         })
     }
 }
@@ -106,7 +125,7 @@ mod tests {
         Rect { x, y, width, height }
     }
     fn node(id: u64, parent: Option<usize>, bounds: Rect, interactive: bool) -> Node {
-        Node { id, parent, bounds, interactive }
+        Node { id, parent, bounds, pointer: if interactive { PointerBehavior::Target } else { PointerBehavior::PassThrough } }
     }
     #[test]
     fn children_are_clipped_and_topmost_interactive_wins() {
@@ -116,9 +135,9 @@ mod tests {
             node(3, None, rect(32., 32., 3., 3.), false),
         ]).unwrap();
         assert_eq!(l.clip(1), Some(rect(30., 30., 10., 10.)));
-        assert_eq!(l.hit_test(33., 33.), Some(2));
+        assert_eq!(l.hit_test(33., 33.), Some(Hit::Target(2)));
         assert_eq!(l.hit_test(45., 35.), None);
-        assert_eq!(l.hit_test(15., 15.), Some(1));
+        assert_eq!(l.hit_test(15., 15.), Some(Hit::Target(1)));
     }
     #[test]
     fn later_interactive_nodes_occlude_and_shared_edges_are_unambiguous() {
@@ -127,9 +146,23 @@ mod tests {
             node(2, None, rect(10., 0., 10., 20.), true),
             node(3, None, rect(20., 0., 10., 20.), true),
         ]).unwrap();
-        assert_eq!(l.hit_test(10., 5.), Some(2));
-        assert_eq!(l.hit_test(20., 5.), Some(3));
+        assert_eq!(l.hit_test(10., 5.), Some(Hit::Target(2)));
+        assert_eq!(l.hit_test(20., 5.), Some(Hit::Target(3)));
         assert_eq!(l.hit_test(30., 5.), None);
+    }
+    #[test]
+    fn modal_blocker_stops_click_through_but_decoration_does_not() {
+        let mut backdrop = node(2, None, rect(0., 0., 100., 100.), false);
+        backdrop.pointer = PointerBehavior::Block;
+        let l = Layout::new(rect(0., 0., 100., 100.), vec![
+            node(1, None, rect(0., 0., 100., 100.), true),
+            backdrop,
+            node(3, None, rect(10., 10., 20., 20.), true),
+            node(4, None, rect(10., 10., 20., 20.), false),
+        ]).unwrap();
+        assert_eq!(l.hit_test(15., 15.), Some(Hit::Target(3)));
+        assert_eq!(l.hit_test(50., 50.), Some(Hit::Blocked(2)));
+        assert_eq!(l.hit_test(101., 50.), None);
     }
     #[test]
     fn offscreen_parent_hides_all_descendants() {
@@ -154,6 +187,6 @@ mod tests {
     fn deep_hierarchy_does_not_recurse() {
         let nodes = (0..20_000).map(|i| node(i as u64, (i > 0).then(|| i - 1), rect(0., 0., 10., 10.), true)).collect();
         let l = Layout::new(rect(0., 0., 10., 10.), nodes).unwrap();
-        assert_eq!(l.hit_test(1., 1.), Some(19_999));
+        assert_eq!(l.hit_test(1., 1.), Some(Hit::Target(19_999)));
     }
 }
