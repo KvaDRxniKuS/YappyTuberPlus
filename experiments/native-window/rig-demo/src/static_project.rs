@@ -45,9 +45,10 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
     let mut items=Vec::new();
     for (i,o) in objects.iter().enumerate(){
         let kind=o["kind"].as_str().ok_or("invalid object kind")?;
-        if kind=="group"{continue;}if kind!="sprite"{return Err(format!("object {i}: only sprites and groups supported"));}
+        if kind=="group" || (kind=="shape" && o.get("shape").and_then(|s|s.get("draw")).and_then(|v|v.as_bool())==Some(false)){continue;}
+        if kind!="sprite"{return Err(format!("object {i}: only sprites and non-drawing shapes supported"));}
         if !paths[i].1 || num(&o["base"],"visible")?==0. {continue;}
-        if o.get("artMesh").is_some_and(|m|!m.is_null()) || o.get("artPose").and_then(|v|v.as_object()).is_some_and(|p|!p.is_empty()) {return Err(format!("object {i}: art mesh or pose is not yet supported"));}
+        if o.get("artMesh").is_none_or(|m|m.is_null()) && o.get("artPose").and_then(|v|v.as_object()).is_some_and(|p|!p.is_empty()) {return Err(format!("object {i}: pose without mesh"));}
         for key in ["mask","material","normal","colors","deformParent","deformSources","effects"] {
             if o.get(key).is_some_and(|v|!v.is_null() && v!=false && !v.as_array().is_some_and(|a|a.is_empty()) && !v.as_object().is_some_and(|o|o.is_empty())) {return Err(format!("object {i}: {key} not supported"));}
         }
@@ -65,11 +66,34 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
         let(x,y)=(num(base,"x")?,num(base,"y")?);let(left,top)=(-num(pivot,"x")?*w,-num(pivot,"y")?*h);let alpha=num(base,"opacity")?.clamp(0.,1.) as f32;
         let image=images.images[i].as_ref().unwrap();let image_index=if let Some(j)=unique.iter().position(|im|Rc::ptr_eq(im,image)){j}else{unique.push(image.clone());unique.len()-1};
         let first=u32::try_from(triangles.len()).map_err(|_|"too many preview vertices")?;
-        for (u,v) in [(0.,0.),(1.,0.),(1.,1.),(0.,0.),(1.,1.),(0.,1.)] {
-            let(px,py)=(left+u*w,top+v*h);let point=Point{x:(a*px+c*py+x) as f32,y:(b*px+d*py+y) as f32,color:[1.,1.,1.,alpha],uv:[u as f32,v as f32]};
-            if !point.x.is_finite()||!point.y.is_finite(){return Err(format!("object {i}: nonfinite transform"));}triangles.push(point);
+        let mut local=Vec::<(f64,f64,f64,f64)>::new();
+        if let Some(mesh)=o.get("artMesh").filter(|m|!m.is_null()) {
+            if mesh.get("schema").and_then(|v|v.as_u64())!=Some(1){return Err(format!("object {i}: unsupported art mesh schema"));}
+            let next=mesh.get("nextId").and_then(|v|v.as_u64()).ok_or_else(||format!("object {i}: invalid mesh nextId"))?;
+            let input:rig_core::mesh::MeshInput=serde_json::from_value(mesh.clone()).map_err(|_|format!("object {i}: invalid art mesh"))?;
+            if input.vertices.len()>65535||input.triangles.len()>131072{return Err(format!("object {i}: mesh exceeds source format budget"));}
+            for v in &input.vertices {
+                let digits=v.id.strip_prefix('v').filter(|s|!s.is_empty()).ok_or_else(||format!("object {i}: invalid vertex id"))?;
+                if (digits.len()>1 && digits.starts_with('0')) || !digits.bytes().all(|c|c.is_ascii_digit()) || digits.parse::<u64>().ok().is_none_or(|n|n>=next||n>9_007_199_254_740_991) {return Err(format!("object {i}: invalid vertex id"));}
+            }
+            let compiled=rig_core::mesh::CompiledMesh::compile(&input).map_err(|e|format!("object {i}: invalid art mesh: {e}"))?;
+            let mut offsets=rig_core::mesh::MeshOffsets::new();
+            if let Some(pose)=o.get("artPose").filter(|p|!p.is_null()) {
+                let pose=pose.as_object().ok_or_else(||format!("object {i}: invalid art pose"))?;
+                let ids:std::collections::HashSet<_>=input.vertices.iter().map(|v|v.id.as_str()).collect();
+                for (id,p) in pose {if !ids.contains(id.as_str()){return Err(format!("object {i}: pose references missing vertex"));}offsets.insert(id.clone(),rig_core::Vec2{x:num(p,"x")?,y:num(p,"y")?});}
+            }
+            let evaluated=compiled.evaluate(&offsets,&rig_core::mesh::MeshOffsets::new());
+            local.try_reserve(evaluated.triangles.len()).map_err(|_|"preview vertex allocation failed")?;
+            for &j in evaluated.triangles {let p=evaluated.targets[j];let uv=evaluated.uv[j];local.push((p.x,p.y,uv.x,uv.y));}
+        }else{local.extend([(0.,0.,0.,0.),(w,0.,1.,0.),(w,h,1.,1.),(0.,0.,0.,0.),(w,h,1.,1.),(0.,h,0.,1.)]);}
+        triangles.try_reserve(local.len()).map_err(|_|"preview vertex allocation failed")?;
+        for (u,v,tx,ty) in local {
+            let(px,py)=(left+u,top+v);let point=Point{x:(a*px+c*py+x) as f32,y:(b*px+d*py+y) as f32,color:[1.,1.,1.,alpha],uv:[tx as f32,ty as f32]};
+            if !point.x.is_finite()||!point.y.is_finite()||!point.uv[0].is_finite()||!point.uv[1].is_finite(){return Err(format!("object {i}: nonfinite transform or UV"));}triangles.push(point);
         }
-        draws.push(Draw{first,count:6,image:u32::try_from(image_index).map_err(|_|"too many images")?});
+        let count=u32::try_from(triangles.len()).map_err(|_|"too many preview vertices")?.checked_sub(first).ok_or("invalid preview draw")?;
+        draws.push(Draw{first,count,image:u32::try_from(image_index).map_err(|_|"too many images")?});
     }
     Ok(StaticProject{geometry:FixtureGeometry{canvas:[cw as f32,ch as f32],triangles,meshes:draws.len()},draws,images:unique})
 }
@@ -83,6 +107,17 @@ pub fn from_bytes(bytes:&[u8])->Result<StaticProject,String>{from_bytes_at(bytes
 pub fn from_bytes_at(bytes:&[u8],path:Option<&std::path::Path>)->Result<StaticProject,String>{let inspection=project_inspect::inspect_reader(bytes).map_err(|e|format!("project inspection: {e:?}"))?;from_inspection_at(&inspection,path)}
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn mesh_uses_authored_pose_and_uv_with_stable_topology(){
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut object=p["objects"][0].clone();object["artPose"]=serde_json::json!({"v0":{"x":2,"y":3}});
+    let first=object["artMesh"]["triangles"][0][0].as_str().unwrap().to_string();assert_eq!(first,"v0");
+    let rest=object["artMesh"]["vertices"].as_array().unwrap().iter().find(|v|v["id"]=="v0").unwrap()["rest"].clone();
+    p["objects"]=serde_json::json!([object]);let scene=from_bytes(&serde_json::to_vec(&p).unwrap()).unwrap();
+    assert_eq!(scene.draws[0].count,486);let point=scene.geometry.triangles[0];
+    assert!((point.x-(10.+rest["x"].as_f64().unwrap()+2.) as f32).abs()<1e-4);
+    assert!((point.y-(10.+rest["y"].as_f64().unwrap()+3.) as f32).abs()<1e-4);
+    p["objects"][0]["artPose"]["v9999"]=serde_json::json!({"x":1,"y":1});assert!(from_bytes(&serde_json::to_vec(&p).unwrap()).is_err());
+ }
  #[test] fn neutral_sprite_transform_order_and_disabled_parent(){
     let p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let src=p["objects"][0]["image"].clone();
     let base=|x,y,layer|serde_json::json!({"x":x,"y":y,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"visible":1,"layer":layer});

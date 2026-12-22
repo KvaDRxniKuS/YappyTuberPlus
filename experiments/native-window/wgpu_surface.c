@@ -438,7 +438,7 @@ static int create_project_pipeline(Gpu *g) {
       "struct V { @builtin(position) p:vec4<f32>, @location(0) uv:vec2<f32>, @location(1) alpha:f32 };"
       "@group(0) @binding(0) var image:texture_2d<f32>; @group(0) @binding(1) var smp:sampler;"
       "@vertex fn vs(@location(0) p:vec2<f32>, @location(1) color:vec4<f32>, @location(2) uv:vec2<f32>)->V {var o:V;o.p=vec4<f32>(p,0.,1.);o.uv=uv;o.alpha=color.a;return o;}"
-      "@fragment fn fs(i:V)->@location(0) vec4<f32> {let c=textureSample(image,smp,i.uv);let a=c.a*i.alpha;return vec4<f32>(c.rgb*a,a);}";
+      "@fragment fn fs(i:V)->@location(0) vec4<f32> {let sz=vec2<f32>(textureDimensions(image));let coverage=clamp(i.uv*sz+vec2<f32>(0.5),vec2<f32>(0.),vec2<f32>(1.))*clamp((vec2<f32>(1.)-i.uv)*sz+vec2<f32>(0.5),vec2<f32>(0.),vec2<f32>(1.));let c=textureSample(image,smp,clamp(i.uv,vec2<f32>(0.),vec2<f32>(1.)));let a=c.a*i.alpha*coverage.x*coverage.y;return vec4<f32>(c.rgb*a,a);}";
     WGPUShaderSourceWGSL wgsl=WGPU_SHADER_SOURCE_WGSL_INIT;wgsl.code=(WGPUStringView){code,WGPU_STRLEN};
     WGPUShaderModuleDescriptor sd=WGPU_SHADER_MODULE_DESCRIPTOR_INIT;sd.nextInChain=&wgsl.chain;
     g->project_shader=wgpuDeviceCreateShaderModule(g->device,&sd);if(!g->project_shader)return 0;

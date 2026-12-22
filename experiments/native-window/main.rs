@@ -422,7 +422,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                         }
                         PROJECT_SOURCE.with(|s|s.borrow_mut().clear());PROJECT_STATIC.with(|s|*s.borrow_mut()=Some((revision,std::rc::Rc::new(scene))));
                         PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
-                        c"Статический просмотр спрайтов и PNG. Скрипты, состояния и модули не выполняются. Другие виды объектов и меши не поддерживаются. Файл не изменяется."
+                        c"Статический просмотр спрайтов, мешей и PNG. Скрипты, состояния и модули не выполняются; маски и наследование деформации пока не поддерживаются. Файл не изменяется."
                     }
                     Loaded::Legacy(scene)=>{
                         PROJECT_SOURCE.with(|s|s.borrow_mut().replace(scene));PROJECT_STATIC.with(|s|*s.borrow_mut()=None);
@@ -603,7 +603,7 @@ fn main()->Result<(),String> {
         if args.len()!=2 {return Err("usage: --static-check <file.yappy.json>".into());}
         let inspection=native_window_rig_demo::project_inspect::inspect_file(std::path::Path::new(&args[1])).map_err(|e|format!("project inspection: {e:?}"))?;
         let scene=native_window_rig_demo::static_project::from_inspection_at(&inspection,Some(std::path::Path::new(&args[1])))?;
-        println!("Static sprites only: draws={}, unique images={}, vertices={}; no animation, GPU or project files modified",scene.draws.len(),scene.images.len(),scene.geometry.triangles.len());return Ok(());
+        println!("Static sprites and meshes: draws={}, unique images={}, vertices={}; no animation, GPU or project files modified",scene.draws.len(),scene.images.len(),scene.geometry.triangles.len());return Ok(());
     }
     if args.first().is_some_and(|s|s=="--inspect-project" || s=="--inspect-meshes" || s=="--inspect-sidecar" || s=="--inspect-images") {
         if args.len()!=2 {return Err("usage: --inspect-project|--inspect-meshes|--inspect-sidecar|--inspect-images <file.yappy.json>".into());}

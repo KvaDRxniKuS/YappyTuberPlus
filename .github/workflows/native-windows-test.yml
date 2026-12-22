@@ -253,6 +253,13 @@ jobs:
           $staticHash=(Get-FileHash $staticPath -Algorithm SHA256).Hash
           $staticOutput=& out/package/ui-surface.exe --static-check $staticPath
           if ($LASTEXITCODE -ne 0 -or ($staticOutput -join ' ') -notmatch 'draws=1' -or (Get-FileHash $staticPath -Algorithm SHA256).Hash -cne $staticHash) {throw "Static sprite inspection failed: $staticOutput"}
+          $meshData=Get-Content $fixture -Raw | ConvertFrom-Json
+          $meshData.objects=@($meshData.objects[0])
+          $meshPath=Join-Path $previewTemp 'static-mesh.json'
+          $meshData | ConvertTo-Json -Depth 100 -Compress | Set-Content -LiteralPath $meshPath -Encoding UTF8
+          $meshHash=(Get-FileHash $meshPath -Algorithm SHA256).Hash
+          $meshOutput=& out/package/ui-surface.exe --static-check $meshPath
+          if ($LASTEXITCODE -ne 0 -or ($meshOutput -join ' ') -notmatch 'vertices=486' -or (Get-FileHash $meshPath -Algorithm SHA256).Hash -cne $meshHash) {throw "Static mesh inspection failed: $meshOutput"}
           $images = & out/package/ui-surface.exe --inspect-images $fixture
           if ($LASTEXITCODE -ne 0 -or ($images -join ' ') -notmatch 'objects with images=100') { throw "Unexpected PNG inspection result: $images" }
           if ((Get-FileHash $fixture -Algorithm SHA256).Hash -ne $before) { throw 'Project fixture was modified' }
