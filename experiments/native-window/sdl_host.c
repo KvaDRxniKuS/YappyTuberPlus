@@ -19,6 +19,8 @@ static TTF_Font *font;static int ttf_initialized;static uint64_t measure_count,r
 void *surface_create(SDL_Window *window);
 int surface_draw(void *ctx, SDL_Window *window, const float *vertices, uint32_t count);
 void surface_destroy(void *ctx);
+const char *surface_backend_label(void *ctx);
+const char *host_gpu_backend(void) {return surface_backend_label(selected?selected->surface:NULL);}
 void surface_reset_timings(void *ctx);
 void surface_get_timings(void *ctx,double *acquire,double *present);
 void host_gpu_reset_timings(void) {if(selected)surface_reset_timings(selected->surface);}

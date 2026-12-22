@@ -6,6 +6,9 @@
 #include <wgpu.h>
 #include <stdio.h>
 #include <stdlib.h>
+#ifndef NATIVE_PROBE_QUEUE_GATE
+#include "native_backend.h"
+#endif
 #ifdef NATIVE_PROBE_QUEUE_GATE
 #include "probe_queue_gate.h"
 #endif
@@ -13,6 +16,7 @@
 typedef struct SharedGpu {
     WGPUInstance instance; WGPUAdapter adapter; WGPUDevice device; WGPUQueue queue;
     size_t refs;
+    WGPUBackendType backend_type;WGPUAdapterType adapter_type;
 #ifdef NATIVE_PROBE_QUEUE_GATE
     ProbeQueueGate queue_gate;
 #endif
@@ -124,20 +128,31 @@ static int share_device(Gpu *g,WGPUSurface surface) {
     WGPURequestAdapterOptions options=WGPU_REQUEST_ADAPTER_OPTIONS_INIT;options.compatibleSurface=surface;
 #ifdef NATIVE_PROBE_QUEUE_GATE
     if(probe_use_dx12)options.backendType=WGPUBackendType_D3D12;
+#else
+    NativeBackend requested=native_backend_parse(SDL_getenv("NATIVE_WGPU_BACKEND"));
+    if(requested==NATIVE_BACKEND_INVALID) {fprintf(stderr,"invalid NATIVE_WGPU_BACKEND (use auto or dx12)\n");return 0;}
+    if(requested==NATIVE_BACKEND_DX12)options.backendType=WGPUBackendType_D3D12;
 #endif
     /* Pinned wgpu-native invokes these callbacks synchronously. */
     wgpuInstanceRequestAdapter(g->instance,&options,(WGPURequestAdapterCallbackInfo){.callback=adapter_cb,.userdata1=&g->shared->adapter});
     g->adapter=g->shared->adapter;if(!g->adapter)return 0;
-#ifdef NATIVE_PROBE_QUEUE_GATE
     WGPUAdapterInfo info=WGPU_ADAPTER_INFO_INIT;
-    if(wgpuAdapterGetInfo(g->adapter,&info)!=WGPUStatus_Success) {
-        fprintf(stderr,"adapter information unavailable\n");return 0;
-    }
-    fprintf(stderr,"adapter backend=%d type=%d vendor=%04x device=%04x\n",(int)info.backendType,(int)info.adapterType,info.vendorID,info.deviceID);
-    int backend_ok=!probe_use_dx12 || info.backendType==WGPUBackendType_D3D12;
-    if(info.adapterType==WGPUAdapterType_CPU)probe_software_adapter=1;
-    wgpuAdapterInfoFreeMembers(info);
-    if(!backend_ok){fprintf(stderr,"requested DX12 adapter unavailable\n");return 0;}
+    int has_info=wgpuAdapterGetInfo(g->adapter,&info)==WGPUStatus_Success;
+    if(has_info) {
+        fprintf(stderr,"adapter backend=%d type=%d vendor=%04x device=%04x\n",(int)info.backendType,(int)info.adapterType,info.vendorID,info.deviceID);
+        g->shared->backend_type=info.backendType;g->shared->adapter_type=info.adapterType;
+#ifdef NATIVE_PROBE_QUEUE_GATE
+        if(info.adapterType==WGPUAdapterType_CPU)probe_software_adapter=1;
+#endif
+    } else fprintf(stderr,"adapter information unavailable\n");
+#ifdef NATIVE_PROBE_QUEUE_GATE
+    int backend_ok=has_info && (!probe_use_dx12 || info.backendType==WGPUBackendType_D3D12);
+#else
+    int backend_ok=requested!=NATIVE_BACKEND_DX12 || (has_info && info.backendType==WGPUBackendType_D3D12);
+#endif
+    if(has_info)wgpuAdapterInfoFreeMembers(info);
+    if(!backend_ok){fprintf(stderr,"requested backend could not be verified\n");return 0;}
+#ifdef NATIVE_PROBE_QUEUE_GATE
     WGPUDeviceDescriptor descriptor=WGPU_DEVICE_DESCRIPTOR_INIT;
     descriptor.deviceLostCallbackInfo.mode=WGPUCallbackMode_AllowSpontaneous;
     descriptor.deviceLostCallbackInfo.callback=probe_device_lost;
@@ -422,6 +437,16 @@ int surface_draw(void *ctx,SDL_Window *window,const float *vertices,uint32_t cou
 void surface_reset_timings(void *ctx) {Gpu *g=ctx;if(g){g->acquire_wall_ms=-1.0;g->present_wall_ms=-1.0;}}
 void surface_get_timings(void *ctx,double *acquire,double *present) {
     Gpu *g=ctx;*acquire=g?g->acquire_wall_ms:-1.0;*present=g?g->present_wall_ms:-1.0;
+}
+const char *surface_backend_label(void *ctx) {
+    Gpu *g=ctx;if(!g || !g->shared)return "GPU unknown";
+    if(g->shared->adapter_type==WGPUAdapterType_CPU)return "GPU software";
+    switch(g->shared->backend_type) {
+        case WGPUBackendType_D3D12:return "DX12";
+        case WGPUBackendType_Vulkan:return "Vulkan";
+        case WGPUBackendType_Metal:return "Metal";
+        default:return "GPU other";
+    }
 }
 void surface_destroy(void *ctx) {Gpu *g=ctx;if(g){gpu_close(g);free(g);}}
 #ifndef WGPU_SURFACE_LIBRARY

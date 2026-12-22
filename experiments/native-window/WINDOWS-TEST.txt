@@ -52,3 +52,17 @@ asset IDs (including unknown object fields), absent index entries, missing files
 and size mismatches. Matching size does not prove contents, validity or render
 compatibility. An absent index may be normal for a project with embedded assets.
 No project migration, resource loading or model rendering is performed.
+
+Optional Direct3D 12 backend for the native UI experiment (not the FIFO
+triangle probe): in the bootstrap folder, open Command Prompt and run:
+
+  set NATIVE_WGPU_BACKEND=dx12&& START-NATIVE-TEST.bat
+
+Close that Command Prompt afterwards; ordinary START-NATIVE-TEST.bat launches
+use automatic backend selection. The window title displays DX12, Vulkan, or
+GPU software/other once statistics are available. An explicit DX12 request
+will fail rather than silently select a different backend. This experiment
+still renders multiple windows serially on one shared device; it does not yet
+incorporate the independent parallel-device probe architecture, and is not the
+application. Actual Windows resize, multiple windows, CPU/GPU use and OBS need
+separate real-PC testing. No projects are loaded or saved.

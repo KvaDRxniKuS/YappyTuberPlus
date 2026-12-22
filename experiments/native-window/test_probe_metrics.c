@@ -2,6 +2,7 @@
 #include <math.h>
 #include "probe_metrics.h"
 #include "probe_mode.h"
+#include "native_backend.h"
 int main(void) {
     assert(probe_mode_parse(NULL)==PROBE_INVALID);
     assert(probe_mode_parse("--parallel-invalid")==PROBE_INVALID);
@@ -14,6 +15,9 @@ int main(void) {
     assert(probe_mode_parse("--parallel-dx12")==PROBE_PARALLEL_DX12);
     assert(probe_mode_parallel(probe_mode_parse("--parallel-dx12")) && probe_mode_isolated(probe_mode_parse("--parallel-dx12")) && probe_mode_dx12(probe_mode_parse("--parallel-dx12")));
     assert(!probe_mode_dx12(probe_mode_parse("--parallel")) && !probe_mode_dx12(probe_mode_parse("--parallel-shared")));
+    assert(native_backend_parse(NULL)==NATIVE_BACKEND_AUTO && native_backend_parse("")==NATIVE_BACKEND_AUTO);
+    assert(native_backend_parse("auto")==NATIVE_BACKEND_AUTO && native_backend_parse("dx12")==NATIVE_BACKEND_DX12);
+    assert(native_backend_parse("DX12")==NATIVE_BACKEND_INVALID && native_backend_parse("other")==NATIVE_BACKEND_INVALID);
     ProbeMetrics m={0};
     probe_metrics_record(&m,1,0.02,5.0,1.5,-1);
     probe_metrics_record(&m,0,3.0,-1,8.0,12.0);
