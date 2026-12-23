@@ -38,7 +38,7 @@ impl BindingField {
 fn source_name(source:&str)->bool {
     !source.is_empty() && source.split('.').all(|part|{let mut c=part.bytes();c.next().is_some_and(|v|v.is_ascii_alphabetic()||v==b'_') && c.all(|v|v.is_ascii_alphanumeric()||v==b'_')})
 }
-fn canonical_bindings(value:Option<&Value>)->Result<serde_json::Map<String,Value>,&'static str>{
+pub(crate) fn canonical_bindings(value:Option<&Value>)->Result<serde_json::Map<String,Value>,&'static str>{
     let Some(value)=value.filter(|v|!v.is_null()) else{return Ok(Default::default());};
     let map=value.as_object().ok_or("invalid base bindings")?;
     for (key,v) in map {

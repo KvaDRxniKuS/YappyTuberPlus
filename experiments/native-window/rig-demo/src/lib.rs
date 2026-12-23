@@ -43,6 +43,7 @@ pub mod project_properties;
 pub mod draft_preview;
 pub mod draft_rig_bridge;
 pub mod draft_scene_stage;
+pub mod draft_binding_compile;
 pub mod draft_gpu_payload;
 pub mod draft_gpu_transaction;
 pub mod selection_frame;

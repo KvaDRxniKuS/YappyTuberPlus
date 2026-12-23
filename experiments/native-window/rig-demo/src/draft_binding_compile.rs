@@ -1,0 +1,51 @@
+//! Isolated first slice of original compileBaseBindings semantics.
+//! Never changes an inspection, live rig, playback, GPU, or project file.
+//! Intentionally limited to one binding, an empty script and a root object;
+//! arbitrary authored scripts and live hot-reload are not supported here.
+use serde_json::Value;
+
+pub struct CompiledBinding {pub script:String,pub watch:String}
+/// Mirrors the original fallback expression for an unparented object with an
+/// empty script. Reject unhandled cases rather than discarding authored content
+/// or assuming a rig can be recompiled without resetting live state.
+pub fn compile_empty_root(object:&Value)->Result<CompiledBinding,String>{
+    let object=object.as_object().ok_or("invalid object")?;
+    if object.get("script").and_then(Value::as_str)!=Some(""){return Err("only an empty script is supported".into());}
+    if object.get("parentId").is_some_and(|v|!v.is_null()){return Err("parent bindings not supported".into());}
+    let bindings=crate::project_properties::canonical_bindings(object.get("baseBindings")).map_err(str::to_owned)?;
+    if bindings.len()!=1{return Err("exactly one base binding required".into());}
+    let (field,source)=bindings.iter().next().unwrap();let source=source.as_str().ok_or("invalid binding")?;
+    let base=object.get("base").and_then(Value::as_object).and_then(|b|b.get(field)).and_then(Value::as_f64).filter(|v|v.is_finite()).ok_or("invalid bound base")?;
+    let multiplicative=matches!(field.as_str(),"sizeX"|"sizeY"|"opacity");
+    // The original preset normalization changes a zero multiplicative base to
+    // 1. This narrow compiler refuses unnormalized inputs rather than changing
+    // authored data or silently producing a result for a different base.
+    if multiplicative && base==0. {return Err("zero multiplicative base requires normalization".into());}
+    let watch=format!("base_bound_{field}");let value=if field=="opacity"{format!("limit({watch}, 0, 1)")}else{watch.clone()};
+    let expression=if field=="layer"{watch.clone()}else if multiplicative{format!("(1) * (({value}) / ({base}))")}else{format!("(0) + (({value}) - ({base}))")};
+    Ok(CompiledBinding{script:format!("\n{field} = {expression}\n{watch} = {source}"),watch})
+}
+#[cfg(test)] mod tests {
+    use super::*;
+    use rig_core::{instances::Instances,InputValues,RigPreset};
+    fn object(field:&str,base:f64,source:&str)->Value{let mut o=serde_json::json!({"id":"o","script":"","base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"visible":1,"layer":0},"baseBindings":{}});o["base"][field]=base.into();o["baseBindings"][field]=source.into();o}
+    fn eval(field:&str,base:f64,input:f64)->(f64,f64){
+        let mut raw=object(field,base,"mouse.x");let compiled=compile_empty_root(&raw).unwrap();raw["script"]=compiled.script.into();raw["watch"]=serde_json::json!([compiled.watch.clone()]);
+        let preset:RigPreset=serde_json::from_value(serde_json::json!({"objects":[raw]})).unwrap();let mut instances=Instances::new();let id=instances.create(preset).unwrap();instances.play(id).unwrap();
+        let mut inputs=InputValues::default();inputs.values.insert("mouse.x".into(),input);let frame=instances.tick(id,0.,inputs).unwrap().unwrap();assert!(frame.diagnostics.is_empty(),"{:?}",frame.diagnostics);
+        (frame.objects["o"][field],frame.vars["o"][&compiled.watch])
+    }
+    #[test] fn empty_root_fallback_matches_original_binding_formulas(){
+        for (field,base,input,expected) in [("x",10.,25.,25.),("rotation",-10.,15.,15.),("sizeX",2.,4.,4.),("opacity",0.5,2.,1.),("layer",3.,-2.,-2.)] {
+            let (actual,watched)=eval(field,base,input);assert!((actual-expected).abs()<1e-8,"{field}: {actual}");assert_eq!(watched,input);
+        }
+    }
+    #[test] fn rejects_unhandled_scripts_bindings_and_parent_without_mutation(){
+        let original=object("x",2.,"mouse.x");let mut o=original.clone();o["script"]="x = time".into();assert!(compile_empty_root(&o).is_err());
+        let mut o=original.clone();o["parentId"]="parent".into();assert!(compile_empty_root(&o).is_err());
+        let mut o=original.clone();o["baseBindings"]["y"]="mouse.y".into();assert!(compile_empty_root(&o).is_err());
+        let mut o=original.clone();o["baseBindings"]["x"]="mouse.x + 1".into();assert!(compile_empty_root(&o).is_err());
+        let mut o=object("sizeX",0.,"mouse.x");assert!(compile_empty_root(&o).is_err());o["base"]["sizeX"]=1.into();assert!(compile_empty_root(&o).is_ok());
+        assert_eq!(original,object("x",2.,"mouse.x"));
+    }
+}
