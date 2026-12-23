@@ -4,9 +4,28 @@
 #include "sdl_host.c"
 #include <assert.h>
 static int surfaces,stages,commits,aborts,stage_fail,commit_fail,last_count;
+#ifdef HOST_STAGE_RUST_TEST
+static const ProjectDraw *active_draws;
+static const uint32_t *active_order;
+static uint32_t active_count;
+static int active_valid(void){
+    if(!active_count)return 1;
+    if(!active_draws||!active_order)return 0;
+    for(uint32_t i=0;i<active_count;i++)if(active_order[i]>=active_count||!active_draws[i].count)return 0;
+    return 1;
+}
+#endif
 typedef struct {const ProjectDraw *draws;const uint32_t *order;uint32_t draw_count;} FakeCandidate;
 void *surface_create(SDL_Window *w){(void)w;surfaces++;return malloc(1);}
-void surface_destroy(void *p){assert(p);surfaces--;free(p);}
+void surface_destroy(void *p){assert(p);
+#ifdef HOST_STAGE_RUST_TEST
+    assert(active_valid());
+#endif
+    surfaces--;free(p);
+#ifdef HOST_STAGE_RUST_TEST
+    if(!surfaces){active_draws=NULL;active_order=NULL;active_count=0;}
+#endif
+}
 int surface_draw(void *c,SDL_Window *w,const float *p,uint32_t n){(void)c;(void)w;(void)p;(void)n;return 1;}
 const char *surface_backend_label(void *c){(void)c;return "fake";}
 void surface_reset_timings(void *c){(void)c;}
@@ -24,7 +43,12 @@ void *surface_stage_project(void *const *contexts,uint32_t count,const ProjectIm
     }
     FakeCandidate *candidate=malloc(sizeof(*candidate));assert(candidate);candidate->draws=draws;candidate->order=order;candidate->draw_count=draw_count;stages++;return candidate;
 }
-int surface_commit_staged_project(void *p){assert(p);if(commit_fail)return 0;commits++;free(p);return 1;}
+int surface_commit_staged_project(void *p){assert(p);if(commit_fail)return 0;
+#ifdef HOST_STAGE_RUST_TEST
+    FakeCandidate *candidate=p;assert(active_valid());active_draws=candidate->draws;active_order=candidate->order;active_count=candidate->draw_count;assert(active_valid());
+#endif
+    commits++;free(p);return 1;
+}
 void surface_abort_staged_project(void *p){assert(p);FakeCandidate *c=p;
     if(c->draw_count){assert(c->draws&&c->order);for(uint32_t i=0;i<c->draw_count;i++)assert(c->order[i]<c->draw_count&&c->draws[i].count>0);}
     aborts++;free(p);
@@ -41,6 +65,9 @@ int test_rust_host_start(void){SDL_SetMainReady();SDL_setenv("SDL_VIDEODRIVER","
 uint32_t test_rust_host_add(void){return new_window("c",0,0);}
 void test_rust_host_end(void){host_close();}
 void test_rust_stage_fail(int fail){stage_fail=fail;}
+void test_rust_commit_fail(int fail){commit_fail=fail;}
+int test_rust_commit_count(void){return commits;}
+int test_rust_active_valid(void){return active_valid();}
 int test_rust_stage_count(void){return stages;}
 int test_rust_abort_count(void){return aborts;}
 int test_rust_window_count(void){return last_count;}

@@ -1,18 +1,20 @@
 //! Integration test: real Rust candidate -> SDL host -> fake GPU.
 //! Dummy windows, no user project, physical GPU or editor publication.
 #[path="gpu_host_stager.rs"] mod gpu_host_stager;
-use native_window_rig_demo::{draft_gpu_transaction::{PendingGpu,PendingPreparedGpu,HostEpoch,HostBoundEdit},draft_scene_stage,project_properties::{Draft,Field},project_playback::ProjectPlayback};
+use native_window_rig_demo::{draft_gpu_transaction::{PendingGpu,PendingPreparedGpu,HostEpoch,HostBoundEdit,GpuStager},draft_scene_stage,project_properties::{Draft,Field},project_playback::ProjectPlayback};
 use std::rc::Rc;
 unsafe extern "C" {
     fn test_rust_host_start()->i32;fn test_rust_host_add()->u32;fn test_rust_host_end();
     fn test_rust_stage_fail(fail:i32);fn test_rust_stage_count()->i32;fn test_rust_abort_count()->i32;
     fn test_rust_window_count()->i32;fn test_rust_surface_count()->i32;
+    fn host_commit_project_gpu(token:u64)->i32;fn test_rust_commit_fail(fail:i32);fn test_rust_commit_count()->i32;fn test_rust_active_valid()->i32;
 }
-struct Host;
-impl Drop for Host {fn drop(&mut self){unsafe{test_rust_host_end()}}}
+struct Host(bool);
+impl Host {fn close(&mut self){if self.0 {unsafe{test_rust_host_end()};self.0=false;}}}
+impl Drop for Host {fn drop(&mut self){self.close()}}
 #[test]
 fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
-    assert_eq!(unsafe{test_rust_host_start()},1);let _host=Host;
+    assert_eq!(unsafe{test_rust_host_start()},1);let mut host=Host(true);
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
     let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="y = time".into();raw["objects"]=serde_json::json!([sprite]);
     let bytes=serde_json::to_vec(&raw).unwrap();let inspect=||native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();
@@ -52,4 +54,17 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
     let candidate=make_bound(&mut live,&epoch);assert!(PendingPreparedGpu::prepare(candidate,&live,&epoch,5,5,&mut gpu).is_err());
     drop(newer);assert_eq!(unsafe{test_rust_abort_count()},5);
     let last=live.prepare(1.,Default::default()).unwrap();assert_eq!(last.points[0].color[3],0.);assert_eq!(last.points[0].x,first.points[0].x);assert_eq!(original.raw(),&raw);
+    // Test-only direct token use, not a CPU/GPU publication API. The fake GPU
+    // stores borrowed pointers after commit and validates them on every window
+    // destruction. Rust keeps each payload until the fake stops using it.
+    let active=make(&mut live);let token=gpu.stage(active.payload(),6,6).unwrap();
+    assert_eq!(unsafe{host_commit_project_gpu(token)},1);assert_eq!(unsafe{host_commit_project_gpu(token)},0);
+    assert_eq!(unsafe{test_rust_commit_count()},1);assert_eq!(unsafe{test_rust_active_valid()},1);
+    let next=make(&mut live);let token=gpu.stage(next.payload(),7,7).unwrap();unsafe{test_rust_commit_fail(1)};
+    assert_eq!(unsafe{host_commit_project_gpu(token)},0);assert_eq!(unsafe{host_commit_project_gpu(token)},0);unsafe{test_rust_commit_fail(0)};
+    assert_eq!(unsafe{test_rust_commit_count()},1);assert_eq!(unsafe{test_rust_active_valid()},1);assert_eq!(unsafe{test_rust_abort_count()},6);
+    let token=gpu.stage(next.payload(),7,7).unwrap();assert_eq!(unsafe{host_commit_project_gpu(token)},1);assert_eq!(unsafe{test_rust_active_valid()},1);
+    drop(active);assert_eq!(unsafe{test_rust_active_valid()},1);
+    host.close();assert_eq!(unsafe{test_rust_surface_count()},0);drop(next);
+
 }
