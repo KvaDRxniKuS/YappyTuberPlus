@@ -5,7 +5,37 @@ use rig_core::InputValues;
 use std::rc::Rc;
 
 pub struct PreparedFrame {pub points:Vec<Point>,pub order:Vec<u32>,pub masks:Vec<MaskUpdate>,pub selection:Option<(String,[[f32;2];4])>,pub cost:crate::playback_diagnostics::FrameCost}
-pub struct ProjectPlayback {scene:Rc<StaticProject>,inspection:Inspection,visibility:crate::preview_visibility::PreviewVisibility,meshes:AnimatedMeshes,motion:ProjectMotion,masks:AnimatedMasks,order:AnimatedOrder,blink:BlinkInputs,manual:ManualInputs,loudness:LoudnessInputs,viseme:VisemeInputs,vtube:Vec<VtubeInput>,twitch:Vec<TwitchEvents>,mouse:MouseInputs,mouse_values:InputValues,last_time:Option<f64>}
+/// A token covers only changes routed through this playback. The host must
+/// additionally guard external queues, project replacement, time and GPU/window
+/// membership. Holding the Rc prevents identity reuse while a token is alive.
+struct PlaybackGuard<'a> {token:Rc<()>,revision:u64,stage:&'a crate::draft_scene_stage::StagedScene}
+impl PlaybackGuard<'_> {
+    fn matches(&self,playback:&ProjectPlayback,revision:u64)->bool {
+        playback.speculation.as_ref().is_some_and(|v|Rc::ptr_eq(v,&self.token)) &&
+            revision==self.revision && self.stage.matches_source(revision,&playback.inspection)
+    }
+}
+/// A separate rig prepared from the live state; never publishes or mutates it.
+pub struct SpeculativeEdit<'a> {guard:PlaybackGuard<'a>,motion:ProjectMotion}
+/// A speculative result remains bound to its live source and exact scene.
+pub struct SpeculativeFrame<'a> {guard:PlaybackGuard<'a>,frame:crate::draft_scene_stage::StagedFrame}
+impl<'a> SpeculativeEdit<'a> {
+    pub fn is_current(&self,playback:&ProjectPlayback,revision:u64)->bool{self.guard.matches(playback,revision)}
+    /// Inputs are supplied by the caller, not sampled from the live adapters.
+    /// This is therefore CPU-only and is not sufficient for publication.
+    pub fn render(mut self,playback:&ProjectPlayback,revision:u64,now:f64,inputs:InputValues)->Result<SpeculativeFrame<'a>,String>{
+        if !self.guard.matches(playback,revision){return Err("stale playback candidate".into());}
+        let frame=self.motion.tick(now,inputs)?;
+        let frame=self.guard.stage.render_frame(&playback.scene,&playback.visibility,&frame)?;
+        Ok(SpeculativeFrame{guard:self.guard,frame})
+    }
+}
+impl SpeculativeFrame<'_> {
+    pub fn is_current(&self,playback:&ProjectPlayback,revision:u64)->bool{self.guard.matches(playback,revision)}
+    pub fn frame(&self)->&crate::draft_scene_stage::StagedFrame{&self.frame}
+}
+
+pub struct ProjectPlayback {speculation:Option<Rc<()>>,scene:Rc<StaticProject>,inspection:Inspection,visibility:crate::preview_visibility::PreviewVisibility,meshes:AnimatedMeshes,motion:ProjectMotion,masks:AnimatedMasks,order:AnimatedOrder,blink:BlinkInputs,manual:ManualInputs,loudness:LoudnessInputs,viseme:VisemeInputs,vtube:Vec<VtubeInput>,twitch:Vec<TwitchEvents>,mouse:MouseInputs,mouse_values:InputValues,last_time:Option<f64>}
 impl ProjectPlayback {
     pub fn new(scene:Rc<StaticProject>,inspection:Inspection)->Result<Self,String> {
         Self::build(scene,inspection,false)
@@ -49,32 +79,47 @@ impl ProjectPlayback {
         }}}
         let visibility=crate::preview_visibility::PreviewVisibility::new(&scene,&inspection)?;
         let mouse=MouseInputs::compile(inspection.raw())?;let mut mouse_values=InputValues::default();mouse.apply(None,None,&mut mouse_values);
-        Ok(Self{scene,inspection,visibility,meshes,motion,masks,order,blink,manual,loudness,viseme,vtube,twitch,mouse,mouse_values,last_time:None})
+        Ok(Self{speculation:None,scene,inspection,visibility,meshes,motion,masks,order,blink,manual,loudness,viseme,vtube,twitch,mouse,mouse_values,last_time:None})
+    }
+    /// Invalidate before any operation which may change live state, including
+    /// operations that later fail after partially consuming an input packet.
+    /// Lazy allocation keeps ordinary playback free of per-frame allocations.
+    pub fn invalidate_speculation(&mut self){self.speculation=None;}
+    /// Prepare only against this playback and a matching project revision.
+    /// The revision must be globally unique for every project replacement.
+    pub fn begin_speculative_edit<'a>(&mut self,revision:u64,stage:&'a crate::draft_scene_stage::StagedScene)->Result<SpeculativeEdit<'a>,String>{
+        if !stage.matches_source(revision,&self.inspection){return Err("stale project candidate".into());}
+        let mut motion=self.motion.fork()?;motion.compare_and_update_bases(&stage.changes)?;
+        let token=self.speculation.get_or_insert_with(||Rc::new(())).clone();
+        Ok(SpeculativeEdit{guard:PlaybackGuard{token,revision,stage},motion})
     }
     pub fn property_lines(&self)->Vec<String>{crate::project_properties::lines(self.inspection.raw(),self.visibility.selected_id(&self.scene))}
     pub fn mask_image(&self,index:u32)->Option<&crate::project_images::Image>{self.masks.image(index)}
-    pub fn preview_visibility(&mut self)->&mut crate::preview_visibility::PreviewVisibility {&mut self.visibility}
-    pub fn set_manual(&mut self,name:&str,value:f64)->Result<(),String>{self.manual.set(name,value)}
+    pub fn preview_visibility(&mut self)->&mut crate::preview_visibility::PreviewVisibility {self.invalidate_speculation();&mut self.visibility}
+    pub fn set_manual(&mut self,name:&str,value:f64)->Result<(),String>{self.invalidate_speculation();self.manual.set(name,value)}
     pub fn vtube_endpoints(&self)->Vec<Endpoint>{self.vtube.iter().map(VtubeInput::endpoint).collect()}
-    pub fn ingest_vtube(&mut self,index:usize,packet:&[u8],now:f64)->Result<(),String>{self.vtube.get_mut(index).ok_or("VTube Studio: unknown input")?.ingest(packet,now)}
+    pub fn ingest_vtube(&mut self,index:usize,packet:&[u8],now:f64)->Result<(),String>{self.invalidate_speculation();self.vtube.get_mut(index).ok_or("VTube Studio: unknown input")?.ingest(packet,now)}
     pub fn ingest_twitch_bytes(&mut self,index:usize,packet:&[u8],now:f64)->Result<(),String>{
+        self.invalidate_speculation();
         if packet.len()>1024*1024{return Err("Twitch: сообщение слишком велико".into());}
         let payload=serde_json::from_slice(packet).map_err(|_|"Twitch: неверное событие")?;
         self.twitch.get_mut(index).ok_or("Twitch: unknown input")?.ingest(&payload,now)
     }
     /// Clear current Twitch values/holds on loss of the optional connection;
     /// preserve recent marks and chat history as in the existing source host.
-    pub fn disconnect_twitch(&mut self){for twitch in &mut self.twitch {twitch.disconnect();}}
+    pub fn disconnect_twitch(&mut self){self.invalidate_speculation();for twitch in &mut self.twitch {twitch.disconnect();}}
     pub fn needs_mouse(&self)->bool{self.mouse.needs_input()}
-    pub fn sample_mouse(&mut self,sample:&MouseSample,screen:&Screen<'_>){let mut values=InputValues::default();self.mouse.apply(Some(sample),Some(screen),&mut values);self.mouse_values=values;}
+    pub fn sample_mouse(&mut self,sample:&MouseSample,screen:&Screen<'_>){self.invalidate_speculation();let mut values=InputValues::default();self.mouse.apply(Some(sample),Some(screen),&mut values);self.mouse_values=values;}
     pub fn needs_microphone(&self)->bool{self.loudness.needs_capture()||self.viseme.needs_capture()}
     pub fn sample_microphone(&mut self,samples:&[f32],now:f64,sample_rate:f64)->Result<(),String>{
+        self.invalidate_speculation();
         if self.loudness.needs_capture(){self.loudness.sample(samples,now)?;}
         if self.viseme.needs_capture(){self.viseme.sample_audio(samples,now,sample_rate)?;}Ok(())
     }
-    pub fn pause(&mut self)->Result<(),String>{self.motion.pause()}
-    pub fn play(&mut self)->Result<(),String>{self.motion.play()}
+    pub fn pause(&mut self)->Result<(),String>{self.invalidate_speculation();self.motion.pause()}
+    pub fn play(&mut self)->Result<(),String>{self.invalidate_speculation();self.motion.play()}
     pub fn prepare(&mut self,now:f64,mut inputs:InputValues)->Result<PreparedFrame,String> {
+        self.invalidate_speculation();
         if !now.is_finite() || now<0. || self.last_time.is_some_and(|t|now<t) {return Err("animation: invalid or backward time".into());}
         let started=std::time::Instant::now();
         inputs.values.extend(self.mouse_values.values.clone());self.manual.apply(&mut inputs);self.loudness.apply(&mut inputs);self.viseme.apply(&mut inputs);for tracker in &mut self.vtube {tracker.apply(now,&mut inputs)?;}for twitch in &mut self.twitch {twitch.apply(now,&mut inputs)?;}self.blink.apply(now*1000.,&mut inputs)?;
@@ -87,10 +132,47 @@ impl ProjectPlayback {
         let cost=crate::playback_diagnostics::FrameCost{inputs_ms:ms(started,input_done),rig_ms:ms(input_done,rig_done),geometry_ms:ms(rig_done,geometry_done),masks_ms:ms(geometry_done,masks_done),mask_updates:masks.len() as u64,mask_bytes:masks.iter().map(|m|m.image.rgba.len() as u64).sum()};
         Ok(PreparedFrame{points,order,masks,selection,cost})
     }
-    pub fn commit_masks(&mut self,masks:Vec<MaskUpdate>)->Result<(),String>{self.masks.commit(masks)}
+    pub fn commit_masks(&mut self,masks:Vec<MaskUpdate>)->Result<(),String>{self.invalidate_speculation();self.masks.commit(masks)}
 }
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn speculative_guard_tracks_playback_and_preserves_live_state(){
+    use crate::{draft_scene_stage,project_properties::{Draft,Field},mouse_input::{MouseSample,Rect,Screen}};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut item=raw["objects"][0].clone();item.as_object_mut().unwrap().remove("artMesh");item["script"]="y = time".into();raw["objects"]=serde_json::json!([item]);
+    let bytes=serde_json::to_vec(&raw).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();
+    let original=inspect();let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());
+    let mut playback=ProjectPlayback::new(scene.clone(),inspect()).unwrap();
+    let mut other=ProjectPlayback::new(scene,inspect()).unwrap();
+    let id=raw["objects"][0]["id"].as_str().unwrap();let x=raw["objects"][0]["base"]["x"].as_f64().unwrap();
+    let mut draft=Draft::new(&raw).unwrap();draft.set(id,Field::X,x+5.).unwrap();
+    let stage=draft_scene_stage::prepare(42,&original,&draft,None).unwrap().unwrap();
+    assert!(playback.begin_speculative_edit(41,&stage).is_err());
+    let before=playback.prepare(0.,Default::default()).unwrap();
+    let candidate=playback.begin_speculative_edit(42,&stage).unwrap();
+    assert!(candidate.is_current(&playback,42));assert!(!candidate.is_current(&playback,41));
+    let other_candidate=other.begin_speculative_edit(42,&stage).unwrap();assert!(!candidate.is_current(&other,42));assert!(!other_candidate.is_current(&playback,42));
+    let frame=candidate.render(&playback,42,1.,Default::default()).unwrap();
+    assert!(frame.is_current(&playback,42));assert!((frame.frame().points[0].x-before.points[0].x-5.).abs()<1e-5);
+    let next=playback.prepare(1.,Default::default()).unwrap();assert!(!frame.is_current(&playback,42));
+    assert!((next.points[0].x-before.points[0].x).abs()<1e-5);
+    let stale=playback.begin_speculative_edit(42,&stage).unwrap();playback.preview_visibility().toggle_index(0);
+    assert!(!stale.is_current(&playback,42));assert!(stale.render(&playback,42,2.,Default::default()).is_err());
+    macro_rules! invalidated {($operation:expr)=>{{let c=playback.begin_speculative_edit(42,&stage).unwrap();$operation;assert!(!c.is_current(&playback,42));}}}
+    invalidated!({let _=playback.set_manual("missing",1.);});
+    invalidated!({let _=playback.ingest_vtube(0,b"{}",1.);});
+    invalidated!({let _=playback.ingest_twitch_bytes(0,b"invalid",1.);});
+    invalidated!(playback.disconnect_twitch());
+    invalidated!({let _=playback.sample_microphone(&[],1.,48000.);});
+    let r=Rect{x:0.,y:0.,width:10.,height:10.};let screen=Screen{window:r,scene:None,monitors:&[]};
+    invalidated!(playback.sample_mouse(&MouseSample::default(),&screen));
+    invalidated!({let _=playback.pause();});invalidated!({let _=playback.play();});
+    invalidated!({let _=playback.commit_masks(vec![]);});
+    invalidated!(playback.invalidate_speculation());
+    let old=playback.begin_speculative_edit(42,&stage).unwrap();playback.invalidate_speculation();
+    let fresh=playback.begin_speculative_edit(42,&stage).unwrap();assert!(!old.is_current(&playback,42));assert!(fresh.is_current(&playback,42));
+    assert_eq!(original.raw(),&raw);
+ }
  #[test] fn preview_visibility_survives_ticks_without_changing_rig_or_inspection(){
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
     let mut a=raw["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["script"]="x = time".into();raw["objects"]=serde_json::json!([a]);
