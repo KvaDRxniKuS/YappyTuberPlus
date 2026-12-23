@@ -4,6 +4,7 @@
 #include "sdl_host.c"
 #include <assert.h>
 static int surfaces,stages,commits,aborts,stage_fail,commit_fail,last_count;
+typedef struct {const ProjectDraw *draws;const uint32_t *order;uint32_t draw_count;} FakeCandidate;
 void *surface_create(SDL_Window *w){(void)w;surfaces++;return malloc(1);}
 void surface_destroy(void *p){assert(p);surfaces--;free(p);}
 int surface_draw(void *c,SDL_Window *w,const float *p,uint32_t n){(void)c;(void)w;(void)p;(void)n;return 1;}
@@ -15,11 +16,19 @@ int surface_set_panel_text(void *c,const uint8_t *p,uint32_t w,uint32_t h){(void
 void surface_panel_position(void *c,int x,int y,int w,int h){(void)c;(void)x;(void)y;(void)w;(void)h;}
 void surface_text_position(void *c,int x,int y,int w,int h){(void)c;(void)x;(void)y;(void)w;(void)h;}
 void *surface_stage_project(void *const *contexts,uint32_t count,const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const float *points,uint32_t point_count,uint64_t revision,uint64_t frame_revision){
-    (void)images;(void)image_count;(void)draws;(void)order;(void)draw_count;(void)points;(void)point_count;(void)revision;(void)frame_revision;
-    last_count=(int)count;for(uint32_t i=0;i<count;i++)assert(contexts[i]);if(stage_fail)return NULL;stages++;return malloc(1);
+    last_count=(int)count;for(uint32_t i=0;i<count;i++)assert(contexts[i]);if(stage_fail)return NULL;
+    if(draw_count){
+        assert(images&&image_count&&draws&&order&&points&&point_count&&revision&&frame_revision);
+        for(uint32_t i=0;i<image_count;i++)assert(images[i].rgba&&images[i].width&&images[i].height);
+        for(uint32_t i=0;i<draw_count;i++)assert(order[i]<draw_count&&draws[i].image<image_count&&draws[i].mask<image_count&&draws[i].first+draws[i].count<=point_count);
+    }
+    FakeCandidate *candidate=malloc(sizeof(*candidate));assert(candidate);candidate->draws=draws;candidate->order=order;candidate->draw_count=draw_count;stages++;return candidate;
 }
 int surface_commit_staged_project(void *p){assert(p);if(commit_fail)return 0;commits++;free(p);return 1;}
-void surface_abort_staged_project(void *p){assert(p);aborts++;free(p);}
+void surface_abort_staged_project(void *p){assert(p);FakeCandidate *c=p;
+    if(c->draw_count){assert(c->draws&&c->order);for(uint32_t i=0;i<c->draw_count;i++)assert(c->order[i]<c->draw_count&&c->draws[i].count>0);}
+    aborts++;free(p);
+}
 int surface_project(void *c,const ProjectImageInput *p,uint32_t n,uint64_t r,const ProjectDraw *d,uint32_t dn){(void)c;(void)p;(void)n;(void)r;(void)d;(void)dn;return 1;}
 int surface_project_order(void *c,const uint32_t *p,uint32_t n,uint64_t r){(void)c;(void)p;(void)n;(void)r;return 1;}
 int surface_project_masks(void *c,const ProjectMaskUpdate *p,uint32_t n,uint64_t r){(void)c;(void)p;(void)n;(void)r;return 1;}
@@ -27,6 +36,16 @@ int surface_project_frame(void *c,const float *p,uint32_t n,uint64_t r,const flo
 int surface_fixture_frame(void *c,const float *p,uint32_t n,uint64_t r,const float *t){(void)c;(void)p;(void)n;(void)r;(void)t;return 1;}
 int surface_fixture_textures(void *c,const uint8_t *p,size_t n,int e){(void)c;(void)p;(void)n;(void)e;return 1;}
 void surface_scene_clip(void *c,uint32_t a,uint32_t b,int x,int y,int w,int h){(void)c;(void)a;(void)b;(void)x;(void)y;(void)w;(void)h;}
+#ifdef HOST_STAGE_RUST_TEST
+int test_rust_host_start(void){SDL_SetMainReady();SDL_setenv("SDL_VIDEODRIVER","dummy",1);if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)!=0)return 0;return new_window("a",0,0)&&new_window("b",0,0);}
+uint32_t test_rust_host_add(void){return new_window("c",0,0);}
+void test_rust_host_end(void){host_close();}
+void test_rust_stage_fail(int fail){stage_fail=fail;}
+int test_rust_stage_count(void){return stages;}
+int test_rust_abort_count(void){return aborts;}
+int test_rust_window_count(void){return last_count;}
+int test_rust_surface_count(void){return surfaces;}
+#else
 static uint64_t stage(void){return host_stage_project_gpu(NULL,0,NULL,NULL,0,NULL,0,1,1);}
 int main(void){
     SDL_SetMainReady();SDL_setenv("SDL_VIDEODRIVER","dummy",1);assert(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)==0);
@@ -38,3 +57,5 @@ int main(void){
     stage_fail=1;assert(!stage());stage_fail=0;uint64_t k=stage();assert(k>z);host_destroy_window(b);assert(aborts==3&&surfaces==2&&!host_commit_project_gpu(k));
     k=stage();assert(k&&last_count==2);host_close();assert(aborts==4&&surfaces==0&&!host_commit_project_gpu(k));return 0;
 }
+
+#endif

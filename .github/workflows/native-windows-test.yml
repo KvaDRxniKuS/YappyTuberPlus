@@ -242,6 +242,32 @@ jobs:
               if (!(Test-Path $target)) { Copy-Item $_.FullName $target }
             }
           }
+      - name: Test Rust candidate through SDL host with fake GPU
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $vswhere="${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs=& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) {throw 'MSVC missing'}
+          $vars=cmd /c "`"$vs\Common7\Tools\VsDevCmd.bat`" -arch=x64 >nul && set"
+          foreach($line in $vars) {if($line -match '^([^=]+)=(.*)$'){[Environment]::SetEnvironmentVariable($matches[1],$matches[2],'Process')}}
+          $env:CARGO_TARGET_DIR="$pwd/out/cargo"
+          $sdl=Get-ChildItem "$env:RUNNER_TEMP/sdl" -Filter SDL.h -Recurse | Select-Object -First 1
+          $ttf=Get-ChildItem "$env:RUNNER_TEMP/ttf" -Filter SDL_ttf.h -Recurse | Select-Object -First 1
+          $sdlLib=Get-ChildItem "$env:RUNNER_TEMP/sdl" -Filter SDL2.lib -Recurse | Where-Object {$_.FullName -match '[\\/]x64[\\/]'} | Select-Object -First 1
+          $ttfLib=Get-ChildItem "$env:RUNNER_TEMP/ttf" -Filter SDL2_ttf.lib -Recurse | Where-Object {$_.FullName -match '[\\/]x64[\\/]'} | Select-Object -First 1
+          if (!$sdl -or !$ttf -or !$sdlLib -or !$ttfLib) {throw 'Missing SDL SDK for Rust/SDL test'}
+          # Rust payload -> real SDL host lifecycle -> fake GPU; no display/GPU.
+          & cl.exe /nologo /std:c11 /O2 /DSDL_MAIN_HANDLED /DHOST_STAGE_RUST_TEST "/I$($sdl.DirectoryName)" "/I$($ttf.DirectoryName)" /c experiments/native-window/test_host_project_stage.c /Foout/rust_host_stage.obj
+          if ($LASTEXITCODE -ne 0) {throw 'Rust/SDL fake host compile failed'}
+          Copy-Item (Join-Path $sdlLib.DirectoryName 'SDL2.dll') out/SDL2.dll -Force
+          Copy-Item (Join-Path $ttfLib.DirectoryName 'SDL2_ttf.dll') out/SDL2_ttf.dll -Force
+          $serde=(Get-ChildItem "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/deps" -Filter 'libserde_json-*.rlib' | Select-Object -First 1).FullName
+          if (!$serde) {throw 'Missing serde_json rlib for Rust/SDL test'}
+          rustc --edition=2021 --target x86_64-pc-windows-msvc --test experiments/native-window/test_rust_host_stage.rs --extern "native_window_rig_demo=$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/libnative_window_rig_demo.rlib" --extern "serde_json=$serde" -L "dependency=$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/deps" -C "link-arg=$pwd/out/rust_host_stage.obj" -C "link-arg=$($sdlLib.FullName)" -C "link-arg=$($ttfLib.FullName)" -l comdlg32 -l user32 -o out/rust-host-stage-test.exe
+          if ($LASTEXITCODE -ne 0) {throw 'Rust/SDL test link failed'}
+          $rustHostOutput=& out/rust-host-stage-test.exe 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Rust/SDL test::'+$rustHostOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'));throw 'Rust/SDL host stage test failed'}
       - name: Package legacy and full distributions
         shell: pwsh
         run: |
