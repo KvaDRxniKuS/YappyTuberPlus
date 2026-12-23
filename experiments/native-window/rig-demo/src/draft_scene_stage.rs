@@ -94,6 +94,20 @@ pub fn prepare(revision:u64,current:&Inspection,draft:&Draft,path:Option<&Path>)
     let mut bad=frame.clone();bad.diagnostics.push("invalid".into());assert!(candidate.render_frame(&source,&visibility,&bad).is_err());
     assert_eq!(original.raw(),&p);assert!(candidate.matches_source(4,&original));
  }
+ #[test] fn speculative_opacity_and_skew_change_frame_but_not_live(){
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=p["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="".into();sprite["base"]["opacity"]=1.into();sprite["base"]["skewX"]=0.into();p["objects"]=serde_json::json!([sprite]);
+    let bytes=serde_json::to_vec(&p).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();
+    let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=crate::project_playback::ProjectPlayback::new(scene,inspect()).unwrap();
+    let before=live.prepare(0.,Default::default()).unwrap();let id=p["objects"][0]["id"].as_str().unwrap();let mut draft=Draft::new(&p).unwrap();
+    draft.set(id,Field::Opacity,0.25).unwrap();draft.set(id,Field::SkewX,20.).unwrap();let stage=prepare(6,&original,&draft,None).unwrap().unwrap();
+    assert_eq!(stage.changes.len(),1);let frame=live.begin_speculative_edit(6,&stage).unwrap().render(&live,6,1.,Default::default()).unwrap();
+    assert!((frame.frame().points[0].color[3]-0.25).abs()<1e-5);assert!(frame.frame().points.iter().zip(&before.points).any(|(a,b)|(a.x-b.x).abs()>0.01));
+    let payload=frame.into_gpu_payload().unwrap();assert!(payload.is_current(&live,6));let _ready=payload.prepare_cpu(&live,6).unwrap();
+    let next=live.prepare(1.,Default::default()).unwrap();assert!((next.points[0].color[3]-before.points[0].color[3]).abs()<1e-5);
+    assert!(next.points.iter().zip(&before.points).all(|(a,b)|(a.x-b.x).abs()<1e-5));assert_eq!(original.raw(),&p);
+    let mut invalid=draft.raw().clone();invalid["objects"][0]["base"]["opacity"]=2.into();assert!(crate::draft_rig_bridge::plan(&p,&invalid).is_err());
+ }
  #[test] fn unsupported_binding_mutation_rejects_without_consuming_draft(){
     let p:serde_json::Value=serde_json::json!({"objects":[{"id":"a","base":{"x":1,"y":2,"rotation":0},"baseBindings":{"x":"mouse.x"}}]});
     let inspection=crate::project_inspect::inspect_reader(serde_json::to_vec(&p).unwrap().as_slice()).unwrap();let mut draft=Draft::new(&p).unwrap();draft.set("a",Field::X,2.).unwrap();

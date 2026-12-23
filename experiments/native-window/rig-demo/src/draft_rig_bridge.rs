@@ -29,8 +29,9 @@ pub fn plan(before:&Value,after:&Value)->Result<Vec<BaseChange>,String>{
         if prev.len()!=next.len() || prev.keys().any(|k|!next.contains_key(k)){return Err(format!("object {id}: base fields changed"));}
         for (key,value) in prev {
             let new_value=&next[key];if value==new_value {continue;}
-            if !["x","y","rotation","sizeX","sizeY"].contains(&key.as_str()){return Err(format!("object {id}: unsupported base field"));}
+            if !["x","y","rotation","sizeX","sizeY","skewX","skewY","opacity"].contains(&key.as_str()){return Err(format!("object {id}: unsupported base field"));}
             if !value.as_f64().is_some_and(f64::is_finite) || !new_value.as_f64().is_some_and(|v|v.is_finite()&&v.abs()<=1_000_000.) {return Err(format!("object {id}: invalid base value"));}
+            if key=="opacity" && !new_value.as_f64().is_some_and(|v|(0. ..=1.).contains(&v)){return Err(format!("object {id}: invalid opacity"));}
         }
         let before:BasePose=serde_json::from_value(Value::Object(prev.clone())).map_err(|_|"invalid previous base")?;
         let after:BasePose=serde_json::from_value(Value::Object(next.clone())).map_err(|_|"invalid candidate base")?;
