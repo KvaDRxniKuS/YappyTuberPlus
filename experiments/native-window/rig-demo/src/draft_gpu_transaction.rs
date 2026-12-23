@@ -38,23 +38,43 @@ impl<'scene,'backend,B:GpuStager> PendingGpu<'scene,'backend,B> {
 impl<B:GpuStager> Drop for PendingGpu<'_,'_,B>{
     fn drop(&mut self){if let Some(token)=self.token.take(){self.backend.abort(token);}}
 }
+/// Explicit host-side invalidation for changes outside ProjectPlayback: pending
+/// input queues, clock/scheduling decisions, windows and GPU/device lifecycle.
+/// Every such event must invalidate this on the host event thread, *before*
+/// the event can affect a pending transaction. This is an opt-in guard, not a
+/// detector of events and not a substitute for async GPU error handling.
+/// Identity tokens avoid counter wraparound and distinguish different hosts.
+pub struct HostEpoch {token:std::rc::Rc<()>}
+pub struct HostSnapshot {token:std::rc::Rc<()>}
+impl HostEpoch {
+    pub fn new()->Self{Self{token:std::rc::Rc::new(())}}
+    pub fn snapshot(&self)->HostSnapshot{HostSnapshot{token:self.token.clone()}}
+    pub fn invalidate(&mut self){self.token=std::rc::Rc::new(());}
+}
+impl Default for HostEpoch {fn default()->Self{Self::new()}}
+impl HostSnapshot {
+    pub fn is_current(&self,host:&HostEpoch)->bool{std::rc::Rc::ptr_eq(&self.token,&host.token)}
+}
 /// A CPU-preflighted candidate held alive for the complete GPU staging
 /// lifetime. Like PendingGpu, this is cancellation-only: it does not establish
 /// atomic publication or guard external events, time, windows or device loss.
 pub struct PendingPreparedGpu<'scene,'backend,B:GpuStager> {
-    candidate:PreparedCpuCandidate<'scene>,backend:&'backend mut B,token:Option<B::Token>,revision:u64,
+    candidate:PreparedCpuCandidate<'scene>,backend:&'backend mut B,token:Option<B::Token>,revision:u64,host:HostSnapshot,
 }
 impl<'scene,'backend,B:GpuStager> PendingPreparedGpu<'scene,'backend,B> {
+    /// Capture snapshot before speculative input/time sampling and CPU preparation;
+    /// recheck it through commit. A snapshot taken later cannot cover earlier events.
     pub fn prepare(candidate:PreparedCpuCandidate<'scene>,playback:&ProjectPlayback,source_revision:u64,
-                   gpu_revision:u64,frame_revision:u64,backend:&'backend mut B)->Result<Self,String>{
+                   host:&HostEpoch,snapshot:HostSnapshot,gpu_revision:u64,frame_revision:u64,backend:&'backend mut B)->Result<Self,String>{
+        if !snapshot.is_current(host){return Err("stale host candidate".into());}
         if !candidate.is_current(playback,source_revision){return Err("stale playback candidate".into());}
         if gpu_revision==0 || frame_revision==0{return Err("invalid GPU revision".into());}
         let token=backend.stage(candidate.gpu(),gpu_revision,frame_revision)?;
-        if !candidate.is_current(playback,source_revision){backend.abort(token);return Err("stale playback candidate".into());}
-        Ok(Self{candidate,backend,token:Some(token),revision:source_revision})
+        if !candidate.is_current(playback,source_revision) || !snapshot.is_current(host){backend.abort(token);return Err("stale transaction candidate".into());}
+        Ok(Self{candidate,backend,token:Some(token),revision:source_revision,host:snapshot})
     }
-    pub fn is_current(&self,playback:&ProjectPlayback,revision:u64)->bool{
-        revision==self.revision && self.candidate.is_current(playback,revision)
+    pub fn is_current(&self,playback:&ProjectPlayback,revision:u64,host:&HostEpoch)->bool{
+        self.host.is_current(host) && revision==self.revision && self.candidate.is_current(playback,revision)
     }
     pub fn candidate(&self)->&PreparedCpuCandidate<'scene>{&self.candidate}
     pub fn cancel(self){} // abort happens before candidate buffers are dropped
@@ -90,15 +110,16 @@ impl<B:GpuStager> Drop for PendingPreparedGpu<'_,'_,B>{
     let first=live.prepare(0.,Default::default()).unwrap();let id=raw["objects"][0]["id"].as_str().unwrap();let x=raw["objects"][0]["base"]["x"].as_f64().unwrap();
     let mut draft=Draft::new(&raw).unwrap();draft.set(id,Field::X,x+5.).unwrap();let stage=draft_scene_stage::prepare(9,&original,&draft,None).unwrap().unwrap();
     let make=|live:&mut ProjectPlayback|{let packet=live.begin_speculative_edit(9,&stage).unwrap().render(live,9,1.,Default::default()).unwrap().into_gpu_payload().unwrap();packet.prepare_cpu(live,9).unwrap()};
+    let mut host=HostEpoch::new();let other=HostEpoch::new();let old=host.snapshot();assert!(!old.is_current(&other));host.invalidate();assert!(!old.is_current(&host));
     let log=Rc::new(RefCell::new(Log::default()));let mut gpu=Fake{log:log.clone(),fail:true};
-    let candidate=make(&mut live);assert!(PendingPreparedGpu::prepare(candidate,&live,9,2,2,&mut gpu).is_err());assert_eq!(log.borrow().staged,1);assert_eq!(log.borrow().aborted,0);
-    gpu.fail=false;let stale=make(&mut live);live.invalidate_speculation();assert!(PendingPreparedGpu::prepare(stale,&live,9,2,2,&mut gpu).is_err());assert_eq!(log.borrow().staged,1);
-    let candidate=make(&mut live);assert!(PendingPreparedGpu::prepare(candidate,&live,9,0,2,&mut gpu).is_err());assert_eq!(log.borrow().staged,1);
-    let candidate=make(&mut live);let pending=PendingPreparedGpu::prepare(candidate,&live,9,2,2,&mut gpu).unwrap();
-    assert!(pending.is_current(&live,9));assert!(!pending.is_current(&live,10));assert_eq!(pending.candidate().frame().order,[0]);
+    let candidate=make(&mut live);assert!(PendingPreparedGpu::prepare(candidate,&live,9,&host,host.snapshot(),2,2,&mut gpu).is_err());assert_eq!(log.borrow().staged,1);assert_eq!(log.borrow().aborted,0);
+    gpu.fail=false;let wrong_host=other.snapshot();let candidate=make(&mut live);assert!(PendingPreparedGpu::prepare(candidate,&live,9,&host,wrong_host,2,2,&mut gpu).is_err());assert_eq!(log.borrow().staged,1);let stale_host=host.snapshot();host.invalidate();let candidate=make(&mut live);assert!(PendingPreparedGpu::prepare(candidate,&live,9,&host,stale_host,2,2,&mut gpu).is_err());assert_eq!(log.borrow().staged,1);let stale=make(&mut live);live.invalidate_speculation();assert!(PendingPreparedGpu::prepare(stale,&live,9,&host,host.snapshot(),2,2,&mut gpu).is_err());assert_eq!(log.borrow().staged,1);
+    let candidate=make(&mut live);assert!(PendingPreparedGpu::prepare(candidate,&live,9,&host,host.snapshot(),0,2,&mut gpu).is_err());assert_eq!(log.borrow().staged,1);
+    let candidate=make(&mut live);let pending=PendingPreparedGpu::prepare(candidate,&live,9,&host,host.snapshot(),2,2,&mut gpu).unwrap();
+    assert!(pending.is_current(&live,9,&host));assert!(!pending.is_current(&live,10,&host));assert_eq!(pending.candidate().frame().order,[0]);
     assert!((pending.candidate().frame().points[0].x-first.points[0].x-5.).abs()<1e-5);
-    live.preview_visibility().toggle_index(0);assert!(!pending.is_current(&live,9));pending.cancel();assert_eq!(log.borrow().aborted,1);assert_eq!(log.borrow().draw_first,0);assert_eq!(log.borrow().order_first,0);
-    let candidate=make(&mut live);{let _pending=PendingPreparedGpu::prepare(candidate,&live,9,2,2,&mut gpu).unwrap();}
+    host.invalidate();assert!(!pending.is_current(&live,9,&host));live.preview_visibility().toggle_index(0);assert!(!pending.is_current(&live,9,&host));pending.cancel();assert_eq!(log.borrow().aborted,1);assert_eq!(log.borrow().draw_first,0);assert_eq!(log.borrow().order_first,0);
+    let candidate=make(&mut live);{let _pending=PendingPreparedGpu::prepare(candidate,&live,9,&host,host.snapshot(),2,2,&mut gpu).unwrap();}
     assert_eq!(log.borrow().aborted,2);let next=live.prepare(1.,Default::default()).unwrap();assert_eq!(next.points[0].color[3],0.);assert_eq!(next.points[0].x,first.points[0].x);assert_eq!(original.raw(),&raw);
  }
  #[test] fn staging_error_staleness_and_drop_never_publish_or_dangle(){
