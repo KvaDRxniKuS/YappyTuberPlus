@@ -27,6 +27,26 @@ pub fn lines(root:&Value,id:Option<&str>)->Vec<String>{
 /// animation or saving. Unknown project data is preserved verbatim in memory.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)] pub enum Field {X,Y,Rotation,SizeX,SizeY}
 impl Field {fn key(self)->&'static str {match self {Self::X=>"x",Self::Y=>"y",Self::Rotation=>"rotation",Self::SizeX=>"sizeX",Self::SizeY=>"sizeY"}}}
+/// Bindable inspector fields from BASE_BINDABLE_FIELDS in the original.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)] pub enum BindingField {X,Y,Rotation,SizeX,SizeY,SkewX,SkewY,Opacity,Layer}
+impl BindingField {
+    fn key(self)->&'static str{match self{Self::X=>"x",Self::Y=>"y",Self::Rotation=>"rotation",Self::SizeX=>"sizeX",Self::SizeY=>"sizeY",Self::SkewX=>"skewX",Self::SkewY=>"skewY",Self::Opacity=>"opacity",Self::Layer=>"layer"}}
+    fn multiplicative(self)->bool{matches!(self,Self::SizeX|Self::SizeY|Self::Opacity)}
+}
+// Mirrors the source-name branch of scalarValue. Numeric strings are not
+// sources; noncanonical existing data is rejected rather than discarded.
+fn source_name(source:&str)->bool {
+    !source.is_empty() && source.split('.').all(|part|{let mut c=part.bytes();c.next().is_some_and(|v|v.is_ascii_alphabetic()||v==b'_') && c.all(|v|v.is_ascii_alphanumeric()||v==b'_')})
+}
+fn canonical_bindings(value:Option<&Value>)->Result<serde_json::Map<String,Value>,&'static str>{
+    let Some(value)=value.filter(|v|!v.is_null()) else{return Ok(Default::default());};
+    let map=value.as_object().ok_or("invalid base bindings")?;
+    for (key,v) in map {
+        if !["x","y","rotation","sizeX","sizeY","skewX","skewY","opacity","layer"].contains(&key.as_str()){return Err("unsupported base binding");}
+        let source=v.as_str().ok_or("invalid base binding")?;if !source_name(source){return Err("unsupported base binding");}
+    }
+    Ok(map.clone())
+}
 #[derive(Clone)] struct Mutation {id:String,before:Value,after:Value,before_bindings:Option<Value>,after_bindings:Option<Value>}
 #[derive(Clone)] struct Change {objects:Vec<Mutation>}
 #[derive(Clone)] pub struct Draft {root:Value,undo:Vec<Change>,redo:Vec<Change>}
@@ -60,15 +80,10 @@ impl Draft {
         let target=object(&self.root,id).ok_or("missing object")?;
         let before_bindings=target.get("baseBindings").cloned();
         let mut after_bindings=before_bindings.clone();
-        if let Some(bindings)=before_bindings.as_ref().filter(|v|!v.is_null()) {
-            let mut map=bindings.as_object().ok_or("invalid base bindings")?.clone();
-            for (key,v) in &map {
-                if !["x","y","rotation","sizeX","sizeY","skewX","skewY","opacity","layer"].contains(&key.as_str()) {return Err("unsupported base binding");}
-                let source=v.as_str().ok_or("invalid base binding")?;
-                if source.is_empty() || source.split('.').any(|part|{let mut c=part.bytes();!c.next().is_some_and(|v|v.is_ascii_alphabetic()||v==b'_') || !c.all(|v|v.is_ascii_alphanumeric()||v==b'_')}) {return Err("unsupported base binding");}
-            }
-            map.remove(field.key());after_bindings=if map.is_empty(){None}else{Some(Value::Object(map))};
-        }else if before_bindings.is_some(){after_bindings=None;}
+        if before_bindings.is_some(){
+            let mut map=canonical_bindings(before_bindings.as_ref())?;map.remove(field.key());
+            after_bindings=if map.is_empty(){None}else{Some(Value::Object(map))};
+        }
         let base=target.get("base").and_then(Value::as_object).ok_or("missing base")?;
         let get=|o:&serde_json::Map<String,Value>,key:&str|o.get(key).and_then(Value::as_f64).filter(|v|v.is_finite()).ok_or("invalid base");
         let old=get(base,field.key())?;if old==value && before_bindings==after_bindings{return Ok(false);}
@@ -97,6 +112,24 @@ impl Draft {
         }
         let change=Change{objects:changes};self.write(&change,true)?;
         self.undo.push(change);if self.undo.len()>128{self.undo.remove(0);}self.redo.clear();Ok(true)
+    }
+    /// Set a source name as in Inspector/baseValue + setBaseBinding. This is
+    /// draft-only: live binding compilation and playback publication are not
+    /// implemented. Unsupported existing data is preserved by rejecting it.
+    pub fn set_binding(&mut self,id:&str,field:BindingField,source:&str)->Result<bool,&'static str>{
+        let source=source.trim();if !source_name(source){return Err("invalid binding source");}
+        let target=object(&self.root,id).ok_or("missing object")?;
+        let base=target.get("base").and_then(Value::as_object).ok_or("missing base")?;
+        let value=base.get(field.key()).and_then(Value::as_f64).filter(|v|v.is_finite()).ok_or("invalid base")?;
+        let before_bindings=target.get("baseBindings").cloned();let mut bindings=canonical_bindings(before_bindings.as_ref())?;
+        bindings.insert(field.key().into(),Value::String(source.into()));let after_bindings=Some(Value::Object(bindings));
+        let before=Value::Object(base.clone());let mut after=before.clone();
+        if field.multiplicative() && value==0. {after[field.key()]=Value::from(1.);}
+        if before==after && before_bindings==after_bindings{return Ok(false);}
+        // Zero scale -> 1 uses propagateBase's zero-divisor rule (ratio 1),
+        // so even group descendants remain unchanged for this operation.
+        let change=Change{objects:vec![Mutation{id:id.to_owned(),before,after,before_bindings,after_bindings}]};
+        self.write(&change,true)?;self.undo.push(change);if self.undo.len()>128{self.undo.remove(0);}self.redo.clear();Ok(true)
     }
     pub fn undo(&mut self)->Result<bool,&'static str>{let Some(c)=self.undo.last().cloned() else{return Ok(false);};self.write(&c,false)?;self.undo.pop();self.redo.push(c);Ok(true)}
     pub fn redo(&mut self)->Result<bool,&'static str>{let Some(c)=self.redo.last().cloned() else{return Ok(false);};self.write(&c,true)?;self.redo.pop();self.undo.push(c);Ok(true)}
@@ -131,6 +164,22 @@ impl Draft {
     let mut d=Draft::new(&p).unwrap();assert!(d.set("a",Field::SizeX,-4.).unwrap());let b=&d.raw()["objects"][1];
     assert_eq!(b["base"]["x"],2.);assert_eq!(b["base"]["y"],30.);assert_eq!(b["base"]["sizeX"],-6.);assert_eq!(b["baseBindings"]["x"],"foo.bar");assert!(d.undo().unwrap());assert_eq!(d.raw(),&p);
     assert!(d.set("a",Field::SizeX,0.).unwrap());let before=d.raw()["objects"][1].clone();assert!(d.set("a",Field::SizeX,5.).unwrap());assert_eq!(d.raw()["objects"][1],before);
+ }
+ #[test] fn source_binding_matches_inspector_and_is_undoable_without_mutating_children(){
+    let p=serde_json::json!({"objects":[{"id":"a","base":{"x":1,"y":2,"rotation":0,"sizeX":0,"sizeY":2,"opacity":0,"skewX":0,"skewY":0,"layer":1},"baseBindings":{"rotation":"mouse.x"}},
+      {"id":"b","parentId":"a","base":{"x":3,"y":4,"rotation":0,"sizeX":2,"sizeY":3},"baseBindings":{"x":"mouse.y"}}]});
+    let mut d=Draft::new(&p).unwrap();assert!(d.set_binding("a",BindingField::SizeX,"  mic.level  ").unwrap());
+    assert_eq!(d.raw()["objects"][0]["base"]["sizeX"],1.);assert_eq!(d.raw()["objects"][0]["baseBindings"]["sizeX"],"mic.level");
+    assert_eq!(d.raw()["objects"][0]["baseBindings"]["rotation"],"mouse.x");assert_eq!(d.raw()["objects"][1],p["objects"][1]);
+    assert!(!d.set_binding("a",BindingField::SizeX,"mic.level").unwrap());let snapshot=d.raw().clone();
+    for invalid in ["", "1.0", "x + 1", "foo..bar", "мышь.x"] {assert!(d.set_binding("a",BindingField::X,invalid).is_err());assert_eq!(d.raw(),&snapshot);}
+    assert!(d.set_binding("a",BindingField::Opacity,"auto.alpha").unwrap());assert_eq!(d.raw()["objects"][0]["base"]["opacity"],1.);
+    assert!(d.undo().unwrap());assert_eq!(d.raw(),&snapshot);assert!(d.undo().unwrap());assert_eq!(d.raw(),&p);assert!(d.redo().unwrap());assert_eq!(d.raw(),&snapshot);
+    assert!(d.set("a",Field::SizeX,2.).unwrap());assert!(d.raw()["objects"][0]["baseBindings"].get("sizeX").is_none());assert!(d.undo().unwrap());assert_eq!(d.raw(),&snapshot);
+ }
+ #[test] fn source_binding_rejects_noncanonical_existing_data_without_changes(){
+    let p=serde_json::json!({"objects":[{"id":"a","base":{"x":1},"baseBindings":{"future":"value"}}]});let mut d=Draft::new(&p).unwrap();
+    assert!(d.set_binding("a",BindingField::X,"mouse.x").is_err());assert_eq!(d.raw(),&p);assert!(!d.undo().unwrap());
  }
  #[test] fn numeric_edit_removes_only_its_binding_and_undo_restores_it(){
     let p=serde_json::json!({"objects":[{"id":"a","base":{"x":1,"y":2,"rotation":0,"sizeX":1},"baseBindings":{"x":"mic.level","rotation":"mouse.x"}}]});let mut d=Draft::new(&p).unwrap();
