@@ -18,12 +18,38 @@ impl PlaybackGuard<'_> {
 /// A separate rig prepared from the live state; never publishes or mutates it.
 pub struct SpeculativeEdit<'a> {guard:PlaybackGuard<'a>,motion:ProjectMotion}
 /// A speculative result remains bound to its live source and exact scene.
-pub struct SpeculativeFrame<'a> {guard:PlaybackGuard<'a>,frame:crate::draft_scene_stage::StagedFrame,next_motion:ProjectMotion,next_adapters:AdvancedAdapters}
+pub struct SpeculativeFrame<'a> {guard:PlaybackGuard<'a>,frame:crate::draft_scene_stage::StagedFrame,next_motion:ProjectMotion,next_adapters:AdvancedAdapters,now:f64}
 /// Owner for arrays borrowed by GPU staging and later by the active surfaces.
-pub struct GuardedGpuPayload<'a> {guard:PlaybackGuard<'a>,payload:crate::draft_gpu_payload::GpuPayload,_next_motion:ProjectMotion,_next_adapters:AdvancedAdapters}
-impl GuardedGpuPayload<'_> {
+pub struct GuardedGpuPayload<'a> {guard:PlaybackGuard<'a>,payload:crate::draft_gpu_payload::GpuPayload,next_motion:ProjectMotion,next_adapters:AdvancedAdapters,now:f64}
+/// All fallible CPU preparation is complete, but no publication is performed.
+/// The GPU, external input queues, wall time and window set need separate guards.
+pub struct PreparedCpuCandidate<'a> {guard:PlaybackGuard<'a>,gpu:crate::draft_gpu_payload::GpuPayload,cpu:PreparedCpu}
+struct PreparedCpu {
+    scene:Rc<StaticProject>,inspection:Inspection,meshes:AnimatedMeshes,masks:AnimatedMasks,order:AnimatedOrder,
+    motion:ProjectMotion,adapters:AdvancedAdapters,frame:PreparedFrame,now:f64,
+}
+impl PreparedCpuCandidate<'_> {
+    pub fn is_current(&self,playback:&ProjectPlayback,revision:u64)->bool{self.guard.matches(playback,revision)}
+    pub fn gpu(&self)->&crate::draft_gpu_payload::GpuPayload{&self.gpu}
+    pub fn frame(&self)->&PreparedFrame{&self.cpu.frame}
+}
+
+impl<'a> GuardedGpuPayload<'a> {
     pub fn is_current(&self,playback:&ProjectPlayback,revision:u64)->bool{self.guard.matches(playback,revision)}
     pub fn payload(&self)->&crate::draft_gpu_payload::GpuPayload{&self.payload}
+    /// Assemble and validate independent CPU resources before any GPU commit.
+    /// This consumes the speculative candidate; it does not change playback.
+    pub fn prepare_cpu(self,playback:&ProjectPlayback,revision:u64)->Result<PreparedCpuCandidate<'a>,String>{
+        if !self.guard.matches(playback,revision){return Err("stale playback candidate".into());}
+        let scene=self.payload.scene_owner();let inspection=self.guard.stage.inspection.clone();
+        let meshes=AnimatedMeshes::compile(&inspection)?;let order=AnimatedOrder::compile(&scene,&inspection)?;
+        let mut masks=AnimatedMasks::compile(&scene,&inspection)?;
+        masks.commit(self.payload.mask_updates().to_vec())?;
+        let frame=PreparedFrame{points:self.payload.points().to_vec(),order:self.payload.order().to_vec(),masks:Vec::new(),selection:self.payload.selection().cloned(),cost:Default::default()};
+        let cpu=PreparedCpu{scene,inspection,meshes,masks,order,motion:self.next_motion,adapters:self.next_adapters,frame,now:self.now};
+        if !self.guard.matches(playback,revision){return Err("stale playback candidate".into());}
+        Ok(PreparedCpuCandidate{guard:self.guard,gpu:self.payload,cpu})
+    }
 }
 
 impl<'a> SpeculativeEdit<'a> {
@@ -37,7 +63,7 @@ impl<'a> SpeculativeEdit<'a> {
         let (inputs,next_adapters)=playback.speculative_inputs(now,inputs)?;
         let frame=self.motion.tick(now,inputs)?;
         let frame=self.guard.stage.render_frame(&playback.scene,&playback.visibility,&frame)?;
-        Ok(SpeculativeFrame{guard:self.guard,frame,next_motion:self.motion,next_adapters})
+        Ok(SpeculativeFrame{guard:self.guard,frame,next_motion:self.motion,next_adapters,now})
     }
 }
 impl<'a> SpeculativeFrame<'a> {
@@ -47,7 +73,7 @@ impl<'a> SpeculativeFrame<'a> {
     /// before any GPU commit; the host must also guard time/queues/windows.
     pub fn into_gpu_payload(self)->Result<GuardedGpuPayload<'a>,String>{
         let payload=crate::draft_gpu_payload::GpuPayload::build(self.guard.stage,self.frame)?;
-        Ok(GuardedGpuPayload{guard:self.guard,payload,_next_motion:self.next_motion,_next_adapters:self.next_adapters})
+        Ok(GuardedGpuPayload{guard:self.guard,payload,next_motion:self.next_motion,next_adapters:self.next_adapters,now:self.now})
     }
 }
 
@@ -250,6 +276,27 @@ impl ProjectPlayback {
     let cf=candidate_motion.tick(1.05,inputs.clone()).unwrap();let lf=live_motion.tick(1.05,inputs).unwrap();
     assert_eq!(cf.seq,lf.seq);assert_eq!(cf.time,lf.time);assert_eq!(cf.objects[id]["y"],lf.objects[id]["y"]);
     assert_eq!(original.raw(),&p);
+ }
+ #[test] fn cpu_preflight_prepares_mask_cache_and_frame_without_publishing(){
+    use crate::{draft_scene_stage,project_properties::{Draft,Field}};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="y = time".into();sprite["mask"]=serde_json::json!({"kind":"shape","shapeId":"cut","feather":0});
+    let shape=serde_json::json!({"id":"cut","kind":"shape","enabled":true,"parentId":null,"image":null,"width":40,"height":40,"pivot":{"x":0,"y":0},"base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"visible":1,"layer":0},"script":"x = time","shape":{"draw":false,"items":[{"kind":"rect","x":0,"y":0,"width":40,"height":40}]}});
+    raw["canvas"]=serde_json::json!({"width":100,"height":100});raw["objects"]=serde_json::json!([sprite,shape]);
+    let bytes=serde_json::to_vec(&raw).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();
+    let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=ProjectPlayback::new(scene,inspect()).unwrap();
+    let first=live.prepare(0.,Default::default()).unwrap();let id=raw["objects"][0]["id"].as_str().unwrap();let x=raw["objects"][0]["base"]["x"].as_f64().unwrap();
+    let mut draft=Draft::new(&raw).unwrap();draft.set(id,Field::X,x+5.).unwrap();let stage=draft_scene_stage::prepare(23,&original,&draft,None).unwrap().unwrap();
+    let make=|live:&mut ProjectPlayback|live.begin_speculative_edit(23,&stage).unwrap().render(live,23,10.,Default::default()).unwrap().into_gpu_payload().unwrap();
+    let packet=make(&mut live);let ready=packet.prepare_cpu(&live,23).unwrap();assert!(ready.is_current(&live,23));
+    let mask=ready.cpu.scene.draws[0].mask;assert!(std::ptr::eq(ready.cpu.masks.image(mask).unwrap(),ready.gpu().images()[mask as usize].as_ref()));
+    assert_eq!(ready.cpu.inspection.raw()["objects"][0]["base"]["x"].as_f64(),Some(x+5.));
+    assert!((ready.frame().points[0].x-first.points[0].x-5.).abs()<1e-5);assert_eq!(ready.frame().order,ready.gpu().order());assert!(ready.frame().masks.is_empty());assert_eq!(ready.cpu.now,10.);
+    let mut cloned=ready.cpu.motion.fork().unwrap();let rig_frame=cloned.tick(10.,Default::default()).unwrap();
+    assert!(ready.cpu.masks.prepare(&rig_frame).unwrap().is_empty());assert!(ready.cpu.meshes.evaluate(&rig_frame).is_ok());assert_eq!(ready.cpu.order.order(&rig_frame).unwrap(),[0]);
+    let mut inputs=InputValues::default();ready.cpu.adapters.blink.clone().apply(10_000.,&mut inputs).unwrap();
+    let stale=make(&mut live);live.preview_visibility().toggle_index(0);assert!(!ready.is_current(&live,23));assert!(stale.prepare_cpu(&live,23).is_err());
+    let next=live.prepare(1.,Default::default()).unwrap();assert!((next.points[0].x-first.points[0].x).abs()<1e-5);assert_eq!(next.points[0].color[3],0.);assert_eq!(original.raw(),&raw);
  }
  #[test] fn preview_visibility_survives_ticks_without_changing_rig_or_inspection(){
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();

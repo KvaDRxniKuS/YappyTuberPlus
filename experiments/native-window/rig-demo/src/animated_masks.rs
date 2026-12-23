@@ -7,6 +7,7 @@ use std::{collections::{BTreeMap,HashMap},rc::Rc};
 
 struct Entry {shape:Value,index:u32,matrix:Option<[f64;6]>,image:Option<Rc<Image>>}
 pub struct AnimatedMasks {canvas:[f32;2],entries:Vec<Entry>}
+#[derive(Clone)]
 pub struct MaskUpdate {pub index:u32,pub image:Rc<Image>,entry:usize,before:Option<[f64;6]>,after:[f64;6]}
 impl AnimatedMasks {
     pub fn compile(scene:&StaticProject,inspection:&Inspection)->Result<Self,String>{

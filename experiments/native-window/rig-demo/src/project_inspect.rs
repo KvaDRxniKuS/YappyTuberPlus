@@ -10,12 +10,13 @@ use std::{fs::File, io::{self, Read}, path::Path};
 const MAX_BYTES:u64=64*1024*1024;
 #[derive(Debug,PartialEq,Eq)]
 pub enum Error { Io(io::ErrorKind), TooLarge, InvalidJson, InvalidProject(&'static str) }
-#[derive(Debug,PartialEq,Eq)]
+#[derive(Debug,Clone,PartialEq,Eq)]
 pub struct Summary {pub version:Option<u64>,pub objects:usize,pub modules:usize,pub sidecar_references:usize,pub inline_references:usize}
 #[derive(Debug,PartialEq,Eq)]
 pub struct MeshSummary {pub meshes:usize,pub skipped_objects:usize,pub vertices:usize,pub triangles:usize}
 #[derive(Debug,PartialEq,Eq)]
 pub enum MeshError { InvalidObject(usize), UnsupportedSchema(usize), InvalidMesh(usize), InvalidTopology }
+#[derive(Clone)]
 pub struct Inspection { raw:Value, summary:Summary }
 impl Inspection {
     pub fn summary(&self)->&Summary {&self.summary}

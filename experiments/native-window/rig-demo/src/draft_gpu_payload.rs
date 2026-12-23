@@ -41,6 +41,7 @@ impl GpuPayload {
         Ok(Self{scene,images,points:frame.points,order:frame.order,selection:frame.selection,mask_updates:frame.masks})
     }
     pub fn scene(&self)->&StaticProject{&self.scene}
+    pub(crate) fn scene_owner(&self)->Rc<StaticProject>{self.scene.clone()}
     pub fn images(&self)->&[Rc<Image>]{&self.images}
     pub fn points(&self)->&[Point]{&self.points}
     pub fn draws(&self)->&[Draw]{&self.scene.draws}
