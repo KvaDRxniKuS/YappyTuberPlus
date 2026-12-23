@@ -28,6 +28,19 @@ struct PreparedCpu {
     scene:Rc<StaticProject>,inspection:Inspection,meshes:AnimatedMeshes,masks:AnimatedMasks,order:AnimatedOrder,
     motion:ProjectMotion,adapters:AdvancedAdapters,frame:PreparedFrame,now:f64,
 }
+impl PreparedCpu {
+    /// Move only prevalidated CPU state; deliberately private and not wired to
+    /// the application. Callers must validate *all* playback, host and GPU
+    /// guards and coordinate GPU ownership immediately before any future use.
+    /// This step performs no parsing, rasterization, GPU calls or allocations.
+    #[allow(dead_code)]
+    fn install_prevalidated(self,live:&mut ProjectPlayback)->PreparedFrame{
+        let Self{scene,inspection,meshes,masks,order,motion,adapters,frame,now}=self;
+        live.invalidate_speculation();live.scene=scene;live.inspection=inspection;live.meshes=meshes;live.masks=masks;live.order=order;
+        live.motion=motion;live.blink=adapters.blink;live.vtube=adapters.vtube;live.twitch=adapters.twitch;live.last_time=Some(now);
+        frame
+    }
+}
 impl PreparedCpuCandidate<'_> {
     pub fn is_current(&self,playback:&ProjectPlayback,revision:u64)->bool{self.guard.matches(playback,revision)}
     pub fn gpu(&self)->&crate::draft_gpu_payload::GpuPayload{&self.gpu}
@@ -292,10 +305,7 @@ impl ProjectPlayback {
  fn apply_cpu_for_test(candidate:PreparedCpuCandidate<'_>,live:&mut ProjectPlayback,revision:u64)->Result<(crate::draft_gpu_payload::GpuPayload,PreparedFrame),String>{
     if !candidate.is_current(live,revision){return Err("stale playback candidate".into());}
     let PreparedCpuCandidate{gpu,cpu,..}=candidate;
-    let PreparedCpu{scene,inspection,meshes,masks,order,motion,adapters,frame,now}=cpu;
-    live.invalidate_speculation();live.scene=scene;live.inspection=inspection;live.meshes=meshes;live.masks=masks;live.order=order;
-    live.motion=motion;live.blink=adapters.blink;live.vtube=adapters.vtube;live.twitch=adapters.twitch;live.last_time=Some(now);
-    Ok((gpu,frame))
+    Ok((gpu,cpu.install_prevalidated(live)))
  }
  /// This model deliberately assumes a synchronous, all-or-nothing fake GPU
  /// commit. It is not evidence that the SDL/wgpu implementation has that
@@ -345,7 +355,8 @@ impl ProjectPlayback {
     let mut draft=Draft::new(&raw).unwrap();draft.set(id,Field::X,x+5.).unwrap();let stage=draft_scene_stage::prepare(23,&original,&draft,None).unwrap().unwrap();
     let make=|live:&mut ProjectPlayback|{let packet=live.begin_speculative_edit(23,&stage).unwrap().render(live,23,10.,Default::default()).unwrap().into_gpu_payload().unwrap();packet.prepare_cpu(live,23).unwrap()};
     let stale=make(&mut live);live.invalidate_speculation();assert!(apply_cpu_for_test(stale,&mut live,23).is_err());assert_eq!(live.inspection.raw(),&raw);assert_eq!(live.last_time,Some(0.));
-    let candidate=make(&mut live);let (gpu,frame)=apply_cpu_for_test(candidate,&mut live,23).unwrap();
+    let candidate=make(&mut live);let sibling=make(&mut live);assert!(sibling.is_current(&live,23));
+    let (gpu,frame)=apply_cpu_for_test(candidate,&mut live,23).unwrap();assert!(!sibling.is_current(&live,23));
     assert!((frame.points[0].x-first.points[0].x-5.).abs()<1e-5);assert_eq!(frame.points[0].color[3],0.);assert_eq!(frame.selection.as_ref().unwrap().0,id);
     assert_eq!(live.last_time,Some(10.));let mask=gpu.scene().draws[0].mask;assert!(std::ptr::eq(live.mask_image(mask).unwrap(),gpu.images()[mask as usize].as_ref()));
     assert!(live.prepare(9.,Default::default()).is_err());let same=live.prepare(10.,Default::default()).unwrap();assert!(same.masks.is_empty());assert_eq!(same.points[0].color[3],0.);assert_eq!(same.selection.as_ref().unwrap().0,id);
