@@ -373,6 +373,11 @@ pub struct Rig {
     last_now: Option<f64>,
 }
 
+/// Private, immediately consumed preflight for a single literal layer edit.
+/// This is not a general script hot-reload mechanism.
+pub(crate) struct PreparedLiteralLayer {
+    index:usize,key:NodeKey,expr:Arc<Expr>,script:String,base:crate::BasePose,
+}
 impl Rig {
     pub fn new(preset: RigPreset) -> Result<Self, String> {
         let mut object_indices = HashMap::new();
@@ -959,6 +964,27 @@ impl Rig {
             seq: 0,
             last_now: None,
         })
+    }
+
+    pub(crate) fn prepare_literal_layer(&self,id:&str,before:&crate::BasePose,after:&crate::BasePose,old_script:&str,new_script:&str)->Result<PreparedLiteralLayer,String>{
+        let index=*self.object_indices.get(id).ok_or("unknown object")?;
+        let object=&self.preset.objects[index];
+        if object.base!=*before || object.script!=old_script{return Err("stale rig state".into());}
+        let mut allowed=before.clone();allowed.layer=after.layer;
+        if allowed!=*after || !after.layer.is_finite() || after.layer.abs()>1_000_000. {return Err("unsupported base change".into());}
+        if !self.compile_diagnostics.is_empty(){return Err("rig has compilation diagnostics".into());}
+        let patch=crate::literal_layer::prepare(old_script,new_script,after.layer).map_err(str::to_owned)?;
+        let key=NodeKey::Param(id.to_owned(),Param::Layer);
+        let current=self.expressions.get(&key).map(|v|crate::literal_layer::literal(v));
+        if current!=patch.old.map(Some){return Err("compiled layer differs from script".into());}
+        Ok(PreparedLiteralLayer{index,key,expr:patch.new,script:new_script.to_owned(),base:after.clone()})
+    }
+    pub(crate) fn install_literal_layer(&mut self,patch:PreparedLiteralLayer)->Result<(),String>{
+        // Reserve before any mutation; the previous literal has no stateful
+        // nodes. Other AST allocations, event/physics state and clock survive.
+        self.expressions.try_reserve(1).map_err(|_|"layer allocation failed")?;
+        self.expressions.insert(patch.key,patch.expr);
+        self.preset.objects[patch.index].script=patch.script;self.preset.objects[patch.index].base=patch.base;Ok(())
     }
 
     pub fn update_base(&mut self, updates: &[BaseUpdate]) {

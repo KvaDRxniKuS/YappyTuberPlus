@@ -39,6 +39,13 @@ struct Instance {
 /// Expected and desired bases for a compare-and-apply operation.
 #[derive(Clone,Debug,PartialEq)] pub struct BaseChange {pub id:String,pub before:BasePose,pub after:BasePose}
 
+/// One conservative numeric layer edit; arbitrary script edits and source
+/// bindings are deliberately unsupported. The caller must still coordinate
+/// playback, scene, GPU, external inputs, windows and project revision.
+#[derive(Clone,Debug)] pub struct LiteralLayerChange {
+    pub id:String,pub before:BasePose,pub after:BasePose,pub before_script:String,pub after_script:String,
+}
+
 #[derive(Default)]
 pub struct Instances {
     next_id: u64,
@@ -110,6 +117,21 @@ impl Instances {
             updates.push(BaseUpdate{id:c.id.clone(),base:c.after.clone()});
         }
         self.update_bases(id,&updates)
+    }
+    /// Apply a validated literal layer change to this rig without recompiling
+    /// unrelated expressions or resetting clock, events, inputs or physics.
+    /// Stale or unsupported edits leave both current rig and stop preset intact.
+    pub fn compare_and_update_literal_layer(&mut self,id:InstanceId,change:&LiteralLayerChange)->Result<(),Error>{
+        let item=self.items.get_mut(&id).ok_or(Error::MissingInstance)?;
+        let index=item.preset.objects.iter().position(|o|o.id==change.id).ok_or_else(||Error::InvalidBaseUpdate("unknown object".into()))?;
+        let object=&item.preset.objects[index];
+        if object.base!=change.before || object.script!=change.before_script{return Err(Error::StaleBaseUpdate(change.id.clone()));}
+        let prepared=item.rig.prepare_literal_layer(&change.id,&change.before,&change.after,&change.before_script,&change.after_script).map_err(Error::InvalidBaseUpdate)?;
+        // All allocations/copies needed by the preset are made before the rig
+        // changes. Installation reserves its map before mutating anything.
+        let script=change.after_script.clone();let base=change.after.clone();
+        item.rig.install_literal_layer(prepared).map_err(Error::InvalidBaseUpdate)?;
+        item.preset.objects[index].script=script;item.preset.objects[index].base=base;Ok(())
     }
     /// Recreate only this rig, with no frame emitted. The caller supplies any
     /// desired neutral frame and delivery sequence. Other instances are intact.
@@ -246,6 +268,31 @@ mod tests {
         assert_eq!(s.items[&id].preset.objects[0].base,after);assert_eq!(s.items[&id].preset.objects[1].base,before);
         assert!(s.compare_and_update_bases(id,&[other.clone(),other]).is_err());
         assert_eq!(s.tick(id,1.,input(0.)).unwrap().unwrap().time,1.);
+    }
+    #[test]
+    fn literal_layer_patch_preserves_live_history_forks_and_stop_baseline(){
+        let mut cfg=preset();cfg.objects[0].script="x = time\nlayer = 0".into();
+        cfg.globals="event speak() { mic.talking > 0.5 in 0.3 }\non speak {\n ticks = ticks + 1\n}".into();
+        cfg.physics=serde_json::from_value(json!([{ "name":"physics.tail","gainX":100,"x":[{"param":"mouse.x","weight":1,"mode":"sum"}],"nodes":[{"name":"tip","length":60,"rest":30,"stiffness":30,"damping":6,"output":"angle"}] }])).unwrap();
+        let values=|x|{let mut v=input(x);v.values.insert("mic.talking".into(),1.);v};
+        let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();live.tick(id,0.,values(0.)).unwrap();live.tick(id,0.2,values(1.)).unwrap();
+        let mut candidate=live.fork(id).unwrap();let before=BasePose::default();let after=BasePose{layer:3.,..before.clone()};
+        let patch=LiteralLayerChange{id:"o".into(),before:before.clone(),after:after.clone(),before_script:"x = time\nlayer = 0".into(),after_script:"x = time\nlayer = 3".into()};
+        let mut bad=patch.clone();bad.after_script="x = time + 1\nlayer = 3".into();assert!(candidate.compare_and_update_literal_layer(id,&bad).is_err());
+        assert_eq!(candidate.items[&id].preset.objects[0].base,before);assert_eq!(candidate.items[&id].preset.objects[0].script,patch.before_script);
+        candidate.compare_and_update_literal_layer(id,&patch).unwrap();assert!(candidate.compare_and_update_literal_layer(id,&patch).is_err());
+        let a=candidate.tick(id,0.4,values(1.)).unwrap().unwrap();let b=live.tick(id,0.4,values(1.)).unwrap().unwrap();
+        assert_eq!(a.time,b.time);assert_eq!(a.seq,b.seq);assert_eq!(a.globals["ticks"],1.);assert_eq!(a.globals["ticks"],b.globals["ticks"]);
+        assert_eq!(a.physics["physics.tail"][1].x,b.physics["physics.tail"][1].x);assert_eq!(a.objects["o"]["x"],b.objects["o"]["x"]);
+        assert_eq!(a.objects["o"]["layer"],3.);assert_eq!(b.objects["o"]["layer"],0.);assert_eq!(live.items[&id].preset.objects[0].base,before);
+        candidate.stop(id).unwrap();candidate.play(id).unwrap();let restarted=candidate.tick(id,1.,values(0.)).unwrap().unwrap();assert_eq!(restarted.objects["o"]["layer"],3.);
+    }
+    #[test]
+    fn literal_layer_patch_rejects_dynamic_or_unrelated_changes_without_mutation(){
+        let mut cfg=preset();cfg.objects[0].script="layer = time".into();let mut s=Instances::new();let id=s.create(cfg).unwrap();s.play(id).unwrap();
+        let before=BasePose::default();let after=BasePose{layer:2.,..before.clone()};let p=LiteralLayerChange{id:"o".into(),before:before.clone(),after,before_script:"layer = time".into(),after_script:"layer = 2".into()};
+        assert!(s.compare_and_update_literal_layer(id,&p).is_err());assert_eq!(s.items[&id].preset.objects[0].script,"layer = time");
+        let frame=s.tick(id,1.,input(0.)).unwrap().unwrap();assert_eq!(frame.objects["o"]["layer"],0.);assert_eq!(s.items[&id].preset.objects[0].base,before);
     }
     #[test]
     fn base_update_does_not_reset_physics_or_perturb_other_instances(){

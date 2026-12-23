@@ -4,7 +4,7 @@ use crate::parser::{parse_script,AssignTarget,Expr,UnaryOp};
 use std::sync::Arc;
 
 pub(crate) struct LiteralLayerPatch {pub old:Option<f64>,pub new:Arc<Expr>}
-fn literal(expr:&Expr)->Option<f64>{
+pub(crate) fn literal(expr:&Expr)->Option<f64>{
     match expr {
         Expr::Number(v) if v.is_finite()=>Some(*v),
         Expr::Unary{op:UnaryOp::Neg,expr}=>literal(expr).map(|v|-v),
