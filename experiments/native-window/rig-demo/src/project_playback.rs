@@ -375,8 +375,9 @@ impl ProjectPlayback {
         let action=match step {1=>draft_scene_stage::DraftAction::Set{id:a,field:Field::Layer,value:2.},2=>draft_scene_stage::DraftAction::Undo,_=>draft_scene_stage::DraftAction::Redo};
         let source=live.inspection.clone();let revision=100+step;let staged=draft_scene_stage::prepare_action(revision,&source,&draft,action,None).unwrap().unwrap();
         assert_eq!(draft.raw(),source.raw());
-        let candidate=live.begin_speculative_edit(revision,&staged.scene).unwrap().render(&live,revision,step as f64,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,revision).unwrap();
-        let (_gpu,frame)=apply_cpu_for_test(candidate,&mut live,revision).unwrap();draft=staged.draft;
+        let candidate=live.begin_speculative_edit(revision,staged.scene()).unwrap().render(&live,revision,step as f64,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,revision).unwrap();
+        assert!(staged.is_current(&draft,revision));
+        let (_gpu,frame)=apply_cpu_for_test(candidate,&mut live,revision).unwrap();draft=staged.into_draft(&draft,revision).unwrap();
         let ids:Vec<_>=frame.order.iter().map(|i|live.scene.draw_ids[*i as usize].as_str()).collect();assert_eq!(ids,expected);
         let ai=live.scene.draw_ids.iter().position(|v|v==a).unwrap();let bi=live.scene.draw_ids.iter().position(|v|v==b).unwrap();
         assert_eq!(live.visibility.selected_id(&live.scene),Some(a));assert!(live.visibility.item(bi).unwrap().1);assert_eq!(frame.points[live.scene.draws[bi].first as usize].color[3],0.);

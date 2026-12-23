@@ -69,11 +69,18 @@ pub fn prepare(revision:u64,current:&Inspection,draft:&Draft,path:Option<&Path>)
 /// A proposed history transition and its CPU scene, both isolated from the
 /// caller. They must be published together only after all future CPU/GPU and
 /// host guards succeed; this type does not provide publication or persistence.
-pub struct StagedDraft {pub draft:Draft,pub scene:StagedScene,source_history:crate::project_properties::DraftCheckpoint,source_revision:u64}
+pub struct StagedDraft {draft:Draft,scene:StagedScene,source_history:crate::project_properties::DraftCheckpoint,source_revision:u64}
 impl StagedDraft {
     /// Only the draft/revision guard. Playback, host and GPU each require their
     /// own final checks, and publication remains intentionally unimplemented.
     pub fn is_current(&self,draft:&Draft,revision:u64)->bool{revision==self.source_revision && self.source_history.is_current(draft)}
+    pub fn draft(&self)->&Draft{&self.draft}
+    pub fn scene(&self)->&StagedScene{&self.scene}
+    /// Consumes the proposed history only if the source still matches. This is
+    /// not a combined CPU/GPU commit and cannot validate their independent guards.
+    pub fn into_draft(self,source:&Draft,revision:u64)->Result<Draft,String>{
+        if !self.is_current(source,revision){return Err("stale draft candidate".into());}Ok(self.draft)
+    }
 }
 pub enum DraftAction<'a> {Set {id:&'a str,field:crate::project_properties::Field,value:f64},Undo,Redo}
 /// Stage a single draft operation without changing the input draft or its undo
@@ -105,10 +112,11 @@ pub fn prepare_action(revision:u64,current:&Inspection,draft:&Draft,action:Draft
     assert_eq!(draft.raw(),&p);assert!(candidate.is_current(&draft,1));assert!(!candidate.is_current(&draft,2));
     let mut check=draft.clone();assert!(!check.undo().unwrap());assert!(!check.redo().unwrap());assert!(candidate.is_current(&check,1));
     assert!(check.set(id,Field::Layer,3.).unwrap());assert!(check.undo().unwrap());assert_eq!(check.raw(),draft.raw());assert!(!candidate.is_current(&check,1));assert!(candidate.is_current(&draft,1));
-    let edited=inspect(candidate.draft.raw());assert!(prepare_action(1,&edited,&draft,DraftAction::Redo,None).is_err());
-    let undone=prepare_action(2,&edited,&candidate.draft,DraftAction::Undo,None).unwrap().unwrap();assert_eq!(undone.draft.raw(),&p);
-    let redone=prepare_action(3,&original,&undone.draft,DraftAction::Redo,None).unwrap().unwrap();assert_eq!(redone.draft.raw(),candidate.draft.raw());
-    assert_eq!(candidate.draft.raw()["objects"][0]["base"]["layer"],2.);
+    let edited=inspect(candidate.draft().raw());assert!(prepare_action(1,&edited,&draft,DraftAction::Redo,None).is_err());
+    let undone=prepare_action(2,&edited,candidate.draft(),DraftAction::Undo,None).unwrap().unwrap();assert_eq!(undone.draft().raw(),&p);
+    let redone=prepare_action(3,&original,undone.draft(),DraftAction::Redo,None).unwrap().unwrap();assert_eq!(redone.draft().raw(),candidate.draft().raw());
+    assert_eq!(candidate.draft().raw()["objects"][0]["base"]["layer"],2.);
+    assert!(redone.into_draft(&check,3).is_err());assert!(candidate.into_draft(&draft,1).is_ok());
     let mut bound=p.clone();bound["objects"][0]["baseBindings"]=serde_json::json!({"x":"mouse.x"});let bound_inspection=inspect(&bound);let bound_draft=Draft::new(&bound).unwrap();
     let x=bound["objects"][0]["base"]["x"].as_f64().unwrap();assert!(prepare_action(4,&bound_inspection,&bound_draft,DraftAction::Set{id,field:Field::X,value:x+1.},None).is_err());
     assert_eq!(bound_draft.raw(),&bound);let mut check=bound_draft.clone();assert!(!check.undo().unwrap());
