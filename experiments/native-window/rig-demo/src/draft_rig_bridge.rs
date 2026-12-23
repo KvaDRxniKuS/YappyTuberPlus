@@ -83,6 +83,17 @@ pub fn plan_literal_layer(before:&Value,after:&Value)->Result<rig_core::instance
     let mut bad=draft.raw().clone();bad["future"]="changed".into();assert!(plan(&original,&bad).is_err());
     let mut bad=draft.raw().clone();bad["objects"].as_array_mut().unwrap().swap(0,1);assert!(plan(&original,&bad).is_err());
  }
+ #[test] fn literal_layer_plan_rejects_extra_edits_and_ambiguous_scripts(){
+    let p=serde_json::json!({"objects":[{"id":"a","base":{"x":1,"y":2,"rotation":0,"sizeX":1,"sizeY":1,"layer":0},"script":"x = time\nlayer = 0"},
+      {"id":"b","base":{"x":3,"y":4,"rotation":0,"sizeX":1,"sizeY":1,"layer":1},"script":"layer = 1"}],"future":"kept"});
+    let mut d=Draft::new(&p).unwrap();d.set("a",Field::Layer,2.).unwrap();let change=plan_literal_layer(&p,d.raw()).unwrap();assert_eq!(change.id,"a");assert_eq!(change.after.layer,2.);
+    let mut bad=d.raw().clone();bad["objects"][1]["base"]["x"]=9.into();assert!(plan_literal_layer(&p,&bad).is_err());
+    let mut bad=d.raw().clone();bad["objects"][0]["base"]["x"]=9.into();assert!(plan_literal_layer(&p,&bad).is_err());
+    let mut bad=d.raw().clone();bad["objects"][0]["baseBindings"]=serde_json::json!({"x":"mouse.x"});assert!(plan_literal_layer(&p,&bad).is_err());
+    let mut bad=d.raw().clone();bad["objects"][0]["script"]="x = time + 1\nlayer = 2".into();assert!(plan_literal_layer(&p,&bad).is_err());
+    let mut bad=d.raw().clone();bad["objects"][0]["script"]="x = time\nlayer = 2\nlayer = 2".into();assert!(plan_literal_layer(&p,&bad).is_err());
+    let mut bad=d.raw().clone();bad["future"]="changed".into();assert!(plan_literal_layer(&p,&bad).is_err());
+ }
  #[test] fn original_rig_keeps_time_and_rejects_replayed_plan(){
     let mut p:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
     p["objects"]=serde_json::json!([p["objects"][0].clone()]);let id=p["objects"][0]["id"].as_str().unwrap().to_owned();let x=p["objects"][0]["base"]["x"].as_f64().unwrap();
