@@ -44,6 +44,23 @@ pub fn compile_empty_root(object:&Value)->Result<CompiledBinding,String>{
             let output=match field {"sizeX"|"sizeY"|"opacity"=>base*actual,"layer"=>actual,_=>base+actual};assert!((output-composed).abs()<1e-8,"{field}: {output}");
         }
     }
+    #[test] fn isolated_binding_drives_fixture_geometry_without_editing_project(){
+        use crate::project_properties::{BindingField,Draft};
+        let mut raw:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+        let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="".into();raw["objects"]=serde_json::json!([sprite]);
+        let id=raw["objects"][0]["id"].as_str().unwrap();let base=raw["objects"][0]["base"]["x"].as_f64().unwrap();let mut draft=Draft::new(&raw).unwrap();
+        assert!(draft.set_binding(id,BindingField::X,"mouse.x").unwrap());let compiled=compile_empty_root(&draft.raw()["objects"][0]).unwrap();
+        // Only this synthetic rig receives the generated script; neither the
+        // authored project nor the draft is rewritten or connected to playback.
+        let mut synthetic=draft.raw().clone();synthetic["objects"][0]["script"]=compiled.script.into();synthetic["objects"][0]["watch"]=serde_json::json!([compiled.watch]);synthetic["objects"][0].as_object_mut().unwrap().remove("baseBindings");
+        let bytes=serde_json::to_vec(&synthetic).unwrap();let inspection=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();
+        let scene=crate::static_project::from_inspection(&inspection).unwrap();let meshes=crate::animated_meshes::AnimatedMeshes::compile(&inspection).unwrap();
+        let mut rig=crate::project_motion::ProjectMotion::from_inspection(&inspection).unwrap();let mut input=InputValues::default();input.values.insert("mouse.x".into(),base+12.);
+        let frame=rig.tick(0.,input).unwrap();assert!(frame.diagnostics.is_empty(),"{:?}",frame.diagnostics);
+        let points=crate::animated_scene::evaluate(&scene,&inspection,&meshes,&frame).unwrap();assert!((points[0].x-scene.geometry.triangles[0].x-12.).abs()<1e-5);
+        assert_eq!(raw["objects"][0]["script"],"");assert!(raw["objects"][0].get("baseBindings").is_none());assert_eq!(draft.raw()["objects"][0]["script"],"");
+        assert!(draft.undo().unwrap());assert_eq!(draft.raw(),&raw);
+    }
     #[test] fn draft_binding_normalizes_zero_without_mutating_original_and_undoes(){
         use crate::project_properties::{BindingField,Draft};
         let mut original=object("sizeX",0.,"mouse.x");original.as_object_mut().unwrap().remove("baseBindings");
