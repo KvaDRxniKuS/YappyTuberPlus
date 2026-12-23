@@ -9,8 +9,10 @@ if (!$serdeFile) {
   throw "Missing serde_json rlib; target=$env:CARGO_TARGET_DIR; matches=$files"
 }
 $serde=$serdeFile.FullName
-$dependencyDir=$serdeFile.DirectoryName
-$linkOutput=& rustc --edition=2021 --target x86_64-pc-windows-msvc --test experiments/native-window/test_rust_host_stage.rs --extern "native_window_rig_demo=$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/libnative_window_rig_demo.rlib" --extern "serde_json=$serde" -L "dependency=$dependencyDir" -C "link-arg=$pwd/out/rust_host_stage.obj" -C "link-arg=$($sdlLib.FullName)" -C "link-arg=$($ttfLib.FullName)" -l comdlg32 -l user32 -o out/rust-host-stage-test.exe 2>&1 | Out-String
+$dependencyDirs=@(Get-ChildItem $env:CARGO_TARGET_DIR -Recurse -Directory | Where-Object {($_.Name -eq 'deps' -or $_.Name -eq 'out') -and $_.FullName -match '[\\/]release[\\/]'} | ForEach-Object { '-L'; "dependency=$($_.FullName)" })
+$rigLib=Get-ChildItem $env:CARGO_TARGET_DIR -Filter 'libnative_window_rig_demo.rlib' -Recurse | Where-Object {$_.FullName -match '[\\/]x86_64-pc-windows-msvc[\\/]release[\\/]'} | Select-Object -First 1
+if (!$rigLib) {throw 'Missing rig demo rlib'}
+$linkOutput=& rustc --edition=2021 --target x86_64-pc-windows-msvc --test experiments/native-window/test_rust_host_stage.rs --extern "native_window_rig_demo=$($rigLib.FullName)" --extern "serde_json=$serde" @dependencyDirs -C "link-arg=$pwd/out/rust_host_stage.obj" -C "link-arg=$($sdlLib.FullName)" -C "link-arg=$($ttfLib.FullName)" -l comdlg32 -l user32 -o out/rust-host-stage-test.exe 2>&1 | Out-String
 if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Rust SDL link::'+$linkOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'));throw 'Rust/SDL test link failed'}
 $rustHostOutput=& out/rust-host-stage-test.exe 2>&1 | Out-String
 if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Rust/SDL test::'+$rustHostOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'));throw 'Rust/SDL host stage test failed'}
