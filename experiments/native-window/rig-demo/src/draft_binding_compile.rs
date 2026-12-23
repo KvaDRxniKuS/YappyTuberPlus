@@ -39,10 +39,18 @@ pub fn compile_empty_root(object:&Value)->Result<CompiledBinding,String>{
         // Rig-frame values are deltas/factors; as in rigCanvas.objectMatrix,
         // additive channels are added to base and scale/opacity are multiplied.
         // Layer is already absolute (layers.ts::resolveLayer).
-        for (field,base,input,frame_value,composed) in [("x",10.,25.,15.,25.),("rotation",-10.,15.,25.,15.),("sizeX",2.,4.,2.,4.),("opacity",0.5,2.,2.,1.),("layer",3.,-2.,-2.,-2.)] {
+        for (field,base,input,frame_value,composed) in [("x",10.,25.,15.,25.),("y",-4.,3.,7.,3.),("rotation",-10.,15.,25.,15.),("sizeX",2.,4.,2.,4.),("sizeY",-2.,3.,-1.5,3.),("skewX",10.,-5.,-15.,-5.),("skewY",-3.,4.,7.,4.),("opacity",0.5,2.,2.,1.),("opacity",0.5,-1.,0.,0.),("layer",3.,-2.,-2.,-2.)] {
             let (actual,watched)=eval(field,base,input);assert!((actual-frame_value).abs()<1e-8,"{field}: {actual}");assert_eq!(watched,input);
             let output=match field {"sizeX"|"opacity"=>base*actual,"layer"=>actual,_=>base+actual};assert!((output-composed).abs()<1e-8,"{field}: {output}");
         }
+    }
+    #[test] fn draft_binding_normalizes_zero_without_mutating_original_and_undoes(){
+        use crate::project_properties::{BindingField,Draft};
+        let mut original=object("sizeX",0.,"mouse.x");original.as_object_mut().unwrap().remove("baseBindings");
+        let project=serde_json::json!({"objects":[original.clone()],"future":{"preserved":true}});let mut draft=Draft::new(&project).unwrap();
+        assert!(draft.set_binding("o",BindingField::SizeX,"mouse.x").unwrap());assert_eq!(draft.raw()["objects"][0]["base"]["sizeX"],1.);
+        let compiled=compile_empty_root(&draft.raw()["objects"][0]).unwrap();assert!(compiled.script.contains("base_bound_sizeX = mouse.x"));
+        assert_eq!(project["objects"][0],original);assert!(draft.undo().unwrap());assert_eq!(draft.raw(),&project);assert!(draft.redo().unwrap());assert!(compile_empty_root(&draft.raw()["objects"][0]).is_ok());
     }
     #[test] fn rejects_unhandled_scripts_bindings_and_parent_without_mutation(){
         let original=object("x",2.,"mouse.x");let mut o=original.clone();o["script"]="x = time".into();assert!(compile_empty_root(&o).is_err());
