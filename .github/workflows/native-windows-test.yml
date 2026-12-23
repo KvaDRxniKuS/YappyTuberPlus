@@ -74,8 +74,14 @@ jobs:
           & lib.exe /nologo /OUT:out/native_host.lib out/sdl_host.obj out/wgpu_surface.obj
           if ($LASTEXITCODE -ne 0) { throw 'lib failed' }
           $env:CARGO_TARGET_DIR = "$pwd/out/cargo"
-          cargo test -p rig-core --target x86_64-pc-windows-msvc
-          if ($LASTEXITCODE -ne 0) { throw 'rig core tests failed' }
+          $coreTestOutput = & cargo test -p rig-core --target x86_64-pc-windows-msvc 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) {
+            $failureStart=$coreTestOutput.IndexOf('failures:')
+            if ($failureStart -ge 0) {$tail=$coreTestOutput.Substring($failureStart)} else {$tail=$coreTestOutput.Substring([Math]::Max(0,$coreTestOutput.Length-3000))}
+            if ($tail.Length -gt 3000) {$tail=$tail.Substring(0,3000)}
+            Write-Output ('::error title=Rig core tests::'+$tail.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'))
+            throw 'rig core tests failed'
+          }
           $rigTestOutput = & cargo test --manifest-path experiments/native-window/rig-demo/Cargo.toml --target x86_64-pc-windows-msvc 2>&1 | Out-String
           if ($LASTEXITCODE -ne 0) {
             $failureStart=$rigTestOutput.IndexOf('failures:')
