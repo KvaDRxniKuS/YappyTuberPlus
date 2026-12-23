@@ -35,6 +35,10 @@ pub fn compile_empty_root(object:&Value)->Result<CompiledBinding,String>{
         let mut inputs=InputValues::default();inputs.values.insert("mouse.x".into(),input);let frame=instances.tick(id,0.,inputs).unwrap().unwrap();assert!(frame.diagnostics.is_empty(),"{:?}",frame.diagnostics);
         (frame.objects["o"][field],frame.vars["o"][&compiled.watch])
     }
+    #[test] fn matches_webview_compiler_reference_cases(){
+        let cases:Vec<Value>=serde_json::from_str(include_str!("../tests/fixtures/base_binding_reference.json")).unwrap();assert_eq!(cases.len(),9);
+        for case in cases {let compiled=compile_empty_root(&case["object"]).unwrap();assert_eq!(compiled.script,case["script"].as_str().unwrap());assert_eq!(serde_json::json!([compiled.watch]),case["watch"]);}
+    }
     #[test] fn empty_root_fallback_matches_original_binding_formulas(){
         // Rig-frame values are deltas/factors; as in rigCanvas.objectMatrix,
         // additive channels are added to base and scale/opacity are multiplied.

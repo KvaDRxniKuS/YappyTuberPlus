@@ -1,0 +1,33 @@
+// Regenerate/check the narrow binding golden cases using the actual WebView
+// compiler. Requires TypeScript 5.8.3 available to Node (e.g. NODE_PATH).
+// This transpiles only these local, trusted repo modules and does not evaluate
+// project files. No application or saved project data is changed.
+import {createRequire} from 'node:module';
+import {readFile,writeFile,mkdir,rm} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
+import path from 'node:path';
+const require=createRequire(import.meta.url),ts=require('typescript');
+if(ts.version!=='5.8.3')throw new Error(`expected TypeScript 5.8.3, got ${ts.version}`);
+const root=process.cwd(),temp=path.join(root,'.cache','binding-reference-js');
+const target=path.join(root,'experiments/native-window/rig-demo/tests/fixtures/base_binding_reference.json');
+await mkdir(temp,{recursive:true});
+try {
+  for(const name of ['scalarValue','scripts','baseBindings']) {
+    const source=await readFile(path.join(root,'src/engine',`${name}.ts`),'utf8');
+    const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText
+      .replaceAll("'./scalarValue'","'./scalarValue.mjs'").replaceAll("'./scripts'","'./scripts.mjs'");
+    await writeFile(path.join(temp,`${name}.mjs`),js);
+  }
+  const {compileBaseBindings,baseBindingWatch}=await import(pathToFileURL(path.join(temp,'baseBindings.mjs')));
+  const cases=[['x',10],['y',-4],['rotation',-10],['sizeX',2],['sizeY',-2],['skewX',10],['skewY',-3],['opacity',0.5],['layer',3]];
+  const result=cases.map(([field,value])=>{
+    const object={id:'o',script:'',parentId:null,base:{x:0,y:0,rotation:0,sizeX:1,sizeY:1,skewX:0,skewY:0,opacity:1,visible:1,layer:0},baseBindings:{[field]:'mouse.x'}};
+    object.base[field]=value;
+    return {object,script:compileBaseBindings(object),watch:baseBindingWatch(object)};
+  });
+  const text=JSON.stringify(result,null,2)+'\n';
+  if(process.argv.includes('--check')){
+    if((await readFile(target,'utf8')).replaceAll('\r\n','\n')!==text)throw new Error('binding reference differs; inspect original and native compiler before regenerating');
+  } else await writeFile(target,text);
+  console.log('WebView base binding reference: OK');
+} finally {await rm(temp,{recursive:true,force:true});}
