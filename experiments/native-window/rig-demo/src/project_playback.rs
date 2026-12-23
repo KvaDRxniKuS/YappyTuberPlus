@@ -344,6 +344,33 @@ impl ProjectPlayback {
     // End all simulated surface use before dropping the owner of borrowed data.
     drop(windows);drop(gpu);assert_eq!(original.raw(),&raw);
  }
+ /// A test-only model with synchronous all-or-nothing fake GPU commit.
+ /// Real wgpu commit, asynchronous errors, external event routing, ownership
+ /// of active windows, and application publication are deliberately not covered.
+ #[test] fn model_history_cpu_gpu_handoff_rejects_stale_and_failed_commits(){
+    use crate::{draft_gpu_transaction::HostEpoch,draft_scene_stage::{self,DraftAction},project_properties::{Draft,Field}};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="y = time".into();raw["objects"]=serde_json::json!([sprite]);
+    let data=serde_json::to_vec(&raw).unwrap();let inspect=||crate::project_inspect::inspect_reader(data.as_slice()).unwrap();let original=inspect();
+    let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=ProjectPlayback::new(scene,inspect()).unwrap();let first=live.prepare(0.,Default::default()).unwrap();
+    let id=raw["objects"][0]["id"].as_str().unwrap();let x=raw["objects"][0]["base"]["x"].as_f64().unwrap();let mut draft=Draft::new(&raw).unwrap();
+    let staged=draft_scene_stage::prepare_action(8,&original,&draft,DraftAction::Set{id,field:Field::X,value:x+5.},None).unwrap().unwrap();
+    let make=|live:&mut ProjectPlayback|{let p=live.begin_speculative_edit(8,staged.scene()).unwrap().render(live,8,1.,Default::default()).unwrap().into_gpu_payload().unwrap();p.prepare_cpu(live,8).unwrap()};
+    let mut epoch=HostEpoch::new();let mut commits=0;let mut active=0;
+    let mut aba=draft.clone();aba.set(id,Field::X,x+1.).unwrap();aba.undo().unwrap();assert_eq!(aba.raw(),draft.raw());
+    let candidate=make(&mut live);let snapshot=epoch.snapshot();if staged.is_current(&aba,8)&&snapshot.is_current(&epoch)&&candidate.is_current(&live,8){commits+=1;}drop(candidate);assert_eq!(commits,0);
+    let candidate=make(&mut live);let snapshot=epoch.snapshot();epoch.invalidate();if staged.is_current(&draft,8)&&snapshot.is_current(&epoch)&&candidate.is_current(&live,8){commits+=1;}drop(candidate);assert_eq!(commits,0);
+    let candidate=make(&mut live);let snapshot=epoch.snapshot();live.invalidate_speculation();if staged.is_current(&draft,8)&&snapshot.is_current(&epoch)&&candidate.is_current(&live,8){commits+=1;}drop(candidate);assert_eq!(commits,0);
+    // Inject a synchronous fake-GPU failure after all checks. No history,
+    // playback, clock or active GPU state is changed.
+    let candidate=make(&mut live);let snapshot=epoch.snapshot();assert!(staged.is_current(&draft,8)&&snapshot.is_current(&epoch)&&candidate.is_current(&live,8));
+    commits+=1;let fake_success=false;if fake_success{active=1;}drop(candidate);assert_eq!(active,0);assert_eq!(live.inspection.raw(),&raw);assert_eq!(draft.raw(),&raw);assert_eq!(live.last_time,Some(0.));
+    let candidate=make(&mut live);let snapshot=epoch.snapshot();assert!(staged.is_current(&draft,8)&&snapshot.is_current(&epoch)&&candidate.is_current(&live,8));
+    commits+=1;active=1;let (gpu,frame)=apply_cpu_for_test(candidate,&mut live,8).unwrap();draft=staged.into_draft(&draft,8).unwrap();
+    assert_eq!((commits,active),(2,1));assert_eq!(draft.raw(),live.inspection.raw());assert_eq!(live.last_time,Some(1.));assert!((frame.points[0].x-first.points[0].x-5.).abs()<1e-5);
+    assert_eq!(gpu.order(),frame.order);assert!(draft.undo().unwrap());assert_eq!(draft.raw(),&raw);assert_eq!(live.inspection.raw()["objects"][0]["base"]["x"].as_f64(),Some(x+5.));
+    let next=live.prepare(2.,Default::default()).unwrap();assert!((next.points[0].y-frame.points[0].y-1.).abs()<1e-5);assert_eq!(original.raw(),&raw);
+ }
  #[test] fn simulated_layer_handoff_keeps_selection_and_hidden_sprite_on_reordered_scene(){
     use crate::{draft_scene_stage,project_properties::{Draft,Field}};
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
