@@ -1,0 +1,55 @@
+//! Manual Windows diagnostic: Rust draft payload -> SDL host -> real GPU.
+//! Two/three short-lived windows; never opens or changes a user project.
+#[path="gpu_host_stager.rs"] mod gpu_host_stager;
+use native_window_rig_demo::{draft_gpu_transaction::PendingGpu,draft_scene_stage,project_properties::{Draft,Field},project_playback::ProjectPlayback,static_project::{Draw,StaticProject}};
+use std::{ffi::{c_char,c_int,CStr},rc::Rc};
+#[repr(C)] struct ImageInput {rgba:*const u8,width:u32,height:u32}
+unsafe extern "C" {
+    fn host_open()->u32;fn host_open_child()->u32;fn host_close();fn host_select(id:u32)->c_int;
+    fn host_gpu_backend()->*const c_char;
+    fn host_gpu_project(images:*const ImageInput,count:u32,revision:u64,draws:*const Draw,draw_count:u32)->c_int;
+}
+struct Host;
+impl Drop for Host {fn drop(&mut self){unsafe{host_close()}}}
+fn initialize_view(id:u32,scene:&StaticProject)->Result<(),String>{
+    let images:Vec<_>=scene.images.iter().map(|x|ImageInput{rgba:x.rgba.as_ptr(),width:x.width,height:x.height}).collect();
+    let ic=u32::try_from(images.len()).map_err(|_|"too many images")?;let dc=u32::try_from(scene.draws.len()).map_err(|_|"too many draws")?;
+    if unsafe{host_select(id)}==0 || unsafe{host_gpu_project(images.as_ptr(),ic,1,scene.draws.as_ptr(),dc)}==0{return Err("GPU initial scene setup failed".into());}Ok(())
+}
+fn run()->Result<(),String>{
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../benchmarks/mesh-stress-100x100.yappy.json")).map_err(|e|e.to_string())?;
+    let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().ok_or("invalid fixture")?.remove("artMesh");sprite["script"]="y = time".into();
+    sprite["mask"]=serde_json::json!({"kind":"shape","shapeId":"cut","feather":0});
+    let shape=serde_json::json!({"id":"cut","kind":"shape","enabled":true,"parentId":null,"image":null,"width":40,"height":40,"pivot":{"x":0,"y":0},"base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"visible":1,"layer":0},"script":"x = time","shape":{"draw":false,"items":[{"kind":"rect","x":0,"y":0,"width":40,"height":40}]}});
+    raw["canvas"]=serde_json::json!({"width":100,"height":100});raw["objects"]=serde_json::json!([sprite,shape]);
+    let bytes=serde_json::to_vec(&raw).map_err(|e|e.to_string())?;
+    let inspect=||native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).map_err(|e|format!("inspection: {e:?}"));
+    let original=inspect()?;let scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&original)?);
+    // The original draw buffer must outlive all windows using it. `scene` is
+    // declared before the host guard and is therefore released after it.
+    if std::env::var_os("NATIVE_UI_FONT").is_none(){let win=std::env::var_os("WINDIR").ok_or("WINDIR is unavailable")?;std::env::set_var("NATIVE_UI_FONT",std::path::PathBuf::from(win).join("Fonts").join("arial.ttf"));}
+    if std::env::var_os("NATIVE_WGPU_BACKEND").is_none(){std::env::set_var("NATIVE_WGPU_BACKEND","dx12");}
+    let _host=Host;let a=unsafe{host_open()};if a==0{return Err("first window/GPU creation failed".into());}
+    let b=unsafe{host_open_child()};if b==0{return Err("second window/GPU creation failed".into());}
+    initialize_view(a,&scene)?;initialize_view(b,&scene)?;
+    let backend=unsafe{host_gpu_backend()};if !backend.is_null(){eprintln!("GPU backend: {}",unsafe{CStr::from_ptr(backend)}.to_string_lossy());}
+    let mut live=ProjectPlayback::new(scene.clone(),inspect()?)?;let baseline=live.prepare(0.,Default::default())?;
+    let id=raw["objects"][0]["id"].as_str().ok_or("invalid fixture ID")?;let x=raw["objects"][0]["base"]["x"].as_f64().ok_or("invalid fixture X")?;
+    let mut draft=Draft::new(&raw)?;draft.set(id,Field::X,x+5.)?;let stage=draft_scene_stage::prepare(3,&original,&draft,None)?.ok_or("no candidate")?;
+    let make=|live:&mut ProjectPlayback|->Result<_,String>{live.begin_speculative_edit(3,&stage)?.render(live,3,1.,Default::default())?.into_gpu_payload()};
+    let mut gpu=gpu_host_stager::SdlGpuStager;let pending=PendingGpu::prepare(make(&mut live)?,&live,3,2,2,&mut gpu)?;
+    if !pending.is_current(&live,3){return Err("candidate unexpectedly stale".into());}
+    pending.cancel();
+    let pending=PendingGpu::prepare(make(&mut live)?,&live,3,2,2,&mut gpu)?;
+    // Creating a window forces the host to cancel the old candidate first.
+    let c=unsafe{host_open_child()};if c==0{return Err("third window creation failed".into());}initialize_view(c,&scene)?;
+    let mut second=gpu_host_stager::SdlGpuStager;let newer=PendingGpu::prepare(make(&mut live)?,&live,3,2,2,&mut second)?;
+    drop(pending); // old token must not abort the newer candidate
+    let mut third=gpu_host_stager::SdlGpuStager;
+    if PendingGpu::prepare(make(&mut live)?,&live,3,2,2,&mut third).is_ok(){return Err("host accepted overlapping GPU candidates".into());}
+    drop(newer);
+    let frame=live.prepare(1.,Default::default())?;
+    if (frame.points[0].x-baseline.points[0].x).abs()>0.0001 || original.raw()!=&raw{return Err("live scene changed during staging".into());}
+    eprintln!("Rust SDL GPU staging test: OK");Ok(())
+}
+fn main(){if let Err(e)=run(){eprintln!("Rust SDL GPU staging test FAILED: {e}");std::process::exit(1);}}

@@ -16,3 +16,7 @@ $linkOutput=& rustc --edition=2021 --target x86_64-pc-windows-msvc --test experi
 if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Rust SDL link::'+$linkOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'));throw 'Rust/SDL test link failed'}
 $rustHostOutput=& out/rust-host-stage-test.exe 2>&1 | Out-String
 if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Rust/SDL test::'+$rustHostOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'));throw 'Rust/SDL host stage test failed'}
+
+# Compiled only: opening real windows and selecting a GPU require user hardware.
+$gpuDiagnostic=& rustc --edition=2021 --target x86_64-pc-windows-msvc -C opt-level=3 experiments/native-window/test_rust_gpu_stage.rs --extern "native_window_rig_demo=$($rigLib.FullName)" --extern "serde_json=$serde" @dependencyDirs -L "native=$pwd/out" -l static=native_host -l comdlg32 -l user32 -C "link-arg=$($sdlLib.FullName)" -C "link-arg=$($ttfLib.FullName)" -C "link-arg=$($wgpuLib.FullName)" -o out/test-rust-gpu-stage.exe 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Rust real GPU diagnostic::'+$gpuDiagnostic.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'));throw 'Rust GPU diagnostic compilation failed'}
