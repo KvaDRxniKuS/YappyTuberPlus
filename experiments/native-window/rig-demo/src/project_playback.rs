@@ -18,9 +18,9 @@ impl PlaybackGuard<'_> {
 /// A separate rig prepared from the live state; never publishes or mutates it.
 pub struct SpeculativeEdit<'a> {guard:PlaybackGuard<'a>,motion:ProjectMotion}
 /// A speculative result remains bound to its live source and exact scene.
-pub struct SpeculativeFrame<'a> {guard:PlaybackGuard<'a>,frame:crate::draft_scene_stage::StagedFrame}
+pub struct SpeculativeFrame<'a> {guard:PlaybackGuard<'a>,frame:crate::draft_scene_stage::StagedFrame,next_motion:ProjectMotion,next_adapters:AdvancedAdapters}
 /// Owner for arrays borrowed by GPU staging and later by the active surfaces.
-pub struct GuardedGpuPayload<'a> {guard:PlaybackGuard<'a>,payload:crate::draft_gpu_payload::GpuPayload}
+pub struct GuardedGpuPayload<'a> {guard:PlaybackGuard<'a>,payload:crate::draft_gpu_payload::GpuPayload,_next_motion:ProjectMotion,_next_adapters:AdvancedAdapters}
 impl GuardedGpuPayload<'_> {
     pub fn is_current(&self,playback:&ProjectPlayback,revision:u64)->bool{self.guard.matches(playback,revision)}
     pub fn payload(&self)->&crate::draft_gpu_payload::GpuPayload{&self.payload}
@@ -31,13 +31,13 @@ impl<'a> SpeculativeEdit<'a> {
     /// Resolve the same next-tick adapter inputs on independent snapshots.
     /// The caller still supplies the same external inputs and time that would be
     /// given to prepare; unconsumed host queues and wall time need their own
-    /// guard. Adapter state from this calculation is not published.
+    /// guard. The advanced rig/adapters remain private and are not published.
     pub fn render(mut self,playback:&ProjectPlayback,revision:u64,now:f64,inputs:InputValues)->Result<SpeculativeFrame<'a>,String>{
         if !self.guard.matches(playback,revision){return Err("stale playback candidate".into());}
-        let inputs=playback.speculative_inputs(now,inputs)?;
+        let (inputs,next_adapters)=playback.speculative_inputs(now,inputs)?;
         let frame=self.motion.tick(now,inputs)?;
         let frame=self.guard.stage.render_frame(&playback.scene,&playback.visibility,&frame)?;
-        Ok(SpeculativeFrame{guard:self.guard,frame})
+        Ok(SpeculativeFrame{guard:self.guard,frame,next_motion:self.motion,next_adapters})
     }
 }
 impl<'a> SpeculativeFrame<'a> {
@@ -47,9 +47,13 @@ impl<'a> SpeculativeFrame<'a> {
     /// before any GPU commit; the host must also guard time/queues/windows.
     pub fn into_gpu_payload(self)->Result<GuardedGpuPayload<'a>,String>{
         let payload=crate::draft_gpu_payload::GpuPayload::build(self.guard.stage,self.frame)?;
-        Ok(GuardedGpuPayload{guard:self.guard,payload})
+        Ok(GuardedGpuPayload{guard:self.guard,payload,_next_motion:self.next_motion,_next_adapters:self.next_adapters})
     }
 }
+
+// Kept alongside the speculative rig so a future transaction can publish the
+// exact advanced state, not rerun inputs/edges/randomness after GPU commit.
+struct AdvancedAdapters {blink:BlinkInputs,vtube:Vec<VtubeInput>,twitch:Vec<TwitchEvents>}
 
 pub struct ProjectPlayback {speculation:Option<Rc<()>>,scene:Rc<StaticProject>,inspection:Inspection,visibility:crate::preview_visibility::PreviewVisibility,meshes:AnimatedMeshes,motion:ProjectMotion,masks:AnimatedMasks,order:AnimatedOrder,blink:BlinkInputs,manual:ManualInputs,loudness:LoudnessInputs,viseme:VisemeInputs,vtube:Vec<VtubeInput>,twitch:Vec<TwitchEvents>,mouse:MouseInputs,mouse_values:InputValues,last_time:Option<f64>}
 impl ProjectPlayback {
@@ -111,14 +115,15 @@ impl ProjectPlayback {
     }
     /// Mirrors prepare's input order, without advancing live adapter state.
     /// Pending external packets are not part of this snapshot.
-    fn speculative_inputs(&self,now:f64,mut inputs:InputValues)->Result<InputValues,String>{
+    fn speculative_inputs(&self,now:f64,mut inputs:InputValues)->Result<(InputValues,AdvancedAdapters),String>{
         if !now.is_finite() || now<0. || self.last_time.is_some_and(|t|now<t) {return Err("animation: invalid or backward time".into());}
         inputs.values.extend(self.mouse_values.values.clone());
         self.manual.apply(&mut inputs);self.loudness.apply(&mut inputs);self.viseme.apply(&mut inputs);
-        for mut tracker in self.vtube.clone(){tracker.apply(now,&mut inputs)?;}
-        for mut twitch in self.twitch.clone(){twitch.apply(now,&mut inputs)?;}
-        self.blink.clone().apply(now*1000.,&mut inputs)?;
-        Ok(inputs)
+        let mut next=AdvancedAdapters{blink:self.blink.clone(),vtube:self.vtube.clone(),twitch:self.twitch.clone()};
+        for tracker in &mut next.vtube {tracker.apply(now,&mut inputs)?;}
+        for twitch in &mut next.twitch {twitch.apply(now,&mut inputs)?;}
+        next.blink.apply(now*1000.,&mut inputs)?;
+        Ok((inputs,next))
     }
     pub fn property_lines(&self)->Vec<String>{crate::project_properties::lines(self.inspection.raw(),self.visibility.selected_id(&self.scene))}
     pub fn mask_image(&self,index:u32)->Option<&crate::project_images::Image>{self.masks.image(index)}
@@ -233,6 +238,17 @@ impl ProjectPlayback {
     assert!(!a.is_current(&playback,7));assert!((a.frame().points[0].x-live.points[0].x-5.).abs()<1e-5);
     assert!((a.frame().points[0].y-live.points[0].y).abs()<1e-5);
     assert!((live.points[0].y-base.points[0].y-25.).abs()<1e-5,"{}",live.points[0].y-base.points[0].y);
+    // Speculation retains the exact post-tick adapter/RNG and rig state, not
+    // just its pixels. Compare a later sample and sequence with live state.
+    let project=|blink:&BlinkInputs,vtube:&[VtubeInput],twitch:&[TwitchEvents]|{
+        let mut v=InputValues::default();for mut x in vtube.iter().cloned(){x.apply(1.05,&mut v).unwrap();}
+        for mut x in twitch.iter().cloned(){x.apply(1.05,&mut v).unwrap();}blink.clone().apply(1050.,&mut v).unwrap();serde_json::to_value(v).unwrap()
+    };
+    assert_eq!(project(&a.next_adapters.blink,&a.next_adapters.vtube,&a.next_adapters.twitch),project(&playback.blink,&playback.vtube,&playback.twitch));
+    let (inputs,_)=playback.speculative_inputs(1.05,Default::default()).unwrap();
+    let mut candidate_motion=a.next_motion.fork().unwrap();let mut live_motion=playback.motion.fork().unwrap();
+    let cf=candidate_motion.tick(1.05,inputs.clone()).unwrap();let lf=live_motion.tick(1.05,inputs).unwrap();
+    assert_eq!(cf.seq,lf.seq);assert_eq!(cf.time,lf.time);assert_eq!(cf.objects[id]["y"],lf.objects[id]["y"]);
     assert_eq!(original.raw(),&p);
  }
  #[test] fn preview_visibility_survives_ticks_without_changing_rig_or_inspection(){
