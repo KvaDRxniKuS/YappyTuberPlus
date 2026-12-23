@@ -1,7 +1,7 @@
 //! Integration test: real Rust candidate -> SDL host -> fake GPU.
 //! Dummy windows, no user project, physical GPU or editor publication.
 #[path="gpu_host_stager.rs"] mod gpu_host_stager;
-use native_window_rig_demo::{draft_gpu_transaction::PendingGpu,draft_scene_stage,project_properties::{Draft,Field},project_playback::ProjectPlayback};
+use native_window_rig_demo::{draft_gpu_transaction::{PendingGpu,PendingPreparedGpu,HostEpoch,HostBoundEdit},draft_scene_stage,project_properties::{Draft,Field},project_playback::ProjectPlayback};
 use std::rc::Rc;
 unsafe extern "C" {
     fn test_rust_host_start()->i32;fn test_rust_host_add()->u32;fn test_rust_host_end();
@@ -33,5 +33,23 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
     drop(pending);assert_eq!(unsafe{test_rust_abort_count()},2);
     let payload=make(&mut live);let pending=PendingGpu::prepare(payload,&live,3,4,4,&mut gpu).unwrap();assert_eq!(unsafe{test_rust_window_count()},3);
     live.preview_visibility().toggle_index(0);assert!(!pending.is_current(&live,3));drop(pending);assert_eq!(unsafe{test_rust_abort_count()},3);
+    // Exercise the CPU-preflighted, host-bound path across the same real SDL
+    // host. Explicit invalidation models the integration contract; the editor
+    // does not yet wire its real event sources to this epoch.
+    let mut epoch=HostEpoch::new();
+    let make_bound=|live:&mut ProjectPlayback,epoch:&HostEpoch|HostBoundEdit::begin(epoch,live,3,&stage).unwrap().prepare(epoch,live,1.,Default::default()).unwrap();
+    let stale=make_bound(&mut live,&epoch);epoch.invalidate();let staged=unsafe{test_rust_stage_count()};
+    assert!(PendingPreparedGpu::prepare(stale,&live,&epoch,5,5,&mut gpu).is_err());assert_eq!(unsafe{test_rust_stage_count()},staged);
+    unsafe{test_rust_stage_fail(1)};let candidate=make_bound(&mut live,&epoch);
+    assert!(PendingPreparedGpu::prepare(candidate,&live,&epoch,5,5,&mut gpu).is_err());assert_eq!(unsafe{test_rust_stage_count()},staged);unsafe{test_rust_stage_fail(0)};
+    let candidate=make_bound(&mut live,&epoch);let pending=PendingPreparedGpu::prepare(candidate,&live,&epoch,5,5,&mut gpu).unwrap();
+    assert!(pending.is_current(&live,3,&epoch));assert_eq!(pending.candidate().frame().points[0].color[3],0.);
+    // Invalidate before changing windows; host itself aborts its old slot.
+    epoch.invalidate();assert!(!pending.is_current(&live,3,&epoch));
+    assert_ne!(unsafe{test_rust_host_add()},0);assert_eq!(unsafe{test_rust_surface_count()},4);assert_eq!(unsafe{test_rust_abort_count()},4);
+    let candidate=make_bound(&mut live,&epoch);let newer=PendingPreparedGpu::prepare(candidate,&live,&epoch,5,5,&mut second).unwrap();
+    drop(pending);assert_eq!(unsafe{test_rust_abort_count()},4);
+    let candidate=make_bound(&mut live,&epoch);assert!(PendingPreparedGpu::prepare(candidate,&live,&epoch,5,5,&mut gpu).is_err());
+    drop(newer);assert_eq!(unsafe{test_rust_abort_count()},5);
     let last=live.prepare(1.,Default::default()).unwrap();assert_eq!(last.points[0].color[3],0.);assert_eq!(last.points[0].x,first.points[0].x);assert_eq!(original.raw(),&raw);
 }
