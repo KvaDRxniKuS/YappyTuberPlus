@@ -277,6 +277,36 @@ impl ProjectPlayback {
     assert_eq!(cf.seq,lf.seq);assert_eq!(cf.time,lf.time);assert_eq!(cf.objects[id]["y"],lf.objects[id]["y"]);
     assert_eq!(original.raw(),&p);
  }
+ // A CPU-only experiment: deliberately compiled only in tests. It is NOT a
+ // GPU publication path; the caller must not use this with live surfaces.
+ fn apply_cpu_for_test(candidate:PreparedCpuCandidate<'_>,live:&mut ProjectPlayback,revision:u64)->Result<(crate::draft_gpu_payload::GpuPayload,PreparedFrame),String>{
+    if !candidate.is_current(live,revision){return Err("stale playback candidate".into());}
+    let PreparedCpuCandidate{gpu,cpu,..}=candidate;
+    let PreparedCpu{scene,inspection,meshes,masks,order,motion,adapters,frame,now}=cpu;
+    live.invalidate_speculation();live.scene=scene;live.inspection=inspection;live.meshes=meshes;live.masks=masks;live.order=order;
+    live.motion=motion;live.blink=adapters.blink;live.vtube=adapters.vtube;live.twitch=adapters.twitch;live.last_time=Some(now);
+    Ok((gpu,frame))
+ }
+ #[test] fn simulated_cpu_handoff_continues_clock_visibility_and_mask_cache(){
+    use crate::{draft_scene_stage,project_properties::{Draft,Field}};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="y = time".into();sprite["mask"]=serde_json::json!({"kind":"shape","shapeId":"cut","feather":0});
+    let shape=serde_json::json!({"id":"cut","kind":"shape","enabled":true,"parentId":null,"image":null,"width":40,"height":40,"pivot":{"x":0,"y":0},"base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"visible":1,"layer":0},"script":"x = time","shape":{"draw":false,"items":[{"kind":"rect","x":0,"y":0,"width":40,"height":40}]}});
+    raw["canvas"]=serde_json::json!({"width":100,"height":100});raw["objects"]=serde_json::json!([sprite,shape]);
+    let bytes=serde_json::to_vec(&raw).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();
+    let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=ProjectPlayback::new(scene,inspect()).unwrap();
+    assert!(live.preview_visibility().select_index(0));assert!(live.preview_visibility().toggle_index(0));
+    let first=live.prepare(0.,Default::default()).unwrap();let id=raw["objects"][0]["id"].as_str().unwrap();let x=raw["objects"][0]["base"]["x"].as_f64().unwrap();
+    let mut draft=Draft::new(&raw).unwrap();draft.set(id,Field::X,x+5.).unwrap();let stage=draft_scene_stage::prepare(23,&original,&draft,None).unwrap().unwrap();
+    let make=|live:&mut ProjectPlayback|{let packet=live.begin_speculative_edit(23,&stage).unwrap().render(live,23,10.,Default::default()).unwrap().into_gpu_payload().unwrap();packet.prepare_cpu(live,23).unwrap()};
+    let stale=make(&mut live);live.invalidate_speculation();assert!(apply_cpu_for_test(stale,&mut live,23).is_err());assert_eq!(live.inspection.raw(),&raw);assert_eq!(live.last_time,Some(0.));
+    let candidate=make(&mut live);let (gpu,frame)=apply_cpu_for_test(candidate,&mut live,23).unwrap();
+    assert!((frame.points[0].x-first.points[0].x-5.).abs()<1e-5);assert_eq!(frame.points[0].color[3],0.);assert_eq!(frame.selection.as_ref().unwrap().0,id);
+    assert_eq!(live.last_time,Some(10.));let mask=gpu.scene().draws[0].mask;assert!(std::ptr::eq(live.mask_image(mask).unwrap(),gpu.images()[mask as usize].as_ref()));
+    assert!(live.prepare(9.,Default::default()).is_err());let same=live.prepare(10.,Default::default()).unwrap();assert!(same.masks.is_empty());assert_eq!(same.points[0].color[3],0.);assert_eq!(same.selection.as_ref().unwrap().0,id);
+    let next=live.prepare(11.,Default::default()).unwrap();assert_eq!(next.masks.len(),1);assert!((next.points[0].x-frame.points[0].x).abs()<1e-5);assert!((next.points[0].y-frame.points[0].y-1.).abs()<1e-5);
+    live.commit_masks(next.masks).unwrap();let again=live.prepare(11.,Default::default()).unwrap();assert!(again.masks.is_empty());assert_eq!(original.raw(),&raw);
+ }
  #[test] fn cpu_preflight_prepares_mask_cache_and_frame_without_publishing(){
     use crate::{draft_scene_stage,project_properties::{Draft,Field}};
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
