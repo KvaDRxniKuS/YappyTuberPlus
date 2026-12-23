@@ -297,6 +297,41 @@ impl ProjectPlayback {
     live.motion=motion;live.blink=adapters.blink;live.vtube=adapters.vtube;live.twitch=adapters.twitch;live.last_time=Some(now);
     Ok((gpu,frame))
  }
+ /// This model deliberately assumes a synchronous, all-or-nothing fake GPU
+ /// commit. It is not evidence that the SDL/wgpu implementation has that
+ /// property, or that an async GPU error/device loss is recoverable.
+ #[test] fn model_gpu_failure_and_cpu_handoff_keep_window_buffers_owned(){
+    use crate::{draft_scene_stage,draft_gpu_transaction::HostEpoch,project_properties::{Draft,Field},static_project::Draw};
+    #[derive(Clone,Copy)] struct View {draws:*const Draw,order:*const u32,revision:u64}
+    struct FakeWindows {views:[View;2],commits:usize}
+    impl FakeWindows {
+        fn commit(&mut self,payload:&crate::draft_gpu_payload::GpuPayload,fail:bool)->bool{
+            self.commits+=1;if fail{return false;}
+            let next=View{draws:payload.draws().as_ptr(),order:payload.order().as_ptr(),revision:2};self.views=[next;2];true
+        }
+        fn check(&self,revision:u64){for view in self.views {assert_eq!(view.revision,revision);unsafe{assert_eq!((*view.draws).first,0);assert_eq!(*view.order,0);}}}
+    }
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="y = time".into();raw["objects"]=serde_json::json!([sprite]);
+    let bytes=serde_json::to_vec(&raw).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();
+    let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=ProjectPlayback::new(scene.clone(),inspect()).unwrap();
+    let first=live.prepare(0.,Default::default()).unwrap();let old=View{draws:scene.draws.as_ptr(),order:first.order.as_ptr(),revision:1};let mut windows=FakeWindows{views:[old;2],commits:0};windows.check(1);
+    let id=raw["objects"][0]["id"].as_str().unwrap();let x=raw["objects"][0]["base"]["x"].as_f64().unwrap();let mut draft=Draft::new(&raw).unwrap();draft.set(id,Field::X,x+5.).unwrap();
+    let stage=draft_scene_stage::prepare(31,&original,&draft,None).unwrap().unwrap();let make=|live:&mut ProjectPlayback|{let p=live.begin_speculative_edit(31,&stage).unwrap().render(live,31,1.,Default::default()).unwrap().into_gpu_payload().unwrap();p.prepare_cpu(live,31).unwrap()};
+    let mut epoch=HostEpoch::new();let snapshot=epoch.snapshot();let stale=make(&mut live);epoch.invalidate();
+    if snapshot.is_current(&epoch) && stale.is_current(&live,31){windows.commit(stale.gpu(),false);}drop(stale);assert_eq!(windows.commits,0);windows.check(1);assert_eq!(live.inspection.raw(),&raw);
+    let candidate=make(&mut live);let snapshot=epoch.snapshot();assert!(snapshot.is_current(&epoch)&&candidate.is_current(&live,31));
+    assert!(!windows.commit(candidate.gpu(),true));drop(candidate);windows.check(1);assert_eq!(live.inspection.raw(),&raw);assert_eq!(live.last_time,Some(0.));
+    let candidate=make(&mut live);let snapshot=epoch.snapshot();assert!(snapshot.is_current(&epoch)&&candidate.is_current(&live,31));
+    assert!(windows.commit(candidate.gpu(),false));
+    // No callbacks, host events or fallible work may occur in this model
+    // between the final guard check, fake commit and test-only CPU handoff.
+    let (gpu,frame)=apply_cpu_for_test(candidate,&mut live,31).unwrap();windows.check(2);
+    assert!((frame.points[0].x-first.points[0].x-5.).abs()<1e-5);assert_eq!(live.last_time,Some(1.));
+    let next=live.prepare(2.,Default::default()).unwrap();assert!((next.points[0].x-frame.points[0].x).abs()<1e-5);assert!((next.points[0].y-frame.points[0].y-1.).abs()<1e-5);
+    // End all simulated surface use before dropping the owner of borrowed data.
+    drop(windows);drop(gpu);assert_eq!(original.raw(),&raw);
+ }
  #[test] fn simulated_cpu_handoff_continues_clock_visibility_and_mask_cache(){
     use crate::{draft_scene_stage,project_properties::{Draft,Field}};
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
