@@ -41,7 +41,7 @@ pub fn compile_empty_root(object:&Value)->Result<CompiledBinding,String>{
         // Layer is already absolute (layers.ts::resolveLayer).
         for (field,base,input,frame_value,composed) in [("x",10.,25.,15.,25.),("y",-4.,3.,7.,3.),("rotation",-10.,15.,25.,15.),("sizeX",2.,4.,2.,4.),("sizeY",-2.,3.,-1.5,3.),("skewX",10.,-5.,-15.,-5.),("skewY",-3.,4.,7.,4.),("opacity",0.5,2.,2.,1.),("opacity",0.5,-1.,0.,0.),("layer",3.,-2.,-2.,-2.)] {
             let (actual,watched)=eval(field,base,input);assert!((actual-frame_value).abs()<1e-8,"{field}: {actual}");assert_eq!(watched,input);
-            let output=match field {"sizeX"|"opacity"=>base*actual,"layer"=>actual,_=>base+actual};assert!((output-composed).abs()<1e-8,"{field}: {output}");
+            let output=match field {"sizeX"|"sizeY"|"opacity"=>base*actual,"layer"=>actual,_=>base+actual};assert!((output-composed).abs()<1e-8,"{field}: {output}");
         }
     }
     #[test] fn draft_binding_normalizes_zero_without_mutating_original_and_undoes(){
