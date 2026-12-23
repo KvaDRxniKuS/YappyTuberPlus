@@ -36,8 +36,12 @@ pub fn compile_empty_root(object:&Value)->Result<CompiledBinding,String>{
         (frame.objects["o"][field],frame.vars["o"][&compiled.watch])
     }
     #[test] fn empty_root_fallback_matches_original_binding_formulas(){
-        for (field,base,input,expected) in [("x",10.,25.,25.),("rotation",-10.,15.,15.),("sizeX",2.,4.,4.),("opacity",0.5,2.,1.),("layer",3.,-2.,-2.)] {
-            let (actual,watched)=eval(field,base,input);assert!((actual-expected).abs()<1e-8,"{field}: {actual}");assert_eq!(watched,input);
+        // Rig-frame values are deltas/factors; as in rigCanvas.objectMatrix,
+        // additive channels are added to base and scale/opacity are multiplied.
+        // Layer is already absolute (layers.ts::resolveLayer).
+        for (field,base,input,frame_value,composed) in [("x",10.,25.,15.,25.),("rotation",-10.,15.,25.,15.),("sizeX",2.,4.,2.,4.),("opacity",0.5,2.,2.,1.),("layer",3.,-2.,-2.,-2.)] {
+            let (actual,watched)=eval(field,base,input);assert!((actual-frame_value).abs()<1e-8,"{field}: {actual}");assert_eq!(watched,input);
+            let output=match field {"sizeX"|"opacity"=>base*actual,"layer"=>actual,_=>base+actual};assert!((output-composed).abs()<1e-8,"{field}: {output}");
         }
     }
     #[test] fn rejects_unhandled_scripts_bindings_and_parent_without_mutation(){
