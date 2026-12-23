@@ -1,16 +1,23 @@
 //! Manual Windows diagnostic: Rust draft payload -> SDL host -> real GPU.
 //! Two to four short-lived windows; never opens or changes a user project.
 #[path="gpu_host_stager.rs"] mod gpu_host_stager;
-use native_window_rig_demo::{draft_gpu_transaction::{PendingGpu,PendingPreparedGpu,HostBoundEdit,HostEpoch},draft_scene_stage,project_properties::{Draft,Field},project_playback::ProjectPlayback,static_project::{Draw,StaticProject}};
+use native_window_rig_demo::{draft_gpu_transaction::{PendingGpu,PendingPreparedGpu,HostBoundEdit,HostEpoch,GpuStager},draft_scene_stage,project_properties::{Draft,Field},project_playback::{ProjectPlayback,GuardedGpuPayload},static_project::{Draw,StaticProject}};
 use std::{ffi::{c_char,c_int,CStr},rc::Rc};
 #[repr(C)] struct ImageInput {rgba:*const u8,width:u32,height:u32}
 unsafe extern "C" {
     fn host_open()->u32;fn host_open_child()->u32;fn host_close();fn host_select(id:u32)->c_int;
     fn host_gpu_backend()->*const c_char;
+    fn host_commit_project_gpu(token:u64)->c_int;fn host_project_gpu_pending(token:u64)->c_int;
+    fn host_gpu_scene_clip(first:u32,overlay_count:u32,x:c_int,y:c_int,w:c_int,h:c_int);
+    fn host_gpu_draw(vertices:*const f32,count:u32)->c_int;
     fn host_gpu_project(images:*const ImageInput,count:u32,revision:u64,draws:*const Draw,draw_count:u32)->c_int;
 }
 struct Host;
 impl Drop for Host {fn drop(&mut self){unsafe{host_close()}}}
+// Rust drops fields in declaration order: close every surface before releasing
+// draw/order arrays that a committed GPU scene borrows. This guard owns both
+// on every success/error path and is for the standalone diagnostic only.
+struct ActiveGpu<'a> {_host:Host,payload:GuardedGpuPayload<'a>}
 fn initialize_view(id:u32,scene:&StaticProject)->Result<(),String>{
     let images:Vec<_>=scene.images.iter().map(|x|ImageInput{rgba:x.rgba.as_ptr(),width:x.width,height:x.height}).collect();
     let ic=u32::try_from(images.len()).map_err(|_|"too many images")?;let dc=u32::try_from(scene.draws.len()).map_err(|_|"too many draws")?;
@@ -43,6 +50,7 @@ fn run()->Result<(),String>{
     let pending=PendingGpu::prepare(make(&mut live)?,&live,3,2,2,&mut gpu)?;
     // Creating a window forces the host to cancel the old candidate first.
     let c=unsafe{host_open_child()};if c==0{return Err("third window creation failed".into());}initialize_view(c,&scene)?;
+    if pending.is_current(&live,3){return Err("canceled SDL token reported current".into());}
     let mut second=gpu_host_stager::SdlGpuStager;let newer=PendingGpu::prepare(make(&mut live)?,&live,3,2,2,&mut second)?;
     drop(pending); // old token must not abort the newer candidate
     let mut third=gpu_host_stager::SdlGpuStager;
@@ -66,6 +74,25 @@ fn run()->Result<(),String>{
     drop(newer);
     let frame=live.prepare(1.,Default::default())?;
     if (frame.points[0].x-baseline.points[0].x).abs()>0.0001 || original.raw()!=&raw{return Err("live scene changed during staging".into());}
-    eprintln!("Rust SDL GPU staging test: OK");eprintln!("Host-bound CPU/GPU staging test: OK");Ok(())
+    eprintln!("Rust SDL GPU staging test: OK");eprintln!("Host-bound CPU/GPU staging test: OK");
+    // Direct GPU-only commit in a standalone harness. No CPU state is
+    // published; the active owner must outlive all windows on every path.
+    let payload=make(&mut live)?;let active=ActiveGpu{_host,payload};
+    let token=gpu.stage(active.payload.payload(),4,4)?;
+    if unsafe{host_project_gpu_pending(token)}==0{return Err("commit token missing".into());}
+    if unsafe{host_commit_project_gpu(token)}==0{return Err("GPU commit failed".into());}
+    if unsafe{host_project_gpu_pending(token)}!=0 || unsafe{host_commit_project_gpu(token)}!=0{return Err("commit token was reused".into());}
+    // Three empty UI vertices keep the scene path active; readback and
+    // asynchronous GPU errors remain outside this diagnostic's coverage.
+    let ui=[0f32;24];for id in [a,b,c,d] {
+        if unsafe{host_select(id)}==0{return Err("committed window unavailable".into());}
+        unsafe{host_gpu_scene_clip(3,0,0,0,800,600)};
+        let mut presented=false;for _ in 0..8 {match unsafe{host_gpu_draw(ui.as_ptr(),3)} {
+            1=>{presented=true;break;},0=>std::thread::sleep(std::time::Duration::from_millis(20)),_=>return Err("committed window draw failed".into())
+        }}
+        if !presented{return Err("committed window timed out".into());}
+    }
+    if original.raw()!=&raw{return Err("project changed during GPU commit diagnostic".into());}
+    eprintln!("Rust SDL GPU commit and four-window draw test: OK");Ok(())
 }
 fn main(){if let Err(e)=run(){eprintln!("Rust SDL GPU staging test FAILED: {e}");std::process::exit(1);}}
