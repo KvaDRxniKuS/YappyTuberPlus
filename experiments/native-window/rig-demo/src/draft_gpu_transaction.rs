@@ -1,7 +1,7 @@
 //! Cancellation-only bridge between a guarded CPU payload and a GPU stager.
 //! No commit is exposed here: publication also requires a CPU state handoff,
 //! external input/time guards and an owner retained by all active surfaces.
-use crate::{draft_gpu_payload::GpuPayload,project_playback::{GuardedGpuPayload,ProjectPlayback}};
+use crate::{draft_gpu_payload::GpuPayload,project_playback::{GuardedGpuPayload,PreparedCpuCandidate,ProjectPlayback}};
 
 /// Staging must return an owned handle on success and leave no candidate alive
 /// on failure. Implementations must copy image descriptors/bytes synchronously;
@@ -38,6 +38,30 @@ impl<'scene,'backend,B:GpuStager> PendingGpu<'scene,'backend,B> {
 impl<B:GpuStager> Drop for PendingGpu<'_,'_,B>{
     fn drop(&mut self){if let Some(token)=self.token.take(){self.backend.abort(token);}}
 }
+/// A CPU-preflighted candidate held alive for the complete GPU staging
+/// lifetime. Like PendingGpu, this is cancellation-only: it does not establish
+/// atomic publication or guard external events, time, windows or device loss.
+pub struct PendingPreparedGpu<'scene,'backend,B:GpuStager> {
+    candidate:PreparedCpuCandidate<'scene>,backend:&'backend mut B,token:Option<B::Token>,revision:u64,
+}
+impl<'scene,'backend,B:GpuStager> PendingPreparedGpu<'scene,'backend,B> {
+    pub fn prepare(candidate:PreparedCpuCandidate<'scene>,playback:&ProjectPlayback,source_revision:u64,
+                   gpu_revision:u64,frame_revision:u64,backend:&'backend mut B)->Result<Self,String>{
+        if !candidate.is_current(playback,source_revision){return Err("stale playback candidate".into());}
+        if gpu_revision==0 || frame_revision==0{return Err("invalid GPU revision".into());}
+        let token=backend.stage(candidate.gpu(),gpu_revision,frame_revision)?;
+        if !candidate.is_current(playback,source_revision){backend.abort(token);return Err("stale playback candidate".into());}
+        Ok(Self{candidate,backend,token:Some(token),revision:source_revision})
+    }
+    pub fn is_current(&self,playback:&ProjectPlayback,revision:u64)->bool{
+        revision==self.revision && self.candidate.is_current(playback,revision)
+    }
+    pub fn candidate(&self)->&PreparedCpuCandidate<'scene>{&self.candidate}
+    pub fn cancel(self){} // abort happens before candidate buffers are dropped
+}
+impl<B:GpuStager> Drop for PendingPreparedGpu<'_,'_,B>{
+    fn drop(&mut self){if let Some(token)=self.token.take(){self.backend.abort(token);}}
+}
 #[cfg(test)] mod tests {
  use super::*;
  use crate::{draft_scene_stage,project_properties::{Draft,Field},project_playback::ProjectPlayback};
@@ -57,6 +81,25 @@ impl<B:GpuStager> Drop for PendingGpu<'_,'_,B>{
         let mut log=self.log.borrow_mut();log.aborted+=1;
         unsafe {log.draw_first=(*token.draws).first;log.order_first=*token.order;}
     }
+ }
+ #[test] fn preflighted_cpu_candidate_survives_gpu_abort_and_rejects_stale_or_failure(){
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="y = time".into();raw["objects"]=serde_json::json!([sprite]);
+    let bytes=serde_json::to_vec(&raw).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();
+    let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=ProjectPlayback::new(scene,inspect()).unwrap();
+    let first=live.prepare(0.,Default::default()).unwrap();let id=raw["objects"][0]["id"].as_str().unwrap();let x=raw["objects"][0]["base"]["x"].as_f64().unwrap();
+    let mut draft=Draft::new(&raw).unwrap();draft.set(id,Field::X,x+5.).unwrap();let stage=draft_scene_stage::prepare(9,&original,&draft,None).unwrap().unwrap();
+    let make=|live:&mut ProjectPlayback|{let packet=live.begin_speculative_edit(9,&stage).unwrap().render(live,9,1.,Default::default()).unwrap().into_gpu_payload().unwrap();packet.prepare_cpu(live,9).unwrap()};
+    let log=Rc::new(RefCell::new(Log::default()));let mut gpu=Fake{log:log.clone(),fail:true};
+    let candidate=make(&mut live);assert!(PendingPreparedGpu::prepare(candidate,&live,9,2,2,&mut gpu).is_err());assert_eq!(log.borrow().staged,1);assert_eq!(log.borrow().aborted,0);
+    gpu.fail=false;let stale=make(&mut live);live.invalidate_speculation();assert!(PendingPreparedGpu::prepare(stale,&live,9,2,2,&mut gpu).is_err());assert_eq!(log.borrow().staged,1);
+    let candidate=make(&mut live);assert!(PendingPreparedGpu::prepare(candidate,&live,9,0,2,&mut gpu).is_err());assert_eq!(log.borrow().staged,1);
+    let candidate=make(&mut live);let pending=PendingPreparedGpu::prepare(candidate,&live,9,2,2,&mut gpu).unwrap();
+    assert!(pending.is_current(&live,9));assert!(!pending.is_current(&live,10));assert_eq!(pending.candidate().frame().order,[0]);
+    assert!((pending.candidate().frame().points[0].x-first.points[0].x-5.).abs()<1e-5);
+    live.preview_visibility().toggle_index(0);assert!(!pending.is_current(&live,9));pending.cancel();assert_eq!(log.borrow().aborted,1);assert_eq!(log.borrow().draw_first,0);assert_eq!(log.borrow().order_first,0);
+    let candidate=make(&mut live);{let _pending=PendingPreparedGpu::prepare(candidate,&live,9,2,2,&mut gpu).unwrap();}
+    assert_eq!(log.borrow().aborted,2);let next=live.prepare(1.,Default::default()).unwrap();assert_eq!(next.points[0].color[3],0.);assert_eq!(next.points[0].x,first.points[0].x);assert_eq!(original.raw(),&raw);
  }
  #[test] fn staging_error_staleness_and_drop_never_publish_or_dangle(){
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
