@@ -25,8 +25,8 @@ pub fn lines(root:&Value,id:Option<&str>)->Vec<String>{
 
 /// Deliberately small allowlist: this isolated model is not wired to the UI,
 /// animation or saving. Unknown project data is preserved verbatim in memory.
-#[derive(Clone,Copy,Debug,PartialEq,Eq)] pub enum Field {X,Y,Rotation,SizeX,SizeY,SkewX,SkewY,Opacity}
-impl Field {fn key(self)->&'static str {match self {Self::X=>"x",Self::Y=>"y",Self::Rotation=>"rotation",Self::SizeX=>"sizeX",Self::SizeY=>"sizeY",Self::SkewX=>"skewX",Self::SkewY=>"skewY",Self::Opacity=>"opacity"}}}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)] pub enum Field {X,Y,Rotation,SizeX,SizeY,SkewX,SkewY,Opacity,Layer}
+impl Field {fn key(self)->&'static str {match self {Self::X=>"x",Self::Y=>"y",Self::Rotation=>"rotation",Self::SizeX=>"sizeX",Self::SizeY=>"sizeY",Self::SkewX=>"skewX",Self::SkewY=>"skewY",Self::Opacity=>"opacity",Self::Layer=>"layer"}}}
 /// Bindable inspector fields from BASE_BINDABLE_FIELDS in the original.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)] pub enum BindingField {X,Y,Rotation,SizeX,SizeY,SkewX,SkewY,Opacity,Layer}
 impl BindingField {
@@ -47,7 +47,18 @@ fn canonical_bindings(value:Option<&Value>)->Result<serde_json::Map<String,Value
     }
     Ok(map.clone())
 }
-#[derive(Clone)] struct Mutation {id:String,before:Value,after:Value,before_bindings:Option<Value>,after_bindings:Option<Value>}
+#[derive(Clone)] struct Mutation {id:String,before:Value,after:Value,before_bindings:Option<Value>,after_bindings:Option<Value>,before_script:Option<Value>,after_script:Option<Value>}
+// Equivalent to preset.ts::setScriptValue for the layer assignment. Numeric
+// formatting may differ from JavaScript for very small values, but is parsed
+// as the same finite value by the rig; no source expression is evaluated.
+fn set_layer_script(script:&str,value:f64)->String{
+    let value=if value==0. {"0".to_owned()}else{value.to_string()};let mut found=false;
+    let mut lines:Vec<String>=script.split('\n').map(|line|{
+        let rest=line.trim_start();let end=rest.bytes().take_while(|c|c.is_ascii_alphanumeric()||*c==b'_').count();
+        if &rest[..end]=="layer" && rest[end..].trim_start().starts_with('='){found=true;format!("layer = {value}")}else{line.to_owned()}
+    }).collect();
+    if !found{lines.push(format!("layer = {value}"));}lines.join("\n")
+}
 #[derive(Clone)] struct Change {objects:Vec<Mutation>}
 #[derive(Clone)] pub struct Draft {root:Value,undo:Vec<Change>,redo:Vec<Change>}
 impl Draft {
@@ -64,10 +75,12 @@ impl Draft {
         let by_id:std::collections::HashMap<&str,usize>=objects.iter().enumerate().filter_map(|(i,o)|Some((o.get("id")?.as_str()?,i))).collect();
         let mut indices=Vec::with_capacity(c.objects.len());
         for m in &c.objects {let index=*by_id.get(m.id.as_str()).ok_or("missing object")?;let expected=if forward {&m.before}else{&m.after};
-            if objects[index].get("base")!=Some(expected) || objects[index].get("baseBindings")!=if forward {m.before_bindings.as_ref()}else{m.after_bindings.as_ref()} {return Err("stale change");}indices.push(index);}
+            if objects[index].get("base")!=Some(expected) || objects[index].get("baseBindings")!=if forward {m.before_bindings.as_ref()}else{m.after_bindings.as_ref()} {return Err("stale change");}
+            if objects[index].get("script")!=if forward {m.before_script.as_ref()}else{m.after_script.as_ref()} {return Err("stale change");}indices.push(index);}
         let objects=self.root.get_mut("objects").and_then(Value::as_array_mut).ok_or("missing objects")?;
         for (m,i) in c.objects.iter().zip(indices){let obj=objects[i].as_object_mut().ok_or("invalid object")?;obj.insert("base".into(),if forward {m.after.clone()}else{m.before.clone()});
-            let bindings=if forward {&m.after_bindings}else{&m.before_bindings};if let Some(v)=bindings {obj.insert("baseBindings".into(),v.clone());}else{obj.remove("baseBindings");}}
+            let bindings=if forward {&m.after_bindings}else{&m.before_bindings};if let Some(v)=bindings {obj.insert("baseBindings".into(),v.clone());}else{obj.remove("baseBindings");}
+            let script=if forward {&m.after_script}else{&m.before_script};if let Some(v)=script {obj.insert("script".into(),v.clone());}else{obj.remove("script");}}
         Ok(())
     }
     /// Numeric single-object inspector edit, with original propagateBase for
@@ -89,7 +102,9 @@ impl Draft {
         }
         let base=target.get("base").and_then(Value::as_object).ok_or("missing base")?;
         let get=|o:&serde_json::Map<String,Value>,key:&str|o.get(key).and_then(Value::as_f64).filter(|v|v.is_finite()).ok_or("invalid base");
-        let old=get(base,field.key())?;if old==value && before_bindings==after_bindings{return Ok(false);}
+        let old=get(base,field.key())?;let before_script=target.get("script").cloned();let mut after_script=before_script.clone();
+        if field==Field::Layer {let script=before_script.as_ref().and_then(Value::as_str).ok_or("missing script")?;after_script=Some(Value::String(set_layer_script(script,value)));}
+        if old==value && before_bindings==after_bindings && before_script==after_script{return Ok(false);}
         let (origin_x,origin_y)=(get(base,"x")?,get(base,"y")?);let delta=value-old;
         if !delta.is_finite(){return Err("invalid delta");}
         let mut children:std::collections::HashMap<&str,Vec<usize>>=std::collections::HashMap::new();
@@ -97,14 +112,14 @@ impl Draft {
         let mut stack=children.get(id).cloned().unwrap_or_default();let mut seen=std::collections::HashSet::from([id]);let mut descendants=Vec::new();
         while let Some(i)=stack.pop(){let child_id=objects[i]["id"].as_str().ok_or("invalid id")?;if !seen.insert(child_id){return Err("cyclic hierarchy");}descendants.push(i);if let Some(next)=children.get(child_id){stack.extend(next);}}
         let mut after=Value::Object(base.clone());after[field.key()]=Value::from(value);
-        let mut changes=vec![Mutation{id:id.to_owned(),before:Value::Object(base.clone()),after,before_bindings,after_bindings}];
+        let mut changes=vec![Mutation{id:id.to_owned(),before:Value::Object(base.clone()),after,before_bindings,after_bindings,before_script,after_script}];
         let angle=if field==Field::Rotation {delta.to_radians()}else{0.};let (sin,cos)=angle.sin_cos();
         let ratio=if matches!(field,Field::SizeX|Field::SizeY) && old!=0. {value/old}else{1.};if !ratio.is_finite(){return Err("invalid scale ratio");}
         let (sx,sy)=(if field==Field::SizeX {ratio}else{1.},if field==Field::SizeY {ratio}else{1.});
         for i in descendants {
             // Skew and opacity are inspector properties but are not part of
             // structure.ts::propagateBase's descendant transform.
-            if matches!(field,Field::SkewX|Field::SkewY|Field::Opacity){continue;}
+            if matches!(field,Field::SkewX|Field::SkewY|Field::Opacity|Field::Layer){continue;}
             if delta==0. || (matches!(field,Field::SizeX|Field::SizeY) && ratio==1.){continue;}
             let obj=&objects[i];let before=obj.get("base").and_then(Value::as_object).ok_or("missing descendant base")?;
             let (x,y,r)=(get(before,"x")?,get(before,"y")?,get(before,"rotation")?);
@@ -114,7 +129,7 @@ impl Draft {
             let mut after=Value::Object(before.clone());after["x"]=nx.into();after["y"]=ny.into();after["rotation"]=nr.into();
             if sx!=1. {let size=get(before,"sizeX")?*sx;if !size.is_finite()||size.abs()>1_000_000.{return Err("invalid propagated scale");}after["sizeX"]=size.into();}
             if sy!=1. {let size=get(before,"sizeY")?*sy;if !size.is_finite()||size.abs()>1_000_000.{return Err("invalid propagated scale");}after["sizeY"]=size.into();}
-            let bindings=obj.get("baseBindings").cloned();changes.push(Mutation{id:obj["id"].as_str().ok_or("invalid id")?.to_owned(),before:Value::Object(before.clone()),after,before_bindings:bindings.clone(),after_bindings:bindings});
+            let bindings=obj.get("baseBindings").cloned();changes.push(Mutation{id:obj["id"].as_str().ok_or("invalid id")?.to_owned(),before:Value::Object(before.clone()),after,before_bindings:bindings.clone(),after_bindings:bindings,before_script:obj.get("script").cloned(),after_script:obj.get("script").cloned()});
         }
         let change=Change{objects:changes};self.write(&change,true)?;
         self.undo.push(change);if self.undo.len()>128{self.undo.remove(0);}self.redo.clear();Ok(true)
@@ -134,7 +149,8 @@ impl Draft {
         if before==after && before_bindings==after_bindings{return Ok(false);}
         // Zero scale -> 1 uses propagateBase's zero-divisor rule (ratio 1),
         // so even group descendants remain unchanged for this operation.
-        let change=Change{objects:vec![Mutation{id:id.to_owned(),before,after,before_bindings,after_bindings}]};
+        let script=target.get("script").cloned();
+        let change=Change{objects:vec![Mutation{id:id.to_owned(),before,after,before_bindings,after_bindings,before_script:script.clone(),after_script:script}]};
         self.write(&change,true)?;self.undo.push(change);if self.undo.len()>128{self.undo.remove(0);}self.redo.clear();Ok(true)
     }
     pub fn undo(&mut self)->Result<bool,&'static str>{let Some(c)=self.undo.last().cloned() else{return Ok(false);};self.write(&c,false)?;self.undo.pop();self.redo.push(c);Ok(true)}
@@ -192,6 +208,16 @@ impl Draft {
     let changed=d.raw().clone();assert!(d.set("a",Field::Opacity,f64::NAN).is_err());assert_eq!(d.raw(),&changed);
     assert!(d.undo().unwrap());assert!(d.undo().unwrap());assert!(d.undo().unwrap());assert_eq!(d.raw(),&p);assert!(d.redo().unwrap());assert_eq!(d.raw()["objects"][0]["base"]["opacity"],1.);
     assert!(d.set("a",Field::Opacity,-4.).unwrap());assert_eq!(d.raw()["objects"][0]["base"]["opacity"],0.);
+ }
+ #[test] fn numeric_layer_rewrites_script_like_inspector_and_undo_restores_it(){
+    let p=serde_json::json!({"objects":[{"id":"a","base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"layer":2},"script":"x = 3\n  layer = time // old\nother = 2\nlayer = 8","baseBindings":{"layer":"driver.layer","x":"mouse.x"}},
+      {"id":"b","parentId":"a","base":{"x":5,"y":4,"rotation":0,"sizeX":1,"sizeY":1},"script":"layer = inherit"}]});
+    let mut d=Draft::new(&p).unwrap();assert!(d.set("a",Field::Layer,2.).unwrap());
+    assert_eq!(d.raw()["objects"][0]["script"],"x = 3\nlayer = 2\nother = 2\nlayer = 2");assert!(d.raw()["objects"][0]["baseBindings"].get("layer").is_none());
+    assert_eq!(d.raw()["objects"][0]["baseBindings"]["x"],"mouse.x");assert_eq!(d.raw()["objects"][1],p["objects"][1]);
+    let changed=d.raw().clone();assert!(!d.set("a",Field::Layer,2.).unwrap());assert!(d.undo().unwrap());assert_eq!(d.raw(),&p);assert!(d.redo().unwrap());assert_eq!(d.raw(),&changed);
+    let mut no_script=p.clone();no_script["objects"][0].as_object_mut().unwrap().remove("script");let mut bad=Draft::new(&no_script).unwrap();assert!(bad.set("a",Field::Layer,3.).is_err());assert_eq!(bad.raw(),&no_script);
+    assert_eq!(set_layer_script("x = 1",-0.),"x = 1\nlayer = 0");assert_eq!(set_layer_script("",3.),"\nlayer = 3");
  }
  #[test] fn source_binding_rejects_noncanonical_existing_data_without_changes(){
     let p=serde_json::json!({"objects":[{"id":"a","base":{"x":1},"baseBindings":{"future":"value"}}]});let mut d=Draft::new(&p).unwrap();
