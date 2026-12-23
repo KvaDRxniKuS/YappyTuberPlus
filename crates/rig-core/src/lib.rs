@@ -12,6 +12,7 @@ pub use physics::Chain as PhysicsChain;
 mod pulse;
 pub use pulse::Pulse;
 mod parser;
+mod literal_layer;
 mod runtime;
 
 /// Поколение ядра — слот «ядро» в паспорте версии (`docs/VERSIONS.md`).
