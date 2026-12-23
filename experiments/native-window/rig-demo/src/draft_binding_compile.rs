@@ -94,7 +94,9 @@ pub fn preview(revision:u64,current:&crate::project_inspect::Inspection,draft:&c
         assert_eq!(candidate.draft().raw()["objects"][0]["script"],"");assert_eq!(draft.raw(),&raw);assert_eq!(current.raw(),&raw);assert!(candidate.is_current(&draft,8));assert!(!candidate.is_current(&draft,9));
         let mut aba=draft.clone();aba.set(id,crate::project_properties::Field::X,x+1.).unwrap();aba.undo().unwrap();assert_eq!(aba.raw(),draft.raw());assert!(!candidate.is_current(&aba,8));
         assert!(preview(0,&current,&draft,id,BindingField::X,"mouse.x",Default::default(),None).is_err());
-        assert!(preview(8,&current,&draft,id,BindingField::X,"not a source",Default::default(),None).is_err());assert_eq!(draft.raw(),&raw);
+        assert!(preview(8,&current,&draft,id,BindingField::X,"not a source",Default::default(),None).is_err());
+        assert!(preview(8,&current,&draft,id,BindingField::X,"missing.value",Default::default(),None).is_err());
+        assert_eq!(draft.raw(),&raw);let mut unchanged=draft.clone();assert!(!unchanged.undo().unwrap());assert!(!unchanged.redo().unwrap());
         let mut authored=raw.clone();authored["objects"][0]["script"]="x = time".into();let bytes=serde_json::to_vec(&authored).unwrap();let inspect=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let authored_draft=Draft::new(&authored).unwrap();
         assert!(preview(8,&inspect,&authored_draft,id,BindingField::X,"mouse.x",Default::default(),None).is_err());assert_eq!(authored_draft.raw(),&authored);
     }
