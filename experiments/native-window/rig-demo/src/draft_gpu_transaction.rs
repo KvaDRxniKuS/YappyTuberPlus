@@ -102,6 +102,42 @@ impl<'scene,'backend,B:GpuStager> PendingPreparedGpu<'scene,'backend,B> {
 impl<B:GpuStager> Drop for PendingPreparedGpu<'_,'_,B>{
     fn drop(&mut self){if let Some(token)=self.token.take(){self.backend.abort(token);}}
 }
+/// History-aware, cancellation-only preparation. A staged draft is borrowed
+/// throughout, so neither its scene nor the proposed history can be changed
+/// while GPU buffers may be borrowed. HostEpoch still requires explicit host
+/// invalidation and does not detect asynchronous GPU errors or device loss.
+pub struct HistoryBoundEdit<'scene>{stage:&'scene crate::draft_scene_stage::StagedDraft,edit:HostBoundEdit<'scene>,revision:u64}
+pub struct HistoryBoundCandidate<'scene>{stage:&'scene crate::draft_scene_stage::StagedDraft,bound:HostBoundCandidate<'scene>,revision:u64}
+pub struct HistoryBoundPending<'scene,'backend,B:GpuStager>{stage:&'scene crate::draft_scene_stage::StagedDraft,pending:PendingPreparedGpu<'scene,'backend,B>,revision:u64}
+impl<'scene> HistoryBoundEdit<'scene>{
+    pub fn begin(stage:&'scene crate::draft_scene_stage::StagedDraft,draft:&crate::project_properties::Draft,revision:u64,host:&HostEpoch,playback:&mut ProjectPlayback)->Result<Self,String>{
+        if !stage.is_current(draft,revision){return Err("stale draft candidate".into());}
+        let edit=HostBoundEdit::begin(host,playback,revision,stage.scene())?;Ok(Self{stage,edit,revision})
+    }
+    pub fn prepare(self,draft:&crate::project_properties::Draft,host:&HostEpoch,playback:&ProjectPlayback,now:f64,inputs:rig_core::InputValues)->Result<HistoryBoundCandidate<'scene>,String>{
+        if !self.stage.is_current(draft,self.revision){return Err("stale draft candidate".into());}
+        let bound=self.edit.prepare(host,playback,now,inputs)?;
+        if !self.stage.is_current(draft,self.revision){return Err("stale draft candidate".into());}
+        Ok(HistoryBoundCandidate{stage:self.stage,bound,revision:self.revision})
+    }
+}
+impl<'scene> HistoryBoundCandidate<'scene>{
+    pub fn stage_gpu<'backend,B:GpuStager>(self,draft:&crate::project_properties::Draft,playback:&ProjectPlayback,host:&HostEpoch,gpu_revision:u64,frame_revision:u64,backend:&'backend mut B)->Result<HistoryBoundPending<'scene,'backend,B>,String>{
+        if !self.stage.is_current(draft,self.revision){return Err("stale draft candidate".into());}
+        let pending=PendingPreparedGpu::prepare(self.bound,playback,host,gpu_revision,frame_revision,backend)?;
+        if !self.stage.is_current(draft,self.revision){return Err("stale draft candidate".into());}
+        Ok(HistoryBoundPending{stage:self.stage,pending,revision:self.revision})
+    }
+}
+impl<B:GpuStager> HistoryBoundPending<'_,'_,B>{
+    /// Checks only the explicitly modelled guards; never proves a GPU commit,
+    /// publication, host event integration, or absence of asynchronous errors.
+    pub fn is_current(&self,draft:&crate::project_properties::Draft,playback:&ProjectPlayback,revision:u64,host:&HostEpoch)->bool{
+        revision==self.revision && self.stage.is_current(draft,revision) && self.pending.is_current(playback,revision,host)
+    }
+    pub fn candidate(&self)->&PreparedCpuCandidate<'_>{self.pending.candidate()}
+    pub fn cancel(self){} // PendingPreparedGpu aborts while the stage is borrowed.
+}
 #[cfg(test)] mod tests {
  use super::*;
  use crate::{draft_scene_stage,project_properties::{Draft,Field},project_playback::ProjectPlayback};
@@ -122,6 +158,26 @@ impl<B:GpuStager> Drop for PendingPreparedGpu<'_,'_,B>{
         let mut log=self.log.borrow_mut();log.aborted+=1;
         unsafe {log.draw_first=(*token.draws).first;log.order_first=*token.order;}
     }
+ }
+ #[test] fn history_bound_staging_rejects_aba_at_each_step_and_aborts_pending(){
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="y = time".into();raw["objects"]=serde_json::json!([sprite]);
+    let bytes=serde_json::to_vec(&raw).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();
+    let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=ProjectPlayback::new(scene,inspect()).unwrap();live.prepare(0.,Default::default()).unwrap();
+    let id=raw["objects"][0]["id"].as_str().unwrap();let x=raw["objects"][0]["base"]["x"].as_f64().unwrap();let draft=Draft::new(&raw).unwrap();
+    let staged=draft_scene_stage::prepare_action(9,&original,&draft,draft_scene_stage::DraftAction::Set{id,field:Field::X,value:x+5.},None).unwrap().unwrap();
+    let mut aba=draft.clone();aba.set(id,Field::X,x+1.).unwrap();aba.undo().unwrap();assert_eq!(aba.raw(),draft.raw());assert!(!staged.is_current(&aba,9));
+    let mut host=HostEpoch::new();let log=Rc::new(RefCell::new(Log::default()));let mut gpu=Fake{log:log.clone(),fail:false};
+    assert!(HistoryBoundEdit::begin(&staged,&aba,9,&host,&mut live).is_err());assert!(HistoryBoundEdit::begin(&staged,&draft,10,&host,&mut live).is_err());
+    let edit=HistoryBoundEdit::begin(&staged,&draft,9,&host,&mut live).unwrap();assert!(edit.prepare(&aba,&host,&live,1.,Default::default()).is_err());assert_eq!(log.borrow().staged,0);
+    let edit=HistoryBoundEdit::begin(&staged,&draft,9,&host,&mut live).unwrap();let candidate=edit.prepare(&draft,&host,&live,1.,Default::default()).unwrap();
+    assert!(candidate.stage_gpu(&aba,&live,&host,2,2,&mut gpu).is_err());assert_eq!(log.borrow().staged,0);
+    let edit=HistoryBoundEdit::begin(&staged,&draft,9,&host,&mut live).unwrap();let candidate=edit.prepare(&draft,&host,&live,1.,Default::default()).unwrap();
+    let pending=candidate.stage_gpu(&draft,&live,&host,2,2,&mut gpu).unwrap();assert!(pending.is_current(&draft,&live,9,&host));assert!(!pending.is_current(&aba,&live,9,&host));assert!(!pending.is_current(&draft,&live,10,&host));
+    host.invalidate();assert!(!pending.is_current(&draft,&live,9,&host));pending.cancel();assert_eq!(log.borrow().aborted,1);assert_eq!(log.borrow().draw_first,0);assert_eq!(log.borrow().order_first,0);
+    let edit=HistoryBoundEdit::begin(&staged,&draft,9,&host,&mut live).unwrap();let candidate=edit.prepare(&draft,&host,&live,1.,Default::default()).unwrap();
+    let pending=candidate.stage_gpu(&draft,&live,&host,3,3,&mut gpu).unwrap();live.preview_visibility().toggle_index(0);assert!(!pending.is_current(&draft,&live,9,&host));drop(pending);
+    assert_eq!(log.borrow().aborted,2);assert_eq!(draft.raw(),&raw);assert_eq!(original.raw(),&raw);
  }
  #[test] fn preflighted_cpu_candidate_survives_gpu_abort_and_rejects_stale_or_failure(){
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
