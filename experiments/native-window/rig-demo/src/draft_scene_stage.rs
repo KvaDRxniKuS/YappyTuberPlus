@@ -28,11 +28,11 @@ impl StagedScene {
     /// with these base changes, and separately guard all live input/state epochs.
     /// This operation does not commit the mask cache or publish a GPU frame.
     pub fn render_frame(&self,source_scene:&StaticProject,visibility:&crate::preview_visibility::PreviewVisibility,frame:&rig_core::Frame)->Result<StagedFrame,String> {
-        if self.scene.draw_ids!=source_scene.draw_ids || self.scene.draws.len()!=source_scene.draws.len() {return Err("draft draw layout changed".into());}
+        let visibility=visibility.remap(source_scene,&self.scene,&self.inspection)?;
         if !frame.diagnostics.is_empty() {return Err(format!("animation diagnostics: {}",frame.diagnostics.join("; ")));}
         let mut points=crate::animated_scene::evaluate(&self.scene,&self.inspection,&self.meshes,frame)?;
         visibility.apply(&self.scene,&mut points)?;
-        let selection=crate::selection_frame::for_selection(&self.scene,&self.inspection,frame,&points,visibility);
+        let selection=crate::selection_frame::for_selection(&self.scene,&self.inspection,frame,&points,&visibility);
         let order=self.order.order(frame)?;
         let masks=self.masks.prepare(frame)?;
         Ok(StagedFrame{points,order,masks,selection})
@@ -123,11 +123,17 @@ pub fn prepare(revision:u64,current:&Inspection,draft:&Draft,path:Option<&Path>)
     let bytes=serde_json::to_vec(&p).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();
     let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=crate::project_playback::ProjectPlayback::new(scene.clone(),inspect()).unwrap();
     let ids=|order:&[u32],scene:&crate::static_project::StaticProject|order.iter().map(|i|scene.draw_ids[*i as usize].clone()).collect::<Vec<_>>();
-    let before=live.prepare(0.,Default::default()).unwrap();let a_id=p["objects"][0]["id"].as_str().unwrap().to_owned();let b_id=p["objects"][1]["id"].as_str().unwrap().to_owned();
-    assert_eq!(ids(&before.order,&scene),[a_id.clone(),b_id.clone()]);let mut draft=Draft::new(&p).unwrap();draft.set(&a_id,Field::Layer,2.).unwrap();
+    let a_id=p["objects"][0]["id"].as_str().unwrap().to_owned();let b_id=p["objects"][1]["id"].as_str().unwrap().to_owned();
+    let a_index=scene.draw_ids.iter().position(|v|v==&a_id).unwrap();let b_index=scene.draw_ids.iter().position(|v|v==&b_id).unwrap();
+    assert!(live.preview_visibility().select_index(a_index));assert!(live.preview_visibility().toggle_index(b_index));
+    let before=live.prepare(0.,Default::default()).unwrap();assert_eq!(ids(&before.order,&scene),[a_id.clone(),b_id.clone()]);let mut draft=Draft::new(&p).unwrap();draft.set(&a_id,Field::Layer,2.).unwrap();
     let stage=prepare(33,&original,&draft,None).unwrap().unwrap();assert!(stage.layer_change.is_some());assert!(stage.changes.is_empty());assert!(stage.matches_source(33,&original));assert!(!stage.matches_source(34,&original));
     let frame=live.begin_speculative_edit(33,&stage).unwrap().render(&live,33,1.,Default::default()).unwrap();assert_eq!(ids(&frame.frame().order,&stage.scene),[b_id.clone(),a_id.clone()]);
-    assert!((frame.frame().points[0].y-before.points[0].y-1.).abs()<1e-5);
+    let ai=stage.scene.draw_ids.iter().position(|v|v==&a_id).unwrap();let staged_first=stage.scene.draws[ai].first as usize;
+    let oi=scene.draw_ids.iter().position(|v|v==&a_id).unwrap();let original_first=scene.draws[oi].first as usize;
+    assert!((frame.frame().points[staged_first].y-before.points[original_first].y-1.).abs()<1e-5);
+    let bi=stage.scene.draw_ids.iter().position(|v|v==&b_id).unwrap();assert_eq!(frame.frame().points[stage.scene.draws[bi].first as usize].color[3],0.);
+    assert_eq!(frame.frame().selection.as_ref().map(|s|s.0.as_str()),Some(a_id.as_str()));
     let ready=frame.into_gpu_payload().unwrap().prepare_cpu(&live,33).unwrap();assert!(ready.is_current(&live,33));
     let after=live.prepare(1.,Default::default()).unwrap();assert!(!ready.is_current(&live,33));assert_eq!(ids(&after.order,&scene),[a_id,b_id]);assert!((after.points[0].y-before.points[0].y-1.).abs()<1e-5);
     assert_eq!(original.raw(),&p);

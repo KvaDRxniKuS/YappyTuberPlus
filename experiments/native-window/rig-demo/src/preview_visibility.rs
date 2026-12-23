@@ -30,6 +30,30 @@ impl PreviewVisibility {
         });
         Ok(Self{labels,hidden:vec![false;scene.draws.len()],selected:None,tree,rows_revision:0})
     }
+    /// Rebuild transient visibility against a staged scene whose draw order
+    /// may have changed. Every sprite, selection and collapsed tree node is
+    /// mapped by stable ID; no live state is modified. Reject mismatched layouts
+    /// instead of accidentally transferring a hide/selection to another item.
+    pub fn remap(&self,source:&StaticProject,target:&StaticProject,inspection:&Inspection)->Result<Self,String>{
+        if source.draw_ids.len()!=source.draws.len() || source.draws.len()!=self.hidden.len() || self.labels.len()!=self.hidden.len() || target.draw_ids.len()!=target.draws.len() || target.draws.len()!=source.draws.len(){return Err("preview visibility layout mismatch".into());}
+        let mut source_indices=HashMap::new();for (i,id) in source.draw_ids.iter().enumerate(){if source_indices.insert(id.as_str(),i).is_some(){return Err("duplicate source draw ID".into());}}
+        let mut target_indices=HashMap::new();for (i,id) in target.draw_ids.iter().enumerate(){if target_indices.insert(id.as_str(),i).is_some() || !source_indices.contains_key(id.as_str()){return Err("draft draw IDs changed".into());}}
+        let mut next=Self::new(target,inspection)?;
+        for (i,id) in target.draw_ids.iter().enumerate(){next.hidden[i]=self.hidden[source_indices[id.as_str()]];}
+        next.selected=match self.selected {Some(i)=>{let id=source.draw_ids.get(i).ok_or("invalid selected draw")?;Some(*target_indices.get(id.as_str()).ok_or("selected draw missing")?)},None=>None};
+        match (&self.tree,&mut next.tree) {
+            (Some(old),Some(new))=>{
+                let by_id:HashMap<&str,usize>=new.tree.nodes().iter().enumerate().map(|(i,n)|(n.id.as_str(),i)).collect();
+                for id in &old.collapsed {if !by_id.contains_key(id.as_str()){return Err("collapsed tree node missing".into());}}
+                new.collapsed=old.collapsed.clone();
+                new.selected_node=match old.selected_node {Some(i)=>{let id=&old.tree.nodes().get(i).ok_or("invalid selected tree node")?.id;Some(*by_id.get(id.as_str()).ok_or("selected tree node missing")?)},None=>None};
+                new.refresh();
+            },
+            (None,None)=>{},_=>return Err("preview tree layout changed".into()),
+        }
+        next.rows_revision=if source.draw_ids==target.draw_ids {self.rows_revision}else{self.rows_revision.wrapping_add(1)};
+        Ok(next)
+    }
     pub fn select(&mut self,backward:bool) {
         let n=self.labels.len();if n==0{return;}
         let index=match self.selected {None=>if backward {n-1}else{0},Some(i)=>if backward {(i+n-1)%n}else{(i+1)%n}};self.select_index(index);
@@ -107,6 +131,19 @@ impl PreviewVisibility {
 }
 #[cfg(test)] mod tests {
     use super::*;
+    #[test] fn reorders_overrides_and_selection_by_id_and_rejects_layout_changes(){
+        let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+        let mut a=p["objects"][0].clone();let mut b=p["objects"][1].clone();a.as_object_mut().unwrap().remove("artMesh");b.as_object_mut().unwrap().remove("artMesh");
+        a["base"]["layer"]=0.into();b["base"]["layer"]=1.into();p["objects"]=serde_json::json!([a,b]);
+        let inspect=|v:&serde_json::Value|crate::project_inspect::inspect_reader(serde_json::to_vec(v).unwrap().as_slice()).unwrap();let original=inspect(&p);
+        let source=crate::static_project::from_inspection(&original).unwrap();let a_id=p["objects"][0]["id"].as_str().unwrap();let b_id=p["objects"][1]["id"].as_str().unwrap();
+        let mut old=PreviewVisibility::new(&source,&original).unwrap();let ai=source.draw_ids.iter().position(|v|v==a_id).unwrap();let bi=source.draw_ids.iter().position(|v|v==b_id).unwrap();
+        assert!(old.select_index(ai));assert!(old.toggle_index(bi));let revision=old.rows_revision();let mut edited=p.clone();edited["objects"][0]["base"]["layer"]=2.into();let candidate=inspect(&edited);
+        let mut target=crate::static_project::from_inspection(&candidate).unwrap();assert_ne!(source.draw_ids,target.draw_ids);
+        let mapped=old.remap(&source,&target,&candidate).unwrap();let ai2=target.draw_ids.iter().position(|v|v==a_id).unwrap();let bi2=target.draw_ids.iter().position(|v|v==b_id).unwrap();
+        assert_eq!(mapped.selected_index(),Some(ai2));assert_eq!(mapped.selected_id(&target),Some(a_id));assert!(!mapped.item(ai2).unwrap().1);assert!(mapped.item(bi2).unwrap().1);assert_eq!(mapped.rows_revision(),revision.wrapping_add(1));
+        assert_eq!(old.selected_id(&source),Some(a_id));assert!(old.item(bi).unwrap().1);target.draw_ids[bi2]=target.draw_ids[ai2].clone();assert!(old.remap(&source,&target,&candidate).is_err());
+    }
     #[test] fn temporary_override_hides_only_selected_draw_and_reset_preserves_animation(){
         let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
         p["objects"]=serde_json::json!([p["objects"][0].clone(),p["objects"][1].clone()]);

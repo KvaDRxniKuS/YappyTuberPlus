@@ -25,7 +25,7 @@ pub struct GuardedGpuPayload<'a> {guard:PlaybackGuard<'a>,payload:crate::draft_g
 /// The GPU, external input queues, wall time and window set need separate guards.
 pub struct PreparedCpuCandidate<'a> {guard:PlaybackGuard<'a>,gpu:crate::draft_gpu_payload::GpuPayload,cpu:PreparedCpu}
 struct PreparedCpu {
-    scene:Rc<StaticProject>,inspection:Inspection,meshes:AnimatedMeshes,masks:AnimatedMasks,order:AnimatedOrder,
+    scene:Rc<StaticProject>,inspection:Inspection,visibility:crate::preview_visibility::PreviewVisibility,meshes:AnimatedMeshes,masks:AnimatedMasks,order:AnimatedOrder,
     motion:ProjectMotion,adapters:AdvancedAdapters,frame:PreparedFrame,now:f64,
 }
 impl PreparedCpu {
@@ -35,8 +35,8 @@ impl PreparedCpu {
     /// This step performs no parsing, rasterization, GPU calls or allocations.
     #[allow(dead_code)]
     fn install_prevalidated(self,live:&mut ProjectPlayback)->PreparedFrame{
-        let Self{scene,inspection,meshes,masks,order,motion,adapters,frame,now}=self;
-        live.invalidate_speculation();live.scene=scene;live.inspection=inspection;live.meshes=meshes;live.masks=masks;live.order=order;
+        let Self{scene,inspection,visibility,meshes,masks,order,motion,adapters,frame,now}=self;
+        live.invalidate_speculation();live.scene=scene;live.inspection=inspection;live.visibility=visibility;live.meshes=meshes;live.masks=masks;live.order=order;
         live.motion=motion;live.blink=adapters.blink;live.vtube=adapters.vtube;live.twitch=adapters.twitch;live.last_time=Some(now);
         frame
     }
@@ -55,11 +55,12 @@ impl<'a> GuardedGpuPayload<'a> {
     pub fn prepare_cpu(self,playback:&ProjectPlayback,revision:u64)->Result<PreparedCpuCandidate<'a>,String>{
         if !self.guard.matches(playback,revision){return Err("stale playback candidate".into());}
         let scene=self.payload.scene_owner();let inspection=self.guard.stage.inspection.clone();
+        let visibility=playback.visibility.remap(&playback.scene,&scene,&inspection)?;
         let meshes=AnimatedMeshes::compile(&inspection)?;let order=AnimatedOrder::compile(&scene,&inspection)?;
         let mut masks=AnimatedMasks::compile(&scene,&inspection)?;
         masks.commit(self.payload.mask_updates().to_vec())?;
         let frame=PreparedFrame{points:self.payload.points().to_vec(),order:self.payload.order().to_vec(),masks:Vec::new(),selection:self.payload.selection().cloned(),cost:Default::default()};
-        let cpu=PreparedCpu{scene,inspection,meshes,masks,order,motion:self.next_motion,adapters:self.next_adapters,frame,now:self.now};
+        let cpu=PreparedCpu{scene,inspection,visibility,meshes,masks,order,motion:self.next_motion,adapters:self.next_adapters,frame,now:self.now};
         if !self.guard.matches(playback,revision){return Err("stale playback candidate".into());}
         Ok(PreparedCpuCandidate{guard:self.guard,gpu:self.payload,cpu})
     }
@@ -342,6 +343,22 @@ impl ProjectPlayback {
     let next=live.prepare(2.,Default::default()).unwrap();assert!((next.points[0].x-frame.points[0].x).abs()<1e-5);assert!((next.points[0].y-frame.points[0].y-1.).abs()<1e-5);
     // End all simulated surface use before dropping the owner of borrowed data.
     drop(windows);drop(gpu);assert_eq!(original.raw(),&raw);
+ }
+ #[test] fn simulated_layer_handoff_keeps_selection_and_hidden_sprite_on_reordered_scene(){
+    use crate::{draft_scene_stage,project_properties::{Draft,Field}};
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut a=p["objects"][0].clone();let mut b=p["objects"][1].clone();a.as_object_mut().unwrap().remove("artMesh");b.as_object_mut().unwrap().remove("artMesh");
+    a["script"]="y = time\nlayer = 0".into();a["base"]["layer"]=0.into();b["script"]="layer = 1".into();b["base"]["layer"]=1.into();p["objects"]=serde_json::json!([a,b]);
+    let bytes=serde_json::to_vec(&p).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();
+    let source=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=ProjectPlayback::new(source.clone(),inspect()).unwrap();
+    let a=p["objects"][0]["id"].as_str().unwrap();let b=p["objects"][1]["id"].as_str().unwrap();let ai=source.draw_ids.iter().position(|v|v==a).unwrap();let bi=source.draw_ids.iter().position(|v|v==b).unwrap();
+    assert!(live.preview_visibility().select_index(ai));assert!(live.preview_visibility().toggle_index(bi));live.prepare(0.,Default::default()).unwrap();
+    let mut draft=Draft::new(&p).unwrap();draft.set(a,Field::Layer,2.).unwrap();let stage=draft_scene_stage::prepare(22,&original,&draft,None).unwrap().unwrap();assert_ne!(source.draw_ids,stage.scene.draw_ids);
+    let candidate=live.begin_speculative_edit(22,&stage).unwrap().render(&live,22,1.,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,22).unwrap();
+    let (_gpu,frame)=apply_cpu_for_test(candidate,&mut live,22).unwrap();let ai=live.scene.draw_ids.iter().position(|v|v==a).unwrap();let bi=live.scene.draw_ids.iter().position(|v|v==b).unwrap();
+    assert_eq!(live.visibility.selected_index(),Some(ai));assert_eq!(live.visibility.selected_id(&live.scene),Some(a));assert!(live.visibility.item(bi).unwrap().1);assert!(!live.visibility.item(ai).unwrap().1);
+    assert_eq!(frame.selection.as_ref().unwrap().0,a);assert_eq!(frame.points[live.scene.draws[bi].first as usize].color[3],0.);
+    let next=live.prepare(2.,Default::default()).unwrap();assert_eq!(next.selection.as_ref().unwrap().0,a);assert_eq!(next.points[live.scene.draws[bi].first as usize].color[3],0.);assert_eq!(original.raw(),&p);
  }
  #[test] fn simulated_cpu_handoff_continues_clock_visibility_and_mask_cache(){
     use crate::{draft_scene_stage,project_properties::{Draft,Field}};
