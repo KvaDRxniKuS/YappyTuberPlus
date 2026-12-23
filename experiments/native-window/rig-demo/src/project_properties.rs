@@ -25,8 +25,8 @@ pub fn lines(root:&Value,id:Option<&str>)->Vec<String>{
 
 /// Deliberately small allowlist: this isolated model is not wired to the UI,
 /// animation or saving. Unknown project data is preserved verbatim in memory.
-#[derive(Clone,Copy,Debug,PartialEq,Eq)] pub enum Field {X,Y,Rotation,SizeX,SizeY}
-impl Field {fn key(self)->&'static str {match self {Self::X=>"x",Self::Y=>"y",Self::Rotation=>"rotation",Self::SizeX=>"sizeX",Self::SizeY=>"sizeY"}}}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)] pub enum Field {X,Y,Rotation,SizeX,SizeY,SkewX,SkewY,Opacity}
+impl Field {fn key(self)->&'static str {match self {Self::X=>"x",Self::Y=>"y",Self::Rotation=>"rotation",Self::SizeX=>"sizeX",Self::SizeY=>"sizeY",Self::SkewX=>"skewX",Self::SkewY=>"skewY",Self::Opacity=>"opacity"}}}
 /// Bindable inspector fields from BASE_BINDABLE_FIELDS in the original.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)] pub enum BindingField {X,Y,Rotation,SizeX,SizeY,SkewX,SkewY,Opacity,Layer}
 impl BindingField {
@@ -75,7 +75,10 @@ impl Draft {
     /// cleared on numeric commits, as in setBaseBinding; unsupported binding
     /// forms are rejected rather than silently normalized or dropped.
     pub fn set(&mut self,id:&str,field:Field,value:f64)->Result<bool,&'static str>{
-        if !value.is_finite() || value.abs()>1_000_000. {return Err("invalid value");}
+        if !value.is_finite() {return Err("invalid value");}
+        // ScalarField clamps numeric opacity before setBaseBinding.
+        let value=if field==Field::Opacity {value.clamp(0.,1.)} else {value};
+        if value.abs()>1_000_000. {return Err("invalid value");}
         let objects=self.root.get("objects").and_then(Value::as_array).ok_or("missing objects")?;
         let target=object(&self.root,id).ok_or("missing object")?;
         let before_bindings=target.get("baseBindings").cloned();
@@ -99,6 +102,9 @@ impl Draft {
         let ratio=if matches!(field,Field::SizeX|Field::SizeY) && old!=0. {value/old}else{1.};if !ratio.is_finite(){return Err("invalid scale ratio");}
         let (sx,sy)=(if field==Field::SizeX {ratio}else{1.},if field==Field::SizeY {ratio}else{1.});
         for i in descendants {
+            // Skew and opacity are inspector properties but are not part of
+            // structure.ts::propagateBase's descendant transform.
+            if matches!(field,Field::SkewX|Field::SkewY|Field::Opacity){continue;}
             if delta==0. || (matches!(field,Field::SizeX|Field::SizeY) && ratio==1.){continue;}
             let obj=&objects[i];let before=obj.get("base").and_then(Value::as_object).ok_or("missing descendant base")?;
             let (x,y,r)=(get(before,"x")?,get(before,"y")?,get(before,"rotation")?);
@@ -176,6 +182,16 @@ impl Draft {
     assert!(d.set_binding("a",BindingField::Opacity,"auto.alpha").unwrap());assert_eq!(d.raw()["objects"][0]["base"]["opacity"],1.);
     assert!(d.undo().unwrap());assert_eq!(d.raw(),&snapshot);assert!(d.undo().unwrap());assert_eq!(d.raw(),&p);assert!(d.redo().unwrap());assert_eq!(d.raw(),&snapshot);
     assert!(d.set("a",Field::SizeX,2.).unwrap());assert!(d.raw()["objects"][0]["baseBindings"].get("sizeX").is_none());assert!(d.undo().unwrap());assert_eq!(d.raw(),&snapshot);
+ }
+ #[test] fn numeric_skew_and_opacity_match_inspector_clamping_and_do_not_move_children(){
+    let p=serde_json::json!({"objects":[{"id":"a","base":{"x":1,"y":2,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":0.5},"baseBindings":{"opacity":"mic.level","skewX":"mouse.x"}},
+      {"id":"b","parentId":"a","base":{"x":3,"y":4,"rotation":5,"sizeX":2,"sizeY":3}}]});let mut d=Draft::new(&p).unwrap();
+    assert!(d.set("a",Field::Opacity,5.).unwrap());assert_eq!(d.raw()["objects"][0]["base"]["opacity"],1.);assert!(d.raw()["objects"][0]["baseBindings"].get("opacity").is_none());assert_eq!(d.raw()["objects"][1],p["objects"][1]);
+    assert!(!d.set("a",Field::Opacity,2.).unwrap());assert!(d.set("a",Field::SkewX,-12.).unwrap());assert!(d.set("a",Field::SkewY,30.).unwrap());
+    assert_eq!(d.raw()["objects"][0]["base"]["skewX"],-12.);assert_eq!(d.raw()["objects"][0]["base"]["skewY"],30.);assert_eq!(d.raw()["objects"][1],p["objects"][1]);
+    let changed=d.raw().clone();assert!(d.set("a",Field::Opacity,f64::NAN).is_err());assert_eq!(d.raw(),&changed);
+    assert!(d.undo().unwrap());assert!(d.undo().unwrap());assert!(d.undo().unwrap());assert_eq!(d.raw(),&p);assert!(d.redo().unwrap());assert_eq!(d.raw()["objects"][0]["base"]["opacity"],1.);
+    assert!(d.set("a",Field::Opacity,-4.).unwrap());assert_eq!(d.raw()["objects"][0]["base"]["opacity"],0.);
  }
  #[test] fn source_binding_rejects_noncanonical_existing_data_without_changes(){
     let p=serde_json::json!({"objects":[{"id":"a","base":{"x":1},"baseBindings":{"future":"value"}}]});let mut d=Draft::new(&p).unwrap();
