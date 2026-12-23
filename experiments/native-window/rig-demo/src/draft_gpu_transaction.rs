@@ -11,6 +11,9 @@ use crate::{draft_gpu_payload::GpuPayload,project_playback::{GuardedGpuPayload,P
 pub trait GpuStager {
     type Token;
     fn stage(&mut self,payload:&GpuPayload,revision:u64,frame_revision:u64)->Result<Self::Token,String>;
+    /// True only while this exact candidate is still held by the backend.
+    /// This does not report GPU device loss or asynchronous errors.
+    fn is_pending(&self,token:&Self::Token)->bool;
     fn abort(&mut self,token:Self::Token);
 }
 /// Keeps the CPU payload alive until the backend aborts. It is deliberately
@@ -26,11 +29,11 @@ impl<'scene,'backend,B:GpuStager> PendingGpu<'scene,'backend,B> {
         let token=backend.stage(payload.payload(),gpu_revision,frame_revision)?;
         // The stager itself must not mutate playback; still recheck the guard
         // before returning, so future backends can conservatively invalidate.
-        if !payload.is_current(playback,source_revision){backend.abort(token);return Err("stale playback candidate".into());}
+        if !payload.is_current(playback,source_revision) || !backend.is_pending(&token){backend.abort(token);return Err("stale transaction candidate".into());}
         Ok(Self{payload,backend,token:Some(token),revision:source_revision})
     }
     pub fn is_current(&self,playback:&ProjectPlayback,revision:u64)->bool{
-        revision==self.revision && self.payload.is_current(playback,revision)
+        self.token.as_ref().is_some_and(|t|self.backend.is_pending(t)) && revision==self.revision && self.payload.is_current(playback,revision)
     }
     pub fn payload(&self)->&GpuPayload{self.payload.payload()}
     pub fn cancel(self){} // Drop aborts before releasing the CPU buffers.
@@ -87,11 +90,11 @@ impl<'scene,'backend,B:GpuStager> PendingPreparedGpu<'scene,'backend,B> {
         if !candidate.is_current(playback,source_revision){return Err("stale playback candidate".into());}
         if gpu_revision==0 || frame_revision==0{return Err("invalid GPU revision".into());}
         let token=backend.stage(candidate.gpu(),gpu_revision,frame_revision)?;
-        if !candidate.is_current(playback,source_revision) || !snapshot.is_current(host){backend.abort(token);return Err("stale transaction candidate".into());}
+        if !candidate.is_current(playback,source_revision) || !snapshot.is_current(host) || !backend.is_pending(&token){backend.abort(token);return Err("stale transaction candidate".into());}
         Ok(Self{candidate,backend,token:Some(token),revision:source_revision,host:snapshot})
     }
     pub fn is_current(&self,playback:&ProjectPlayback,revision:u64,host:&HostEpoch)->bool{
-        self.host.is_current(host) && revision==self.revision && self.candidate.is_current(playback,revision)
+        self.token.as_ref().is_some_and(|t|self.backend.is_pending(t)) && self.host.is_current(host) && revision==self.revision && self.candidate.is_current(playback,revision)
     }
     pub fn candidate(&self)->&PreparedCpuCandidate<'scene>{&self.candidate}
     pub fn cancel(self){} // abort happens before candidate buffers are dropped
@@ -112,6 +115,7 @@ impl<B:GpuStager> Drop for PendingPreparedGpu<'_,'_,B>{
         self.log.borrow_mut().staged+=1;if self.fail{return Err("injected failure".into());}
         Ok(Token{draws:payload.draws().as_ptr(),order:payload.order().as_ptr()})
     }
+    fn is_pending(&self,_token:&Token)->bool{true}
     fn abort(&mut self,token:Token){
         // Mirrors the host: arrays must still be alive when the GPU candidate
         // is aborted, even if all other owners of its scene have been dropped.

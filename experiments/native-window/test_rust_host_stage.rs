@@ -31,7 +31,7 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
     pending.cancel();assert_eq!(unsafe{test_rust_abort_count()},1);
     let payload=make(&mut live);let pending=PendingGpu::prepare(payload,&live,3,4,4,&mut gpu).unwrap();
     // Host window changes cancel its slot before Rust releases the arrays.
-    assert_ne!(unsafe{test_rust_host_add()},0);assert_eq!(unsafe{test_rust_surface_count()},3);assert_eq!(unsafe{test_rust_abort_count()},2);
+    assert_ne!(unsafe{test_rust_host_add()},0);assert_eq!(unsafe{test_rust_surface_count()},3);assert_eq!(unsafe{test_rust_abort_count()},2);assert!(!pending.is_current(&live,3));
     drop(pending);assert_eq!(unsafe{test_rust_abort_count()},2);
     let payload=make(&mut live);let pending=PendingGpu::prepare(payload,&live,3,4,4,&mut gpu).unwrap();assert_eq!(unsafe{test_rust_window_count()},3);
     live.preview_visibility().toggle_index(0);assert!(!pending.is_current(&live,3));drop(pending);assert_eq!(unsafe{test_rust_abort_count()},3);
@@ -46,9 +46,10 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
     assert!(PendingPreparedGpu::prepare(candidate,&live,&epoch,5,5,&mut gpu).is_err());assert_eq!(unsafe{test_rust_stage_count()},staged);unsafe{test_rust_stage_fail(0)};
     let candidate=make_bound(&mut live,&epoch);let pending=PendingPreparedGpu::prepare(candidate,&live,&epoch,5,5,&mut gpu).unwrap();
     assert!(pending.is_current(&live,3,&epoch));assert_eq!(pending.candidate().frame().points[0].color[3],0.);
-    // Invalidate before changing windows; host itself aborts its old slot.
-    epoch.invalidate();assert!(!pending.is_current(&live,3,&epoch));
+    // The real host aborts its old slot on window change; demonstrate that
+    // the token check notices even without an explicit epoch invalidation.
     assert_ne!(unsafe{test_rust_host_add()},0);assert_eq!(unsafe{test_rust_surface_count()},4);assert_eq!(unsafe{test_rust_abort_count()},4);
+    assert!(!pending.is_current(&live,3,&epoch));epoch.invalidate();
     let candidate=make_bound(&mut live,&epoch);let newer=PendingPreparedGpu::prepare(candidate,&live,&epoch,5,5,&mut second).unwrap();
     drop(pending);assert_eq!(unsafe{test_rust_abort_count()},4);
     let candidate=make_bound(&mut live,&epoch);assert!(PendingPreparedGpu::prepare(candidate,&live,&epoch,5,5,&mut gpu).is_err());

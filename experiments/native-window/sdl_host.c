@@ -112,6 +112,9 @@ uint64_t host_stage_project_gpu(const ProjectImageInput *images,uint32_t image_c
     void *candidate=surface_stage_project(surfaces,count,images,image_count,draws,order,draw_count,points,point_count,revision,frame_revision);if(!candidate)return 0;
     uint64_t token=host_stage_install(&host_project_stage,candidate);if(!token)surface_abort_staged_project(candidate);return token;
 }
+/* Event-thread query of the host slot only. This cannot detect GPU device loss
+ * or validate CPU state, external events, or asynchronous backend errors. */
+int host_project_gpu_pending(uint64_t token){return host_stage_contains(&host_project_stage,token);}
 int host_commit_project_gpu(uint64_t token){
     void *candidate=host_stage_take(&host_project_stage,token);if(!candidate)return 0;
     if(surface_commit_staged_project(candidate))return 1;
