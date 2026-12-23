@@ -108,6 +108,18 @@ pub fn prepare(revision:u64,current:&Inspection,draft:&Draft,path:Option<&Path>)
     assert!(next.points.iter().zip(&before.points).all(|(a,b)|(a.x-b.x).abs()<1e-5));assert_eq!(original.raw(),&p);
     let mut invalid=draft.raw().clone();invalid["objects"][0]["base"]["opacity"]=2.into();assert!(crate::draft_rig_bridge::plan(&p,&invalid).is_err());
  }
+ #[test] fn layer_and_source_edits_do_not_rebuild_or_reset_live_rig(){
+    use crate::project_properties::BindingField;
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=p["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="y = time\nlayer = 0".into();sprite["base"]["layer"]=0.into();p["objects"]=serde_json::json!([sprite]);
+    let bytes=serde_json::to_vec(&p).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();
+    let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=crate::project_playback::ProjectPlayback::new(scene,inspect()).unwrap();
+    let before=live.prepare(0.,Default::default()).unwrap();let id=p["objects"][0]["id"].as_str().unwrap();let mut layer=Draft::new(&p).unwrap();
+    layer.set(id,Field::Layer,2.).unwrap();assert!(prepare(12,&original,&layer,None).is_err());assert_eq!(layer.raw()["objects"][0]["script"],"y = time\nlayer = 2");
+    let mut binding=Draft::new(&p).unwrap();binding.set_binding(id,BindingField::X,"mouse.x").unwrap();assert!(prepare(12,&original,&binding,None).is_err());
+    assert_eq!(binding.raw()["objects"][0]["baseBindings"]["x"],"mouse.x");let next=live.prepare(1.,Default::default()).unwrap();
+    assert!((next.points[0].y-before.points[0].y-1.).abs()<1e-5);assert_eq!(original.raw(),&p);assert!(layer.undo().unwrap());assert_eq!(layer.raw(),&p);assert!(binding.undo().unwrap());assert_eq!(binding.raw(),&p);
+ }
  #[test] fn unsupported_binding_mutation_rejects_without_consuming_draft(){
     let p:serde_json::Value=serde_json::json!({"objects":[{"id":"a","base":{"x":1,"y":2,"rotation":0},"baseBindings":{"x":"mouse.x"}}]});
     let inspection=crate::project_inspect::inspect_reader(serde_json::to_vec(&p).unwrap().as_slice()).unwrap();let mut draft=Draft::new(&p).unwrap();draft.set("a",Field::X,2.).unwrap();
