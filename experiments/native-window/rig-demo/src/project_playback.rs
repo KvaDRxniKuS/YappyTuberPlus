@@ -247,8 +247,9 @@ impl ProjectPlayback {
       {"type":"twitch","name":"twitch","enabled":true,"config":{"source":{"transport":"twitch","mapping":[{"input":"redeem_test","path":"$.payload.event.reward.title","kind":"flag","fallback":1,"holdMs":3000,"rewardMode":"timed-toggle","event":"channel.channel_points_custom_reward_redemption.add","when":{"path":"$.payload.event.reward.title","equals":"Reward"}}]}}}
     ]);
     let bytes=serde_json::to_vec(&p).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();
-    let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut playback=ProjectPlayback::new_with_twitch(scene,inspect()).unwrap();
-    let base=playback.prepare(0.,Default::default()).unwrap();
+    let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut playback=ProjectPlayback::new_with_twitch(scene.clone(),inspect()).unwrap();
+    let mut transferred=ProjectPlayback::new_with_twitch(scene,inspect()).unwrap();transferred.blink=playback.blink.clone();
+    let base=playback.prepare(0.,Default::default()).unwrap();transferred.prepare(0.,Default::default()).unwrap();
     let id=p["objects"][0]["id"].as_str().unwrap();let x=p["objects"][0]["base"]["x"].as_f64().unwrap();
     let mut draft=Draft::new(&p).unwrap();draft.set(id,Field::X,x+5.).unwrap();let stage=draft_scene_stage::prepare(7,&original,&draft,None).unwrap().unwrap();
     playback.set_manual("mode",1.).unwrap();
@@ -257,12 +258,18 @@ impl ProjectPlayback {
     playback.sample_microphone(&[0.1;1024],0.1,48000.).unwrap();
     playback.ingest_vtube(0,br#"{"Rotation":{"x":20}}"#,0.1).unwrap();
     playback.ingest_twitch_bytes(0,br#"{"payload":{"event":{"reward":{"title":"Reward"}}}}"#,0.1).unwrap();
+    transferred.set_manual("mode",1.).unwrap();transferred.sample_mouse(&MouseSample{x:100.,y:50.,..Default::default()},&screen);
+    transferred.sample_microphone(&[0.1;1024],0.1,48000.).unwrap();transferred.ingest_vtube(0,br#"{"Rotation":{"x":20}}"#,0.1).unwrap();
+    transferred.ingest_twitch_bytes(0,br#"{"payload":{"event":{"reward":{"title":"Reward"}}}}"#,0.1).unwrap();
+    let candidate=transferred.begin_speculative_edit(7,&stage).unwrap().render(&transferred,7,1.,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&transferred,7).unwrap();
+    let (_gpu,published)=apply_cpu_for_test(candidate,&mut transferred,7).unwrap();
     let a=playback.begin_speculative_edit(7,&stage).unwrap().render(&playback,7,1.,Default::default()).unwrap();
     let b=playback.begin_speculative_edit(7,&stage).unwrap().render(&playback,7,1.,Default::default()).unwrap();
     assert!((a.frame().points[0].y-b.frame().points[0].y).abs()<1e-5);
     let live=playback.prepare(1.,Default::default()).unwrap();
     assert!(!a.is_current(&playback,7));assert!((a.frame().points[0].x-live.points[0].x-5.).abs()<1e-5);
     assert!((a.frame().points[0].y-live.points[0].y).abs()<1e-5);
+    assert!((published.points[0].x-live.points[0].x-5.).abs()<1e-5);assert!((published.points[0].y-live.points[0].y).abs()<1e-5);
     assert!((live.points[0].y-base.points[0].y-25.).abs()<1e-5,"{}",live.points[0].y-base.points[0].y);
     // Speculation retains the exact post-tick adapter/RNG and rig state, not
     // just its pixels. Compare a later sample and sequence with live state.
@@ -275,6 +282,9 @@ impl ProjectPlayback {
     let mut candidate_motion=a.next_motion.fork().unwrap();let mut live_motion=playback.motion.fork().unwrap();
     let cf=candidate_motion.tick(1.05,inputs.clone()).unwrap();let lf=live_motion.tick(1.05,inputs).unwrap();
     assert_eq!(cf.seq,lf.seq);assert_eq!(cf.time,lf.time);assert_eq!(cf.objects[id]["y"],lf.objects[id]["y"]);
+    let next_live=playback.prepare(1.05,Default::default()).unwrap();let next_transferred=transferred.prepare(1.05,Default::default()).unwrap();
+    assert!((next_transferred.points[0].x-next_live.points[0].x-5.).abs()<1e-5);assert!((next_transferred.points[0].y-next_live.points[0].y).abs()<1e-5);
+    assert_eq!(project(&transferred.blink,&transferred.vtube,&transferred.twitch),project(&playback.blink,&playback.vtube,&playback.twitch));
     assert_eq!(original.raw(),&p);
  }
  // A CPU-only experiment: deliberately compiled only in tests. It is NOT a
