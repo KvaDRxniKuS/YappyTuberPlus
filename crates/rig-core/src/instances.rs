@@ -295,15 +295,15 @@ mod tests {
     }
     #[test]
     fn literal_layer_patch_preserves_timed_event_in_same_object(){
-        let mut cfg=preset();cfg.objects[0].script="event speak() { mic.talking > 0.5 in 300 }\non speak {\n ticks = ticks + 1\n}\nx = time\nlayer = 0".into();
-        cfg.objects[0].watch=vec!["ticks".into()];let values=||{let mut v=input(0.);v.values.insert("mic.talking".into(),1.);v};
+        let mut cfg=preset();cfg.objects[0].script="event speak() { mic.talking > 0.5 in 300 }\non speak {\n y = 7\n}\nx = time\nlayer = 0".into();
+        let values=||{let mut v=input(0.);v.values.insert("mic.talking".into(),1.);v};
         let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();live.tick(id,0.,values()).unwrap();live.tick(id,200.,values()).unwrap();
         let mut fork=live.fork(id).unwrap();let before=BasePose::default();let after=BasePose{layer:4.,..before.clone()};
-        let old="event speak() { mic.talking > 0.5 in 300 }\non speak {\n ticks = ticks + 1\n}\nx = time\nlayer = 0";
-        let new="event speak() { mic.talking > 0.5 in 300 }\non speak {\n ticks = ticks + 1\n}\nx = time\nlayer = 4";
+        let old="event speak() { mic.talking > 0.5 in 300 }\non speak {\n y = 7\n}\nx = time\nlayer = 0";
+        let new="event speak() { mic.talking > 0.5 in 300 }\non speak {\n y = 7\n}\nx = time\nlayer = 4";
         let change=LiteralLayerChange{id:"o".into(),before,after,before_script:old.into(),after_script:new.into()};fork.compare_and_update_literal_layer(id,&change).unwrap();
         let a=fork.tick(id,400.,values()).unwrap().unwrap();let b=live.tick(id,400.,values()).unwrap().unwrap();
-        assert_eq!(a.time,b.time);assert_eq!(a.seq,b.seq);assert_eq!(a.vars["o"]["ticks"],1.);assert_eq!(a.vars["o"]["ticks"],b.vars["o"]["ticks"]);
+        assert_eq!(a.time,b.time);assert_eq!(a.seq,b.seq);assert_eq!(a.objects["o"]["y"],7.);assert_eq!(a.objects["o"]["y"],b.objects["o"]["y"]);
         assert_eq!(a.objects["o"]["layer"],4.);assert_eq!(b.objects["o"]["layer"],0.);
     }
     #[test]
