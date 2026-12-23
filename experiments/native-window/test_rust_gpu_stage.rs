@@ -1,7 +1,7 @@
 //! Manual Windows diagnostic: Rust draft payload -> SDL host -> real GPU.
 //! Two to four short-lived windows; never opens or changes a user project.
 #[path="gpu_host_stager.rs"] mod gpu_host_stager;
-use native_window_rig_demo::{draft_gpu_transaction::{PendingGpu,PendingPreparedGpu,HostBoundEdit,HostEpoch,GpuStager},draft_scene_stage,project_properties::{Draft,Field},project_playback::{ProjectPlayback,GuardedGpuPayload},static_project::{Draw,StaticProject}};
+use native_window_rig_demo::{draft_gpu_transaction::{PendingGpu,PendingPreparedGpu,HostBoundEdit,HistoryBoundEdit,HostEpoch,GpuStager},draft_scene_stage,project_properties::{Draft,Field},project_playback::{ProjectPlayback,GuardedGpuPayload},static_project::{Draw,StaticProject}};
 use std::{ffi::{c_char,c_int,CStr},rc::Rc};
 #[repr(C)] struct ImageInput {rgba:*const u8,width:u32,height:u32}
 unsafe extern "C" {
@@ -72,6 +72,19 @@ fn run()->Result<(),String>{
     let candidate=make_bound(&mut live,&epoch)?;
     if PendingPreparedGpu::prepare(candidate,&live,&epoch,3,3,&mut third).is_ok(){return Err("host accepted overlapping preflighted candidates".into());}
     drop(newer);
+    // History-aware staging: the project bytes may be identical even when an
+    // intervening edit/undo changed redo history. This remains cancel-only and
+    // checks no coordinated publication or asynchronous GPU errors.
+    let source=Draft::new(&raw)?;let history=draft_scene_stage::prepare_action(3,&original,&source,draft_scene_stage::DraftAction::Set{id,field:Field::X,value:x+5.},None)?.ok_or("no history candidate")?;
+    let mut aba=source.clone();aba.set(id,Field::X,x+1.)?;aba.undo()?;
+    if aba.raw()!=source.raw() || history.is_current(&aba,3){return Err("history ABA not detected".into());}
+    if HistoryBoundEdit::begin(&history,&aba,3,&epoch,&mut live).is_ok(){return Err("stale history accepted".into());}
+    let edit=HistoryBoundEdit::begin(&history,&source,3,&epoch,&mut live)?;let candidate=edit.prepare(&source,&epoch,&live,1.,Default::default())?;
+    let pending=candidate.stage_gpu(&source,&live,&epoch,5,5,&mut gpu)?;
+    if !pending.is_current(&source,&live,3,&epoch) || pending.is_current(&aba,&live,3,&epoch){return Err("history guard failed during GPU stage".into());}
+    pending.cancel();
+    let pending=PendingGpu::prepare(make(&mut live)?,&live,3,6,6,&mut gpu)?;pending.cancel();
+    eprintln!("History-bound CPU/GPU staging test: OK");
     let frame=live.prepare(1.,Default::default())?;
     if (frame.points[0].x-baseline.points[0].x).abs()>0.0001 || original.raw()!=&raw{return Err("live scene changed during staging".into());}
     eprintln!("Rust SDL GPU staging test: OK");eprintln!("Host-bound CPU/GPU staging test: OK");
