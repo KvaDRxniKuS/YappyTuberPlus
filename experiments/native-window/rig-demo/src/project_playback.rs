@@ -372,10 +372,11 @@ impl ProjectPlayback {
     live.preview_visibility().select_index(ai);live.preview_visibility().toggle_index(bi);let first=live.prepare(0.,Default::default()).unwrap();let initial_y=first.points[scene.draws[ai].first as usize].y;
     let mut draft=Draft::new(&raw).unwrap();
     for (step,expected) in [(1,vec![b,a]),(2,vec![a,b]),(3,vec![b,a])] {
-        match step {1=>assert!(draft.set(a,Field::Layer,2.).unwrap()),2=>assert!(draft.undo().unwrap()),_=>assert!(draft.redo().unwrap())};
-        let source=live.inspection.clone();let revision=100+step;let stage=draft_scene_stage::prepare(revision,&source,&draft,None).unwrap().unwrap();
-        let candidate=live.begin_speculative_edit(revision,&stage).unwrap().render(&live,revision,step as f64,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,revision).unwrap();
-        let (_gpu,frame)=apply_cpu_for_test(candidate,&mut live,revision).unwrap();
+        let action=match step {1=>draft_scene_stage::DraftAction::Set{id:a,field:Field::Layer,value:2.},2=>draft_scene_stage::DraftAction::Undo,_=>draft_scene_stage::DraftAction::Redo};
+        let source=live.inspection.clone();let revision=100+step;let staged=draft_scene_stage::prepare_action(revision,&source,&draft,action,None).unwrap().unwrap();
+        assert_eq!(draft.raw(),source.raw());
+        let candidate=live.begin_speculative_edit(revision,&staged.scene).unwrap().render(&live,revision,step as f64,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,revision).unwrap();
+        let (_gpu,frame)=apply_cpu_for_test(candidate,&mut live,revision).unwrap();draft=staged.draft;
         let ids:Vec<_>=frame.order.iter().map(|i|live.scene.draw_ids[*i as usize].as_str()).collect();assert_eq!(ids,expected);
         let ai=live.scene.draw_ids.iter().position(|v|v==a).unwrap();let bi=live.scene.draw_ids.iter().position(|v|v==b).unwrap();
         assert_eq!(live.visibility.selected_id(&live.scene),Some(a));assert!(live.visibility.item(bi).unwrap().1);assert_eq!(frame.points[live.scene.draws[bi].first as usize].color[3],0.);

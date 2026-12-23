@@ -66,9 +66,46 @@ pub fn prepare(revision:u64,current:&Inspection,draft:&Draft,path:Option<&Path>)
     let order=AnimatedOrder::compile(&scene,&inspection)?;
     Ok(Some(StagedScene{revision,changes,layer_change,inspection,scene,meshes,masks,order}))
 }
+/// A proposed history transition and its CPU scene, both isolated from the
+/// caller. They must be published together only after all future CPU/GPU and
+/// host guards succeed; this type does not provide publication or persistence.
+pub struct StagedDraft {pub draft:Draft,pub scene:StagedScene}
+pub enum DraftAction<'a> {Set {id:&'a str,field:crate::project_properties::Field,value:f64},Undo,Redo}
+/// Stage a single draft operation without changing the input draft or its undo
+/// and redo stacks. A history operation is meaningful only against the exact
+/// project currently represented by the draft; refuse stale/divergent input.
+pub fn prepare_action(revision:u64,current:&Inspection,draft:&Draft,action:DraftAction<'_>,path:Option<&Path>)->Result<Option<StagedDraft>,String>{
+    if revision==0{return Err("invalid project revision".into());}
+    if current.raw()!=draft.raw(){return Err("draft does not match current project".into());}
+    let mut next=draft.clone();
+    let changed=match action {
+        DraftAction::Set{id,field,value}=>next.set(id,field,value),
+        DraftAction::Undo=>next.undo(),DraftAction::Redo=>next.redo(),
+    }.map_err(str::to_owned)?;
+    if !changed{return Ok(None);}
+    let scene=prepare(revision,current,&next,path)?.ok_or("history operation produced no scene change")?;
+    Ok(Some(StagedDraft{draft:next,scene}))
+}
 #[cfg(test)] mod tests {
  use super::*;
  use crate::project_properties::Field;
+ #[test] fn staged_actions_preserve_history_on_failure_or_cancellation(){
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["script"]="layer = 0".into();a["base"]["layer"]=0.into();p["objects"]=serde_json::json!([a]);
+    let inspect=|v:&serde_json::Value|crate::project_inspect::inspect_reader(serde_json::to_vec(v).unwrap().as_slice()).unwrap();let original=inspect(&p);
+    let id=p["objects"][0]["id"].as_str().unwrap();let draft=Draft::new(&p).unwrap();
+    assert!(prepare_action(1,&original,&draft,DraftAction::Undo,None).unwrap().is_none());assert!(prepare_action(0,&original,&draft,DraftAction::Undo,None).is_err());
+    assert!(prepare_action(1,&original,&draft,DraftAction::Set{id,field:Field::Layer,value:f64::NAN},None).is_err());
+    let candidate=prepare_action(1,&original,&draft,DraftAction::Set{id,field:Field::Layer,value:2.},None).unwrap().unwrap();
+    assert_eq!(draft.raw(),&p);let mut check=draft.clone();assert!(!check.undo().unwrap());assert!(!check.redo().unwrap());
+    let edited=inspect(candidate.draft.raw());assert!(prepare_action(1,&edited,&draft,DraftAction::Redo,None).is_err());
+    let undone=prepare_action(2,&edited,&candidate.draft,DraftAction::Undo,None).unwrap().unwrap();assert_eq!(undone.draft.raw(),&p);
+    let redone=prepare_action(3,&original,&undone.draft,DraftAction::Redo,None).unwrap().unwrap();assert_eq!(redone.draft.raw(),candidate.draft.raw());
+    assert_eq!(candidate.draft.raw()["objects"][0]["base"]["layer"],2.);
+    let mut bound=p.clone();bound["objects"][0]["baseBindings"]=serde_json::json!({"x":"mouse.x"});let bound_inspection=inspect(&bound);let bound_draft=Draft::new(&bound).unwrap();
+    let x=bound["objects"][0]["base"]["x"].as_f64().unwrap();assert!(prepare_action(4,&bound_inspection,&bound_draft,DraftAction::Set{id,field:Field::X,value:x+1.},None).is_err());
+    assert_eq!(bound_draft.raw(),&bound);let mut check=bound_draft.clone();assert!(!check.undo().unwrap());
+ }
  #[test] fn builds_candidate_without_disturbing_active_motion_and_checks_revision(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
     let mut item=p["objects"][0].clone();item.as_object_mut().unwrap().remove("artMesh");item["script"]="x = time".into();p["objects"]=serde_json::json!([item]);
