@@ -3,8 +3,8 @@
 use rig_core::InputValues;
 use serde_json::Value;
 use std::collections::HashSet;
-struct Output {key:String,period:f64,hold:f64,jitter:f64,min:f64,max:f64,next:f64,until:f64,rng:u32}
-pub struct BlinkInputs {outputs:Vec<Output>}
+#[derive(Clone)] struct Output {key:String,period:f64,hold:f64,jitter:f64,min:f64,max:f64,next:f64,until:f64,rng:u32}
+#[derive(Clone)] pub struct BlinkInputs {outputs:Vec<Output>}
 fn valid_name(s:&str)->bool {let mut i=s.bytes();i.next().is_some_and(|c|c.is_ascii_lowercase()||c==b'_')&&i.all(|c|c.is_ascii_lowercase()||c.is_ascii_digit()||c==b'_')}
 fn finite(o:&Value,k:&str,default:f64)->f64{o.get(k).and_then(Value::as_f64).filter(|v|v.is_finite()).unwrap_or(default)}
 fn hash(s:&str)->u32 {let mut v=2166136261u32;for c in s.encode_utf16(){v=(v ^ c as u32).wrapping_mul(16777619);}v}

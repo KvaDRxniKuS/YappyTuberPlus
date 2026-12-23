@@ -21,10 +21,13 @@ pub struct SpeculativeEdit<'a> {guard:PlaybackGuard<'a>,motion:ProjectMotion}
 pub struct SpeculativeFrame<'a> {guard:PlaybackGuard<'a>,frame:crate::draft_scene_stage::StagedFrame}
 impl<'a> SpeculativeEdit<'a> {
     pub fn is_current(&self,playback:&ProjectPlayback,revision:u64)->bool{self.guard.matches(playback,revision)}
-    /// Inputs are supplied by the caller, not sampled from the live adapters.
-    /// This is therefore CPU-only and is not sufficient for publication.
+    /// Resolve the same next-tick adapter inputs on independent snapshots.
+    /// The caller still supplies the same external inputs and time that would be
+    /// given to prepare; unconsumed host queues and wall time need their own
+    /// guard. Adapter state from this calculation is not published.
     pub fn render(mut self,playback:&ProjectPlayback,revision:u64,now:f64,inputs:InputValues)->Result<SpeculativeFrame<'a>,String>{
         if !self.guard.matches(playback,revision){return Err("stale playback candidate".into());}
+        let inputs=playback.speculative_inputs(now,inputs)?;
         let frame=self.motion.tick(now,inputs)?;
         let frame=self.guard.stage.render_frame(&playback.scene,&playback.visibility,&frame)?;
         Ok(SpeculativeFrame{guard:self.guard,frame})
@@ -92,6 +95,17 @@ impl ProjectPlayback {
         let mut motion=self.motion.fork()?;motion.compare_and_update_bases(&stage.changes)?;
         let token=self.speculation.get_or_insert_with(||Rc::new(())).clone();
         Ok(SpeculativeEdit{guard:PlaybackGuard{token,revision,stage},motion})
+    }
+    /// Mirrors prepare's input order, without advancing live adapter state.
+    /// Pending external packets are not part of this snapshot.
+    fn speculative_inputs(&self,now:f64,mut inputs:InputValues)->Result<InputValues,String>{
+        if !now.is_finite() || now<0. || self.last_time.is_some_and(|t|now<t) {return Err("animation: invalid or backward time".into());}
+        inputs.values.extend(self.mouse_values.values.clone());
+        self.manual.apply(&mut inputs);self.loudness.apply(&mut inputs);self.viseme.apply(&mut inputs);
+        for mut tracker in self.vtube.clone(){tracker.apply(now,&mut inputs)?;}
+        for mut twitch in self.twitch.clone(){twitch.apply(now,&mut inputs)?;}
+        self.blink.clone().apply(now*1000.,&mut inputs)?;
+        Ok(inputs)
     }
     pub fn property_lines(&self)->Vec<String>{crate::project_properties::lines(self.inspection.raw(),self.visibility.selected_id(&self.scene))}
     pub fn mask_image(&self,index:u32)->Option<&crate::project_images::Image>{self.masks.image(index)}
@@ -172,6 +186,39 @@ impl ProjectPlayback {
     let old=playback.begin_speculative_edit(42,&stage).unwrap();playback.invalidate_speculation();
     let fresh=playback.begin_speculative_edit(42,&stage).unwrap();assert!(!old.is_current(&playback,42));assert!(fresh.is_current(&playback,42));
     assert_eq!(original.raw(),&raw);
+ }
+ #[test] fn speculative_frame_samples_live_adapters_without_advancing_them(){
+    use crate::{draft_scene_stage,project_properties::{Draft,Field},mouse_input::{MouseSample,Rect,Screen}};
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=p["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");
+    sprite["script"]="y = mode.value + cursor.x + mic.talking + auto.blink + vts.head_x + twitch.redeem_test".into();p["objects"]=serde_json::json!([sprite]);
+    p["modules"]=serde_json::json!([
+      {"type":"manual","name":"mode","enabled":true,"config":{"mode":"enum","states":[{"name":"idle"},{"name":"walk"}]}},
+      {"type":"mouse","name":"cursor","enabled":true,"config":{"space":"monitor","monitor":"0","offsetX":0,"offsetY":0,"buttons":[]}},
+      {"type":"loudness","name":"mic","enabled":true,"source":"live","config":{"deviceId":"default"}},
+      {"type":"autoblink","name":"auto","enabled":true,"config":{"outputs":[{"name":"blink","period":1000,"hold":100,"jitter":0,"min":0,"max":1,"seed":42}]}},
+      {"type":"vtuberstudio","name":"vts","enabled":true,"config":{"source":{"transport":"vtuberstudio","trackerStaleMs":3000,"mapping":[{"input":"head_x","path":"$.head.rx","min":-90,"max":90}]}}},
+      {"type":"twitch","name":"twitch","enabled":true,"config":{"source":{"transport":"twitch","mapping":[{"input":"redeem_test","path":"$.payload.event.reward.title","kind":"flag","fallback":1,"holdMs":3000,"rewardMode":"timed-toggle","event":"channel.channel_points_custom_reward_redemption.add","when":{"path":"$.payload.event.reward.title","equals":"Reward"}}]}}}
+    ]);
+    let bytes=serde_json::to_vec(&p).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();
+    let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut playback=ProjectPlayback::new_with_twitch(scene,inspect()).unwrap();
+    let base=playback.prepare(0.,Default::default()).unwrap();
+    let id=p["objects"][0]["id"].as_str().unwrap();let x=p["objects"][0]["base"]["x"].as_f64().unwrap();
+    let mut draft=Draft::new(&p).unwrap();draft.set(id,Field::X,x+5.).unwrap();let stage=draft_scene_stage::prepare(7,&original,&draft,None).unwrap().unwrap();
+    playback.set_manual("mode",1.).unwrap();
+    let rect=Rect{x:0.,y:0.,width:100.,height:100.};let screen=Screen{window:rect,scene:None,monitors:&[(0,true,rect)]};
+    playback.sample_mouse(&MouseSample{x:100.,y:50.,..Default::default()},&screen);
+    playback.sample_microphone(&[0.1;1024],0.1,48000.).unwrap();
+    playback.ingest_vtube(0,br#"{"Rotation":{"x":20}}"#,0.1).unwrap();
+    playback.ingest_twitch_bytes(0,br#"{"payload":{"event":{"reward":{"title":"Reward"}}}}"#,0.1).unwrap();
+    let a=playback.begin_speculative_edit(7,&stage).unwrap().render(&playback,7,1.,Default::default()).unwrap();
+    let b=playback.begin_speculative_edit(7,&stage).unwrap().render(&playback,7,1.,Default::default()).unwrap();
+    assert!((a.frame().points[0].y-b.frame().points[0].y).abs()<1e-5);
+    let live=playback.prepare(1.,Default::default()).unwrap();
+    assert!(!a.is_current(&playback,7));assert!((a.frame().points[0].x-live.points[0].x-5.).abs()<1e-5);
+    assert!((a.frame().points[0].y-live.points[0].y).abs()<1e-5);
+    assert!((live.points[0].y-base.points[0].y-25.).abs()<1e-5,"{}",live.points[0].y-base.points[0].y);
+    assert_eq!(original.raw(),&p);
  }
  #[test] fn preview_visibility_survives_ticks_without_changing_rig_or_inspection(){
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();

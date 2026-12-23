@@ -8,9 +8,9 @@ use std::collections::{HashMap,HashSet,VecDeque};
 const LIMIT:usize=400;
 const TTL:f64=120.;
 #[derive(Clone)] struct Condition {path:String,equals:Option<String>,contains:Option<String>,ignore_case:bool}
-struct Rule {input:String,path:String,condition:Option<Condition>,min:Option<f64>,max:Option<f64>,fallback:Option<f64>,count:bool,hold:f64,toggle:u8,meta:InputMeta}
-struct TextConfig {path:String,author:Option<String>,input:String,history:usize,retain:f64}
-pub struct TwitchEvents {name:String,rules:Vec<Rule>,disabled:HashSet<String>,values:HashMap<String,f64>,counts:HashMap<String,f64>,holds:HashMap<String,f64>,marks:HashMap<String,VecDeque<(f64,f64)>>,text:Option<TextConfig>,lines:VecDeque<(f64,TextLine)>,clock:f64}
+#[derive(Clone)] struct Rule {input:String,path:String,condition:Option<Condition>,min:Option<f64>,max:Option<f64>,fallback:Option<f64>,count:bool,hold:f64,toggle:u8,meta:InputMeta}
+#[derive(Clone)] struct TextConfig {path:String,author:Option<String>,input:String,history:usize,retain:f64}
+#[derive(Clone)] pub struct TwitchEvents {name:String,rules:Vec<Rule>,disabled:HashSet<String>,values:HashMap<String,f64>,counts:HashMap<String,f64>,holds:HashMap<String,f64>,marks:HashMap<String,VecDeque<(f64,f64)>>,text:Option<TextConfig>,lines:VecDeque<(f64,TextLine)>,clock:f64}
 fn ident(s:&str)->bool {let mut b=s.bytes();b.next().is_some_and(|x|x.is_ascii_lowercase()||x==b'_')&&b.all(|x|x.is_ascii_lowercase()||x.is_ascii_digit()||x==b'_')}
 fn path(v:&Value,key:&str)->Result<String,String>{let p=v.get(key).and_then(Value::as_str).map(str::trim).filter(|s|s.starts_with("$.")&&s[2..].split('.').all(|p|!p.is_empty()&&p.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_'))).ok_or_else(||format!("Twitch: unsupported {key} path"))?;Ok(p.into())}
 fn read<'a>(v:&'a Value,path:&str)->Option<&'a Value>{let mut v=v;for key in path[2..].split('.') {v=v.get(key)?;}Some(v)}
