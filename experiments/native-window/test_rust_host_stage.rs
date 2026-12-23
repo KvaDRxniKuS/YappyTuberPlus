@@ -1,7 +1,7 @@
 //! Integration test: real Rust candidate -> SDL host -> fake GPU.
 //! Dummy windows, no user project, physical GPU or editor publication.
 #[path="gpu_host_stager.rs"] mod gpu_host_stager;
-use native_window_rig_demo::{draft_gpu_transaction::{PendingGpu,PendingPreparedGpu,HostEpoch,HostBoundEdit,GpuStager},draft_scene_stage,project_properties::{Draft,Field},project_playback::ProjectPlayback};
+use native_window_rig_demo::{draft_gpu_transaction::{PendingGpu,PendingPreparedGpu,HostEpoch,HostBoundEdit,HistoryBoundEdit,GpuStager},draft_scene_stage,project_properties::{Draft,Field},project_playback::ProjectPlayback};
 use std::rc::Rc;
 unsafe extern "C" {
     fn test_rust_host_start()->i32;fn test_rust_host_add()->u32;fn test_rust_host_end();
@@ -54,6 +54,17 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
     drop(pending);assert_eq!(unsafe{test_rust_abort_count()},4);
     let candidate=make_bound(&mut live,&epoch);assert!(PendingPreparedGpu::prepare(candidate,&live,&epoch,5,5,&mut gpu).is_err());
     drop(newer);assert_eq!(unsafe{test_rust_abort_count()},5);
+    // History-aware preflight through the real SDL host and fake GPU. A draft
+    // can return to identical JSON after undo while retaining different redo
+    // history; such an ABA candidate must not reach or remain current on GPU.
+    let source_draft=Draft::new(&raw).unwrap();let staged_history=draft_scene_stage::prepare_action(3,&original,&source_draft,draft_scene_stage::DraftAction::Set{id,field:Field::X,value:x+5.},None).unwrap().unwrap();
+    let mut aba=source_draft.clone();aba.set(id,Field::X,x+1.).unwrap();aba.undo().unwrap();assert_eq!(aba.raw(),source_draft.raw());
+    let start=unsafe{test_rust_stage_count()};assert!(HistoryBoundEdit::begin(&staged_history,&aba,3,&epoch,&mut live).is_err());assert_eq!(unsafe{test_rust_stage_count()},start);
+    let edit=HistoryBoundEdit::begin(&staged_history,&source_draft,3,&epoch,&mut live).unwrap();let candidate=edit.prepare(&source_draft,&epoch,&live,1.,Default::default()).unwrap();
+    assert!(candidate.stage_gpu(&aba,&live,&epoch,8,8,&mut gpu).is_err());assert_eq!(unsafe{test_rust_stage_count()},start);
+    let edit=HistoryBoundEdit::begin(&staged_history,&source_draft,3,&epoch,&mut live).unwrap();let candidate=edit.prepare(&source_draft,&epoch,&live,1.,Default::default()).unwrap();
+    let pending=candidate.stage_gpu(&source_draft,&live,&epoch,8,8,&mut gpu).unwrap();assert!(pending.is_current(&source_draft,&live,3,&epoch));assert!(!pending.is_current(&aba,&live,3,&epoch));
+    drop(pending);assert_eq!(unsafe{test_rust_abort_count()},6);assert_eq!(source_draft.raw(),&raw);
     let last=live.prepare(1.,Default::default()).unwrap();assert_eq!(last.points[0].color[3],0.);assert_eq!(last.points[0].x,first.points[0].x);assert_eq!(original.raw(),&raw);
     // Test-only direct token use, not a CPU/GPU publication API. The fake GPU
     // stores borrowed pointers after commit and validates them on every window
@@ -63,7 +74,7 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
     assert_eq!(unsafe{test_rust_commit_count()},1);assert_eq!(unsafe{test_rust_active_valid()},1);
     let next=make(&mut live);let token=gpu.stage(next.payload(),7,7).unwrap();unsafe{test_rust_commit_fail(1)};
     assert_eq!(unsafe{host_commit_project_gpu(token)},0);assert_eq!(unsafe{host_commit_project_gpu(token)},0);unsafe{test_rust_commit_fail(0)};
-    assert_eq!(unsafe{test_rust_commit_count()},1);assert_eq!(unsafe{test_rust_active_valid()},1);assert_eq!(unsafe{test_rust_abort_count()},6);
+    assert_eq!(unsafe{test_rust_commit_count()},1);assert_eq!(unsafe{test_rust_active_valid()},1);assert_eq!(unsafe{test_rust_abort_count()},7);
     let token=gpu.stage(next.payload(),7,7).unwrap();assert_eq!(unsafe{host_commit_project_gpu(token)},1);assert_eq!(unsafe{test_rust_active_valid()},1);
     drop(active);assert_eq!(unsafe{test_rust_active_valid()},1);
     host.close();assert_eq!(unsafe{test_rust_surface_count()},0);drop(next);
