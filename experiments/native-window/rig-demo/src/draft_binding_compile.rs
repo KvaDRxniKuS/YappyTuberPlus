@@ -25,6 +25,41 @@ pub fn compile_empty_root(object:&Value)->Result<CompiledBinding,String>{
     let expression=if field=="layer"{watch.clone()}else if multiplicative{format!("(1) * (({value}) / ({base}))")}else{format!("(0) + (({value}) - ({base}))")};
     Ok(CompiledBinding{script:format!("\n{field} = {expression}\n{watch} = {source}"),watch})
 }
+/// A restarted synthetic CPU preview, never a replacement for live playback.
+/// Its generated script exists only in `scene`/`frame` preparation, not in
+/// the authored draft. The history guard does not cover host, inputs or time.
+pub struct BindingPreview {
+    draft:crate::project_properties::Draft,source:crate::project_properties::DraftCheckpoint,revision:u64,
+    pub scene:std::rc::Rc<crate::static_project::StaticProject>,pub frame:crate::project_playback::PreparedFrame,
+}
+impl BindingPreview {
+    pub fn draft(&self)->&crate::project_properties::Draft{&self.draft}
+    pub fn is_current(&self,draft:&crate::project_properties::Draft,revision:u64)->bool{revision==self.revision && self.source.is_current(draft)}
+}
+/// Compile one draft binding into an entirely new synthetic CPU playback.
+/// This intentionally restarts rig/clock and cannot be published into an
+/// existing playback. Unsupported other bindings/modules remain errors in the
+/// normal ProjectPlayback constructor; no saved project or live state is used.
+pub fn preview(revision:u64,current:&crate::project_inspect::Inspection,draft:&crate::project_properties::Draft,id:&str,field:crate::project_properties::BindingField,source:&str,inputs:rig_core::InputValues,path:Option<&std::path::Path>)->Result<Option<BindingPreview>,String>{
+    if revision==0{return Err("invalid project revision".into());}
+    if current.raw()!=draft.raw(){return Err("draft does not match current project".into());}
+    let checkpoint=draft.checkpoint();let mut next=draft.clone();
+    if !next.set_binding(id,field,source).map_err(str::to_owned)?{return Ok(None);}
+    let mut synthetic=next.raw().clone();
+    let objects=synthetic.get_mut("objects").and_then(Value::as_array_mut).ok_or("missing objects")?;
+    let object=objects.iter_mut().find(|o|o.get("id").and_then(Value::as_str)==Some(id)).ok_or("missing target")?;
+    let compiled=compile_empty_root(object)?;let object=object.as_object_mut().ok_or("invalid target")?;
+    object.insert("script".into(),compiled.script.into());object.remove("baseBindings");
+    let watches=object.entry("watch").or_insert_with(||Value::Array(Vec::new())).as_array_mut().ok_or("invalid watch list")?;
+    if !watches.iter().all(Value::is_string){return Err("invalid watch list".into());}
+    if !watches.iter().any(|v|v.as_str()==Some(compiled.watch.as_str())){watches.push(compiled.watch.into());}
+    let json=serde_json::to_vec(&synthetic).map_err(|e|format!("synthetic binding JSON: {e}"))?;
+    let inspect=crate::project_inspect::inspect_reader(json.as_slice()).map_err(|e|format!("synthetic binding inspection: {e:?}"))?;
+    let scene=std::rc::Rc::new(crate::static_project::from_inspection_at(&inspect,path)?);
+    let mut playback=crate::project_playback::ProjectPlayback::new(scene.clone(),inspect)?;
+    let frame=playback.prepare(0.,inputs)?;
+    Ok(Some(BindingPreview{draft:next,source:checkpoint,revision,scene,frame}))
+}
 #[cfg(test)] mod tests {
     use super::*;
     use rig_core::{instances::Instances,InputValues,RigPreset};
@@ -47,6 +82,21 @@ pub fn compile_empty_root(object:&Value)->Result<CompiledBinding,String>{
             let (actual,watched)=eval(field,base,input);assert!((actual-frame_value).abs()<1e-8,"{field}: {actual}");assert_eq!(watched,input);
             let output=match field {"sizeX"|"sizeY"|"opacity"=>base*actual,"layer"=>actual,_=>base+actual};assert!((output-composed).abs()<1e-8,"{field}: {output}");
         }
+    }
+    #[test] fn restarted_binding_preview_stays_isolated_and_checks_draft_history(){
+        use crate::project_properties::{BindingField,Draft};
+        let mut raw:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+        let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="".into();raw["objects"]=serde_json::json!([sprite]);
+        let bytes=serde_json::to_vec(&raw).unwrap();let current=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let source_scene=crate::static_project::from_inspection(&current).unwrap();
+        let id=raw["objects"][0]["id"].as_str().unwrap();let x=raw["objects"][0]["base"]["x"].as_f64().unwrap();let draft=Draft::new(&raw).unwrap();let mut inputs=InputValues::default();inputs.values.insert("mouse.x".into(),x+12.);
+        let candidate=preview(8,&current,&draft,id,BindingField::X,"mouse.x",inputs,None).unwrap().unwrap();
+        assert!((candidate.frame.points[0].x-source_scene.geometry.triangles[0].x-12.).abs()<1e-5);assert_eq!(candidate.draft().raw()["objects"][0]["baseBindings"]["x"],"mouse.x");
+        assert_eq!(candidate.draft().raw()["objects"][0]["script"],"");assert_eq!(draft.raw(),&raw);assert_eq!(current.raw(),&raw);assert!(candidate.is_current(&draft,8));assert!(!candidate.is_current(&draft,9));
+        let mut aba=draft.clone();aba.set(id,crate::project_properties::Field::X,x+1.).unwrap();aba.undo().unwrap();assert_eq!(aba.raw(),draft.raw());assert!(!candidate.is_current(&aba,8));
+        assert!(preview(0,&current,&draft,id,BindingField::X,"mouse.x",Default::default(),None).is_err());
+        assert!(preview(8,&current,&draft,id,BindingField::X,"not a source",Default::default(),None).is_err());assert_eq!(draft.raw(),&raw);
+        let mut authored=raw.clone();authored["objects"][0]["script"]="x = time".into();let bytes=serde_json::to_vec(&authored).unwrap();let inspect=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let authored_draft=Draft::new(&authored).unwrap();
+        assert!(preview(8,&inspect,&authored_draft,id,BindingField::X,"mouse.x",Default::default(),None).is_err());assert_eq!(authored_draft.raw(),&authored);
     }
     #[test] fn isolated_binding_drives_fixture_geometry_without_editing_project(){
         use crate::project_properties::{BindingField,Draft};
