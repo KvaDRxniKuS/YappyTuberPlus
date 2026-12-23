@@ -1,0 +1,82 @@
+//! Cancellation-only bridge between a guarded CPU payload and a GPU stager.
+//! No commit is exposed here: publication also requires a CPU state handoff,
+//! external input/time guards and an owner retained by all active surfaces.
+use crate::{draft_gpu_payload::GpuPayload,project_playback::{GuardedGpuPayload,ProjectPlayback}};
+
+/// Staging must return an owned handle on success and leave no candidate alive
+/// on failure. Implementations must copy image descriptors/bytes synchronously;
+/// the payload remains alive through abort, and its draw/order buffers may be
+/// borrowed by the backend during that period. Only the host's event thread may
+/// touch its windows. Async GPU errors/device loss require separate handling.
+pub trait GpuStager {
+    type Token;
+    fn stage(&mut self,payload:&GpuPayload,revision:u64,frame_revision:u64)->Result<Self::Token,String>;
+    fn abort(&mut self,token:Self::Token);
+}
+/// Keeps the CPU payload alive until the backend aborts. It is deliberately
+/// impossible to commit through this type until coordinated publication exists.
+pub struct PendingGpu<'scene,'backend,B:GpuStager> {
+    payload:GuardedGpuPayload<'scene>,backend:&'backend mut B,token:Option<B::Token>,revision:u64,
+}
+impl<'scene,'backend,B:GpuStager> PendingGpu<'scene,'backend,B> {
+    pub fn prepare(payload:GuardedGpuPayload<'scene>,playback:&ProjectPlayback,source_revision:u64,
+                   gpu_revision:u64,frame_revision:u64,backend:&'backend mut B)->Result<Self,String>{
+        if !payload.is_current(playback,source_revision){return Err("stale playback candidate".into());}
+        if gpu_revision==0 || frame_revision==0{return Err("invalid GPU revision".into());}
+        let token=backend.stage(payload.payload(),gpu_revision,frame_revision)?;
+        // The stager itself must not mutate playback; still recheck the guard
+        // before returning, so future backends can conservatively invalidate.
+        if !payload.is_current(playback,source_revision){backend.abort(token);return Err("stale playback candidate".into());}
+        Ok(Self{payload,backend,token:Some(token),revision:source_revision})
+    }
+    pub fn is_current(&self,playback:&ProjectPlayback,revision:u64)->bool{
+        revision==self.revision && self.payload.is_current(playback,revision)
+    }
+    pub fn payload(&self)->&GpuPayload{self.payload.payload()}
+    pub fn cancel(self){} // Drop aborts before releasing the CPU buffers.
+}
+impl<B:GpuStager> Drop for PendingGpu<'_,'_,B>{
+    fn drop(&mut self){if let Some(token)=self.token.take(){self.backend.abort(token);}}
+}
+#[cfg(test)] mod tests {
+ use super::*;
+ use crate::{draft_scene_stage,project_properties::{Draft,Field},project_playback::ProjectPlayback};
+ use std::{cell::RefCell,rc::Rc};
+ #[derive(Default)] struct Log {staged:usize,aborted:usize,draw_first:u32,order_first:u32}
+ struct Fake {log:Rc<RefCell<Log>>,fail:bool}
+ struct Token {draws:*const crate::static_project::Draw,order:*const u32}
+ impl GpuStager for Fake {
+    type Token=Token;
+    fn stage(&mut self,payload:&GpuPayload,_revision:u64,_frame_revision:u64)->Result<Token,String>{
+        self.log.borrow_mut().staged+=1;if self.fail{return Err("injected failure".into());}
+        Ok(Token{draws:payload.draws().as_ptr(),order:payload.order().as_ptr()})
+    }
+    fn abort(&mut self,token:Token){
+        // Mirrors the host: arrays must still be alive when the GPU candidate
+        // is aborted, even if all other owners of its scene have been dropped.
+        let mut log=self.log.borrow_mut();log.aborted+=1;
+        unsafe {log.draw_first=(*token.draws).first;log.order_first=*token.order;}
+    }
+ }
+ #[test] fn staging_error_staleness_and_drop_never_publish_or_dangle(){
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="y = time".into();raw["objects"]=serde_json::json!([sprite]);
+    let bytes=serde_json::to_vec(&raw).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();
+    let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=ProjectPlayback::new(scene,inspect()).unwrap();
+    let first=live.prepare(0.,Default::default()).unwrap();let id=raw["objects"][0]["id"].as_str().unwrap();let x=raw["objects"][0]["base"]["x"].as_f64().unwrap();
+    let mut draft=Draft::new(&raw).unwrap();draft.set(id,Field::X,x+5.).unwrap();let stage=draft_scene_stage::prepare(9,&original,&draft,None).unwrap().unwrap();
+    let make=|live:&mut ProjectPlayback|live.begin_speculative_edit(9,&stage).unwrap().render(live,9,1.,Default::default()).unwrap().into_gpu_payload().unwrap();
+    let log=Rc::new(RefCell::new(Log::default()));let mut gpu=Fake{log:log.clone(),fail:true};
+    let payload=make(&mut live);assert!(PendingGpu::prepare(payload,&live,9,2,2,&mut gpu).is_err());assert_eq!(log.borrow().staged,1);assert_eq!(log.borrow().aborted,0);
+    gpu.fail=false;let stale=make(&mut live);live.invalidate_speculation();
+    assert!(PendingGpu::prepare(stale,&live,9,2,2,&mut gpu).is_err());assert_eq!(log.borrow().staged,1);
+    let payload=make(&mut live);assert!(PendingGpu::prepare(payload,&live,9,0,2,&mut gpu).is_err());assert_eq!(log.borrow().staged,1);
+    let payload=make(&mut live);let pending=PendingGpu::prepare(payload,&live,9,2,2,&mut gpu).unwrap();
+    assert!(pending.is_current(&live,9));assert!(!pending.is_current(&live,10));assert_eq!(pending.payload().order(),[0]);
+    live.preview_visibility().toggle_index(0);assert!(!pending.is_current(&live,9));pending.cancel();
+    assert_eq!(log.borrow().aborted,1);assert_eq!(log.borrow().draw_first,0);assert_eq!(log.borrow().order_first,0);
+    let payload=make(&mut live);{let _pending=PendingGpu::prepare(payload,&live,9,2,2,&mut gpu).unwrap();}
+    assert_eq!(log.borrow().aborted,2);let last=live.prepare(1.,Default::default()).unwrap();
+    assert_eq!(last.points[0].color[3],0.);assert_eq!(first.points[0].x,last.points[0].x);assert_eq!(original.raw(),&raw);
+ }
+}
