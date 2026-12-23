@@ -7,6 +7,7 @@ use std::{path::Path,rc::Rc};
 pub struct StagedScene {
     revision:u64,
     pub changes:Vec<BaseChange>,
+    pub layer_change:Option<rig_core::instances::LiteralLayerChange>,
     pub inspection:Inspection,
     pub scene:Rc<StaticProject>,
     pub meshes:AnimatedMeshes,
@@ -39,8 +40,10 @@ impl StagedScene {
     /// Project revisions must be unique for every replacement, including a
     /// reopen of identical content; equal poses alone cannot distinguish ABA.
     pub fn matches_source(&self,current_revision:u64,current:&Inspection)->bool {
-        current_revision!=0 && current_revision==self.revision &&
-          draft_rig_bridge::plan(current.raw(),self.inspection.raw()).is_ok_and(|p|p==self.changes)
+        current_revision!=0 && current_revision==self.revision && match &self.layer_change {
+          Some(layer)=>draft_rig_bridge::plan_literal_layer(current.raw(),self.inspection.raw()).is_ok_and(|p|p==*layer),
+          None=>draft_rig_bridge::plan(current.raw(),self.inspection.raw()).is_ok_and(|p|p==self.changes),
+        }
     }
 }
 /// Builds independent CPU resources, without consuming or updating the live
@@ -48,15 +51,20 @@ impl StagedScene {
 /// preserve clock/input state by itself; this function cannot publish anything.
 pub fn prepare(revision:u64,current:&Inspection,draft:&Draft,path:Option<&Path>)->Result<Option<StagedScene>,String> {
     if revision==0{return Err("invalid project revision".into());}
-    let changes=draft_rig_bridge::plan(current.raw(),draft.raw())?;
-    if changes.is_empty(){return Ok(None);}
+    let (changes,layer_change)=match draft_rig_bridge::plan(current.raw(),draft.raw()) {
+        Ok(changes)=>(changes,None),
+        Err(base_error)=>match draft_rig_bridge::plan_literal_layer(current.raw(),draft.raw()) {
+            Ok(layer)=>(Vec::new(),Some(layer)),Err(_)=>return Err(base_error),
+        },
+    };
+    if changes.is_empty() && layer_change.is_none(){return Ok(None);}
     let json=serde_json::to_vec(draft.raw()).map_err(|e|format!("draft JSON: {e}"))?;
     let inspection=crate::project_inspect::inspect_reader(json.as_slice()).map_err(|e|format!("draft inspection: {e:?}"))?;
     let scene=Rc::new(crate::static_project::from_inspection_at(&inspection,path)?);
     let meshes=AnimatedMeshes::compile(&inspection)?;
     let masks=AnimatedMasks::compile(&scene,&inspection)?;
     let order=AnimatedOrder::compile(&scene,&inspection)?;
-    Ok(Some(StagedScene{revision,changes,inspection,scene,meshes,masks,order}))
+    Ok(Some(StagedScene{revision,changes,layer_change,inspection,scene,meshes,masks,order}))
 }
 #[cfg(test)] mod tests {
  use super::*;
@@ -108,10 +116,26 @@ pub fn prepare(revision:u64,current:&Inspection,draft:&Draft,path:Option<&Path>)
     assert!(next.points.iter().zip(&before.points).all(|(a,b)|(a.x-b.x).abs()<1e-5));assert_eq!(original.raw(),&p);
     let mut invalid=draft.raw().clone();invalid["objects"][0]["base"]["opacity"]=2.into();assert!(crate::draft_rig_bridge::plan(&p,&invalid).is_err());
  }
+ #[test] fn literal_layer_speculates_order_while_preserving_live_frame_and_time(){
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut a=p["objects"][0].clone();let mut b=p["objects"][1].clone();a.as_object_mut().unwrap().remove("artMesh");b.as_object_mut().unwrap().remove("artMesh");
+    a["script"]="y = time\nlayer = 0".into();a["base"]["layer"]=0.into();b["script"]="layer = 1".into();b["base"]["layer"]=1.into();p["objects"]=serde_json::json!([a,b]);
+    let bytes=serde_json::to_vec(&p).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();
+    let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=crate::project_playback::ProjectPlayback::new(scene.clone(),inspect()).unwrap();
+    let ids=|order:&[u32],scene:&crate::static_project::StaticProject|order.iter().map(|i|scene.draw_ids[*i as usize].clone()).collect::<Vec<_>>();
+    let before=live.prepare(0.,Default::default()).unwrap();let a_id=p["objects"][0]["id"].as_str().unwrap().to_owned();let b_id=p["objects"][1]["id"].as_str().unwrap().to_owned();
+    assert_eq!(ids(&before.order,&scene),[a_id.clone(),b_id.clone()]);let mut draft=Draft::new(&p).unwrap();draft.set(&a_id,Field::Layer,2.).unwrap();
+    let stage=prepare(33,&original,&draft,None).unwrap().unwrap();assert!(stage.layer_change.is_some());assert!(stage.changes.is_empty());assert!(stage.matches_source(33,&original));assert!(!stage.matches_source(34,&original));
+    let frame=live.begin_speculative_edit(33,&stage).unwrap().render(&live,33,1.,Default::default()).unwrap();assert_eq!(ids(&frame.frame().order,&stage.scene),[b_id.clone(),a_id.clone()]);
+    assert!((frame.frame().points[0].y-before.points[0].y-1.).abs()<1e-5);
+    let ready=frame.into_gpu_payload().unwrap().prepare_cpu(&live,33).unwrap();assert!(ready.is_current(&live,33));
+    let after=live.prepare(1.,Default::default()).unwrap();assert!(!ready.is_current(&live,33));assert_eq!(ids(&after.order,&scene),[a_id,b_id]);assert!((after.points[0].y-before.points[0].y-1.).abs()<1e-5);
+    assert_eq!(original.raw(),&p);
+ }
  #[test] fn layer_and_source_edits_do_not_rebuild_or_reset_live_rig(){
     use crate::project_properties::BindingField;
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
-    let mut sprite=p["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="y = time\nlayer = 0".into();sprite["base"]["layer"]=0.into();p["objects"]=serde_json::json!([sprite]);
+    let mut sprite=p["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="y = time\nlayer = time".into();sprite["base"]["layer"]=0.into();p["objects"]=serde_json::json!([sprite]);
     let bytes=serde_json::to_vec(&p).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();
     let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=crate::project_playback::ProjectPlayback::new(scene,inspect()).unwrap();
     let before=live.prepare(0.,Default::default()).unwrap();let id=p["objects"][0]["id"].as_str().unwrap();let mut layer=Draft::new(&p).unwrap();

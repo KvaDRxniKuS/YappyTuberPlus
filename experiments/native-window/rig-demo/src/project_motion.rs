@@ -55,6 +55,7 @@ impl ProjectMotion {
     /// Rig-only base update; this does not update scene geometry or GPU state.
     pub fn update_bases(&mut self,updates:&[rig_core::BaseUpdate])->Result<(),String>{self.instances.update_bases(self.id,updates).map_err(|e|format!("rig base update: {e:?}"))}
     pub fn compare_and_update_bases(&mut self,changes:&[rig_core::instances::BaseChange])->Result<(),String>{self.instances.compare_and_update_bases(self.id,changes).map_err(|e|format!("rig base update: {e:?}"))}
+    pub fn compare_and_update_literal_layer(&mut self,change:&rig_core::instances::LiteralLayerChange)->Result<(),String>{self.instances.compare_and_update_literal_layer(self.id,change).map_err(|e|format!("rig layer update: {e:?}"))}
     pub fn pause(&mut self)->Result<(),String>{self.instances.pause(self.id).map_err(|e|format!("rig pause: {e:?}"))}
     pub fn play(&mut self)->Result<(),String>{self.instances.play(self.id).map_err(|e|format!("rig play: {e:?}"))}
     pub fn tick(&mut self,now:f64,inputs:InputValues)->Result<Frame,String> {

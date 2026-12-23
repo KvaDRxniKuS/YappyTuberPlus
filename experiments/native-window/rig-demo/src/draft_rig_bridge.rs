@@ -39,6 +39,36 @@ pub fn plan(before:&Value,after:&Value)->Result<Vec<BaseChange>,String>{
     }
     Ok(updates)
 }
+/// Restrictive single-object literal-layer plan. No changes to other objects,
+/// bindings, metadata or other base fields are accepted. Script shape is
+/// checked here and the compiled expression is checked again on the rig fork.
+pub fn plan_literal_layer(before:&Value,after:&Value)->Result<rig_core::instances::LiteralLayerChange,String>{
+    let left=before.as_object().ok_or("invalid previous project")?;let right=after.as_object().ok_or("invalid candidate project")?;
+    if !same_except(left,right,"objects"){return Err("project metadata changed".into());}
+    let old=left.get("objects").and_then(Value::as_array).ok_or("missing previous objects")?;
+    let new=right.get("objects").and_then(Value::as_array).ok_or("missing candidate objects")?;
+    if old.len()!=new.len(){return Err("object count changed".into());}
+    let mut ids=HashSet::new();let mut result=None;
+    for (a,b) in old.iter().zip(new) {
+        let a=a.as_object().ok_or("invalid object")?;let b=b.as_object().ok_or("invalid object")?;
+        let id=a.get("id").and_then(Value::as_str).filter(|v|!v.is_empty()).ok_or("invalid object id")?;
+        if !ids.insert(id){return Err("duplicate object id".into());}if a==b{continue;}
+        if result.is_some(){return Err("multiple objects changed".into());}
+        if a.iter().filter(|(k,_)|!matches!(k.as_str(),"base"|"script")).any(|(k,v)|b.get(k)!=Some(v)) ||
+           b.iter().filter(|(k,_)|!matches!(k.as_str(),"base"|"script")).any(|(k,v)|a.get(k)!=Some(v)){return Err("non-layer object data changed".into());}
+        let old_base=a.get("base").and_then(Value::as_object).ok_or("missing previous base")?;
+        let new_base=b.get("base").and_then(Value::as_object).ok_or("missing candidate base")?;
+        if old_base.len()!=new_base.len() || !same_except(old_base,new_base,"layer") || !old_base.contains_key("layer") || !new_base.contains_key("layer"){return Err("non-layer base changed".into());}
+        let before:BasePose=serde_json::from_value(Value::Object(old_base.clone())).map_err(|_|"invalid previous base")?;
+        let after:BasePose=serde_json::from_value(Value::Object(new_base.clone())).map_err(|_|"invalid candidate base")?;
+        let mut only_layer=before.clone();only_layer.layer=after.layer;if only_layer!=after{return Err("non-layer base changed".into());}
+        let before_script=a.get("script").and_then(Value::as_str).ok_or("missing previous script")?;
+        let after_script=b.get("script").and_then(Value::as_str).ok_or("missing candidate script")?;
+        rig_core::instances::validate_literal_layer_scripts(before_script,after_script,after.layer).map_err(|e|format!("unsupported layer script: {e:?}"))?;
+        result=Some(rig_core::instances::LiteralLayerChange{id:id.to_owned(),before,after,before_script:before_script.to_owned(),after_script:after_script.to_owned()});
+    }
+    result.ok_or_else(||"no layer change".into())
+}
 #[cfg(test)] mod tests {
  use super::*;
  use crate::project_properties::{Draft,Field};

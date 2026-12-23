@@ -42,8 +42,14 @@ struct Instance {
 /// One conservative numeric layer edit; arbitrary script edits and source
 /// bindings are deliberately unsupported. The caller must still coordinate
 /// playback, scene, GPU, external inputs, windows and project revision.
-#[derive(Clone,Debug)] pub struct LiteralLayerChange {
+#[derive(Clone,Debug,PartialEq)] pub struct LiteralLayerChange {
     pub id:String,pub before:BasePose,pub after:BasePose,pub before_script:String,pub after_script:String,
+}
+
+/// Validate the narrow text shape before allocating scene/GPU candidates.
+/// The compiled rig is rechecked again when the change is applied to a fork.
+pub fn validate_literal_layer_scripts(before:&str,after:&str,value:f64)->Result<(),Error>{
+    crate::literal_layer::prepare(before,after,value).map(|_|()).map_err(|e|Error::InvalidBaseUpdate(e.into()))
 }
 
 #[derive(Default)]

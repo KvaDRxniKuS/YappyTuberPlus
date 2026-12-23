@@ -149,6 +149,7 @@ impl ProjectPlayback {
     pub fn begin_speculative_edit<'a>(&mut self,revision:u64,stage:&'a crate::draft_scene_stage::StagedScene)->Result<SpeculativeEdit<'a>,String>{
         if !stage.matches_source(revision,&self.inspection){return Err("stale project candidate".into());}
         let mut motion=self.motion.fork()?;motion.compare_and_update_bases(&stage.changes)?;
+        if let Some(layer)=&stage.layer_change {motion.compare_and_update_literal_layer(layer)?;}
         let token=self.speculation.get_or_insert_with(||Rc::new(())).clone();
         Ok(SpeculativeEdit{guard:PlaybackGuard{token,revision,stage},motion})
     }
