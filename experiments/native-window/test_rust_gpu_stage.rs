@@ -1,7 +1,7 @@
 //! Manual Windows diagnostic: Rust draft payload -> SDL host -> real GPU.
-//! Two/three short-lived windows; never opens or changes a user project.
+//! Two to four short-lived windows; never opens or changes a user project.
 #[path="gpu_host_stager.rs"] mod gpu_host_stager;
-use native_window_rig_demo::{draft_gpu_transaction::PendingGpu,draft_scene_stage,project_properties::{Draft,Field},project_playback::ProjectPlayback,static_project::{Draw,StaticProject}};
+use native_window_rig_demo::{draft_gpu_transaction::{PendingGpu,PendingPreparedGpu,HostBoundEdit,HostEpoch},draft_scene_stage,project_properties::{Draft,Field},project_playback::ProjectPlayback,static_project::{Draw,StaticProject}};
 use std::{ffi::{c_char,c_int,CStr},rc::Rc};
 #[repr(C)] struct ImageInput {rgba:*const u8,width:u32,height:u32}
 unsafe extern "C" {
@@ -48,8 +48,24 @@ fn run()->Result<(),String>{
     let mut third=gpu_host_stager::SdlGpuStager;
     if PendingGpu::prepare(make(&mut live)?,&live,3,2,2,&mut third).is_ok(){return Err("host accepted overlapping GPU candidates".into());}
     drop(newer);
+    // The newer path also preflights CPU mask cache and binds the external
+    // host epoch before inputs are sampled. Invalidation is explicit here;
+    // the application's real events are not wired to this experimental path.
+    let mut epoch=HostEpoch::new();
+    let make_bound=|live:&mut ProjectPlayback,epoch:&HostEpoch|->Result<_,String>{HostBoundEdit::begin(epoch,live,3,&stage)?.prepare(epoch,live,1.,Default::default())};
+    let stale=make_bound(&mut live,&epoch)?;epoch.invalidate();
+    if PendingPreparedGpu::prepare(stale,&live,&epoch,3,3,&mut gpu).is_ok(){return Err("stale host-bound candidate accepted".into());}
+    let candidate=make_bound(&mut live,&epoch)?;let pending=PendingPreparedGpu::prepare(candidate,&live,&epoch,3,3,&mut gpu)?;
+    if !pending.is_current(&live,3,&epoch){return Err("prepared candidate unexpectedly stale".into());}
+    epoch.invalidate();if pending.is_current(&live,3,&epoch){return Err("host invalidation not observed".into());}
+    let d=unsafe{host_open_child()};if d==0{return Err("fourth window creation failed".into());}initialize_view(d,&scene)?;
+    let candidate=make_bound(&mut live,&epoch)?;let newer=PendingPreparedGpu::prepare(candidate,&live,&epoch,3,3,&mut second)?;
+    drop(pending); // stale token cannot abort the newly staged candidate
+    let candidate=make_bound(&mut live,&epoch)?;
+    if PendingPreparedGpu::prepare(candidate,&live,&epoch,3,3,&mut third).is_ok(){return Err("host accepted overlapping preflighted candidates".into());}
+    drop(newer);
     let frame=live.prepare(1.,Default::default())?;
     if (frame.points[0].x-baseline.points[0].x).abs()>0.0001 || original.raw()!=&raw{return Err("live scene changed during staging".into());}
-    eprintln!("Rust SDL GPU staging test: OK");Ok(())
+    eprintln!("Rust SDL GPU staging test: OK");eprintln!("Host-bound CPU/GPU staging test: OK");Ok(())
 }
 fn main(){if let Err(e)=run(){eprintln!("Rust SDL GPU staging test FAILED: {e}");std::process::exit(1);}}
