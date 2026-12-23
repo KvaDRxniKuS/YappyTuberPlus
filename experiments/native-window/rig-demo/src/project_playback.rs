@@ -19,6 +19,13 @@ impl PlaybackGuard<'_> {
 pub struct SpeculativeEdit<'a> {guard:PlaybackGuard<'a>,motion:ProjectMotion}
 /// A speculative result remains bound to its live source and exact scene.
 pub struct SpeculativeFrame<'a> {guard:PlaybackGuard<'a>,frame:crate::draft_scene_stage::StagedFrame}
+/// Owner for arrays borrowed by GPU staging and later by the active surfaces.
+pub struct GuardedGpuPayload<'a> {guard:PlaybackGuard<'a>,payload:crate::draft_gpu_payload::GpuPayload}
+impl GuardedGpuPayload<'_> {
+    pub fn is_current(&self,playback:&ProjectPlayback,revision:u64)->bool{self.guard.matches(playback,revision)}
+    pub fn payload(&self)->&crate::draft_gpu_payload::GpuPayload{&self.payload}
+}
+
 impl<'a> SpeculativeEdit<'a> {
     pub fn is_current(&self,playback:&ProjectPlayback,revision:u64)->bool{self.guard.matches(playback,revision)}
     /// Resolve the same next-tick adapter inputs on independent snapshots.
@@ -33,9 +40,15 @@ impl<'a> SpeculativeEdit<'a> {
         Ok(SpeculativeFrame{guard:self.guard,frame})
     }
 }
-impl SpeculativeFrame<'_> {
+impl<'a> SpeculativeFrame<'a> {
     pub fn is_current(&self,playback:&ProjectPlayback,revision:u64)->bool{self.guard.matches(playback,revision)}
     pub fn frame(&self)->&crate::draft_scene_stage::StagedFrame{&self.frame}
+    /// Prepares CPU buffers only. The guard must be rechecked immediately
+    /// before any GPU commit; the host must also guard time/queues/windows.
+    pub fn into_gpu_payload(self)->Result<GuardedGpuPayload<'a>,String>{
+        let payload=crate::draft_gpu_payload::GpuPayload::build(self.guard.stage,self.frame)?;
+        Ok(GuardedGpuPayload{guard:self.guard,payload})
+    }
 }
 
 pub struct ProjectPlayback {speculation:Option<Rc<()>>,scene:Rc<StaticProject>,inspection:Inspection,visibility:crate::preview_visibility::PreviewVisibility,meshes:AnimatedMeshes,motion:ProjectMotion,masks:AnimatedMasks,order:AnimatedOrder,blink:BlinkInputs,manual:ManualInputs,loudness:LoudnessInputs,viseme:VisemeInputs,vtube:Vec<VtubeInput>,twitch:Vec<TwitchEvents>,mouse:MouseInputs,mouse_values:InputValues,last_time:Option<f64>}
@@ -168,7 +181,9 @@ impl ProjectPlayback {
     let other_candidate=other.begin_speculative_edit(42,&stage).unwrap();assert!(!candidate.is_current(&other,42));assert!(!other_candidate.is_current(&playback,42));
     let frame=candidate.render(&playback,42,1.,Default::default()).unwrap();
     assert!(frame.is_current(&playback,42));assert!((frame.frame().points[0].x-before.points[0].x-5.).abs()<1e-5);
-    let next=playback.prepare(1.,Default::default()).unwrap();assert!(!frame.is_current(&playback,42));
+    let gpu=playback.begin_speculative_edit(42,&stage).unwrap().render(&playback,42,1.,Default::default()).unwrap().into_gpu_payload().unwrap();
+    assert!(gpu.is_current(&playback,42));assert_eq!(gpu.payload().order(),[0]);
+    let next=playback.prepare(1.,Default::default()).unwrap();assert!(!frame.is_current(&playback,42));assert!(!gpu.is_current(&playback,42));
     assert!((next.points[0].x-before.points[0].x).abs()<1e-5);
     let stale=playback.begin_speculative_edit(42,&stage).unwrap();playback.preview_visibility().toggle_index(0);
     assert!(!stale.is_current(&playback,42));assert!(stale.render(&playback,42,2.,Default::default()).is_err());
