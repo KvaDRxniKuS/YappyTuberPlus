@@ -60,15 +60,21 @@ fn set_layer_script(script:&str,value:f64)->String{
     if !found{lines.push(format!("layer = {value}"));}lines.join("\n")
 }
 #[derive(Clone)] struct Change {objects:Vec<Mutation>}
-#[derive(Clone)] pub struct Draft {root:Value,undo:Vec<Change>,redo:Vec<Change>}
+#[derive(Clone)] pub struct Draft {root:Value,undo:Vec<Change>,redo:Vec<Change>,history_token:std::rc::Rc<()>}
+/// Identity of a draft history, including its undo/redo stacks. Equal JSON is
+/// not enough: undo followed by redo can restore bytes but change the history.
+pub struct DraftCheckpoint {token:std::rc::Rc<()>}
+impl DraftCheckpoint {pub fn is_current(&self,draft:&Draft)->bool{std::rc::Rc::ptr_eq(&self.token,&draft.history_token)}}
 impl Draft {
     pub fn new(root:&Value)->Result<Self,&'static str>{
         let objects=root.get("objects").and_then(Value::as_array).ok_or("missing objects")?;
         let mut ids=std::collections::HashSet::new();
         for o in objects {let id=o.get("id").and_then(Value::as_str).filter(|s|!s.is_empty()).ok_or("invalid id")?;if !ids.insert(id){return Err("duplicate id");}}
-        Ok(Self{root:root.clone(),undo:Vec::new(),redo:Vec::new()})
+        Ok(Self{root:root.clone(),undo:Vec::new(),redo:Vec::new(),history_token:std::rc::Rc::new(())})
     }
     pub fn raw(&self)->&Value {&self.root}
+    pub fn checkpoint(&self)->DraftCheckpoint{DraftCheckpoint{token:self.history_token.clone()}}
+    fn invalidate_checkpoint(&mut self){self.history_token=std::rc::Rc::new(());}
     fn write(&mut self,c:&Change,forward:bool)->Result<(),&'static str>{
         // Validate every original base before writing any of them.
         let objects=self.root.get("objects").and_then(Value::as_array).ok_or("missing objects")?;
@@ -132,7 +138,7 @@ impl Draft {
             let bindings=obj.get("baseBindings").cloned();changes.push(Mutation{id:obj["id"].as_str().ok_or("invalid id")?.to_owned(),before:Value::Object(before.clone()),after,before_bindings:bindings.clone(),after_bindings:bindings,before_script:obj.get("script").cloned(),after_script:obj.get("script").cloned()});
         }
         let change=Change{objects:changes};self.write(&change,true)?;
-        self.undo.push(change);if self.undo.len()>128{self.undo.remove(0);}self.redo.clear();Ok(true)
+        self.undo.push(change);if self.undo.len()>128{self.undo.remove(0);}self.redo.clear();self.invalidate_checkpoint();Ok(true)
     }
     /// Set a source name as in Inspector/baseValue + setBaseBinding. This is
     /// draft-only: live binding compilation and playback publication are not
@@ -151,10 +157,10 @@ impl Draft {
         // so even group descendants remain unchanged for this operation.
         let script=target.get("script").cloned();
         let change=Change{objects:vec![Mutation{id:id.to_owned(),before,after,before_bindings,after_bindings,before_script:script.clone(),after_script:script}]};
-        self.write(&change,true)?;self.undo.push(change);if self.undo.len()>128{self.undo.remove(0);}self.redo.clear();Ok(true)
+        self.write(&change,true)?;self.undo.push(change);if self.undo.len()>128{self.undo.remove(0);}self.redo.clear();self.invalidate_checkpoint();Ok(true)
     }
-    pub fn undo(&mut self)->Result<bool,&'static str>{let Some(c)=self.undo.last().cloned() else{return Ok(false);};self.write(&c,false)?;self.undo.pop();self.redo.push(c);Ok(true)}
-    pub fn redo(&mut self)->Result<bool,&'static str>{let Some(c)=self.redo.last().cloned() else{return Ok(false);};self.write(&c,true)?;self.redo.pop();self.undo.push(c);Ok(true)}
+    pub fn undo(&mut self)->Result<bool,&'static str>{let Some(c)=self.undo.last().cloned() else{return Ok(false);};self.write(&c,false)?;self.undo.pop();self.redo.push(c);self.invalidate_checkpoint();Ok(true)}
+    pub fn redo(&mut self)->Result<bool,&'static str>{let Some(c)=self.redo.last().cloned() else{return Ok(false);};self.write(&c,true)?;self.redo.pop();self.undo.push(c);self.invalidate_checkpoint();Ok(true)}
 }
 
 #[cfg(test)] mod tests {

@@ -69,7 +69,12 @@ pub fn prepare(revision:u64,current:&Inspection,draft:&Draft,path:Option<&Path>)
 /// A proposed history transition and its CPU scene, both isolated from the
 /// caller. They must be published together only after all future CPU/GPU and
 /// host guards succeed; this type does not provide publication or persistence.
-pub struct StagedDraft {pub draft:Draft,pub scene:StagedScene}
+pub struct StagedDraft {pub draft:Draft,pub scene:StagedScene,source_history:crate::project_properties::DraftCheckpoint,source_revision:u64}
+impl StagedDraft {
+    /// Only the draft/revision guard. Playback, host and GPU each require their
+    /// own final checks, and publication remains intentionally unimplemented.
+    pub fn is_current(&self,draft:&Draft,revision:u64)->bool{revision==self.source_revision && self.source_history.is_current(draft)}
+}
 pub enum DraftAction<'a> {Set {id:&'a str,field:crate::project_properties::Field,value:f64},Undo,Redo}
 /// Stage a single draft operation without changing the input draft or its undo
 /// and redo stacks. A history operation is meaningful only against the exact
@@ -77,14 +82,14 @@ pub enum DraftAction<'a> {Set {id:&'a str,field:crate::project_properties::Field
 pub fn prepare_action(revision:u64,current:&Inspection,draft:&Draft,action:DraftAction<'_>,path:Option<&Path>)->Result<Option<StagedDraft>,String>{
     if revision==0{return Err("invalid project revision".into());}
     if current.raw()!=draft.raw(){return Err("draft does not match current project".into());}
-    let mut next=draft.clone();
+    let source_history=draft.checkpoint();let mut next=draft.clone();
     let changed=match action {
         DraftAction::Set{id,field,value}=>next.set(id,field,value),
         DraftAction::Undo=>next.undo(),DraftAction::Redo=>next.redo(),
     }.map_err(str::to_owned)?;
     if !changed{return Ok(None);}
     let scene=prepare(revision,current,&next,path)?.ok_or("history operation produced no scene change")?;
-    Ok(Some(StagedDraft{draft:next,scene}))
+    Ok(Some(StagedDraft{draft:next,scene,source_history,source_revision:revision}))
 }
 #[cfg(test)] mod tests {
  use super::*;
@@ -97,7 +102,9 @@ pub fn prepare_action(revision:u64,current:&Inspection,draft:&Draft,action:Draft
     assert!(prepare_action(1,&original,&draft,DraftAction::Undo,None).unwrap().is_none());assert!(prepare_action(0,&original,&draft,DraftAction::Undo,None).is_err());
     assert!(prepare_action(1,&original,&draft,DraftAction::Set{id,field:Field::Layer,value:f64::NAN},None).is_err());
     let candidate=prepare_action(1,&original,&draft,DraftAction::Set{id,field:Field::Layer,value:2.},None).unwrap().unwrap();
-    assert_eq!(draft.raw(),&p);let mut check=draft.clone();assert!(!check.undo().unwrap());assert!(!check.redo().unwrap());
+    assert_eq!(draft.raw(),&p);assert!(candidate.is_current(&draft,1));assert!(!candidate.is_current(&draft,2));
+    let mut check=draft.clone();assert!(!check.undo().unwrap());assert!(!check.redo().unwrap());assert!(candidate.is_current(&check,1));
+    assert!(check.set(id,Field::Layer,3.).unwrap());assert!(check.undo().unwrap());assert_eq!(check.raw(),draft.raw());assert!(!candidate.is_current(&check,1));assert!(candidate.is_current(&draft,1));
     let edited=inspect(candidate.draft.raw());assert!(prepare_action(1,&edited,&draft,DraftAction::Redo,None).is_err());
     let undone=prepare_action(2,&edited,&candidate.draft,DraftAction::Undo,None).unwrap().unwrap();assert_eq!(undone.draft.raw(),&p);
     let redone=prepare_action(3,&original,&undone.draft,DraftAction::Redo,None).unwrap().unwrap();assert_eq!(redone.draft.raw(),candidate.draft.raw());
