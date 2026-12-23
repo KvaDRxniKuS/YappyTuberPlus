@@ -78,7 +78,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'rig core tests failed' }
           $rigTestOutput = & cargo test --manifest-path experiments/native-window/rig-demo/Cargo.toml --target x86_64-pc-windows-msvc 2>&1 | Out-String
           if ($LASTEXITCODE -ne 0) {
-            $tail=$rigTestOutput.Substring([Math]::Max(0,$rigTestOutput.Length-16000))
+            $failureStart=$rigTestOutput.IndexOf('failures:')
+            if ($failureStart -ge 0) {$tail=$rigTestOutput.Substring($failureStart)} else {$tail=$rigTestOutput.Substring([Math]::Max(0,$rigTestOutput.Length-3000))}
+            if ($tail.Length -gt 3000) {$tail=$tail.Substring(0,3000)}
             Write-Output ('::error title=Rig demo tests::'+$tail.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'))
             throw 'rig demo tests failed'
           }
