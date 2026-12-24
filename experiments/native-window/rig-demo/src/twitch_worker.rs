@@ -131,6 +131,27 @@ fn spawn<S:Service>(service:S,config:Config)->TwitchWorker{
   for id in ["1","2"]{let WorkerEvent::Notification(bytes)=worker.rx.recv_timeout(Duration::from_secs(3)).unwrap() else{panic!("missing event")};let v:Value=serde_json::from_slice(&bytes).unwrap();assert_eq!(v["metadata"]["message_id"],id);}
   assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::Error(_)));
  }
+ // The transport here is entirely fake: this verifies the worker's queued,
+ // deduplicated notifications through the speculative binding, not Twitch login.
+ #[test] fn mocked_worker_events_invalidate_staged_input_and_disconnect(){
+  use std::rc::Rc;
+  use crate::{draft_scene_stage::{self,DraftAction},project_properties::{Draft,BindingField},project_playback::ProjectPlayback};
+  let mut raw:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+  let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["base"]["x"]=0.into();sprite["script"]="y = time".into();raw["objects"]=serde_json::json!([sprite]);
+  raw["modules"]=serde_json::json!([{"type":"twitch","name":"twitch","enabled":true,"config":{"source":{"transport":"twitch","mapping":[{"event":"channel.cheer","input":"cheer","path":"$.payload.event.bits"}]}}}]);
+  let plan=TwitchPlan::compile(&raw["modules"][0]).unwrap();
+  let welcome=serde_json::json!({"metadata":{"message_type":"session_welcome"},"payload":{"session":{"id":"session","keepalive_timeout_seconds":10}}});
+  let event=serde_json::json!({"metadata":{"message_type":"notification","message_id":"m","subscription_type":"channel.cheer"},"payload":{"subscription":{"id":"sub","type":"channel.cheer"},"event":{"bits":5}}});
+  let worker=spawn(Fake{messages:VecDeque::from([text(welcome),text(event.clone()),text(event),SocketMessage::Closed])},Config{plan,channel:"test".into()});
+  assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::AuthorizationCode(_)));assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::Live));
+  let bytes=serde_json::to_vec(&raw).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut playback=ProjectPlayback::new_with_twitch(scene,inspect()).unwrap();let baseline=playback.prepare(0.,Default::default()).unwrap();
+  let id=raw["objects"][0]["id"].as_str().unwrap();let draft=Draft::new(&raw).unwrap();let stage=draft_scene_stage::prepare_action(27,&original,&draft,DraftAction::SetBinding{id,field:BindingField::X,source:"twitch.cheer"},None).unwrap().unwrap();
+  let stale=playback.begin_speculative_edit(27,stage.scene()).unwrap().render(&playback,27,0.5,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&playback,27).unwrap();
+  let WorkerEvent::Notification(packet)=worker.rx.recv_timeout(Duration::from_secs(3)).unwrap() else{panic!("missing event")};playback.ingest_twitch_bytes(0,&packet,1.).unwrap();assert!(!stale.is_current(&playback,27));drop(stale);
+  let active=playback.begin_speculative_edit(27,stage.scene()).unwrap().render(&playback,27,1.1,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&playback,27).unwrap();assert!((active.frame().points[0].x-baseline.points[0].x-5.).abs()<1e-5);assert!((active.frame().points[0].y-baseline.points[0].y-1.1).abs()<1e-5);
+  assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::Error(_)));playback.disconnect_twitch();assert!(!active.is_current(&playback,27));drop(active);
+  let offline=playback.begin_speculative_edit(27,stage.scene()).unwrap().render(&playback,27,1.2,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&playback,27).unwrap();assert!((offline.frame().points[0].x-baseline.points[0].x).abs()<1e-5);assert!((offline.frame().points[0].y-baseline.points[0].y-1.2).abs()<1e-5);assert_eq!(draft.raw(),&raw);assert_eq!(original.raw(),&raw);
+ }
  #[test] fn cancelled_worker_does_not_continue_authentication(){
   let module=serde_json::json!({"config":{"source":{"transport":"twitch","mapping":[{"event":"channel.cheer"}]}}});let plan=TwitchPlan::compile(&module).unwrap();let fake=Fake{messages:VecDeque::new()};let worker=spawn(fake,Config{plan,channel:"test".into()});
   assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::AuthorizationCode(_)));worker.cancel();assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::Error(_)));

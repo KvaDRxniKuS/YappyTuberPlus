@@ -137,7 +137,13 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
     let draft=Draft::new(&twitch_raw).unwrap();let stage=draft_scene_stage::prepare_action(26,&original,&draft,draft_scene_stage::DraftAction::SetBinding{id,field:BindingField::X,source:"twitch.redeem_test"},None).unwrap().unwrap();
     let edit=HistoryBoundEdit::begin(&stage,&draft,26,&epoch,&mut playback).unwrap();let stale=edit.prepare(&draft,&epoch,&playback,0.05,Default::default()).unwrap();playback.ingest_twitch_bytes(0,br#"{"payload":{"event":{"reward":{"title":"Reward"}}}}"#,0.1).unwrap();let count=unsafe{test_rust_stage_count()};assert!(stale.stage_gpu(&draft,&playback,&epoch,14,14,&mut gpu).is_err());assert_eq!(unsafe{test_rust_stage_count()},count);
     let edit=HistoryBoundEdit::begin(&stage,&draft,26,&epoch,&mut playback).unwrap();let candidate=edit.prepare(&draft,&epoch,&playback,1.,Default::default()).unwrap();let pending=candidate.stage_gpu(&draft,&playback,&epoch,14,14,&mut gpu).unwrap();
-    assert!(pending.is_current(&draft,&playback,26,&epoch));assert!((pending.candidate().frame().points[0].x-baseline.points[0].x-1.).abs()<1e-5);assert!((pending.candidate().frame().points[0].y-baseline.points[0].y-1.).abs()<1e-5);drop(pending);assert_eq!(draft.raw(),&twitch_raw);assert_eq!(unsafe{test_rust_abort_count()},17);
+    assert!(pending.is_current(&draft,&playback,26,&epoch));assert!((pending.candidate().frame().points[0].x-baseline.points[0].x-1.).abs()<1e-5);assert!((pending.candidate().frame().points[0].y-baseline.points[0].y-1.).abs()<1e-5);
+    playback.disconnect_twitch();assert!(!pending.is_current(&draft,&playback,26,&epoch));drop(pending);assert_eq!(unsafe{test_rust_abort_count()},17);
+    let edit=HistoryBoundEdit::begin(&stage,&draft,26,&epoch,&mut playback).unwrap();let candidate=edit.prepare(&draft,&epoch,&playback,1.,Default::default()).unwrap();let pending=candidate.stage_gpu(&draft,&playback,&epoch,15,15,&mut gpu).unwrap();
+    assert!(pending.is_current(&draft,&playback,26,&epoch));assert!((pending.candidate().frame().points[0].x-baseline.points[0].x).abs()<1e-5);assert!((pending.candidate().frame().points[0].y-baseline.points[0].y-1.).abs()<1e-5);drop(pending);assert_eq!(unsafe{test_rust_abort_count()},18);
+    playback.ingest_twitch_bytes(0,br#"{"payload":{"event":{"reward":{"title":"Reward"}}}}"#,0.2).unwrap();
+    let edit=HistoryBoundEdit::begin(&stage,&draft,26,&epoch,&mut playback).unwrap();let candidate=edit.prepare(&draft,&epoch,&playback,1.,Default::default()).unwrap();let pending=candidate.stage_gpu(&draft,&playback,&epoch,16,16,&mut gpu).unwrap();
+    assert!(pending.is_current(&draft,&playback,26,&epoch));assert!((pending.candidate().frame().points[0].x-baseline.points[0].x-1.).abs()<1e-5);drop(pending);assert_eq!(draft.raw(),&twitch_raw);assert_eq!(original.raw(),&twitch_raw);assert_eq!(unsafe{test_rust_abort_count()},19);
     }
     let last=live.prepare(1.,Default::default()).unwrap();assert_eq!(last.points[0].color[3],0.);assert_eq!(last.points[0].x,first.points[0].x);assert_eq!(original.raw(),&raw);
     // Test-only direct token use, not a CPU/GPU publication API. The fake GPU
@@ -148,7 +154,7 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
     assert_eq!(unsafe{test_rust_commit_count()},1);assert_eq!(unsafe{test_rust_active_valid()},1);
     let next=make(&mut live);let token=gpu.stage(next.payload(),7,7).unwrap();unsafe{test_rust_commit_fail(1)};
     assert_eq!(unsafe{host_commit_project_gpu(token)},0);assert_eq!(unsafe{host_commit_project_gpu(token)},0);unsafe{test_rust_commit_fail(0)};
-    assert_eq!(unsafe{test_rust_commit_count()},1);assert_eq!(unsafe{test_rust_active_valid()},1);assert_eq!(unsafe{test_rust_abort_count()},18);
+    assert_eq!(unsafe{test_rust_commit_count()},1);assert_eq!(unsafe{test_rust_active_valid()},1);assert_eq!(unsafe{test_rust_abort_count()},20);
     let token=gpu.stage(next.payload(),7,7).unwrap();assert_eq!(unsafe{host_commit_project_gpu(token)},1);assert_eq!(unsafe{test_rust_active_valid()},1);
     drop(active);assert_eq!(unsafe{test_rust_active_valid()},1);
     host.close();assert_eq!(unsafe{test_rust_surface_count()},0);drop(next);
