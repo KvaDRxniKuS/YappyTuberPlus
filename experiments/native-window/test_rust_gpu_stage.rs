@@ -140,4 +140,14 @@ fn run()->Result<(),String>{
     if original.raw()!=&raw{return Err("project changed during GPU commit diagnostic".into());}
     eprintln!("Rust SDL GPU commit and four-window draw test: OK");Ok(())
 }
-fn main(){if let Err(e)=run(){eprintln!("Rust SDL GPU staging test FAILED: {e}");std::process::exit(1);}}
+fn run_offscreen_guard_test()->Result<(),String>{
+    // Same trusted package, no authored project. Run after SDL windows close;
+    // the offscreen executable can choose a different backend/adapter.
+    let exe=std::env::current_exe().map_err(|e|format!("diagnostic path: {e}"))?;
+    let dir=exe.parent().ok_or("diagnostic directory missing")?;
+    let status=std::process::Command::new(dir.join("test-static-project-gpu.exe"))
+        .current_dir(dir).status().map_err(|e|format!("offscreen diagnostic could not start: {e}"))?;
+    if !status.success(){return Err(format!("offscreen diagnostic failed: {status}"));}
+    eprintln!("GPU resource snapshot guard test: OK");Ok(())
+}
+fn main(){if let Err(e)=run().and_then(|()|run_offscreen_guard_test()){eprintln!("Native GPU diagnostic FAILED: {e}");std::process::exit(1);}}

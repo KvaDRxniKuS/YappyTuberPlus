@@ -69,6 +69,15 @@ int main(int argc,char **argv){
   void *candidate=surface_stage_project(surfaces,2,inputs,3,draws,order,2,all+3*8,6,2,2);assert(candidate);
   uint64_t saved_frame=shared.project_frame_revision;shared.project_frame_revision=99;
   assert(!surface_commit_staged_project(candidate));shared.project_frame_revision=saved_frame;
+  /* Mutate one snapshot field at a time without touching any real GPU object.
+     A rejected commit must retain the candidate for a later abort. */
+  uint32_t saved_count=shared.project_count;shared.project_count=saved_count+1;assert(!surface_commit_staged_project(candidate));shared.project_count=saved_count;
+  uint32_t saved_capacity=shared.project_vertex_capacity;shared.project_vertex_capacity=saved_capacity+1;assert(!surface_commit_staged_project(candidate));shared.project_vertex_capacity=saved_capacity;
+  uint32_t saved_groups=g2.project_group_count;g2.project_group_count=saved_groups+1;assert(!surface_commit_staged_project(candidate));g2.project_group_count=saved_groups;
+  WGPUBindGroupLayout saved_layout=g2.project_layout;g2.project_layout=NULL;assert(!surface_commit_staged_project(candidate));g2.project_layout=saved_layout;
+  WGPUBuffer saved_transform=g2.project_transform;g2.project_transform=NULL;assert(!surface_commit_staged_project(candidate));g2.project_transform=saved_transform;
+  WGPUSampler saved_sampler=g2.text_sampler;g2.text_sampler=NULL;assert(!surface_commit_staged_project(candidate));g2.text_sampler=saved_sampler;
+  WGPUDevice saved_device=g2.device;g2.device=NULL;assert(!surface_commit_staged_project(candidate));g2.device=saved_device;
   assert(shared.project_images==previous_images&&g.project_groups==previous_g&&g2.project_groups==previous_g2);
   surface_abort_staged_project(candidate);
   candidate=surface_stage_project(surfaces,2,inputs,3,draws,order,2,all+3*8,6,2,2);assert(candidate&&surface_commit_staged_project(candidate));
