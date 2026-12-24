@@ -419,7 +419,7 @@ impl ProjectPlayback {
  #[test] fn simulated_mouse_binding_fork_preserves_animation_and_visibility(){
     use crate::{draft_scene_stage::{self,DraftAction},project_properties::{Draft,BindingField}};
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
-    let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="".into();raw["objects"]=serde_json::json!([sprite]);
+    let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="y = time".into();raw["objects"]=serde_json::json!([sprite]);
     let data=serde_json::to_vec(&raw).unwrap();let inspect=||crate::project_inspect::inspect_reader(data.as_slice()).unwrap();let original=inspect();
     let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=ProjectPlayback::new(scene,inspect()).unwrap();
     live.preview_visibility().select_index(0);live.preview_visibility().toggle_index(0);let first=live.prepare(0.,Default::default()).unwrap();
@@ -427,16 +427,16 @@ impl ProjectPlayback {
     let staged=draft_scene_stage::prepare_action(18,&original,&draft,DraftAction::SetBinding{id,field:BindingField::X,source:"mouse.x"},None).unwrap().unwrap();
     assert!(staged.scene().mouse_x_binding.is_some());let mut input=InputValues::default();input.values.insert("mouse.x".into(),x+12.);
     let frame=live.begin_speculative_edit(18,staged.scene()).unwrap().render(&live,18,1.,input.clone()).unwrap();
-    assert!((frame.frame().points[0].x-first.points[0].x-12.).abs()<1e-5);assert_eq!(frame.frame().points[0].color[3],0.);assert_eq!(frame.frame().selection.as_ref().unwrap().0,id);
+    assert!((frame.frame().points[0].x-first.points[0].x-12.).abs()<1e-5);assert!((frame.frame().points[0].y-first.points[0].y-1.).abs()<1e-5);assert_eq!(frame.frame().points[0].color[3],0.);assert_eq!(frame.frame().selection.as_ref().unwrap().0,id);
     let candidate=frame.into_gpu_payload().unwrap().prepare_cpu(&live,18).unwrap();assert!(candidate.is_current(&live,18));assert!(staged.is_current(&draft,18));
-    let (_gpu,frame)=apply_cpu_for_test(candidate,&mut live,18).unwrap();draft=staged.into_draft(&draft,18).unwrap();assert_eq!(draft.raw(),live.inspection.raw());assert_eq!(draft.raw()["objects"][0]["script"],"");assert_eq!(draft.raw()["objects"][0]["baseBindings"]["x"],"mouse.x");
+    let (_gpu,frame)=apply_cpu_for_test(candidate,&mut live,18).unwrap();draft=staged.into_draft(&draft,18).unwrap();assert_eq!(draft.raw(),live.inspection.raw());assert_eq!(draft.raw()["objects"][0]["script"],"y = time");assert_eq!(draft.raw()["objects"][0]["baseBindings"]["x"],"mouse.x");
     assert_eq!(live.last_time,Some(1.));input.values.insert("mouse.x".into(),x+15.);let next=live.prepare(2.,input).unwrap();assert!((next.points[0].x-frame.points[0].x-3.).abs()<1e-5);assert_eq!(next.points[0].color[3],0.);assert_eq!(next.selection.as_ref().unwrap().0,id);
     let source=live.inspection.clone();let undo=draft_scene_stage::prepare_action(19,&source,&draft,DraftAction::Undo,None).unwrap().unwrap();assert!(undo.scene().mouse_x_binding.as_ref().unwrap().remove);
     let mut input=InputValues::default();input.values.insert("mouse.x".into(),x+15.);let candidate=live.begin_speculative_edit(19,undo.scene()).unwrap().render(&live,19,3.,input).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,19).unwrap();
     let (_gpu,undone)=apply_cpu_for_test(candidate,&mut live,19).unwrap();draft=undo.into_draft(&draft,19).unwrap();assert_eq!(draft.raw(),&raw);assert_eq!(draft.raw(),live.inspection.raw());assert!((undone.points[0].x-first.points[0].x).abs()<1e-5);assert_eq!(undone.points[0].color[3],0.);
     let source=live.inspection.clone();let redo=draft_scene_stage::prepare_action(20,&source,&draft,DraftAction::Redo,None).unwrap().unwrap();assert!(!redo.scene().mouse_x_binding.as_ref().unwrap().remove);
     let mut input=InputValues::default();input.values.insert("mouse.x".into(),x+17.);let candidate=live.begin_speculative_edit(20,redo.scene()).unwrap().render(&live,20,4.,input).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,20).unwrap();
-    let (_gpu,redone)=apply_cpu_for_test(candidate,&mut live,20).unwrap();draft=redo.into_draft(&draft,20).unwrap();assert_eq!(draft.raw(),live.inspection.raw());assert!((redone.points[0].x-first.points[0].x-17.).abs()<1e-5);assert_eq!(redone.selection.as_ref().unwrap().0,id);assert_eq!(live.last_time,Some(4.));assert_eq!(original.raw(),&raw);
+    let (_gpu,redone)=apply_cpu_for_test(candidate,&mut live,20).unwrap();draft=redo.into_draft(&draft,20).unwrap();assert_eq!(draft.raw(),live.inspection.raw());assert!((redone.points[0].x-first.points[0].x-17.).abs()<1e-5);assert_eq!(redone.selection.as_ref().unwrap().0,id);assert!((redone.points[0].y-first.points[0].y-4.).abs()<1e-5);assert_eq!(live.last_time,Some(4.));assert_eq!(original.raw(),&raw);
  }
  #[test] fn simulated_cpu_handoff_continues_clock_visibility_and_mask_cache(){
     use crate::{draft_scene_stage,project_properties::{Draft,Field}};

@@ -70,8 +70,8 @@ pub fn plan_literal_layer(before:&Value,after:&Value)->Result<rig_core::instance
     result.ok_or_else(||"no layer change".into())
 }
 /// One constrained binding addition. This plan is still speculative: only an
-/// empty, unparented object with no prior bindings may bind X to mouse.x.
-#[derive(Clone,Debug,PartialEq)] pub struct MouseXBindingChange {pub id:String,pub before:BasePose,pub remove:bool}
+/// block-free, unparented object with no prior bindings or X assignment may bind X to mouse.x.
+#[derive(Clone,Debug,PartialEq)] pub struct MouseXBindingChange {pub id:String,pub before:BasePose,pub old_script:String,pub remove:bool}
 pub fn plan_mouse_x_binding(before:&Value,after:&Value)->Result<MouseXBindingChange,String>{
     let a=before.as_object().ok_or("invalid previous project")?;let b=after.as_object().ok_or("invalid candidate project")?;
     if !same_except(a,b,"objects"){return Err("project metadata changed".into());}
@@ -86,10 +86,11 @@ pub fn plan_mouse_x_binding(before:&Value,after:&Value)->Result<MouseXBindingCha
         if left.get("baseBindings").is_some_and(|v|!v.is_null()&&!v.as_object().is_some_and(|m|m.is_empty())){return Err("prior bindings not supported".into());}
         let bindings=right.get("baseBindings").and_then(Value::as_object).ok_or("missing candidate binding")?;
         if bindings.len()!=1 || bindings.get("x").and_then(Value::as_str)!=Some("mouse.x"){return Err("only X bound to mouse.x is supported".into());}
-        crate::draft_binding_compile::compile_empty_root(&Value::Object(right.clone()))?;
+        crate::draft_binding_compile::compile_append_mouse_x_root(&Value::Object(right.clone()))?;
         let before:BasePose=serde_json::from_value(left.get("base").cloned().ok_or("missing base")?).map_err(|_|"invalid base")?;
         if !before.x.is_finite()||before.x.abs()>1_000_000.{return Err("invalid base X".into());}
-        result=Some(MouseXBindingChange{id:id.into(),before,remove:false});
+        let old_script=left.get("script").and_then(Value::as_str).ok_or("missing script")?.to_owned();
+        result=Some(MouseXBindingChange{id:id.into(),before,old_script,remove:false});
     }
     result.ok_or_else(||"no binding change".into())
 }

@@ -232,5 +232,83 @@
     "watch": [
       "base_bound_layer"
     ]
+  },
+  {
+    "object": {
+      "id": "o",
+      "script": "y = time",
+      "parentId": null,
+      "base": {
+        "x": 10,
+        "y": 0,
+        "rotation": 0,
+        "sizeX": 1,
+        "sizeY": 1,
+        "skewX": 0,
+        "skewY": 0,
+        "opacity": 1,
+        "visible": 1,
+        "layer": 0
+      },
+      "baseBindings": {
+        "x": "mouse.x"
+      }
+    },
+    "script": "y = time\nx = (0) + ((base_bound_x) - (10))\nbase_bound_x = mouse.x",
+    "watch": [
+      "base_bound_x"
+    ]
+  },
+  {
+    "object": {
+      "id": "o",
+      "script": "y = smooth(mouse.y, 100)\nrotation = 7",
+      "parentId": null,
+      "base": {
+        "x": 10,
+        "y": 0,
+        "rotation": 0,
+        "sizeX": 1,
+        "sizeY": 1,
+        "skewX": 0,
+        "skewY": 0,
+        "opacity": 1,
+        "visible": 1,
+        "layer": 0
+      },
+      "baseBindings": {
+        "x": "mouse.x"
+      }
+    },
+    "script": "y = smooth(mouse.y, 100)\nrotation = 7\nx = (0) + ((base_bound_x) - (10))\nbase_bound_x = mouse.x",
+    "watch": [
+      "base_bound_x"
+    ]
+  },
+  {
+    "object": {
+      "id": "o",
+      "script": "// x = ignored\ny = time\n",
+      "parentId": null,
+      "base": {
+        "x": 10,
+        "y": 0,
+        "rotation": 0,
+        "sizeX": 1,
+        "sizeY": 1,
+        "skewX": 0,
+        "skewY": 0,
+        "opacity": 1,
+        "visible": 1,
+        "layer": 0
+      },
+      "baseBindings": {
+        "x": "mouse.x"
+      }
+    },
+    "script": "// x = ignored\ny = time\n\nx = (0) + ((base_bound_x) - (10))\nbase_bound_x = mouse.x",
+    "watch": [
+      "base_bound_x"
+    ]
   }
 ]
