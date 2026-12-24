@@ -88,14 +88,14 @@ fn run()->Result<(),String>{
     // A separate synthetic scene exercises the constrained X <- mouse.x rig
     // fork through real staging and cancellation; it is not a GPU commit or
     // live-editor publication and never opens an authored project.
-    let mut binding_raw=raw.clone();binding_raw["objects"][0]["script"]="".into();let binding_bytes=serde_json::to_vec(&binding_raw).map_err(|e|e.to_string())?;
+    let binding_raw=raw.clone();let binding_bytes=serde_json::to_vec(&binding_raw).map_err(|e|e.to_string())?;
     let binding_inspect=||native_window_rig_demo::project_inspect::inspect_reader(binding_bytes.as_slice()).map_err(|e|format!("inspection: {e:?}"));let binding_original=binding_inspect()?;
     let binding_scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&binding_original)?);let mut binding_live=ProjectPlayback::new(binding_scene,binding_inspect()?)?;let binding_baseline=binding_live.prepare(0.,Default::default())?;
     let binding_draft=Draft::new(&binding_raw)?;let binding_stage=draft_scene_stage::prepare_action(21,&binding_original,&binding_draft,draft_scene_stage::DraftAction::SetBinding{id,field:BindingField::X,source:"mouse.x"},None)?.ok_or("no binding candidate")?;
     let inputs=serde_json::from_value(serde_json::json!({"values":{"mouse.x":x+5.}})).map_err(|e|format!("binding input: {e}"))?;
     let edit=HistoryBoundEdit::begin(&binding_stage,&binding_draft,21,&epoch,&mut binding_live)?;let candidate=edit.prepare(&binding_draft,&epoch,&binding_live,1.,inputs)?;
     let pending=candidate.stage_gpu(&binding_draft,&binding_live,&epoch,7,7,&mut gpu)?;
-    if !pending.is_current(&binding_draft,&binding_live,21,&epoch) || (pending.candidate().frame().points[0].x-binding_baseline.points[0].x-5.).abs()>0.0001{return Err("mouse binding candidate mismatch".into());}
+    if !pending.is_current(&binding_draft,&binding_live,21,&epoch) || (pending.candidate().frame().points[0].x-binding_baseline.points[0].x-5.).abs()>0.0001 || (pending.candidate().frame().points[0].y-binding_baseline.points[0].y-1.).abs()>0.0001{return Err("mouse binding candidate mismatch".into());}
     pending.cancel();if binding_draft.raw()!=&binding_raw{return Err("draft changed during binding staging".into());}
     eprintln!("Mouse binding CPU/GPU staging test: OK");
     let frame=live.prepare(1.,Default::default())?;
