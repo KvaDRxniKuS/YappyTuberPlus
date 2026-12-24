@@ -101,7 +101,7 @@ impl ProjectCatalog {
  #[test] fn project_catalog_uses_actual_project_and_reports_incomplete_modules(){
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
     raw["objects"]=serde_json::json!([{"id":"sprite","script":"local = 1\nx = 2"}]);
-    raw["globals"]=serde_json::json!("speed = 1\nx = 3");
+    raw["globals"]=serde_json::json!("global_speed = 1\nx = 3");
     raw["modules"]=serde_json::json!([
         {"type":"mouse","name":"mouse","enabled":false,"config":{}},
         {"type":"physics","name":"physics","config":{"chains":[{"name":"не нормализовано","nodes":[]}]}},
@@ -111,7 +111,7 @@ impl ProjectCatalog {
     let before=raw.clone();let inspection=inspect(&raw);let catalog=ProjectCatalog::from_inspection(&inspection).unwrap();
     assert_eq!(catalog.omitted_modules.len(),2);
     let names:Vec<_>=catalog.groups.iter().flat_map(|g|g.items.iter().map(|i|i.name.as_str())).collect();
-    assert!(names.contains(&"mouse.x"));assert!(names.contains(&"twitch.redeem"));assert!(names.contains(&"speed"));assert!(names.contains(&"sprite.local"));assert!(!names.contains(&"sprite.x"));
+    assert!(names.contains(&"mouse.x"));assert!(names.contains(&"twitch.redeem"));assert!(names.contains(&"global_speed"));assert!(names.contains(&"sprite.local"));assert!(!names.contains(&"sprite.x"));
     assert_eq!(inspection.raw(),&before);assert_eq!(raw,before);
  }
 }
