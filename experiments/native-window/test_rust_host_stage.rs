@@ -91,6 +91,19 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
         let active=playback.prepare(1.,Default::default()).unwrap();assert!((active.points[0].y-baseline.points[0].y).abs()<1e-5);
     }
     assert_eq!(unsafe{test_rust_abort_count()},9);
+    for source in ["mouse.x","mouse.y"] {
+        let mut rotation_raw=raw.clone();rotation_raw["objects"][0]["base"]["rotation"]=0.into();
+        let bytes=serde_json::to_vec(&rotation_raw).unwrap();let inspect=||native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();
+        let scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&original).unwrap());let mut playback=ProjectPlayback::new(scene.clone(),inspect()).unwrap();let mut control=ProjectPlayback::new(scene,inspect()).unwrap();
+        playback.prepare(0.,Default::default()).unwrap();control.prepare(0.,Default::default()).unwrap();let baseline=control.prepare(1.,Default::default()).unwrap();
+        let draft=Draft::new(&rotation_raw).unwrap();let stage=draft_scene_stage::prepare_action(23,&original,&draft,draft_scene_stage::DraftAction::SetBinding{id,field:BindingField::Rotation,source},None).unwrap().unwrap();
+        let values=if source=="mouse.x" {serde_json::json!({"values":{"mouse.x":90.,"mouse.y":0.}})}else{serde_json::json!({"values":{"mouse.x":0.,"mouse.y":90.}})};
+        let edit=HistoryBoundEdit::begin(&stage,&draft,23,&epoch,&mut playback).unwrap();let candidate=edit.prepare(&draft,&epoch,&playback,1.,serde_json::from_value(values).unwrap()).unwrap();
+        let pending=candidate.stage_gpu(&draft,&playback,&epoch,11,11,&mut gpu).unwrap();assert!(pending.is_current(&draft,&playback,23,&epoch));
+        assert!(pending.candidate().frame().points.iter().zip(&baseline.points).any(|(a,b)|(a.x-b.x).abs()>0.01||(a.y-b.y).abs()>0.01));
+        drop(pending);assert_eq!(draft.raw(),&rotation_raw);let active=playback.prepare(1.,Default::default()).unwrap();assert!(active.points.iter().zip(&baseline.points).all(|(a,b)|(a.x-b.x).abs()<1e-5&&(a.y-b.y).abs()<1e-5));
+    }
+    assert_eq!(unsafe{test_rust_abort_count()},11);
     let last=live.prepare(1.,Default::default()).unwrap();assert_eq!(last.points[0].color[3],0.);assert_eq!(last.points[0].x,first.points[0].x);assert_eq!(original.raw(),&raw);
     // Test-only direct token use, not a CPU/GPU publication API. The fake GPU
     // stores borrowed pointers after commit and validates them on every window
@@ -100,7 +113,7 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
     assert_eq!(unsafe{test_rust_commit_count()},1);assert_eq!(unsafe{test_rust_active_valid()},1);
     let next=make(&mut live);let token=gpu.stage(next.payload(),7,7).unwrap();unsafe{test_rust_commit_fail(1)};
     assert_eq!(unsafe{host_commit_project_gpu(token)},0);assert_eq!(unsafe{host_commit_project_gpu(token)},0);unsafe{test_rust_commit_fail(0)};
-    assert_eq!(unsafe{test_rust_commit_count()},1);assert_eq!(unsafe{test_rust_active_valid()},1);assert_eq!(unsafe{test_rust_abort_count()},10);
+    assert_eq!(unsafe{test_rust_commit_count()},1);assert_eq!(unsafe{test_rust_active_valid()},1);assert_eq!(unsafe{test_rust_abort_count()},12);
     let token=gpu.stage(next.payload(),7,7).unwrap();assert_eq!(unsafe{host_commit_project_gpu(token)},1);assert_eq!(unsafe{test_rust_active_valid()},1);
     drop(active);assert_eq!(unsafe{test_rust_active_valid()},1);
     host.close();assert_eq!(unsafe{test_rust_surface_count()},0);drop(next);

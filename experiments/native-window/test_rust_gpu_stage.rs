@@ -116,6 +116,20 @@ fn run()->Result<(),String>{
         let active=playback.prepare(1.,Default::default())?;if (active.points[0].y-baseline.points[0].y).abs()>0.0001{return Err("live Y changed during staging".into());}
     }
     eprintln!("Y mouse binding CPU/GPU staging test: OK");
+    for source in ["mouse.x","mouse.y"] {
+        let mut rotation_raw=raw.clone();rotation_raw["objects"][0]["base"]["rotation"]=0.into();let bytes=serde_json::to_vec(&rotation_raw).map_err(|e|e.to_string())?;
+        let inspect=||native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).map_err(|e|format!("inspection: {e:?}"));let original=inspect()?;
+        let scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&original)?);let mut playback=ProjectPlayback::new(scene.clone(),inspect()?)?;let mut control=ProjectPlayback::new(scene,inspect()?)?;
+        playback.prepare(0.,Default::default())?;control.prepare(0.,Default::default())?;let baseline=control.prepare(1.,Default::default())?;
+        let draft=Draft::new(&rotation_raw)?;let stage=draft_scene_stage::prepare_action(23,&original,&draft,draft_scene_stage::DraftAction::SetBinding{id,field:BindingField::Rotation,source},None)?.ok_or("no rotation binding candidate")?;
+        let values=if source=="mouse.x" {serde_json::json!({"values":{"mouse.x":90.,"mouse.y":0.}})}else{serde_json::json!({"values":{"mouse.x":0.,"mouse.y":90.}})};
+        let inputs=serde_json::from_value(values).map_err(|e|format!("rotation binding input: {e}"))?;
+        let edit=HistoryBoundEdit::begin(&stage,&draft,23,&epoch,&mut playback)?;let candidate=edit.prepare(&draft,&epoch,&playback,1.,inputs)?;let pending=candidate.stage_gpu(&draft,&playback,&epoch,9,9,&mut gpu)?;
+        if !pending.is_current(&draft,&playback,23,&epoch) || !pending.candidate().frame().points.iter().zip(&baseline.points).any(|(a,b)|(a.x-b.x).abs()>0.01||(a.y-b.y).abs()>0.01){return Err(format!("rotation binding candidate mismatch for {source}"));}
+        pending.cancel();if draft.raw()!=&rotation_raw || original.raw()!=&rotation_raw{return Err("draft changed during rotation staging".into());}
+        let active=playback.prepare(1.,Default::default())?;if !active.points.iter().zip(&baseline.points).all(|(a,b)|(a.x-b.x).abs()<0.0001&&(a.y-b.y).abs()<0.0001){return Err("live geometry changed during rotation staging".into());}
+    }
+    eprintln!("Rotation mouse binding CPU/GPU staging test: OK");
 
     let frame=live.prepare(1.,Default::default())?;
     if (frame.points[0].x-baseline.points[0].x).abs()>0.0001 || original.raw()!=&raw{return Err("live scene changed during staging".into());}
