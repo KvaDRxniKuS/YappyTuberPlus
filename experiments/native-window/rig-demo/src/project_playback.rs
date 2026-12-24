@@ -590,6 +590,23 @@ impl ProjectPlayback {
     playback.preview_visibility().reset();let shown=playback.prepare(2.,Default::default()).unwrap();assert!(shown.points[0].color[3]>0.);assert!(shown.selection.is_none());assert!((shown.points[0].x-before.points[0].x-2.).abs()<1e-5);
     assert_eq!(serde_json::to_vec(playback.inspection.raw()).unwrap(),bytes);
  }
+ /// Offline EventSub fixtures only: verifies coexistence and state transfer,
+ /// not authentication, websocket delivery, live host integration or GPU commit.
+ #[test] fn mouse_binding_handoff_keeps_synthetic_twitch_hold_and_invalidation(){
+    use crate::{draft_scene_stage::{self,DraftAction},project_properties::{Draft,BindingField}};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="y = twitch.redeem_test * 20".into();raw["objects"]=serde_json::json!([sprite]);
+    raw["modules"]=serde_json::json!([{"type":"twitch","name":"twitch","enabled":true,"config":{"source":{"transport":"twitch","mapping":[{"input":"redeem_test","path":"$.payload.event.reward.title","kind":"flag","fallback":1,"holdMs":3000,"rewardMode":"timed-toggle","event":"channel.channel_points_custom_reward_redemption.add","when":{"path":"$.payload.event.reward.title","equals":"Reward"}}]}}}]);
+    let bytes=serde_json::to_vec(&raw).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());
+    let mut live=ProjectPlayback::new_with_twitch(scene,inspect()).unwrap();let first=live.prepare(0.,Default::default()).unwrap();let id=raw["objects"][0]["id"].as_str().unwrap();let x=raw["objects"][0]["base"]["x"].as_f64().unwrap();let mut draft=Draft::new(&raw).unwrap();
+    let stage=draft_scene_stage::prepare_action(81,&original,&draft,DraftAction::SetBinding{id,field:BindingField::X,source:"mouse.x"},None).unwrap().unwrap();let event=br#"{"payload":{"event":{"reward":{"title":"Reward"}}}}"#;
+    live.ingest_twitch_bytes(0,event,0.1).unwrap();let mut input=InputValues::default();input.values.insert("mouse.x".into(),x+5.);
+    let stale=live.begin_speculative_edit(81,stage.scene()).unwrap().render(&live,81,0.2,input.clone()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,81).unwrap();
+    assert!((stale.frame().points[0].y-first.points[0].y-20.).abs()<1e-5);live.disconnect_twitch();assert!(!stale.is_current(&live,81));drop(stale);
+    live.ingest_twitch_bytes(0,event,0.3).unwrap();let ready=live.begin_speculative_edit(81,stage.scene()).unwrap().render(&live,81,0.4,input.clone()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,81).unwrap();
+    assert!(ready.is_current(&live,81)&&stage.is_current(&draft,81));assert!((ready.frame().points[0].x-first.points[0].x-5.).abs()<1e-5);assert!((ready.frame().points[0].y-first.points[0].y-20.).abs()<1e-5);
+    let (_gpu,_frame)=apply_cpu_for_test(ready,&mut live,81).unwrap();draft=stage.into_draft(&draft,81).unwrap();assert_eq!(draft.raw(),live.inspection.raw());
+    let held=live.prepare(1.,input.clone()).unwrap();assert!((held.points[0].y-first.points[0].y-20.).abs()<1e-5);let expired=live.prepare(4.,input).unwrap();assert!((expired.points[0].y-first.points[0].y).abs()<1e-5);assert!((expired.points[0].x-first.points[0].x-5.).abs()<1e-5);assert_eq!(original.raw(),&raw);
+ }
  #[test] fn synthetic_twitch_reward_reaches_rig_frame_but_production_refuses(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
     let mut sprite=p["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="x = twitch.redeem_test * 20".into();p["objects"]=serde_json::json!([sprite]);
