@@ -245,7 +245,7 @@ impl View {
             if e.kind==5 {self.text_dragging=false;unsafe{host_capture(0)};}
             return true;
         }
-        if (10..=15).contains(&e.kind) {
+        if (10..=15).contains(&e.kind) || (27..=29).contains(&e.kind) {
             if self.active_tab!=Some(101) || !self.text.borrow().focused(){return false;}
             let mut text_state=self.text.borrow_mut();
             let end=e.text.iter().position(|&b|b==0).unwrap_or(e.text.len());
@@ -253,7 +253,8 @@ impl View {
                 10=>if let Ok(text)=std::str::from_utf8(&e.text[..end]){text_state.commit(text)},
                 11=>if let Ok(text)=std::str::from_utf8(&e.text[..end]){text_state.preedit(text,e.start,e.length)},
                 12=>text_state.left(e.shift!=0),13=>text_state.right(e.shift!=0),
-                14=>text_state.backspace(),15=>text_state.delete(),_=>{}
+                14=>text_state.backspace(),15=>text_state.delete(),
+                27=>text_state.home(e.shift!=0),28=>text_state.end(e.shift!=0),29=>text_state.select_all(),_=>{}
             }
             return true;
         }

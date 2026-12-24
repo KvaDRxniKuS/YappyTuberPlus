@@ -395,6 +395,9 @@ int host_event(HostEvent *out,int timeout) {
          * They do not commit anything unless an explicit UI session handles them. */
         else if(!e.key.repeat && (e.key.keysym.sym==SDLK_RETURN || e.key.keysym.sym==SDLK_KP_ENTER))out->kind=25;
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_ESCAPE)out->kind=26;
+        else if(e.key.keysym.sym==SDLK_HOME)out->kind=27;
+        else if(e.key.keysym.sym==SDLK_END)out->kind=28;
+        else if(!e.key.repeat && e.key.keysym.sym==SDLK_a && (e.key.keysym.mod & KMOD_CTRL))out->kind=29;
 #ifdef HOST_WGPU
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_F6)out->kind=16;
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_o && (e.key.keysym.mod & KMOD_CTRL))out->kind=17;

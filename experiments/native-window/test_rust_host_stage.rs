@@ -5,7 +5,7 @@ use native_window_rig_demo::{draft_gpu_transaction::{PendingGpu,PendingPreparedG
 use std::rc::Rc;
 unsafe extern "C" {
     fn test_rust_host_start()->i32;fn test_rust_host_add()->u32;fn test_rust_host_end();
-    fn test_rust_push_inspector_key(enter:i32,repeat:i32)->i32;fn host_test_text(text:*const i8,editing:i32,start:i32,length:i32)->i32;fn host_event(event:*mut TestEvent,timeout:i32)->i32;
+    fn test_rust_push_inspector_key(enter:i32,repeat:i32)->i32;fn test_rust_push_inspector_navigation(key:i32,shift:i32)->i32;fn host_test_text(text:*const i8,editing:i32,start:i32,length:i32)->i32;fn host_event(event:*mut TestEvent,timeout:i32)->i32;
     fn test_rust_stage_fail(fail:i32);fn test_rust_stage_count()->i32;fn test_rust_abort_count()->i32;
     fn test_rust_window_count()->i32;fn test_rust_surface_count()->i32;
     fn host_commit_project_gpu(token:u64)->i32;fn test_rust_commit_fail(fail:i32);fn test_rust_commit_count()->i32;fn test_rust_active_valid()->i32;
@@ -66,7 +66,9 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
     // Feed synthetic events through SDL's real queue/translation into the
     // isolated session; this never wires it to the user-facing editor.
     let mut session=native_window_rig_demo::inspector_edit::InspectorEdit::begin(3,&original,&source_draft,id,BindingField::X,&format!("{}",x)).unwrap();
-    while session.text().caret()>0 {session.text_mut().backspace();}
+    assert_eq!(unsafe{test_rust_push_inspector_navigation(0,0)},1);let event=next_kind(27);session.text_mut().home(event.shift!=0);assert_eq!(session.text().caret(),0);
+    assert_eq!(unsafe{test_rust_push_inspector_navigation(1,1)},1);let event=next_kind(28);session.text_mut().end(event.shift!=0);assert_eq!(session.text().display_parts().2,(0,session.text().text().len()));
+    assert_eq!(unsafe{test_rust_push_inspector_navigation(2,0)},1);next_kind(29);session.text_mut().select_all();
     let typed=std::ffi::CString::new(text_value).unwrap();assert_eq!(unsafe{host_test_text(typed.as_ptr(),0,0,0)},1);let event=next_kind(10);let end=event.text.iter().position(|&b|b==0).unwrap();session.text_mut().commit(std::str::from_utf8(&event.text[..end]).unwrap());
     assert_eq!(unsafe{test_rust_push_inspector_key(1,0)},1);let event=next_kind(25);assert_ne!(event.window_id,0);
     let staged_history=session.confirm(&original,&source_draft,3,Some(id),None).unwrap().unwrap();

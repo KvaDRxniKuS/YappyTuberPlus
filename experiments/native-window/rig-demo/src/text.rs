@@ -73,6 +73,10 @@ impl TextField {
         self.caret=if !select && a!=b {b} else {self.text.grapheme_indices(true).map(|(i,_)|i).chain(std::iter::once(self.text.len())).find(|&i|i>self.caret).unwrap_or(self.text.len())};
         if !select {self.anchor=self.caret;}
     }
+    /// Standard single-line navigation/selection; never acts on IME preedit.
+    pub fn home(&mut self,select:bool){if !self.focused||self.composition.is_some(){return;}self.caret=0;if !select{self.anchor=self.caret;}}
+    pub fn end(&mut self,select:bool){if !self.focused||self.composition.is_some(){return;}self.caret=self.text.len();if !select{self.anchor=self.caret;}}
+    pub fn select_all(&mut self){if !self.focused||self.composition.is_some(){return;}self.anchor=0;self.caret=self.text.len();}
     pub fn backspace(&mut self) {
         if !self.focused || self.composition.is_some(){return;}
         let (a,b)=self.selection();if a==b {self.left(true);}
@@ -92,6 +96,12 @@ mod tests {
         assert_eq!(t.text(),"Привет");assert_eq!(t.display(),"Приветмир");t.backspace();assert_eq!(t.text(),"Привет");
         t.commit(" мир");assert_eq!(t.text(),"Привет мир");assert!(t.composition().is_none());
         t.preedit("ж",0,1);t.blur();t.commit("x");assert_eq!(t.text(),"Привет мир");assert!(t.composition().is_none());
+    }
+    #[test] fn home_end_and_select_all_respect_focus_selection_and_preedit(){
+        let mut t=TextField::new("Привет🙂");t.select_all();assert_eq!(t.display_parts().2,(t.text().len(),t.text().len()));
+        t.focus();t.home(false);assert_eq!(t.caret(),0);t.end(true);assert_eq!(t.display_parts().2,(0,t.text().len()));
+        t.commit("mouse.x");assert_eq!(t.text(),"mouse.x");t.select_all();t.preedit("ж",0,1);t.home(false);t.end(false);t.select_all();assert_eq!(t.text(),"mouse.x");
+        t.preedit("",0,0);t.commit("3");assert_eq!(t.text(),"3");t.home(false);t.end(false);assert_eq!(t.caret(),1);
     }
     #[test] fn edits_move_and_delete_whole_graphemes_and_selection() {
         let mut t=TextField::new("аe\u{301}👩‍💻б");t.focus();
