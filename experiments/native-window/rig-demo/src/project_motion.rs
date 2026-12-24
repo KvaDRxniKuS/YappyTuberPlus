@@ -58,7 +58,7 @@ impl ProjectMotion {
     pub fn compare_and_update_literal_layer(&mut self,change:&rig_core::instances::LiteralLayerChange)->Result<(),String>{self.instances.compare_and_update_literal_layer(self.id,change).map_err(|e|format!("rig layer update: {e:?}"))}
     /// Fork-only narrow X/Y mouse-axis binding; not a general script hot reload.
     pub fn compare_and_update_mouse_binding(&mut self,change:&crate::draft_rig_bridge::MouseBindingChange)->Result<(),String>{
-        let result=if change.remove {self.instances.compare_and_remove_mouse_binding(self.id,&change.id,&change.field,&change.before)}else{self.instances.compare_and_add_mouse_binding(self.id,&change.id,&change.field,&change.before,&change.old_script,&change.source)};
+        let result=if change.remove {self.instances.compare_and_remove_mouse_binding(self.id,&change.id,&change.field,&change.before,&change.old_script,&change.source)}else{self.instances.compare_and_add_mouse_binding(self.id,&change.id,&change.field,&change.before,&change.old_script,&change.source)};
         result.map_err(|e|format!("rig binding update: {e:?}"))
     }
     pub fn pause(&mut self)->Result<(),String>{self.instances.pause(self.id).map_err(|e|format!("rig pause: {e:?}"))}
