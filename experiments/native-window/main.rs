@@ -124,10 +124,13 @@ impl Drop for GlobalMouse {fn drop(&mut self){unsafe{host_mouse_release()}}}
 struct ProjectAnimation {playback:native_window_rig_demo::project_playback::ProjectPlayback,frame:native_window_rig_demo::project_playback::PreparedFrame,revision:u64,started:Instant,running:bool,failed:bool,microphone:Option<Microphone>,trackers:Vec<native_window_rig_demo::vtube_udp::VtubeUdp>,mouse:Option<GlobalMouse>,twitch:Option<native_window_rig_demo::twitch_worker::TwitchWorker>,diagnostic_sample:Option<Vec<native_window_rig_demo::fixture_preview::Point>>,costs:native_window_rig_demo::playback_diagnostics::CostStats,
     // Identity and path for an eventual inspector transaction. The path is
     // retained for read-only sidecar resolution, never used for saving.
-    project_revision:u64,#[allow(dead_code)] project_path:std::path::PathBuf,
+    project_revision:u64,project_path:std::path::PathBuf,
     host_epoch:native_window_rig_demo::draft_gpu_transaction::HostEpoch,
     catalog_epoch:native_window_rig_demo::parameter_picker::CatalogEpoch,
     editor_draft:Option<native_window_rig_demo::project_properties::Draft>,
+    // Surfaces borrow this payload's order/draw buffers after publication.
+    // host_forget_project_gpu must run before dropping it on replacement/exit.
+    published_gpu:Option<native_window_rig_demo::draft_gpu_payload::GpuPayload>,
 }
 // A future input widget owns both parts of the *same* selected-field session.
 // Neither component writes the project, publishes a GPU, or proves input live.
@@ -154,6 +157,56 @@ impl ProjectAnimation {
         let mut picker=ProjectPicker::begin(self.playback.inspection(),self.project_revision,&id,&self.catalog_epoch)?;
         picker.show(self.playback.inspection(),self.project_revision,Some(&id),&self.catalog_epoch)?;
         Ok(ProjectInspectorSession{edit,picker})
+    }
+    /// Resolve Enter through the same snapshot that opened the picker. The
+    /// returned stage is isolated; it has not changed the displayed project.
+    #[allow(dead_code)]
+    fn stage_inspector_enter(&mut self,session:&mut ProjectInspectorSession)->Result<Option<native_window_rig_demo::draft_scene_stage::StagedDraft>,String>{
+        let draft=self.editor_draft.as_ref().ok_or("missing editor draft")?;
+        session.picker.stage_enter(&mut session.edit,self.playback.inspection(),draft,self.project_revision,self.playback.selected_id(),&self.catalog_epoch,Some(&self.project_path))
+    }
+    /// Synchronous event-thread publication for a previously staged inspector
+    /// change. Not called by UI yet. No event dispatch or window mutation may
+    /// occur here; the caller must pass the actual PROJECT_STATIC slot and mark
+    /// all windows dirty after success. Async GPU errors/device loss remain
+    /// unhandled and this function must not be exposed as production-ready.
+    #[allow(dead_code)]
+    fn publish_staged(&mut self,stage:&native_window_rig_demo::draft_scene_stage::StagedDraft,static_slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>)->Result<(),String>{
+        use native_window_rig_demo::{draft_gpu_transaction::HistoryBoundEdit,twitch_worker::WorkerEvent};
+        use std::sync::mpsc::TryRecvError;
+        if !self.running||self.failed{return Err("project animation is not available".into());}
+        let (revision,scene)=static_slot.as_ref().ok_or("project scene is unavailable")?;
+        if *revision!=self.project_revision || !std::rc::Rc::ptr_eq(scene,self.playback.scene_owner()){return Err("stale host project scene".into());}
+        let now=self.started.elapsed().as_secs_f64();
+        // Serialize worker notifications and shutdown. Drain all events already
+        // queued before the snapshot; producer waits until commit/abort. Mouse,
+        // microphone and VTube are sampled on this same event thread.
+        let frozen=self.twitch.as_ref().map(|worker|worker.freeze_queue());
+        let mut disconnected=None;
+        if let Some(worker)=self.twitch.as_ref(){loop {match worker.try_recv(){
+            Ok(WorkerEvent::Notification(packet))=>if let Err(error)=self.playback.ingest_twitch_bytes(0,&packet,now){disconnected=Some(error);break;},
+            Ok(WorkerEvent::Error(error))=>{disconnected=Some(error);break;},
+            Ok(WorkerEvent::AuthorizationCode(_)|WorkerEvent::Live)=>{disconnected=Some("unexpected Twitch worker state".into());break;},
+            Err(TryRecvError::Empty)=>break,Err(TryRecvError::Disconnected)=>{disconnected=Some("Twitch worker disconnected".into());break;},
+        }}}
+        if let Some(error)=disconnected {drop(frozen);self.playback.disconnect_twitch();self.twitch.take();return Err(error);}
+        let draft=self.editor_draft.as_mut().ok_or("missing editor draft")?;
+        let next_frame=self.revision.checked_add(1).ok_or("project frame revision exhausted")?;
+        // Reserve even on failure: a scene revision is never reused.
+        let next_revision=PROJECT_REVISION.with(|r|{let n=r.get().checked_add(1).ok_or("project revision exhausted")?;r.set(n);Ok::<_,String>(n)})?;
+        self.catalog_epoch.invalidate();
+        let edit=HistoryBoundEdit::begin(stage,draft,self.project_revision,&self.host_epoch,&mut self.playback)?;
+        let candidate=edit.prepare(draft,&self.host_epoch,&self.playback,now,Default::default())?;
+        let mut gpu=gpu_host_stager::SdlGpuStager;
+        let pending=candidate.stage_gpu(draft,&self.playback,&self.host_epoch,next_revision,next_frame,&mut gpu)?;
+        let next_scene=pending.candidate().gpu().scene_owner();
+        // SAFETY: caller is on the event thread; the Twitch queue gate remains
+        // held, there is no dispatch/re-entry, and SDL validates every surface.
+        // The payload is installed below before control can return to drawing.
+        let published=unsafe{pending.publish(draft,&mut self.playback,self.project_revision,&self.host_epoch)}?;
+        self.frame=published.frame;self.published_gpu=Some(published.payload);
+        self.revision=next_frame;self.project_revision=next_revision;*static_slot=Some((next_revision,next_scene));
+        drop(frozen);Ok(())
     }
 }
 #[cfg(surface)]
@@ -799,7 +852,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                                 else {match native_window_rig_demo::twitch_worker::TwitchWorker::start(module){Ok(worker)=>Some(worker),Err(e)=>{twitch_offline=Some(e.chars().filter(|c|*c!='\0').take(1000).collect());None}}}
                             }else{None};
                             #[cfg(not(windows))] let twitch={if !twitch_modules.is_empty(){twitch_offline=Some("подключение доступно только на Windows".into());}None};
-                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse,twitch,diagnostic_sample:None,costs:Default::default(),project_revision:revision,project_path,host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None})
+                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse,twitch,diagnostic_sample:None,costs:Default::default(),project_revision:revision,project_path,host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,published_gpu:None})
                         })();
                         let animation_error=animation_result.as_ref().err().cloned();
                         if let Some(reason)=&animation_error{set_project_status(reason.clone());}else if let Some(reason)=&twitch_offline{set_project_status(format!("Twitch не подключён: {reason}"));}else if !twitch_modules.is_empty(){set_project_status("Twitch: ожидание кода и подписки");}else{set_project_status("Ограниченный просмотр подготовлен");}

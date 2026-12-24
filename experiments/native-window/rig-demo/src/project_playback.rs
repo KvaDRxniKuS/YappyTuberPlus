@@ -179,6 +179,7 @@ impl ProjectPlayback {
     /// Read-only inspector inputs from this exact live playback. These getters
     /// neither alter selection nor invalidate speculative rendering.
     pub fn inspection(&self)->&Inspection{&self.inspection}
+    pub fn scene_owner(&self)->&Rc<StaticProject>{&self.scene}
     pub fn selected_id(&self)->Option<&str>{self.visibility.selected_id(&self.scene)}
     pub fn mask_image(&self,index:u32)->Option<&crate::project_images::Image>{self.masks.image(index)}
     pub fn preview_visibility(&mut self)->&mut crate::preview_visibility::PreviewVisibility {self.invalidate_speculation();&mut self.visibility}
