@@ -101,6 +101,19 @@ impl GuardedPicker {
 /// checks project JSON, revision, selected ID and the external catalog epoch;
 /// changes to live device availability still require host invalidation. This
 /// does not render a popup or publish a staged edit.
+/// A confirmed inspector change still depends on the original selection and
+/// catalog until the host starts publication. The epoch must be invalidated
+/// for every selection change (including A -> B -> A) and catalog change.
+/// This is not a playback, host lifecycle, GPU or external-input guard.
+pub struct GuardedInspectorStage {
+    stage:crate::draft_scene_stage::StagedDraft,selected:String,token:std::rc::Rc<()>,
+}
+impl GuardedInspectorStage {
+    pub fn checked<'a>(&'a self,draft:&crate::project_properties::Draft,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch)->Result<&'a crate::draft_scene_stage::StagedDraft,String>{
+        if selected!=Some(self.selected.as_str()) || !std::rc::Rc::ptr_eq(&self.token,&epoch.0) || !self.stage.is_current(draft,revision){return Err("stale inspector stage".into());}
+        Ok(&self.stage)
+    }
+}
 pub struct ProjectPicker {
     picker:GuardedPicker,source:crate::project_inspect::Inspection,revision:u64,selected:String,
     omitted_modules:Vec<String>,
@@ -148,6 +161,13 @@ impl ProjectPicker {
         let text=edit.text().text().to_owned();let value=self.picker.enter(&text,epoch)?;
         edit.confirm_value(&value,current,draft,revision,selected,path)
     }
+    /// Like stage_enter, but binds the proposed change to selection and catalog
+    /// identity until publication. Call checked immediately before beginning a
+    /// synchronous transaction; do not allow host events between check/commit.
+    pub fn stage_guarded_enter(&mut self,edit:&mut crate::inspector_edit::InspectorEdit,current:&crate::project_inspect::Inspection,draft:&crate::project_properties::Draft,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch,path:Option<&std::path::Path>)->Result<Option<GuardedInspectorStage>,String>{
+        let stage=self.stage_enter(edit,current,draft,revision,selected,epoch,path)?;
+        Ok(stage.map(|stage|GuardedInspectorStage{stage,selected:self.selected.clone(),token:epoch.0.clone()}))
+    }
     pub fn stage_blur(&mut self,edit:&mut crate::inspector_edit::InspectorEdit,current:&crate::project_inspect::Inspection,draft:&crate::project_properties::Draft,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch,path:Option<&std::path::Path>)->Result<Option<crate::draft_scene_stage::StagedDraft>,String>{
         self.check(current,revision,selected,epoch)?;
         if edit.text().composition().is_some(){return Err("inspector composition pending".into());}
@@ -173,6 +193,19 @@ impl ProjectPicker {
     epoch.invalidate();assert!(picker.choices(&source,4,Some("one"),&epoch).is_err());
     assert!(ProjectPicker::begin(&source,4,"missing",&epoch).is_err());
     let mut duplicate=raw.clone();duplicate["objects"][1]["id"]=serde_json::json!("one");assert!(ProjectPicker::begin(&inspect(&duplicate),4,"one",&epoch).is_err());
+ }
+ #[test] fn confirmed_stage_rejects_selection_aba_and_other_stale_sources(){
+    use crate::{inspector_edit::InspectorEdit,project_properties::{BindingField,Draft,Field}};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["base"]["x"]=0.into();raw["objects"]=serde_json::json!([sprite]);
+    let source=inspect(&raw);let draft=Draft::new(&raw).unwrap();let id=raw["objects"][0]["id"].as_str().unwrap();let mut epoch=CatalogEpoch::new();
+    let mut picker=ProjectPicker::begin(&source,3,id,&epoch).unwrap();picker.show(&source,3,Some(id),&epoch).unwrap();
+    let mut edit=InspectorEdit::begin(3,&source,&draft,id,BindingField::X,"0").unwrap();edit.text_mut().backspace();edit.text_mut().commit("4");
+    let stage=picker.stage_guarded_enter(&mut edit,&source,&draft,3,Some(id),&epoch,None).unwrap().unwrap();
+    assert_eq!(stage.checked(&draft,3,Some(id),&epoch).unwrap().draft().raw()["objects"][0]["base"]["x"],4.);
+    assert!(stage.checked(&draft,3,None,&epoch).is_err());assert!(stage.checked(&draft,3,Some("other"),&epoch).is_err());assert!(stage.checked(&draft,4,Some(id),&epoch).is_err());
+    let mut changed=draft.clone();changed.set(id,Field::X,1.).unwrap();changed.undo().unwrap();assert_eq!(changed.raw(),draft.raw());assert!(stage.checked(&changed,3,Some(id),&epoch).is_err());
+    epoch.invalidate();assert!(stage.checked(&draft,3,Some(id),&epoch).is_err());assert_eq!(draft.raw(),&raw);
  }
  #[test] fn project_picker_enter_blur_and_ime_do_not_mutate_live_draft(){
     use crate::{inspector_edit::InspectorEdit,project_properties::{BindingField,Draft}};

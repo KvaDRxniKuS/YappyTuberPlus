@@ -161,9 +161,9 @@ impl ProjectAnimation {
     /// Resolve Enter through the same snapshot that opened the picker. The
     /// returned stage is isolated; it has not changed the displayed project.
     #[allow(dead_code)]
-    fn stage_inspector_enter(&mut self,session:&mut ProjectInspectorSession)->Result<Option<native_window_rig_demo::draft_scene_stage::StagedDraft>,String>{
+    fn stage_inspector_enter(&mut self,session:&mut ProjectInspectorSession)->Result<Option<native_window_rig_demo::parameter_picker::GuardedInspectorStage>,String>{
         let draft=self.editor_draft.as_ref().ok_or("missing editor draft")?;
-        session.picker.stage_enter(&mut session.edit,self.playback.inspection(),draft,self.project_revision,self.playback.selected_id(),&self.catalog_epoch,Some(&self.project_path))
+        session.picker.stage_guarded_enter(&mut session.edit,self.playback.inspection(),draft,self.project_revision,self.playback.selected_id(),&self.catalog_epoch,Some(&self.project_path))
     }
     /// Synchronous event-thread publication for a previously staged inspector
     /// change. Not called by UI yet. No event dispatch or window mutation may
@@ -171,10 +171,11 @@ impl ProjectAnimation {
     /// all windows dirty after success. Async GPU errors/device loss remain
     /// unhandled and this function must not be exposed as production-ready.
     #[allow(dead_code)]
-    fn publish_staged(&mut self,stage:&native_window_rig_demo::draft_scene_stage::StagedDraft,static_slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>)->Result<(),String>{
+    fn publish_staged(&mut self,guarded:&native_window_rig_demo::parameter_picker::GuardedInspectorStage,static_slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>)->Result<(),String>{
         use native_window_rig_demo::{draft_gpu_transaction::HistoryBoundEdit,twitch_worker::WorkerEvent};
         use std::sync::mpsc::TryRecvError;
         if !self.running||self.failed{return Err("project animation is not available".into());}
+        let stage=guarded.checked(self.editor_draft.as_ref().ok_or("missing editor draft")?,self.project_revision,self.playback.selected_id(),&self.catalog_epoch)?;
         let (revision,scene)=static_slot.as_ref().ok_or("project scene is unavailable")?;
         if *revision!=self.project_revision || !std::rc::Rc::ptr_eq(scene,self.playback.scene_owner()){return Err("stale host project scene".into());}
         let now=self.started.elapsed().as_secs_f64();
