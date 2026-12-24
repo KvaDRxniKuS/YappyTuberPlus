@@ -3,7 +3,7 @@
 #define HOST_WGPU
 #include "sdl_host.c"
 #include <assert.h>
-static int surfaces,stages,commits,aborts,stage_fail,commit_fail,last_count;
+static int surfaces,stages,commits,aborts,stage_fail,commit_fail,last_count,forgotten;
 #ifdef HOST_STAGE_RUST_TEST
 static const ProjectDraw *active_draws;
 static const uint32_t *active_order;
@@ -53,6 +53,11 @@ void surface_abort_staged_project(void *p){assert(p);FakeCandidate *c=p;
     if(c->draw_count){assert(c->draws&&c->order);for(uint32_t i=0;i<c->draw_count;i++)assert(c->order[i]<c->draw_count&&c->draws[i].count>0);}
     aborts++;free(p);
 }
+void surface_forget_project(void *c){assert(c);forgotten++;
+#ifdef HOST_STAGE_RUST_TEST
+    assert(active_valid());active_draws=NULL;active_order=NULL;active_count=0;
+#endif
+}
 int surface_project(void *c,const ProjectImageInput *p,uint32_t n,uint64_t r,const ProjectDraw *d,uint32_t dn){(void)c;(void)p;(void)n;(void)r;(void)d;(void)dn;return 1;}
 int surface_project_order(void *c,const uint32_t *p,uint32_t n,uint64_t r){(void)c;(void)p;(void)n;(void)r;return 1;}
 int surface_project_masks(void *c,const ProjectMaskUpdate *p,uint32_t n,uint64_t r){(void)c;(void)p;(void)n;(void)r;return 1;}
@@ -70,6 +75,8 @@ void test_rust_stage_fail(int fail){stage_fail=fail;}
 void test_rust_commit_fail(int fail){commit_fail=fail;}
 int test_rust_commit_count(void){return commits;}
 int test_rust_active_valid(void){return active_valid();}
+int test_rust_active_count(void){return (int)active_count;}
+int test_rust_forgotten(void){return forgotten;}
 int test_rust_stage_count(void){return stages;}
 int test_rust_abort_count(void){return aborts;}
 int test_rust_window_count(void){return last_count;}
@@ -83,8 +90,9 @@ int main(void){
     uint32_t c=new_window("c",0,0);assert(c&&aborts==1&&surfaces==3);assert(!host_commit_project_gpu(x));
     uint64_t y=stage();assert(y>x&&last_count==3);commit_fail=1;assert(!host_commit_project_gpu(y));assert(aborts==2&&!host_commit_project_gpu(y));commit_fail=0;
     uint64_t z=stage();assert(z>y&&host_commit_project_gpu(z));assert(commits==1&&!host_abort_project_gpu(z));
-    stage_fail=1;assert(!stage());stage_fail=0;uint64_t k=stage();assert(k>z);host_destroy_window(b);assert(aborts==3&&surfaces==2&&!host_commit_project_gpu(k));
-    k=stage();assert(k&&last_count==2);host_close();assert(aborts==4&&surfaces==0&&!host_commit_project_gpu(k));return 0;
+    stage_fail=1;assert(!stage());stage_fail=0;uint64_t k=stage();assert(k>z);host_forget_project_gpu();assert(forgotten==3&&aborts==3&&!host_commit_project_gpu(k));
+    k=stage();assert(k>z);host_destroy_window(b);assert(aborts==4&&surfaces==2&&!host_commit_project_gpu(k));
+    k=stage();assert(k&&last_count==2);host_close();assert(aborts==5&&surfaces==0&&!host_commit_project_gpu(k));return 0;
 }
 
 #endif

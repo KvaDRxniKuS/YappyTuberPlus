@@ -121,6 +121,15 @@ int host_commit_project_gpu(uint64_t token){
     surface_abort_staged_project(candidate);return 0;
 }
 int host_abort_project_gpu(uint64_t token){void *p=host_stage_take(&host_project_stage,token);if(!p)return 0;surface_abort_staged_project(p);return 1;}
+// Event-thread-only teardown for the future editor publication owner. Abort
+// any pending transaction first, then clear borrowed project pointers on every
+// surface, including hidden windows, before the owner may be released. This
+// does not wait for or recover from asynchronous device errors.
+void surface_forget_project(void *ctx);
+void host_forget_project_gpu(void){
+    host_cancel_project_stage();
+    for(WindowSlot *w=windows;w;w=w->next)if(w->surface)surface_forget_project(w->surface);
+}
 int surface_project(void *ctx,const ProjectImageInput *images,uint32_t count,uint64_t revision,const ProjectDraw *draws,uint32_t draw_count);
 int host_gpu_project(const ProjectImageInput *images,uint32_t count,uint64_t revision,const ProjectDraw *draws,uint32_t draw_count){return selected?surface_project(selected->surface,images,count,revision,draws,draw_count):0;}
 int surface_project_order(void *ctx,const uint32_t *order,uint32_t count,uint64_t revision);

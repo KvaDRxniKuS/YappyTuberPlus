@@ -490,6 +490,14 @@ static int create_project_pipeline(Gpu *g) {
 /* Test-only deterministic synchronous failure injection. Never enabled in app. */
 static int project_test_fail_stage;
 #endif
+/* Forget all caller-owned pointers. Host invokes this on every surface after
+ * cancelling its pending candidate. GPU-owned textures/buffers remain cached;
+ * they contain copies and do not borrow caller memory. */
+void surface_forget_project(void *ctx){
+    Gpu *g=ctx;if(!g)return;
+    g->project_enabled=0;g->project_has_frame=0;g->project_draws=NULL;g->project_order=NULL;g->project_draw_count=0;g->project_frame_count=0;
+    if(g->shared){g->shared->project_order_source=NULL;g->shared->project_order_count=0;g->shared->project_order_revision=0;}
+}
 int surface_project(void *ctx,const ProjectImageInput *images,uint32_t count,uint64_t revision,const ProjectDraw *draws,uint32_t draw_count) {
     Gpu *g=ctx;if(!g)return 0;
     if(!revision){g->project_enabled=0;g->project_has_frame=0;g->project_draws=NULL;g->project_order=NULL;g->project_draw_count=0;return 1;}
