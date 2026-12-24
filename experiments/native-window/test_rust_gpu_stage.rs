@@ -7,7 +7,7 @@ use std::{ffi::{c_char,c_int,CStr},rc::Rc};
 unsafe extern "C" {
     fn host_open()->u32;fn host_open_child()->u32;fn host_close();fn host_select(id:u32)->c_int;
     fn host_gpu_backend()->*const c_char;
-    fn host_commit_project_gpu(token:u64)->c_int;fn host_project_gpu_pending(token:u64)->c_int;
+    fn host_commit_project_gpu(token:u64)->c_int;fn host_project_gpu_pending(token:u64)->c_int;fn host_forget_project_gpu();
     fn host_gpu_scene_clip(first:u32,overlay_count:u32,x:c_int,y:c_int,w:c_int,h:c_int);
     fn host_gpu_draw(vertices:*const f32,count:u32)->c_int;
     fn host_gpu_project(images:*const ImageInput,count:u32,revision:u64,draws:*const Draw,draw_count:u32)->c_int;
@@ -235,7 +235,18 @@ fn run()->Result<(),String>{
         if !presented{return Err("committed window timed out".into());}
     }
     if original.raw()!=&raw{return Err("project changed during GPU commit diagnostic".into());}
+    // Keep the published owner alive while the host clears all four surfaces;
+    // no user project is loaded or written in this standalone harness.
+    unsafe{host_forget_project_gpu()};
+    for id in [a,b,c,d] {
+        if unsafe{host_select(id)}==0{return Err("forgotten window unavailable".into());}
+        let mut presented=false;for _ in 0..8 {match unsafe{host_gpu_draw(ui.as_ptr(),3)} {
+            1=>{presented=true;break;},0=>std::thread::sleep(std::time::Duration::from_millis(20)),_=>return Err("forgotten window draw failed".into())
+        }}
+        if !presented{return Err("forgotten window timed out".into());}
+    }
     eprintln!("Guarded CPU/history and four-window GPU publication: OK");
+    eprintln!("Four-window project GPU pointer release: OK");
     eprintln!("Rust SDL GPU commit and four-window draw test: OK");Ok(())
 }
 fn run_offscreen_guard_test()->Result<(),String>{
