@@ -198,6 +198,32 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
     drop(next);assert_eq!(unsafe{test_rust_active_valid()},1);assert!(unsafe{test_rust_active_count()}>0);
     unsafe{host_forget_project_gpu()};assert_eq!(unsafe{test_rust_forgotten()},4);assert_eq!(unsafe{test_rust_active_count()},0);
     drop(published); // all four surfaces have explicitly released its pointers
+    // Selection-aware coalesced history through the real SDL host slot and
+    // fake GPU. No project file, physical GPU, input devices or UI are used.
+    {
+        use native_window_rig_demo::{draft_gpu_transaction::PublishedGpu,draft_selection_history::SelectionHistory,draft_scene_stage::{DraftAction,HistoryOperation,StagedDraft}};
+        fn publish(stage:&StagedDraft,draft:&mut Draft,history:&mut SelectionHistory,live:&mut ProjectPlayback,epoch:&HostEpoch,gpu:&mut gpu_host_stager::SdlGpuStager,revision:u64)->Result<PublishedGpu,String>{
+            let plan=history.prepare(draft,stage,revision,live.selected_id(),epoch)?;let(next,target)=plan.checked(history,draft,stage,revision,live.selected_id(),epoch)?;
+            let edit=HistoryBoundEdit::begin(stage,draft,revision,epoch,live)?.with_selection(target.as_deref());let candidate=edit.prepare(draft,epoch,live,revision as f64,Default::default())?;
+            let pending=candidate.stage_gpu(draft,live,epoch,revision+100,revision+100,gpu)?;
+            // Single event thread, no callbacks or input dispatch; the caller
+            // keeps every returned owner alive until host_forget_project_gpu.
+            let published=unsafe{pending.publish(draft,live,revision,epoch)}?;*history=next;Ok(published)
+        }
+        let mut fixture=raw.clone();let mut a=fixture["objects"][0].clone();a["id"]="a".into();a["base"]["x"]=0.into();a["base"]["y"]=0.into();let mut b=a.clone();b["id"]="b".into();fixture["objects"]=serde_json::json!([a,b]);
+        let bytes=serde_json::to_vec(&fixture).unwrap();let original=native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&original).unwrap());
+        let ai=scene.draw_ids.iter().position(|v|v=="a").unwrap();let bi=scene.draw_ids.iter().position(|v|v=="b").unwrap();let mut live=ProjectPlayback::new(scene,original.clone()).unwrap();assert!(live.preview_visibility().select_index(ai));live.prepare(0.,Default::default()).unwrap();
+        let mut draft=Draft::new(&fixture).unwrap();let mut history=SelectionHistory::begin(&draft).unwrap();let mut epoch=HostEpoch::new();let mut gpu=gpu_host_stager::SdlGpuStager;let mut owners=Vec::new();
+        let first=draft_scene_stage::prepare_action(41,live.inspection(),&draft,DraftAction::SetTextAt{id:"a",field:BindingField::X,text:"3",now_ms:100},None).unwrap().unwrap();assert_eq!(first.operation(),HistoryOperation::Edit);
+        owners.push(publish(&first,&mut draft,&mut history,&mut live,&epoch,&mut gpu,41).unwrap());assert_eq!(history.depths(),(1,0));assert_eq!(unsafe{test_rust_window_count()},4);assert_eq!(unsafe{test_rust_active_valid()},1);
+        epoch.invalidate();assert!(live.preview_visibility().select_index(bi));let second=draft_scene_stage::prepare_action(42,live.inspection(),&draft,DraftAction::SetTextAt{id:"b",field:BindingField::Y,text:"4",now_ms:799},None).unwrap().unwrap();assert_eq!(second.operation(),HistoryOperation::CoalescedEdit);
+        owners.push(publish(&second,&mut draft,&mut history,&mut live,&epoch,&mut gpu,42).unwrap());assert_eq!(history.depths(),(1,0));assert_eq!(live.selected_id(),Some("b"));assert_eq!(unsafe{test_rust_active_valid()},1);
+        let undo=draft_scene_stage::prepare_action(43,live.inspection(),&draft,DraftAction::Undo,None).unwrap().unwrap();unsafe{test_rust_commit_fail(1)};
+        assert!(publish(&undo,&mut draft,&mut history,&mut live,&epoch,&mut gpu,43).is_err());unsafe{test_rust_commit_fail(0)};assert_eq!(history.depths(),(1,0));assert_eq!(live.selected_id(),Some("b"));assert_eq!(unsafe{test_rust_active_valid()},1);
+        owners.push(publish(&undo,&mut draft,&mut history,&mut live,&epoch,&mut gpu,43).unwrap());assert_eq!(history.depths(),(0,1));assert_eq!(draft.raw(),&fixture);assert_eq!(live.selected_id(),Some("a"));assert_eq!(owners.last().unwrap().frame.selection.as_ref().map(|s|s.0.as_str()),Some("a"));
+        let redo=draft_scene_stage::prepare_action(44,live.inspection(),&draft,DraftAction::Redo,None).unwrap().unwrap();owners.push(publish(&redo,&mut draft,&mut history,&mut live,&epoch,&mut gpu,44).unwrap());assert_eq!(history.depths(),(1,0));assert_eq!(live.selected_id(),Some("b"));assert_eq!(owners.last().unwrap().frame.selection.as_ref().map(|s|s.0.as_str()),Some("b"));assert_eq!(unsafe{test_rust_active_valid()},1);
+        unsafe{host_forget_project_gpu()};assert_eq!(unsafe{test_rust_active_count()},0);drop(owners);
+    }
     host.close();assert_eq!(unsafe{test_rust_surface_count()},0);
 
 }
