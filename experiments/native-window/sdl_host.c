@@ -377,7 +377,7 @@ int host_event(HostEvent *out,int timeout) {
         else if(e.window.event==SDL_WINDOWEVENT_MINIMIZED)out->kind=7;
         else if(e.window.event==SDL_WINDOWEVENT_RESTORED || e.window.event==SDL_WINDOWEVENT_MAXIMIZED)out->kind=8;
     } else if(e.type==SDL_MOUSEBUTTONDOWN && e.button.button==SDL_BUTTON_LEFT) {
-        out->kind=3;out->x=e.button.x;out->y=e.button.y;out->start=(SDL_GetModState() & KMOD_CTRL)!=0;
+        out->kind=3;out->x=e.button.x;out->y=e.button.y;out->start=(SDL_GetModState() & KMOD_CTRL)!=0;out->length=e.button.clicks;
     } else if(e.type==SDL_MOUSEMOTION) {
         out->kind=4;out->x=e.motion.x;out->y=e.motion.y;
     } else if(e.type==SDL_MOUSEBUTTONUP && e.button.button==SDL_BUTTON_LEFT) {
@@ -395,8 +395,8 @@ int host_event(HostEvent *out,int timeout) {
          * They do not commit anything unless an explicit UI session handles them. */
         else if(!e.key.repeat && (e.key.keysym.sym==SDLK_RETURN || e.key.keysym.sym==SDLK_KP_ENTER))out->kind=25;
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_ESCAPE)out->kind=26;
-        else if(e.key.keysym.sym==SDLK_HOME)out->kind=27;
-        else if(e.key.keysym.sym==SDLK_END)out->kind=28;
+        else if(e.key.keysym.sym==SDLK_HOME || e.key.keysym.sym==SDLK_UP)out->kind=27;
+        else if(e.key.keysym.sym==SDLK_END || e.key.keysym.sym==SDLK_DOWN)out->kind=28;
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_a && (e.key.keysym.mod & KMOD_CTRL))out->kind=29;
 #ifdef HOST_WGPU
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_F6)out->kind=16;
@@ -555,6 +555,11 @@ int host_test_mouse(int kind,int x,int y) {
     if(kind==4){e.type=SDL_MOUSEMOTION;e.motion.windowID=selected->id;e.motion.x=x;e.motion.y=y;}
     else {e.type=kind==3?SDL_MOUSEBUTTONDOWN:SDL_MOUSEBUTTONUP;e.button.windowID=selected->id;
         e.button.button=SDL_BUTTON_LEFT;e.button.x=x;e.button.y=y;}
+    return SDL_PushEvent(&e)==1;
+}
+int host_test_mouse_clicks(int x,int y,int clicks) {
+    SDL_Event e;SDL_zero(e);e.type=SDL_MOUSEBUTTONDOWN;e.button.windowID=selected->id;
+    e.button.button=SDL_BUTTON_LEFT;e.button.x=x;e.button.y=y;e.button.clicks=(Uint8)clicks;
     return SDL_PushEvent(&e)==1;
 }
 int host_test_focus_lost(void) {

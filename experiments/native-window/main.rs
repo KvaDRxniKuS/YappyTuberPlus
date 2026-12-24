@@ -44,6 +44,7 @@ unsafe extern "C" {
     fn host_text(text:*const i8,x:c_int,y:c_int,w:c_int,h:c_int)->c_int;
     fn host_present(); fn host_pixel(x:c_int,y:c_int,rgba:*mut u8)->c_int;
     fn host_test_mouse(kind:c_int,x:c_int,y:c_int)->c_int;
+    #[cfg(not(surface))] fn host_test_mouse_clicks(x:c_int,y:c_int,clicks:c_int)->c_int;
     fn host_test_focus_lost()->c_int; fn host_test_focus_clickthrough()->c_int; fn host_test_resize(width:c_int,height:c_int);
     fn host_test_key_n()->c_int; fn host_test_close()->c_int;
     fn host_test_text(text:*const i8,editing:c_int,start:c_int,length:c_int)->c_int; fn host_test_backspace()->c_int;
@@ -236,7 +237,10 @@ impl View {
         if e.kind==3 {
             let (layout,_)=self.layout();
             if matches!(layout.hit_test(e.x as f32,e.y as f32),Some(native_ui_core::Hit::Target(6))) {
-                self.text.borrow_mut().focus();self.text_cursor_at(e.x as f32,false);self.text_dragging=true;unsafe{host_text_focus(1);host_capture(1)};return true;
+                self.text.borrow_mut().focus();unsafe{host_text_focus(1)};
+                if e.length>=2 {self.text_dragging=false;self.text.borrow_mut().select_all();unsafe{host_capture(0)};}
+                else {self.text_cursor_at(e.x as f32,false);self.text_dragging=true;unsafe{host_capture(1)};}
+                return true;
             }
             if self.active_tab==Some(101) && self.text.borrow().focused(){self.text.borrow_mut().blur();unsafe{host_text_focus(0)};changed=true;}
         }
@@ -1267,6 +1271,8 @@ fn smoke(view:&mut View)->Result<(),String> {
     assert_ne!(unsafe{host_test_focus_lost()},0);until(view,6)?;
     assert_ne!(unsafe{host_test_text(committed.as_ptr(),0,0,0)},0);until(view,10)?;
     if view.text.borrow().text()!="Привет ми" || view.text.borrow().composition().is_some() {return Err("late input after blur was accepted".into());}
+    assert_ne!(unsafe{host_test_mouse_clicks(40,20,2)},0);until(view,3)?;
+    let text=view.text.borrow();if text.display_parts().2!=(0,text.text().len()) {return Err("double click did not select text".into());}drop(text);
     println!("SDL dummy window: split, resize, UTF-8 preedit/commit and focus cancellation passed; no real display or IME tested");Ok(())
 }
 

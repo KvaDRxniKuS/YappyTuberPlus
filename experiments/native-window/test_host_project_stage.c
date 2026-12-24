@@ -64,7 +64,7 @@ void surface_scene_clip(void *c,uint32_t a,uint32_t b,int x,int y,int w,int h){(
 int test_rust_host_start(void){SDL_SetMainReady();SDL_setenv("SDL_VIDEODRIVER","dummy",1);if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)!=0)return 0;return new_window("a",0,0)&&new_window("b",0,0);}
 uint32_t test_rust_host_add(void){return new_window("c",0,0);}
 int test_rust_push_inspector_key(int enter,int repeat){SDL_Event e;SDL_zero(e);e.type=SDL_KEYDOWN;e.key.windowID=selected->id;e.key.keysym.sym=enter?SDLK_RETURN:SDLK_ESCAPE;e.key.repeat=(Uint8)repeat;return SDL_PushEvent(&e)==1;}
-int test_rust_push_inspector_navigation(int key,int shift){SDL_Event e;SDL_zero(e);e.type=SDL_KEYDOWN;e.key.windowID=selected->id;e.key.keysym.sym=key==0?SDLK_HOME:key==1?SDLK_END:SDLK_a;e.key.keysym.mod=(SDL_Keymod)((shift?KMOD_SHIFT:0)|(key==2?KMOD_CTRL:0));return SDL_PushEvent(&e)==1;}
+int test_rust_push_inspector_navigation(int key,int shift){SDL_Event e;SDL_zero(e);e.type=SDL_KEYDOWN;e.key.windowID=selected->id;e.key.keysym.sym=key==0?SDLK_HOME:key==1?SDLK_END:key==2?SDLK_a:key==3?SDLK_UP:SDLK_DOWN;e.key.keysym.mod=(SDL_Keymod)((shift?KMOD_SHIFT:0)|(key==2?KMOD_CTRL:0));return SDL_PushEvent(&e)==1;}
 void test_rust_host_end(void){host_close();}
 void test_rust_stage_fail(int fail){stage_fail=fail;}
 void test_rust_commit_fail(int fail){commit_fail=fail;}
