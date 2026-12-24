@@ -70,9 +70,9 @@ pub fn plan_literal_layer(before:&Value,after:&Value)->Result<rig_core::instance
     result.ok_or_else(||"no layer change".into())
 }
 /// One constrained binding addition. This plan is still speculative: only an
-/// block-free, unparented object with no prior bindings or X assignment may bind X to mouse.x or mouse.y.
-#[derive(Clone,Debug,PartialEq)] pub struct MouseXBindingChange {pub id:String,pub before:BasePose,pub old_script:String,pub source:String,pub remove:bool}
-pub fn plan_mouse_x_binding(before:&Value,after:&Value)->Result<MouseXBindingChange,String>{
+/// block-free, unparented object with no prior bindings or target assignment may bind X/Y to mouse.x or mouse.y.
+#[derive(Clone,Debug,PartialEq)] pub struct MouseBindingChange {pub id:String,pub field:String,pub before:BasePose,pub old_script:String,pub source:String,pub remove:bool}
+pub fn plan_mouse_binding(before:&Value,after:&Value)->Result<MouseBindingChange,String>{
     let a=before.as_object().ok_or("invalid previous project")?;let b=after.as_object().ok_or("invalid candidate project")?;
     if !same_except(a,b,"objects"){return Err("project metadata changed".into());}
     let old=a.get("objects").and_then(Value::as_array).ok_or("missing previous objects")?;let new=b.get("objects").and_then(Value::as_array).ok_or("missing candidate objects")?;
@@ -85,20 +85,21 @@ pub fn plan_mouse_x_binding(before:&Value,after:&Value)->Result<MouseXBindingCha
         if !same_except(left,right,"baseBindings"){return Err("non-binding data changed".into());}
         if left.get("baseBindings").is_some_and(|v|!v.is_null()&&!v.as_object().is_some_and(|m|m.is_empty())){return Err("prior bindings not supported".into());}
         let bindings=right.get("baseBindings").and_then(Value::as_object).ok_or("missing candidate binding")?;
-        let source=bindings.get("x").and_then(Value::as_str).ok_or("missing binding source")?;
-        if bindings.len()!=1 || !matches!(source,"mouse.x"|"mouse.y"){return Err("only X bound to a mouse axis is supported".into());}
-        crate::draft_binding_compile::compile_append_mouse_x_root(&Value::Object(right.clone()))?;
+        if bindings.len()!=1{return Err("only one binding is supported".into());}
+        let (field,source)=bindings.iter().next().unwrap();let source=source.as_str().ok_or("missing binding source")?;
+        if !matches!(field.as_str(),"x"|"y") || !matches!(source,"mouse.x"|"mouse.y"){return Err("only X/Y bound to a mouse axis is supported".into());}
+        crate::draft_binding_compile::compile_append_mouse_root(&Value::Object(right.clone()))?;
         let before:BasePose=serde_json::from_value(left.get("base").cloned().ok_or("missing base")?).map_err(|_|"invalid base")?;
-        if !before.x.is_finite()||before.x.abs()>1_000_000.{return Err("invalid base X".into());}
+        let base=if field=="x" {before.x}else{before.y};if !base.is_finite()||base.abs()>1_000_000.{return Err("invalid binding base".into());}
         let old_script=left.get("script").and_then(Value::as_str).ok_or("missing script")?.to_owned();
-        result=Some(MouseXBindingChange{id:id.into(),before,old_script,source:source.into(),remove:false});
+        result=Some(MouseBindingChange{id:id.into(),field:field.clone(),before,old_script,source:source.into(),remove:false});
     }
     result.ok_or_else(||"no binding change".into())
 }
 /// Removing the same constrained binding is planned in reverse; the rig will
 /// additionally require proof that this instance originally installed it.
-pub fn plan_remove_mouse_x_binding(before:&Value,after:&Value)->Result<MouseXBindingChange,String>{
-    let mut change=plan_mouse_x_binding(after,before)?;change.remove=true;Ok(change)
+pub fn plan_remove_mouse_binding(before:&Value,after:&Value)->Result<MouseBindingChange,String>{
+    let mut change=plan_mouse_binding(after,before)?;change.remove=true;Ok(change)
 }
 #[cfg(test)] mod tests {
  use super::*;
@@ -125,17 +126,17 @@ pub fn plan_remove_mouse_x_binding(before:&Value,after:&Value)->Result<MouseXBin
     let mut bad=d.raw().clone();bad["objects"][0]["script"]="x = time\nlayer = 2\nlayer = 2".into();assert!(plan_literal_layer(&p,&bad).is_err());
     let mut bad=d.raw().clone();bad["future"]="changed".into();assert!(plan_literal_layer(&p,&bad).is_err());
  }
- #[test] fn mouse_x_binding_plan_is_narrow_and_rejects_unrelated_edits(){
+ #[test] fn mouse_binding_plan_is_narrow_and_rejects_unrelated_edits(){
     use crate::project_properties::BindingField;
     let p=serde_json::json!({"objects":[{"id":"a","parentId":null,"script":"","base":{"x":10,"y":2,"rotation":0,"sizeX":1,"sizeY":1}},{"id":"b","script":"","base":{"x":3,"y":4,"rotation":0,"sizeX":1,"sizeY":1}}],"future":"kept"});
-    let mut d=Draft::new(&p).unwrap();assert!(d.set_binding("a",BindingField::X,"mouse.x").unwrap());let plan=plan_mouse_x_binding(&p,d.raw()).unwrap();assert_eq!(plan.id,"a");assert_eq!(plan.before.x,10.);
-    let mut bad=d.raw().clone();bad["objects"][1]["base"]["x"]=9.into();assert!(plan_mouse_x_binding(&p,&bad).is_err());
-    let mut bad=d.raw().clone();bad["objects"][0]["script"]="x = time".into();assert!(plan_mouse_x_binding(&p,&bad).is_err());
-    let mut bad=d.raw().clone();bad["objects"][0]["baseBindings"]["x"]="mouse.left".into();assert!(plan_mouse_x_binding(&p,&bad).is_err());
-    let mut bad=d.raw().clone();bad["objects"][0]["baseBindings"]["y"]="mouse.y".into();assert!(plan_mouse_x_binding(&p,&bad).is_err());
-    let mut bad=d.raw().clone();bad["future"]="changed".into();assert!(plan_mouse_x_binding(&p,&bad).is_err());
-    let mut prior=p.clone();prior["objects"][0]["parentId"]="b".into();let mut d=Draft::new(&prior).unwrap();d.set_binding("a",BindingField::X,"mouse.x").unwrap();assert!(plan_mouse_x_binding(&prior,d.raw()).is_err());
-    let mut prior=p.clone();prior["objects"][0]["baseBindings"]=serde_json::json!({"x":"mouse.y"});let mut d=Draft::new(&prior).unwrap();d.set_binding("a",BindingField::X,"mouse.x").unwrap();assert!(plan_mouse_x_binding(&prior,d.raw()).is_err());
+    let mut d=Draft::new(&p).unwrap();assert!(d.set_binding("a",BindingField::X,"mouse.x").unwrap());let plan=plan_mouse_binding(&p,d.raw()).unwrap();assert_eq!(plan.id,"a");assert_eq!(plan.before.x,10.);
+    let mut bad=d.raw().clone();bad["objects"][1]["base"]["x"]=9.into();assert!(plan_mouse_binding(&p,&bad).is_err());
+    let mut bad=d.raw().clone();bad["objects"][0]["script"]="x = time".into();assert!(plan_mouse_binding(&p,&bad).is_err());
+    let mut bad=d.raw().clone();bad["objects"][0]["baseBindings"]["x"]="mouse.left".into();assert!(plan_mouse_binding(&p,&bad).is_err());
+    let mut bad=d.raw().clone();bad["objects"][0]["baseBindings"]["y"]="mouse.y".into();assert!(plan_mouse_binding(&p,&bad).is_err());
+    let mut bad=d.raw().clone();bad["future"]="changed".into();assert!(plan_mouse_binding(&p,&bad).is_err());
+    let mut prior=p.clone();prior["objects"][0]["parentId"]="b".into();let mut d=Draft::new(&prior).unwrap();d.set_binding("a",BindingField::X,"mouse.x").unwrap();assert!(plan_mouse_binding(&prior,d.raw()).is_err());
+    let mut prior=p.clone();prior["objects"][0]["baseBindings"]=serde_json::json!({"x":"mouse.y"});let mut d=Draft::new(&prior).unwrap();d.set_binding("a",BindingField::X,"mouse.x").unwrap();assert!(plan_mouse_binding(&prior,d.raw()).is_err());
  }
  #[test] fn original_rig_keeps_time_and_rejects_replayed_plan(){
     let mut p:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();

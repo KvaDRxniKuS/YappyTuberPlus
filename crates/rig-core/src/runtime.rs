@@ -378,13 +378,13 @@ pub struct Rig {
 pub(crate) struct PreparedLiteralLayer {
     index:usize,key:NodeKey,expr:Arc<Expr>,script:String,base:crate::BasePose,
 }
-/// Preflight for one root script acquiring an X <- mouse axis binding.
+/// Preflight for one root script acquiring an X/Y <- mouse axis binding.
 /// Other scripts and AST nodes stay shared with the original rig snapshot.
-pub(crate) struct PreparedMouseXBinding {
+pub(crate) struct PreparedMouseBinding {
     index:usize,param_key:NodeKey,param_expr:Arc<Expr>,local_key:NodeKey,local_expr:Arc<Expr>,
     pub(crate) script:String,pub(crate) watch:Vec<String>,
 }
-pub(crate) struct PreparedRemoveMouseXBinding {index:usize,param_key:NodeKey,local_key:NodeKey,watch:Vec<String>,old_script:String}
+pub(crate) struct PreparedRemoveMouseBinding {index:usize,param_key:NodeKey,local_key:NodeKey,watch:Vec<String>,old_script:String}
 impl Rig {
     pub fn new(preset: RigPreset) -> Result<Self, String> {
         let mut object_indices = HashMap::new();
@@ -994,41 +994,43 @@ impl Rig {
         self.preset.objects[patch.index].script=patch.script;self.preset.objects[patch.index].base=patch.base;Ok(())
     }
 
-    /// Prepare only a generated root X/mouse-axis binding without an existing X assignment. Recompiling
+    /// Prepare only a generated root X/Y mouse-axis binding without an existing target assignment. Recompiling
     /// a temporary preset validates all compilation diagnostics, but only the
     /// two new, stateless AST nodes are copied into this existing rig. Event,
     /// time, physics, old AST identity and input history are not reset.
-    pub(crate) fn prepare_mouse_x_binding(&self,id:&str,before:&crate::BasePose,old_script:&str,source:&str,old_watch:&[String])->Result<PreparedMouseXBinding,String>{
+    pub(crate) fn prepare_mouse_binding(&self,id:&str,field:&str,before:&crate::BasePose,old_script:&str,source:&str,old_watch:&[String])->Result<PreparedMouseBinding,String>{
         let index=*self.object_indices.get(id).ok_or("unknown object")?;let object=&self.preset.objects[index];
         if object.base!=*before || object.script!=old_script || object.watch!=old_watch{return Err("stale or unsupported rig state".into());}
         if old_script.len()>1_000_000 || old_script.contains('{') || old_script.contains('}') || old_script.contains("/*") || old_script.contains("*/"){return Err("block-bearing script not supported".into());}
-        if object.parent_id.is_some() || !before.x.is_finite() || before.x.abs()>1_000_000. {return Err("unsupported binding target".into());}
+        let (param,base)=match field {"x"=>(Param::X,before.x),"y"=>(Param::Y,before.y),_=>return Err("unsupported binding field".into())};
+        if object.parent_id.is_some() || !base.is_finite() || base.abs()>1_000_000. {return Err("unsupported binding target".into());}
         if !matches!(source,"mouse.x"|"mouse.y"){return Err("unsupported binding source".into());}
         if !self.compile_diagnostics.is_empty(){return Err("rig has compilation diagnostics".into());}
-        let param_key=NodeKey::Param(id.to_owned(),Param::X);let local_key=NodeKey::Local(id.to_owned(),"base_bound_x".into());
+        let watch_name=format!("base_bound_{field}");let param_key=NodeKey::Param(id.to_owned(),param);let local_key=NodeKey::Local(id.to_owned(),watch_name.clone());
         if self.expressions.contains_key(&param_key)||self.expressions.contains_key(&local_key){return Err("binding target already compiled".into());}
-        let script=format!("{old_script}\nx = (0) + ((base_bound_x) - ({}))\nbase_bound_x = {source}",before.x);
-        let mut watch=old_watch.to_vec();if !watch.iter().any(|v|v=="base_bound_x"){watch.push("base_bound_x".into());}
+        let script=format!("{old_script}\n{field} = (0) + (({watch_name}) - ({base}))\n{watch_name} = {source}");
+        let mut watch=old_watch.to_vec();if !watch.iter().any(|v|v==&watch_name){watch.push(watch_name);}
         let mut candidate=self.preset.clone();candidate.objects[index].script=script.clone();candidate.objects[index].watch=watch.clone();
         let compiled=Rig::new(candidate)?;if !compiled.compile_diagnostics.is_empty(){return Err("binding compilation diagnostics".into());}
         let param_expr=compiled.expressions.get(&param_key).cloned().ok_or("missing compiled binding parameter")?;
         let local_expr=compiled.expressions.get(&local_key).cloned().ok_or("missing compiled binding source")?;
-        Ok(PreparedMouseXBinding{index,param_key,param_expr,local_key,local_expr,script,watch})
+        Ok(PreparedMouseBinding{index,param_key,param_expr,local_key,local_expr,script,watch})
     }
-    pub(crate) fn install_mouse_x_binding(&mut self,patch:PreparedMouseXBinding)->Result<(),String>{
+    pub(crate) fn install_mouse_binding(&mut self,patch:PreparedMouseBinding)->Result<(),String>{
         self.expressions.try_reserve(2).map_err(|_|"binding allocation failed")?;
         self.expressions.insert(patch.param_key,patch.param_expr);self.expressions.insert(patch.local_key,patch.local_expr);
         self.preset.objects[patch.index].script=patch.script;self.preset.objects[patch.index].watch=patch.watch;Ok(())
     }
 
-    pub(crate) fn prepare_remove_mouse_x_binding(&self,id:&str,base:&crate::BasePose,script:&str,current_watch:&[String],old_script:&str,old_watch:&[String])->Result<PreparedRemoveMouseXBinding,String>{
+    pub(crate) fn prepare_remove_mouse_binding(&self,id:&str,field:&str,base:&crate::BasePose,script:&str,current_watch:&[String],old_script:&str,old_watch:&[String])->Result<PreparedRemoveMouseBinding,String>{
         let index=*self.object_indices.get(id).ok_or("unknown object")?;let object=&self.preset.objects[index];
         if object.base!=*base || object.script!=script || object.watch!=current_watch{return Err("stale rig state".into());}
-        let param_key=NodeKey::Param(id.to_owned(),Param::X);let local_key=NodeKey::Local(id.to_owned(),"base_bound_x".into());
+        let param=match field {"x"=>Param::X,"y"=>Param::Y,_=>return Err("unsupported binding field".into())};
+        let param_key=NodeKey::Param(id.to_owned(),param);let local_key=NodeKey::Local(id.to_owned(),format!("base_bound_{field}"));
         if !self.expressions.contains_key(&param_key)||!self.expressions.contains_key(&local_key){return Err("binding not compiled".into());}
-        Ok(PreparedRemoveMouseXBinding{index,param_key,local_key,watch:old_watch.to_vec(),old_script:old_script.to_owned()})
+        Ok(PreparedRemoveMouseBinding{index,param_key,local_key,watch:old_watch.to_vec(),old_script:old_script.to_owned()})
     }
-    pub(crate) fn install_remove_mouse_x_binding(&mut self,patch:PreparedRemoveMouseXBinding){
+    pub(crate) fn install_remove_mouse_binding(&mut self,patch:PreparedRemoveMouseBinding){
         self.expressions.remove(&patch.param_key);self.expressions.remove(&patch.local_key);
         self.preset.objects[patch.index].script=patch.old_script;self.preset.objects[patch.index].watch=patch.watch;
     }

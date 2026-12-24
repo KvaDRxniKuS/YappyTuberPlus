@@ -25,18 +25,21 @@ pub fn compile_empty_root(object:&Value)->Result<CompiledBinding,String>{
     let expression=if field=="layer"{watch.clone()}else if multiplicative{format!("(1) * (({value}) / ({base}))")}else{format!("(0) + (({value}) - ({base}))")};
     Ok(CompiledBinding{script:format!("\n{field} = {expression}\n{watch} = {source}"),watch})
 }
-/// Narrow append-only variant: X bound to mouse.x or mouse.y on a root object whose block-free
-/// script has no existing X or reserved watch assignment. Other authored
-/// lines are kept byte-for-byte; the live rig still validates the parsed AST.
-pub fn compile_append_mouse_x_root(object:&Value)->Result<CompiledBinding,String>{
+/// Narrow append-only variant: X/Y bound to mouse.x or mouse.y on a root
+/// object whose block-free script has no existing target/watch assignment.
+/// Other authored lines stay byte-for-byte; the rig validates the parsed AST.
+pub fn compile_append_mouse_root(object:&Value)->Result<CompiledBinding,String>{
     let source=object.get("script").and_then(Value::as_str).ok_or("missing script")?;
     if source.len()>1_000_000 || source.contains('{') || source.contains('}') || source.contains("/*") || source.contains("*/"){return Err("block-bearing script not supported".into());}
-    for line in source.split('\n') {
-        let rest=line.trim_start();let end=rest.bytes().take_while(|c|c.is_ascii_alphanumeric()||*c==b'_').count();
-        if matches!(&rest[..end],"x"|"base_bound_x") && rest[end..].trim_start().starts_with('='){return Err("existing binding assignment".into());}
-    }
     let bindings=object.get("baseBindings").and_then(Value::as_object).ok_or("missing base binding")?;
-    if bindings.len()!=1 || !matches!(bindings.get("x").and_then(Value::as_str),Some("mouse.x"|"mouse.y")){return Err("only X bound to a mouse axis is supported".into());}
+    if bindings.len()!=1{return Err("only one binding is supported".into());}
+    let (field,value)=bindings.iter().next().unwrap();let value=value.as_str().ok_or("invalid binding source")?;
+    if !matches!(field.as_str(),"x"|"y") || !matches!(value,"mouse.x"|"mouse.y"){return Err("only X/Y bound to a mouse axis is supported".into());}
+    let watch=format!("base_bound_{field}");
+    for line in source.split('\n') {
+        let rest=line.trim_start();let end=rest.bytes().take_while(|c|c.is_ascii_alphanumeric()||*c==b'_').count();let name=&rest[..end];
+        if (name==field || name==watch) && rest[end..].trim_start().starts_with('='){return Err("existing binding assignment".into());}
+    }
     let mut empty=object.clone();empty["script"]="".into();let mut compiled=compile_empty_root(&empty)?;
     compiled.script=format!("{source}{}",compiled.script);Ok(compiled)
 }
@@ -86,8 +89,8 @@ pub fn preview(revision:u64,current:&crate::project_inspect::Inspection,draft:&c
         (frame.objects["o"][field],frame.vars["o"][&compiled.watch])
     }
     #[test] fn matches_webview_compiler_reference_cases(){
-        let cases:Vec<Value>=serde_json::from_str(include_str!("../tests/fixtures/base_binding_reference.json")).unwrap();assert_eq!(cases.len(),14);
-        for case in cases {let object=&case["object"];let compiled=if object["script"]=="" {compile_empty_root(object)}else{compile_append_mouse_x_root(object)}.unwrap();assert_eq!(compiled.script,case["script"].as_str().unwrap());assert_eq!(serde_json::json!([compiled.watch]),case["watch"]);}
+        let cases:Vec<Value>=serde_json::from_str(include_str!("../tests/fixtures/base_binding_reference.json")).unwrap();assert_eq!(cases.len(),16);
+        for case in cases {let object=&case["object"];let compiled=if object["script"]=="" {compile_empty_root(object)}else{compile_append_mouse_root(object)}.unwrap();assert_eq!(compiled.script,case["script"].as_str().unwrap());assert_eq!(serde_json::json!([compiled.watch]),case["watch"]);}
     }
     #[test] fn empty_root_fallback_matches_original_binding_formulas(){
         // Rig-frame values are deltas/factors; as in rigCanvas.objectMatrix,
@@ -100,9 +103,10 @@ pub fn preview(revision:u64,current:&crate::project_inspect::Inspection,draft:&c
     }
     #[test] fn append_rejects_existing_assignments_and_block_syntax(){
         for script in ["x = time","  x  = 7","base_bound_x = 4","on start { y = 1 }","y = 1 /* block */"] {
-            let mut obj=object("x",2.,"mouse.x");obj["script"]=script.into();assert!(compile_append_mouse_x_root(&obj).is_err(),"{script}");
+            let mut obj=object("x",2.,"mouse.x");obj["script"]=script.into();assert!(compile_append_mouse_root(&obj).is_err(),"{script}");
         }
-        let mut obj=object("x",2.,"mouse.x");obj["script"]="// x = ignored\ny = time".into();let compiled=compile_append_mouse_x_root(&obj).unwrap();assert!(compiled.script.starts_with("// x = ignored\ny = time\n"));
+        for script in ["y = 4","base_bound_y = time"] {let mut obj=object("y",2.,"mouse.y");obj["script"]=script.into();assert!(compile_append_mouse_root(&obj).is_err());}
+        let mut obj=object("x",2.,"mouse.x");obj["script"]="// x = ignored\ny = time".into();let compiled=compile_append_mouse_root(&obj).unwrap();assert!(compiled.script.starts_with("// x = ignored\ny = time\n"));
     }
     #[test] fn restarted_binding_preview_stays_isolated_and_checks_draft_history(){
         use crate::project_properties::{BindingField,Draft};

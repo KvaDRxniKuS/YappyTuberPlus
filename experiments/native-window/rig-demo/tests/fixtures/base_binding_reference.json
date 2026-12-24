@@ -362,5 +362,57 @@
     "watch": [
       "base_bound_x"
     ]
+  },
+  {
+    "object": {
+      "id": "o",
+      "script": "x = time",
+      "parentId": null,
+      "base": {
+        "x": 0,
+        "y": 3,
+        "rotation": 0,
+        "sizeX": 1,
+        "sizeY": 1,
+        "skewX": 0,
+        "skewY": 0,
+        "opacity": 1,
+        "visible": 1,
+        "layer": 0
+      },
+      "baseBindings": {
+        "y": "mouse.x"
+      }
+    },
+    "script": "x = time\ny = (0) + ((base_bound_y) - (3))\nbase_bound_y = mouse.x",
+    "watch": [
+      "base_bound_y"
+    ]
+  },
+  {
+    "object": {
+      "id": "o",
+      "script": "x = time",
+      "parentId": null,
+      "base": {
+        "x": 0,
+        "y": -3,
+        "rotation": 0,
+        "sizeX": 1,
+        "sizeY": 1,
+        "skewX": 0,
+        "skewY": 0,
+        "opacity": 1,
+        "visible": 1,
+        "layer": 0
+      },
+      "baseBindings": {
+        "y": "mouse.y"
+      }
+    },
+    "script": "x = time\ny = (0) + ((base_bound_y) - (-3))\nbase_bound_y = mouse.y",
+    "watch": [
+      "base_bound_y"
+    ]
   }
 ]

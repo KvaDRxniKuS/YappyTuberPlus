@@ -32,13 +32,13 @@ struct Instance {
     mode: Mode,
     last_tick: Option<f64>,
     // Only bindings added through this narrow API can be removed safely.
-    mouse_x_origins:HashMap<String,MouseXOrigin>,
+    mouse_origins:HashMap<String,MouseBindingOrigin>,
     // Rebase the clock and previous scalar inputs on the first tick after a
     // pause. Do not use reset_clock: it resets more than just elapsed time.
     rebase: bool,
 }
 
-#[derive(Clone)] struct MouseXOrigin {base:BasePose,old_script:String,old_watch:Vec<String>,new_watch:Vec<String>,script:String}
+#[derive(Clone)] struct MouseBindingOrigin {field:String,base:BasePose,old_script:String,old_watch:Vec<String>,new_watch:Vec<String>,script:String}
 
 /// Expected and desired bases for a compare-and-apply operation.
 #[derive(Clone,Debug,PartialEq)] pub struct BaseChange {pub id:String,pub before:BasePose,pub after:BasePose}
@@ -68,7 +68,7 @@ impl Instances {
         let rig = Rig::new(preset.clone()).map_err(Error::InvalidPreset)?;
         let next = self.next_id.checked_add(1).ok_or(Error::IdExhausted)?;
         let id=InstanceId(next);
-        self.items.insert(id, Instance { preset, rig, mode:Mode::Stopped, last_tick:None, mouse_x_origins:HashMap::new(), rebase:false });
+        self.items.insert(id, Instance { preset, rig, mode:Mode::Stopped, last_tick:None, mouse_origins:HashMap::new(), rebase:false });
         self.next_id=next;
         Ok(id)
     }
@@ -144,31 +144,31 @@ impl Instances {
         item.preset.objects[index].script=script;item.preset.objects[index].base=base;Ok(())
     }
     /// Experimental rig-only update, not a general binding hot reload: only an
-    /// block-free script without X on an unparented object may acquire X <- mouse.x or mouse.y. Call on
+    /// block-free script without the target on an unparented object may bind X/Y to mouse.x or mouse.y. Call on
     /// an isolated fork; the caller must guard and stage scene, GPU, history,
     /// input queues and time separately. No project data or files are changed.
-    pub fn compare_and_add_mouse_x_binding(&mut self,id:InstanceId,object_id:&str,before:&BasePose,old_script:&str,source:&str)->Result<(),Error>{
+    pub fn compare_and_add_mouse_binding(&mut self,id:InstanceId,object_id:&str,field:&str,before:&BasePose,old_script:&str,source:&str)->Result<(),Error>{
         let item=self.items.get_mut(&id).ok_or(Error::MissingInstance)?;
         let index=item.preset.objects.iter().position(|o|o.id==object_id).ok_or_else(||Error::InvalidBaseUpdate("unknown object".into()))?;
-        let object=&item.preset.objects[index];if object.base!=*before || object.script!=old_script || item.mouse_x_origins.contains_key(object_id){return Err(Error::StaleBaseUpdate(object_id.into()));}
-        let prepared=item.rig.prepare_mouse_x_binding(object_id,before,old_script,source,&object.watch).map_err(Error::InvalidBaseUpdate)?;
+        let object=&item.preset.objects[index];if object.base!=*before || object.script!=old_script || item.mouse_origins.contains_key(object_id){return Err(Error::StaleBaseUpdate(object_id.into()));}
+        let prepared=item.rig.prepare_mouse_binding(object_id,field,before,old_script,source,&object.watch).map_err(Error::InvalidBaseUpdate)?;
         // Make all preset/origin copies and reserve the map before installing.
-        let origin=MouseXOrigin{base:before.clone(),old_script:old_script.to_owned(),old_watch:object.watch.clone(),new_watch:prepared.watch.clone(),script:prepared.script.clone()};
+        let origin=MouseBindingOrigin{field:field.to_owned(),base:before.clone(),old_script:old_script.to_owned(),old_watch:object.watch.clone(),new_watch:prepared.watch.clone(),script:prepared.script.clone()};
         let script=prepared.script.clone();let watch=prepared.watch.clone();let key=object_id.to_owned();
-        item.mouse_x_origins.try_reserve(1).map_err(|_|Error::InvalidBaseUpdate("binding allocation failed".into()))?;
-        item.rig.install_mouse_x_binding(prepared).map_err(Error::InvalidBaseUpdate)?;
-        item.preset.objects[index].script=script;item.preset.objects[index].watch=watch;item.mouse_x_origins.insert(key,origin);Ok(())
+        item.mouse_origins.try_reserve(1).map_err(|_|Error::InvalidBaseUpdate("binding allocation failed".into()))?;
+        item.rig.install_mouse_binding(prepared).map_err(Error::InvalidBaseUpdate)?;
+        item.preset.objects[index].script=script;item.preset.objects[index].watch=watch;item.mouse_origins.insert(key,origin);Ok(())
     }
-    /// Reverse only a binding added by compare_and_add_mouse_x_binding on this
+    /// Reverse only a binding added by compare_and_add_mouse_binding on this
     /// instance/fork. Existing or externally compiled scripts have no origin
     /// token and are refused; all other live rig state remains untouched.
-    pub fn compare_and_remove_mouse_x_binding(&mut self,id:InstanceId,object_id:&str,before:&BasePose)->Result<(),Error>{
+    pub fn compare_and_remove_mouse_binding(&mut self,id:InstanceId,object_id:&str,field:&str,before:&BasePose)->Result<(),Error>{
         let item=self.items.get_mut(&id).ok_or(Error::MissingInstance)?;let index=item.preset.objects.iter().position(|o|o.id==object_id).ok_or_else(||Error::InvalidBaseUpdate("unknown object".into()))?;
-        let origin=item.mouse_x_origins.get(object_id).cloned().ok_or_else(||Error::InvalidBaseUpdate("binding origin unavailable".into()))?;
-        let object=&item.preset.objects[index];if *before!=origin.base || object.base!=origin.base || object.script!=origin.script || object.watch!=origin.new_watch{return Err(Error::StaleBaseUpdate(object_id.into()));}
-        let patch=item.rig.prepare_remove_mouse_x_binding(object_id,&origin.base,&origin.script,&origin.new_watch,&origin.old_script,&origin.old_watch).map_err(Error::InvalidBaseUpdate)?;
-        let watch=origin.old_watch.clone();let old_script=origin.old_script.clone();item.rig.install_remove_mouse_x_binding(patch);
-        item.preset.objects[index].script=old_script;item.preset.objects[index].watch=watch;item.mouse_x_origins.remove(object_id);Ok(())
+        let origin=item.mouse_origins.get(object_id).cloned().ok_or_else(||Error::InvalidBaseUpdate("binding origin unavailable".into()))?;
+        let object=&item.preset.objects[index];if field!=origin.field || *before!=origin.base || object.base!=origin.base || object.script!=origin.script || object.watch!=origin.new_watch{return Err(Error::StaleBaseUpdate(object_id.into()));}
+        let patch=item.rig.prepare_remove_mouse_binding(object_id,field,&origin.base,&origin.script,&origin.new_watch,&origin.old_script,&origin.old_watch).map_err(Error::InvalidBaseUpdate)?;
+        let watch=origin.old_watch.clone();let old_script=origin.old_script.clone();item.rig.install_remove_mouse_binding(patch);
+        item.preset.objects[index].script=old_script;item.preset.objects[index].watch=watch;item.mouse_origins.remove(object_id);Ok(())
     }
     /// Recreate only this rig, with no frame emitted. The caller supplies any
     /// desired neutral frame and delivery sequence. Other instances are intact.
@@ -332,8 +332,8 @@ mod tests {
         let values=|x|{let mut v=input(x);v.values.insert("mic.talking".into(),1.);v};
         let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();live.tick(id,0.,values(10.)).unwrap();live.tick(id,200.,values(20.)).unwrap();
         let before=BasePose{x:10.,..BasePose::default()};let mut candidate=live.fork(id).unwrap();let mut stale=before.clone();stale.x=11.;
-        assert!(candidate.compare_and_add_mouse_x_binding(id,"o",&stale,"","mouse.x").is_err());assert_eq!(candidate.items[&id].preset.objects[0].script,"");
-        candidate.compare_and_add_mouse_x_binding(id,"o",&before,"","mouse.x").unwrap();assert!(candidate.compare_and_add_mouse_x_binding(id,"o",&before,"","mouse.x").is_err());
+        assert!(candidate.compare_and_add_mouse_binding(id,"o","x",&stale,"","mouse.x").is_err());assert_eq!(candidate.items[&id].preset.objects[0].script,"");
+        candidate.compare_and_add_mouse_binding(id,"o","x",&before,"","mouse.x").unwrap();assert!(candidate.compare_and_add_mouse_binding(id,"o","x",&before,"","mouse.x").is_err());
         let a=candidate.tick(id,400.,values(27.)).unwrap().unwrap();let b=live.tick(id,400.,values(27.)).unwrap().unwrap();
         assert!(a.diagnostics.is_empty(),"{:?}",a.diagnostics);assert_eq!(a.time,b.time);assert_eq!(a.seq,b.seq);assert_eq!(a.globals["ticks"],1.);assert_eq!(a.globals["ticks"],b.globals["ticks"]);
         assert_eq!(a.physics["physics.tail"][1].x,b.physics["physics.tail"][1].x);assert_eq!(a.objects["o"]["x"],17.);assert_eq!(a.vars["o"]["base_bound_x"],27.);assert_eq!(b.objects["o"]["x"],0.);
@@ -344,34 +344,44 @@ mod tests {
         let mut cfg=preset();cfg.objects[0].script="".into();cfg.objects[0].base.x=10.;cfg.objects[0].watch=vec!["base_bound_x".into(),"other".into()];
         cfg.globals="event speak() { mic.talking > 0.5 in 300 }\non speak {\n ticks = ticks + 1\n}".into();
         let values=|x|{let mut v=input(x);v.values.insert("mic.talking".into(),1.);v};let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();live.tick(id,0.,values(10.)).unwrap();
-        let before=BasePose{x:10.,..BasePose::default()};assert!(live.compare_and_remove_mouse_x_binding(id,"o",&before).is_err());
-        live.compare_and_add_mouse_x_binding(id,"o",&before,"","mouse.x").unwrap();live.tick(id,200.,values(20.)).unwrap();let mut fork=live.fork(id).unwrap();
-        let mut stale=before.clone();stale.x=11.;assert!(fork.compare_and_remove_mouse_x_binding(id,"o",&stale).is_err());
-        fork.compare_and_remove_mouse_x_binding(id,"o",&before).unwrap();assert!(fork.compare_and_remove_mouse_x_binding(id,"o",&before).is_err());
+        let before=BasePose{x:10.,..BasePose::default()};assert!(live.compare_and_remove_mouse_binding(id,"o","x",&before).is_err());
+        live.compare_and_add_mouse_binding(id,"o","x",&before,"","mouse.x").unwrap();live.tick(id,200.,values(20.)).unwrap();let mut fork=live.fork(id).unwrap();
+        let mut stale=before.clone();stale.x=11.;assert!(fork.compare_and_remove_mouse_binding(id,"o","x",&stale).is_err());
+        fork.compare_and_remove_mouse_binding(id,"o","x",&before).unwrap();assert!(fork.compare_and_remove_mouse_binding(id,"o","x",&before).is_err());
         assert_eq!(fork.items[&id].preset.objects[0].script,"");assert_eq!(fork.items[&id].preset.objects[0].watch,["base_bound_x","other"]);
         let a=fork.tick(id,400.,values(27.)).unwrap().unwrap();let b=live.tick(id,400.,values(27.)).unwrap().unwrap();
         assert_eq!(a.time,b.time);assert_eq!(a.seq,b.seq);assert_eq!(a.globals["ticks"],1.);assert_eq!(a.globals["ticks"],b.globals["ticks"]);assert_eq!(a.objects["o"]["x"],0.);assert_eq!(b.objects["o"]["x"],17.);
-        fork.compare_and_add_mouse_x_binding(id,"o",&before,"","mouse.x").unwrap();let c=fork.tick(id,500.,values(22.)).unwrap().unwrap();assert_eq!(c.objects["o"]["x"],12.);assert_eq!(c.vars["o"]["base_bound_x"],22.);
-        fork.compare_and_remove_mouse_x_binding(id,"o",&before).unwrap();fork.stop(id).unwrap();fork.play(id).unwrap();let stopped=fork.tick(id,600.,values(22.)).unwrap().unwrap();assert_eq!(stopped.objects["o"]["x"],0.);
+        fork.compare_and_add_mouse_binding(id,"o","x",&before,"","mouse.x").unwrap();let c=fork.tick(id,500.,values(22.)).unwrap().unwrap();assert_eq!(c.objects["o"]["x"],12.);assert_eq!(c.vars["o"]["base_bound_x"],22.);
+        fork.compare_and_remove_mouse_binding(id,"o","x",&before).unwrap();fork.stop(id).unwrap();fork.play(id).unwrap();let stopped=fork.tick(id,600.,values(22.)).unwrap().unwrap();assert_eq!(stopped.objects["o"]["x"],0.);
     }
     #[test]
     fn mouse_binding_append_keeps_stateful_unrelated_script_nodes(){
         let script="y = smooth(mouse.y, 100)";let mut cfg=preset();cfg.objects[0].script=script.into();cfg.objects[0].base.x=10.;
         let values=|x,y|{let mut v=input(x);v.values.insert("mouse.y".into(),y);v};let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();
         live.tick(id,0.,values(10.,0.)).unwrap();live.tick(id,0.2,values(10.,1.)).unwrap();let mut fork=live.fork(id).unwrap();let before=BasePose{x:10.,..BasePose::default()};
-        assert!(fork.compare_and_add_mouse_x_binding(id,"o",&before,"wrong script","mouse.x").is_err());fork.compare_and_add_mouse_x_binding(id,"o",&before,script,"mouse.x").unwrap();
+        assert!(fork.compare_and_add_mouse_binding(id,"o","x",&before,"wrong script","mouse.x").is_err());fork.compare_and_add_mouse_binding(id,"o","x",&before,script,"mouse.x").unwrap();
         let a=fork.tick(id,0.4,values(27.,1.)).unwrap().unwrap();let b=live.tick(id,0.4,values(27.,1.)).unwrap().unwrap();assert_eq!(a.time,b.time);assert_eq!(a.seq,b.seq);assert_eq!(a.objects["o"]["y"],b.objects["o"]["y"]);assert_eq!(a.objects["o"]["x"],17.);
-        fork.compare_and_remove_mouse_x_binding(id,"o",&before).unwrap();assert_eq!(fork.items[&id].preset.objects[0].script,script);let a=fork.tick(id,0.5,values(20.,0.)).unwrap().unwrap();let b=live.tick(id,0.5,values(20.,0.)).unwrap().unwrap();assert_eq!(a.objects["o"]["y"],b.objects["o"]["y"]);assert_eq!(a.objects["o"]["x"],0.);
+        fork.compare_and_remove_mouse_binding(id,"o","x",&before).unwrap();assert_eq!(fork.items[&id].preset.objects[0].script,script);let a=fork.tick(id,0.5,values(20.,0.)).unwrap().unwrap();let b=live.tick(id,0.5,values(20.,0.)).unwrap().unwrap();assert_eq!(a.objects["o"]["y"],b.objects["o"]["y"]);assert_eq!(a.objects["o"]["x"],0.);
     }
     #[test]
     fn x_binding_can_follow_mouse_y_and_survive_remove_readd(){
         let mut cfg=preset();cfg.objects[0].script="y = time".into();cfg.objects[0].base.x=10.;let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();
         let before=BasePose{x:10.,..BasePose::default()};let values=|y|{let mut input=input(100.);input.values.insert("mouse.y".into(),y);input};
         live.tick(id,0.,values(10.)).unwrap();let mut fork=live.fork(id).unwrap();
-        assert!(fork.compare_and_add_mouse_x_binding(id,"o",&before,"y = time","mouse.left").is_err());
-        fork.compare_and_add_mouse_x_binding(id,"o",&before,"y = time","mouse.y").unwrap();let f=fork.tick(id,1.,values(15.)).unwrap().unwrap();assert_eq!(f.objects["o"]["x"],5.);assert_eq!(f.vars["o"]["base_bound_x"],15.);assert_eq!(f.objects["o"]["y"],1.);
-        fork.compare_and_remove_mouse_x_binding(id,"o",&before).unwrap();let f=fork.tick(id,2.,values(17.)).unwrap().unwrap();assert_eq!(f.objects["o"]["x"],0.);assert_eq!(f.objects["o"]["y"],2.);
-        fork.compare_and_add_mouse_x_binding(id,"o",&before,"y = time","mouse.y").unwrap();fork.stop(id).unwrap();fork.play(id).unwrap();let f=fork.tick(id,3.,values(18.)).unwrap().unwrap();assert_eq!(f.objects["o"]["x"],8.);
+        assert!(fork.compare_and_add_mouse_binding(id,"o","x",&before,"y = time","mouse.left").is_err());
+        fork.compare_and_add_mouse_binding(id,"o","x",&before,"y = time","mouse.y").unwrap();let f=fork.tick(id,1.,values(15.)).unwrap().unwrap();assert_eq!(f.objects["o"]["x"],5.);assert_eq!(f.vars["o"]["base_bound_x"],15.);assert_eq!(f.objects["o"]["y"],1.);
+        fork.compare_and_remove_mouse_binding(id,"o","x",&before).unwrap();let f=fork.tick(id,2.,values(17.)).unwrap().unwrap();assert_eq!(f.objects["o"]["x"],0.);assert_eq!(f.objects["o"]["y"],2.);
+        fork.compare_and_add_mouse_binding(id,"o","x",&before,"y = time","mouse.y").unwrap();fork.stop(id).unwrap();fork.play(id).unwrap();let f=fork.tick(id,3.,values(18.)).unwrap().unwrap();assert_eq!(f.objects["o"]["x"],8.);
+    }
+    #[test]
+    fn y_binding_preserves_other_axis_and_checks_origin_field(){
+        for source in ["mouse.x","mouse.y"] {
+            let mut cfg=preset();cfg.objects[0].script="x = time".into();cfg.objects[0].base.y=4.;let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();let before=BasePose{y:4.,..BasePose::default()};
+            live.tick(id,0.,input(9.)).unwrap();let mut fork=live.fork(id).unwrap();fork.compare_and_add_mouse_binding(id,"o","y",&before,"x = time",source).unwrap();
+            let mut values=input(11.);values.values.insert("mouse.y".into(),13.);let f=fork.tick(id,1.,values).unwrap().unwrap();assert_eq!(f.objects["o"]["y"],if source=="mouse.x" {7.}else{9.});assert_eq!(f.objects["o"]["x"],1.);
+            assert!(fork.compare_and_remove_mouse_binding(id,"o","x",&before).is_err());fork.compare_and_remove_mouse_binding(id,"o","y",&before).unwrap();assert_eq!(fork.items[&id].preset.objects[0].script,"x = time");
+            let f=fork.tick(id,2.,input(20.)).unwrap().unwrap();assert_eq!(f.objects["o"]["y"],0.);assert_eq!(f.objects["o"]["x"],2.);
+        }
     }
     #[test]
     fn simple_mouse_binding_rejects_unsupported_target_without_mutating_rig(){
@@ -379,7 +389,7 @@ mod tests {
             let mut cfg=preset();cfg.objects[0].script=script.into();cfg.objects[0].parent_id=parent.map(str::to_owned);
             if parent.is_some(){let mut parent=cfg.objects[0].clone();parent.id="other".into();parent.parent_id=None;parent.script="".into();cfg.objects.push(parent);}
             let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();
-            let before=live.items[&id].preset.objects[0].clone();assert!(live.compare_and_add_mouse_x_binding(id,"o",&before.base,script,"mouse.x").is_err());
+            let before=live.items[&id].preset.objects[0].clone();assert!(live.compare_and_add_mouse_binding(id,"o","x",&before.base,script,"mouse.x").is_err());
             assert_eq!(live.items[&id].preset.objects[0].script,before.script);assert_eq!(live.items[&id].preset.objects[0].watch,before.watch);
         }
     }
