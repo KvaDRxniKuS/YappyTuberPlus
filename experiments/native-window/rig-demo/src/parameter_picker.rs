@@ -217,6 +217,28 @@ impl ProjectPicker {
     let mut changed=draft.clone();changed.set(id,Field::X,1.).unwrap();changed.undo().unwrap();assert_eq!(changed.raw(),draft.raw());assert!(stage.checked(&changed,3,Some(id),&epoch).is_err());
     epoch.invalidate();assert!(stage.checked(&draft,3,Some(id),&epoch).is_err());assert_eq!(draft.raw(),&raw);
  }
+ // This exercises the same guard -> history -> fake GPU handoff used by the
+ // host. It is not an SDL/window, physical GPU, or live-input test.
+ #[test] fn selection_aba_blocks_fake_gpu_publication_before_staging(){
+    use std::rc::Rc;
+    use crate::{draft_gpu_payload::GpuPayload,draft_gpu_transaction::{GpuCommitter,GpuStager,HistoryBoundEdit,HostEpoch},inspector_edit::InspectorEdit,project_playback::ProjectPlayback,project_properties::{BindingField,Draft}};
+    struct Fake {staged:usize,committed:usize,pending:bool}
+    impl GpuStager for Fake {type Token=();fn stage(&mut self,_:&GpuPayload,_:u64,_:u64)->Result<(),String>{self.staged+=1;self.pending=true;Ok(())}fn is_pending(&self,_:&())->bool{self.pending}fn abort(&mut self,_:()){self.pending=false;}}
+    unsafe impl GpuCommitter for Fake {fn commit(&mut self,_:&())->Result<(),String>{self.committed+=1;self.pending=false;Ok(())}}
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut first=raw["objects"][0].clone();first.as_object_mut().unwrap().remove("artMesh");first["base"]["x"]=0.into();first["script"]="y = time".into();let mut second=first.clone();second["id"]="other-object".into();raw["objects"]=serde_json::json!([first,second]);
+    let source=inspect(&raw);let scene=Rc::new(crate::static_project::from_inspection(&source).unwrap());let mut live=ProjectPlayback::new(scene,source.clone()).unwrap();live.prepare(0.,Default::default()).unwrap();
+    assert!(live.preview_visibility().select_index(0));let id=live.selected_id().unwrap().to_owned();let mut draft=Draft::new(&raw).unwrap();let mut epoch=CatalogEpoch::new();let host=HostEpoch::new();let mut gpu=Fake{staged:0,committed:0,pending:false};
+    let mut picker=ProjectPicker::begin(&source,7,&id,&epoch).unwrap();picker.show(&source,7,Some(&id),&epoch).unwrap();let mut edit=InspectorEdit::begin(7,&source,&draft,&id,BindingField::X,"0").unwrap();edit.text_mut().backspace();edit.text_mut().commit("5");
+    let stale=picker.stage_guarded_enter(&mut edit,&source,&draft,7,Some(&id),&epoch,None).unwrap().unwrap();
+    assert!(live.preview_visibility().select_index(1));epoch.invalidate();assert!(live.preview_visibility().select_index(0));epoch.invalidate();assert_eq!(live.selected_id(),Some(id.as_str()));
+    assert!(stale.checked(&draft,7,live.selected_id(),&epoch).is_err());assert_eq!((gpu.staged,gpu.committed),(0,0));assert_eq!(draft.raw(),&raw);
+    let mut picker=ProjectPicker::begin(&source,7,&id,&epoch).unwrap();picker.show(&source,7,Some(&id),&epoch).unwrap();let mut edit=InspectorEdit::begin(7,&source,&draft,&id,BindingField::X,"0").unwrap();edit.text_mut().backspace();edit.text_mut().commit("5");
+    let guarded=picker.stage_guarded_enter(&mut edit,&source,&draft,7,Some(&id),&epoch,None).unwrap().unwrap();let stage=guarded.checked(&draft,7,live.selected_id(),&epoch).unwrap();
+    let candidate=HistoryBoundEdit::begin(stage,&draft,7,&host,&mut live).unwrap().prepare(&draft,&host,&live,1.,Default::default()).unwrap();
+    let pending=candidate.stage_gpu(&draft,&live,&host,8,2,&mut gpu).unwrap();let published=unsafe{pending.publish(&mut draft,&mut live,7,&host)}.unwrap();
+    assert_eq!((gpu.staged,gpu.committed),(1,1));assert_eq!(draft.raw()["objects"][0]["base"]["x"],5.);assert_eq!(live.selected_id(),Some(id.as_str()));assert_eq!(source.raw(),&raw);drop(published);
+ }
  #[test] fn guarded_blur_and_pointer_choice_share_selection_guard(){
     use crate::{inspector_edit::InspectorEdit,project_properties::{BindingField,Draft}};
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
