@@ -120,7 +120,13 @@ impl GlobalMouse {
 #[cfg(surface)]
 impl Drop for GlobalMouse {fn drop(&mut self){unsafe{host_mouse_release()}}}
 #[cfg(surface)]
-struct ProjectAnimation {playback:native_window_rig_demo::project_playback::ProjectPlayback,frame:native_window_rig_demo::project_playback::PreparedFrame,revision:u64,started:Instant,running:bool,failed:bool,microphone:Option<Microphone>,trackers:Vec<native_window_rig_demo::vtube_udp::VtubeUdp>,mouse:Option<GlobalMouse>,twitch:Option<native_window_rig_demo::twitch_worker::TwitchWorker>,diagnostic_sample:Option<Vec<native_window_rig_demo::fixture_preview::Point>>,costs:native_window_rig_demo::playback_diagnostics::CostStats}
+struct ProjectAnimation {playback:native_window_rig_demo::project_playback::ProjectPlayback,frame:native_window_rig_demo::project_playback::PreparedFrame,revision:u64,started:Instant,running:bool,failed:bool,microphone:Option<Microphone>,trackers:Vec<native_window_rig_demo::vtube_udp::VtubeUdp>,mouse:Option<GlobalMouse>,twitch:Option<native_window_rig_demo::twitch_worker::TwitchWorker>,diagnostic_sample:Option<Vec<native_window_rig_demo::fixture_preview::Point>>,costs:native_window_rig_demo::playback_diagnostics::CostStats,
+    // Identity and path for an eventual inspector transaction. The path is
+    // retained for read-only sidecar resolution, never used for saving.
+    #[allow(dead_code)] project_revision:u64,#[allow(dead_code)] project_path:std::path::PathBuf,
+    host_epoch:native_window_rig_demo::draft_gpu_transaction::HostEpoch,
+    catalog_epoch:native_window_rig_demo::parameter_picker::CatalogEpoch,
+}
 #[cfg(surface)]
 thread_local! {
     static PROJECT_ANIMATION:std::cell::RefCell<Option<ProjectAnimation>>=const {std::cell::RefCell::new(None)};
@@ -473,6 +479,9 @@ impl WindowView {
 }
 #[cfg(surface)]
 fn reveal_selection(windows:&mut [WindowView]) {
+    // Invalidate source choices before a selection/tree change is exposed to
+    // another window. A picker also compares its exact selected ID and project.
+    PROJECT_ANIMATION.with(|slot|{if let Some(a)=slot.borrow_mut().as_mut(){a.catalog_epoch.invalidate();}});
     let selected=PROJECT_ANIMATION.with(|slot|slot.borrow_mut().as_mut().and_then(|a|a.playback.preview_visibility().selected_row()));
     let Some(index)=selected else{return;};
     for window in windows {if let Some((_,list))=project_list(&window.view) {
@@ -645,6 +654,11 @@ fn poll_pending_twitch(windows:&mut [WindowView])->Option<(bool,String)> {
 
 // Returns false only when the owner window or the application closes.
 fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:&Event)->bool {
+    // Host events may affect windows, visibility or pending external state.
+    // A future synchronous publication may start a fresh epoch only inside
+    // this dispatch after the current event has been routed.
+    #[cfg(surface)]
+    PROJECT_ANIMATION.with(|slot|{if let Some(a)=slot.borrow_mut().as_mut(){a.host_epoch.invalidate();}});
     if e.kind==1 && (e.window_id==0 || e.window_id==main_id) {workspace.cancel();return false;}
     #[cfg(surface)]
     if (21..=23).contains(&e.kind) {
@@ -694,14 +708,14 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         let mut path=vec![0u8;131072];
         let chosen=unsafe{host_choose_project(path.as_mut_ptr().cast(),path.len() as c_int)};
         if chosen==0 {return true;}
-        enum Loaded {Fixture,Static(native_window_rig_demo::static_project::StaticProject,native_window_rig_demo::project_inspect::Inspection),Legacy(native_window_rig_demo::fixture_preview::FixtureGeometry)}
+        enum Loaded {Fixture,Static(native_window_rig_demo::static_project::StaticProject,native_window_rig_demo::project_inspect::Inspection,std::path::PathBuf),Legacy(native_window_rig_demo::fixture_preview::FixtureGeometry)}
         let result=if chosen<0 {Err("Не удалось открыть системный выбор файла.".to_string())} else {
             let cpath=unsafe{std::ffi::CStr::from_ptr(path.as_ptr().cast())};
             match cpath.to_str() {
                 Ok(path)=>native_window_rig_demo::preview_source::read_file(std::path::Path::new(path)).and_then(|bytes|{
                     if bytes.as_slice()==include_bytes!("../../benchmarks/mesh-stress-100x100.yappy.json") {return Ok(Loaded::Fixture);}
                     match native_window_rig_demo::static_project::from_bytes_at(&bytes,Some(std::path::Path::new(path))) {
-                        Ok(scene)=>native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).map(|i|Loaded::Static(scene,i)).map_err(|e|format!("project inspection: {e:?}")),
+                        Ok(scene)=>native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).map(|i|Loaded::Static(scene,i,std::path::PathBuf::from(path))).map_err(|e|format!("project inspection: {e:?}")),
                         Err(static_error)=>native_window_rig_demo::fixture_preview::from_bytes(&bytes).map(Loaded::Legacy).map_err(|legacy|format!("Изображения: {static_error}. Геометрия: {legacy}")),
                     }
                 }),
@@ -717,7 +731,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                         PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);set_project_status("Встроенный тестовый fixture");
                         std::ffi::CString::new("Тестовый проект: встроенные текстуры и веса состояний. Файл не изменяется.").unwrap()
                     }
-                    Loaded::Static(scene,inspection)=>{
+                    Loaded::Static(scene,inspection,project_path)=>{
                         let revision=PROJECT_REVISION.with(|r|{let n=r.get().checked_add(1).expect("project revision exhausted");r.set(n);n});
                         if let Err(e)=prepare_project_gpu(revision,&scene) {
                             if let Ok(msg)=std::ffi::CString::new(format!("Предыдущая сцена сохранена. Проект не загружен: {e}")) {unsafe{host_preview_notice(1,msg.as_ptr())};}
@@ -749,7 +763,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                                 else {match native_window_rig_demo::twitch_worker::TwitchWorker::start(module){Ok(worker)=>Some(worker),Err(e)=>{twitch_offline=Some(e.chars().filter(|c|*c!='\0').take(1000).collect());None}}}
                             }else{None};
                             #[cfg(not(windows))] let twitch={if !twitch_modules.is_empty(){twitch_offline=Some("подключение доступно только на Windows".into());}None};
-                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse,twitch,diagnostic_sample:None,costs:Default::default()})
+                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse,twitch,diagnostic_sample:None,costs:Default::default(),project_revision:revision,project_path,host_epoch:Default::default(),catalog_epoch:Default::default()})
                         })();
                         let animation_error=animation_result.as_ref().err().cloned();
                         if let Some(reason)=&animation_error{set_project_status(reason.clone());}else if let Some(reason)=&twitch_offline{set_project_status(format!("Twitch не подключён: {reason}"));}else if !twitch_modules.is_empty(){set_project_status("Twitch: ожидание кода и подписки");}else{set_project_status("Ограниченный просмотр подготовлен");}
@@ -935,6 +949,10 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
     let project_active=sim_active && windows.iter().any(|w|w.active() && w.view.fixture_mode);
     PROJECT_ANIMATION.with(|slot|->Result<(),String>{
         if let Some(a)=slot.borrow_mut().as_mut() {
+            // Covers frame scheduling and draining host input queues before a
+            // future synchronous edit transaction. No candidate is retained
+            // across this call by the current application.
+            a.host_epoch.invalidate();
             // Drain even while views are hidden so a paused view does not
             // silently lose network events. A bounded backlog fails explicitly.
             if !a.failed {

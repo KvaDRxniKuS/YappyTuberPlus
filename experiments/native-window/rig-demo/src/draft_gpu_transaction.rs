@@ -52,7 +52,11 @@ pub struct HostSnapshot {token:std::rc::Rc<()>}
 impl HostEpoch {
     pub fn new()->Self{Self{token:std::rc::Rc::new(())}}
     pub fn snapshot(&self)->HostSnapshot{HostSnapshot{token:self.token.clone()}}
-    pub fn invalidate(&mut self){self.token=std::rc::Rc::new(());}
+    pub fn invalidate(&mut self){
+        // No observer can hold this identity when the epoch is its sole owner;
+        // avoid allocating on every ordinary host event/frame in that case.
+        if std::rc::Rc::strong_count(&self.token)>1{self.token=std::rc::Rc::new(());}
+    }
 }
 impl Default for HostEpoch {fn default()->Self{Self::new()}}
 impl HostSnapshot {
