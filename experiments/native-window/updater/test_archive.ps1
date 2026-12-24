@@ -5,6 +5,14 @@ $text=Get-Content -LiteralPath 'experiments/native-window/updater/update.ps1' -R
 $match=[regex]::Match($text,'(?m)^try\s*\{\s*\r?\n\s*\[Net\.ServicePointManager\]')
 if (!$match.Success) { throw 'Cannot isolate updater archive functions' }
 . ([scriptblock]::Create($text.Substring($text.IndexOf('function Fail'),$match.Index-$text.IndexOf('function Fail'))))
+# Verify useful, non-sensitive diagnostics without making network requests.
+$record=[pscustomobject]@{Exception=[pscustomobject]@{Message='Forbidden';Response=[pscustomobject]@{StatusCode=403;Headers=@{'X-RateLimit-Remaining'='0';'X-RateLimit-Reset'='12345';'Retry-After'='30'}}}}
+$reported=Describe-UpdateError 'checking repository branch' $record
+if ($reported -notmatch 'checking repository branch' -or $reported -notmatch 'HTTP 403' -or $reported -notmatch 'X-RateLimit-Remaining=0' -or $reported -notmatch 'Retry-After=30') {throw "Unexpected update error report: $reported"}
+$record.Exception.Response.Headers['Retry-After']='untrusted header value';$reported=Describe-UpdateError 'loading build manifest' $record
+if ($reported -match 'untrusted header value' -or $reported -notmatch 'loading build manifest') {throw 'Untrusted response header appeared in error output'}
+$record.Exception.Response=$null;$reported=Describe-UpdateError 'downloading package' $record
+if ($reported -notmatch 'downloading package' -or $reported -match 'HTTP 403') {throw 'Connection error was misreported as HTTP'}
 $root=Join-Path $env:RUNNER_TEMP ('archive-validation-'+[guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($root) | Out-Null
 $required=@('ui-surface.exe','native-test-manager.exe','START-NATIVE-DX12.bat','SDL2.dll','SDL2_ttf.dll','wgpu_native.dll')

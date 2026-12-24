@@ -10,6 +10,22 @@ $ownerName = '.yappytuber-native-test-owner'
 $ownerText = 'YappyTuberPlus native prototype updater v1'
 $stage = $null
 function Fail([string]$message) { throw $message }
+# Report only the phase and non-sensitive HTTP metadata; a 403 can have
+# several causes and must not automatically be presented as a rate limit.
+function Describe-UpdateError([string]$phase,$record) {
+    $description="Update failed during ${phase}: " + $record.Exception.Message
+    $response=$record.Exception.Response
+    if ($null -ne $response) {
+        $status=$null
+        try { $status=[int]$response.StatusCode } catch {}
+        if ($null -ne $status -and $status -ge 100 -and $status -le 599) { $description += " (HTTP $status)" }
+        foreach ($name in @('X-RateLimit-Remaining','X-RateLimit-Reset','Retry-After')) {
+            try { $value=[string]$response.Headers[$name] } catch { $value='' }
+            if ($value -cmatch '^[0-9]{1,20}$') { $description += "; ${name}=$value" }
+        }
+    }
+    return $description
+}
 function Ensure-NotReparse([string]$path) {
     if (Test-Path -LiteralPath $path) {
         $item = Get-Item -LiteralPath $path -Force
@@ -75,16 +91,19 @@ function Install-Archive([string]$archive,[string]$destination) {
         }
     } finally { $zip.Dispose() }
 }
+$phase='initialization'
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $headers=@{'User-Agent'='YappyTuberPlus-native-test-updater';'Accept'='application/vnd.github+json'}
     Write-Host 'Checking the experimental test build in the repository...'
     $branch='arena/e287965b-yappytuberplus'
+    $phase='checking repository branch'
     $branchInfo=Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/branches/$branch" -Headers $headers
     $commit=[string]$branchInfo.commit.sha
     if ($commit -cnotmatch '^[a-f0-9]{40}$') { Fail 'Invalid repository commit identifier.' }
     # Resolve the branch once: manifest and archive must come from the same commit.
     $base="https://github.com/$repo/raw/$commit/native-test-build"
+    $phase='loading build manifest'
     $manifest=Invoke-RestMethod -Uri "$base/manifest-full.json" -Headers $headers
     $tag=[string]$manifest.version
     if ($tag -cnotmatch ('^'+[regex]::Escape($prefix)+'[0-9]+-[0-9]+$')) { Fail 'Invalid build version.' }
@@ -92,6 +111,7 @@ try {
     if ($expected -cnotmatch '^[a-f0-9]{64}$') { Fail 'Invalid archive hash.' }
     $size=[long]$manifest.size
     if ($size -le 0 -or $size -gt 67108864) { Fail 'Unexpected archive size.' }
+    $phase='preparing isolated staging directory'
     Ensure-NotReparse $homeDir
     if (Test-Path -LiteralPath $homeDir) {
         $marker=Join-Path $homeDir $ownerName
@@ -108,13 +128,16 @@ try {
     [IO.Directory]::CreateDirectory($stage) | Out-Null
     $archive=Join-Path $stage $zipName
     Write-Host "Downloading $tag ..."
+    $phase='downloading package'
     Invoke-WebRequest -Uri "$base/$zipName" -Headers $headers -OutFile $archive
+    $phase='verifying package'
     if ((Get-Item -LiteralPath $archive).Length -ne $size) { Fail 'Downloaded archive size mismatch.' }
     $hasher=[Security.Cryptography.SHA256]::Create()
     $stream=[IO.File]::OpenRead($archive)
     try { $digest=$hasher.ComputeHash($stream) } finally { $stream.Dispose();$hasher.Dispose() }
     $actual=([BitConverter]::ToString($digest)).Replace('-','').ToLowerInvariant()
     if ($actual -cne $expected) { Fail 'Archive integrity check failed.' }
+    $phase='installing package'
     $newDir=Join-Path $versions $tag
     Ensure-NotReparse $newDir
     if (Test-Path -LiteralPath $newDir) {
@@ -127,6 +150,7 @@ try {
         [IO.File]::WriteAllText((Join-Path $unpacked '.archive-sha256'),$actual)
         [IO.Directory]::Move($unpacked,$newDir)
     }
+    $phase='selecting installed version'
     $pointer=Join-Path $homeDir 'current.txt';Ensure-NotReparse $pointer
     $tempPointer=Join-Path $stage 'current.txt'
     [IO.File]::WriteAllText($tempPointer,$tag,[Text.Encoding]::ASCII)
@@ -137,7 +161,7 @@ try {
     Write-Host 'Use START-NATIVE-TEST.bat. Do not bypass antivirus or SmartScreen warnings.'
     exit 0
 } catch {
-    Write-Host ("Update failed: " + $_.Exception.Message)
+    Write-Host (Describe-UpdateError $phase $_)
     Write-Host 'The previously selected version and your files were not replaced.'
     exit 1
 } finally {
