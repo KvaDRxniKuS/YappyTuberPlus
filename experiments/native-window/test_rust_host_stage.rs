@@ -118,6 +118,7 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
     }}
     assert_eq!(unsafe{test_rust_abort_count()},15);
     // Move a shape mask with a speculative mouse binding, not the sprite.
+    {
     let mut mask_raw=raw.clone();mask_raw["canvas"]=serde_json::json!({"width":100,"height":100});mask_raw["objects"][0]["mask"]=serde_json::json!({"kind":"shape","shapeId":"cut","feather":0});
     mask_raw["objects"].as_array_mut().unwrap().push(serde_json::json!({"id":"cut","kind":"shape","enabled":true,"parentId":null,"image":null,"width":40,"height":40,"pivot":{"x":0,"y":0},"base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"visible":1,"layer":0},"script":"x = time","shape":{"draw":false,"items":[{"kind":"rect","x":0,"y":0,"width":40,"height":40}]}}));
     let bytes=serde_json::to_vec(&mask_raw).unwrap();let inspect=||native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();
@@ -127,6 +128,7 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
     let inputs=serde_json::from_value(serde_json::json!({"values":{"mouse.y":30.}})).unwrap();let edit=HistoryBoundEdit::begin(&stage,&draft,25,&epoch,&mut playback).unwrap();let candidate=edit.prepare(&draft,&epoch,&playback,1.,inputs).unwrap();
     let pending=candidate.stage_gpu(&draft,&playback,&epoch,13,13,&mut gpu).unwrap();assert!(pending.is_current(&draft,&playback,25,&epoch));assert_eq!(alpha(&pending.candidate().gpu().images()[mask as usize].rgba),0);assert_eq!(alpha(&playback.mask_image(mask).unwrap().rgba),255);
     drop(pending);assert_eq!(alpha(&playback.mask_image(mask).unwrap().rgba),255);assert_eq!(draft.raw(),&mask_raw);assert_eq!(unsafe{test_rust_abort_count()},16);
+    }
     let last=live.prepare(1.,Default::default()).unwrap();assert_eq!(last.points[0].color[3],0.);assert_eq!(last.points[0].x,first.points[0].x);assert_eq!(original.raw(),&raw);
     // Test-only direct token use, not a CPU/GPU publication API. The fake GPU
     // stores borrowed pointers after commit and validates them on every window
