@@ -103,6 +103,9 @@ impl Draft {
     }
     pub fn raw(&self)->&Value {&self.root}
     pub fn checkpoint(&self)->DraftCheckpoint{DraftCheckpoint{token:self.history_token.clone()}}
+    /// Number of reversible operations in this isolated draft. This does not
+    /// imply parity with WebView history limits, coalescing, or selection.
+    pub fn history_depths(&self)->(usize,usize){(self.undo.len(),self.redo.len())}
     fn invalidate_checkpoint(&mut self){self.history_token=std::rc::Rc::new(());}
     fn write(&mut self,c:&Change,forward:bool)->Result<(),&'static str>{
         // Validate every original base before writing any of them.

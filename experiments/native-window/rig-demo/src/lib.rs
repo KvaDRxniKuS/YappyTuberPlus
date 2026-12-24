@@ -48,6 +48,7 @@ pub mod inspector_module_inputs;
 pub mod draft_preview;
 pub mod draft_rig_bridge;
 pub mod draft_scene_stage;
+pub mod draft_selection_history;
 pub mod draft_binding_compile;
 pub mod draft_gpu_payload;
 pub mod draft_gpu_transaction;

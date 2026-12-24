@@ -76,12 +76,15 @@ pub fn prepare(revision:u64,current:&Inspection,draft:&Draft,path:Option<&Path>)
 /// A proposed history transition and its CPU scene, both isolated from the
 /// caller. They must be published together only after all future CPU/GPU and
 /// host guards succeed; this type does not provide publication or persistence.
-pub struct StagedDraft {draft:Draft,scene:StagedScene,source_history:crate::project_properties::DraftCheckpoint,source_revision:u64}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum HistoryOperation {Edit,Undo,Redo}
+pub struct StagedDraft {draft:Draft,scene:StagedScene,source_history:crate::project_properties::DraftCheckpoint,source_revision:u64,operation:HistoryOperation}
 impl StagedDraft {
     /// Only the draft/revision guard. Playback, host and GPU each require their
     /// own final checks, and publication remains intentionally unimplemented.
     pub fn is_current(&self,draft:&Draft,revision:u64)->bool{revision==self.source_revision && self.source_history.is_current(draft)}
     pub fn draft(&self)->&Draft{&self.draft}
+    pub fn operation(&self)->HistoryOperation{self.operation}
     pub fn scene(&self)->&StagedScene{&self.scene}
     /// Consumes the proposed history only if the source still matches. This is
     /// not a combined CPU/GPU commit and cannot validate their independent guards.
@@ -96,6 +99,7 @@ pub enum DraftAction<'a> {SetText {id:&'a str,field:crate::project_properties::B
 pub fn prepare_action(revision:u64,current:&Inspection,draft:&Draft,action:DraftAction<'_>,path:Option<&Path>)->Result<Option<StagedDraft>,String>{
     if revision==0{return Err("invalid project revision".into());}
     if current.raw()!=draft.raw(){return Err("draft does not match current project".into());}
+    let operation=match &action {DraftAction::Undo=>HistoryOperation::Undo,DraftAction::Redo=>HistoryOperation::Redo,_=>HistoryOperation::Edit};
     let source_history=draft.checkpoint();let mut next=draft.clone();
     let changed=match action {
         DraftAction::SetText{id,field,text}=>next.set_inspector_text(id,field,text),
@@ -105,7 +109,7 @@ pub fn prepare_action(revision:u64,current:&Inspection,draft:&Draft,action:Draft
     }.map_err(str::to_owned)?;
     if !changed{return Ok(None);}
     let scene=prepare(revision,current,&next,path)?.ok_or("history operation produced no scene change")?;
-    Ok(Some(StagedDraft{draft:next,scene,source_history,source_revision:revision}))
+    Ok(Some(StagedDraft{draft:next,scene,source_history,source_revision:revision,operation}))
 }
 #[cfg(test)] mod tests {
  use super::*;
