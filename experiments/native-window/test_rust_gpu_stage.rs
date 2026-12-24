@@ -144,6 +144,17 @@ fn run()->Result<(),String>{
         let active=playback.prepare(1.,Default::default())?;if !active.points.iter().zip(&baseline.points).all(|(a,b)|(a.x-b.x).abs()<0.0001&&(a.y-b.y).abs()<0.0001){return Err("live geometry changed during scale staging".into());}
     }}
     eprintln!("Scale mouse binding CPU/GPU staging test: OK");
+    // Synthetic animated shape mask: verify payload alpha and cancellation;
+    // this stages GPU textures but does not read their pixels back.
+    let mask_original=inspect()?;let mask_scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&mask_original)?);let mask=mask_scene.draws[0].mask;
+    let mut mask_live=ProjectPlayback::new(mask_scene,inspect()?)?;let first=mask_live.prepare(0.,Default::default())?;mask_live.commit_masks(first.masks)?;
+    let alpha=|rgba:&[u8]|rgba[(10*100+5)*4+3];if alpha(&mask_live.mask_image(mask).ok_or("missing live mask")?.rgba)!=255{return Err("unexpected live mask baseline".into());}
+    let mask_draft=Draft::new(&raw)?;let mask_stage=draft_scene_stage::prepare_action(25,&mask_original,&mask_draft,draft_scene_stage::DraftAction::SetBinding{id:"cut",field:BindingField::Y,source:"mouse.y"},None)?.ok_or("no mask binding candidate")?;
+    let mask_input=serde_json::from_value(serde_json::json!({"values":{"mouse.y":30.}})).map_err(|e|format!("mask binding input: {e}"))?;
+    let edit=HistoryBoundEdit::begin(&mask_stage,&mask_draft,25,&epoch,&mut mask_live)?;let candidate=edit.prepare(&mask_draft,&epoch,&mask_live,1.,mask_input)?;let pending=candidate.stage_gpu(&mask_draft,&mask_live,&epoch,11,11,&mut gpu)?;
+    if !pending.is_current(&mask_draft,&mask_live,25,&epoch) || alpha(&pending.candidate().gpu().images()[mask as usize].rgba)!=0 || alpha(&mask_live.mask_image(mask).ok_or("missing live mask")?.rgba)!=255{return Err("mask binding candidate mismatch".into());}
+    pending.cancel();if alpha(&mask_live.mask_image(mask).ok_or("missing live mask")?.rgba)!=255 || mask_draft.raw()!=&raw{return Err("live mask changed during staging".into());}
+    eprintln!("Mask mouse binding CPU/GPU staging test: OK");
 
     let frame=live.prepare(1.,Default::default())?;
     if (frame.points[0].x-baseline.points[0].x).abs()>0.0001 || original.raw()!=&raw{return Err("live scene changed during staging".into());}
