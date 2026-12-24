@@ -1,0 +1,390 @@
+{
+  "groups": [
+    {
+      "title": "входы",
+      "category": "modules",
+      "items": [
+        {
+          "name": "mouse.x",
+          "note": "Мышь X"
+        },
+        {
+          "name": "mouse.y",
+          "note": "Мышь Y"
+        },
+        {
+          "name": "mic.talking",
+          "note": "Голос"
+        },
+        {
+          "name": "same",
+          "note": "первая"
+        }
+      ]
+    },
+    {
+      "title": "глобальные",
+      "items": [
+        {
+          "name": "global_speed",
+          "note": "скорость"
+        },
+        {
+          "name": "same",
+          "note": "уникальная заметка"
+        }
+      ]
+    },
+    {
+      "title": "свои переменные",
+      "items": [
+        {
+          "name": "swing_x"
+        },
+        {
+          "name": "same",
+          "note": "локальная"
+        }
+      ]
+    },
+    {
+      "title": "прочие",
+      "items": [
+        {
+          "name": "signal.time"
+        },
+        {
+          "name": "emoji😀x",
+          "note": "лицо"
+        }
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "category": "all",
+      "query": "",
+      "names": [
+        "mouse.x",
+        "mouse.y",
+        "mic.talking",
+        "same",
+        "global_speed",
+        "swing_x",
+        "signal.time",
+        "emoji😀x"
+      ]
+    },
+    {
+      "category": "all",
+      "query": "m",
+      "names": [
+        "mouse.x",
+        "mouse.y",
+        "mic.talking",
+        "emoji😀x",
+        "same",
+        "signal.time"
+      ]
+    },
+    {
+      "category": "all",
+      "query": "mx",
+      "names": [
+        "mouse.x",
+        "emoji😀x"
+      ]
+    },
+    {
+      "category": "all",
+      "query": "mouse",
+      "names": [
+        "mouse.x",
+        "mouse.y"
+      ]
+    },
+    {
+      "category": "all",
+      "query": " ГОЛОС ",
+      "names": [
+        "mic.talking"
+      ]
+    },
+    {
+      "category": "all",
+      "query": "sx",
+      "names": [
+        "mouse.x",
+        "swing_x"
+      ]
+    },
+    {
+      "category": "all",
+      "query": "уникальная",
+      "names": []
+    },
+    {
+      "category": "all",
+      "query": "скр",
+      "names": [
+        "global_speed"
+      ]
+    },
+    {
+      "category": "all",
+      "query": "time",
+      "names": [
+        "signal.time"
+      ]
+    },
+    {
+      "category": "all",
+      "query": "😀x",
+      "names": [
+        "emoji😀x"
+      ]
+    },
+    {
+      "category": "all",
+      "query": "нет",
+      "names": []
+    },
+    {
+      "category": "all",
+      "query": "﻿mouse﻿",
+      "names": [
+        "mouse.x",
+        "mouse.y"
+      ]
+    },
+    {
+      "category": "modules",
+      "query": "",
+      "names": [
+        "mouse.x",
+        "mouse.y",
+        "mic.talking",
+        "same",
+        "signal.time",
+        "emoji😀x"
+      ]
+    },
+    {
+      "category": "modules",
+      "query": "m",
+      "names": [
+        "mouse.x",
+        "mouse.y",
+        "mic.talking",
+        "emoji😀x",
+        "same",
+        "signal.time"
+      ]
+    },
+    {
+      "category": "modules",
+      "query": "mx",
+      "names": [
+        "mouse.x",
+        "emoji😀x"
+      ]
+    },
+    {
+      "category": "modules",
+      "query": "mouse",
+      "names": [
+        "mouse.x",
+        "mouse.y"
+      ]
+    },
+    {
+      "category": "modules",
+      "query": " ГОЛОС ",
+      "names": [
+        "mic.talking"
+      ]
+    },
+    {
+      "category": "modules",
+      "query": "sx",
+      "names": [
+        "mouse.x"
+      ]
+    },
+    {
+      "category": "modules",
+      "query": "уникальная",
+      "names": []
+    },
+    {
+      "category": "modules",
+      "query": "скр",
+      "names": []
+    },
+    {
+      "category": "modules",
+      "query": "time",
+      "names": [
+        "signal.time"
+      ]
+    },
+    {
+      "category": "modules",
+      "query": "😀x",
+      "names": [
+        "emoji😀x"
+      ]
+    },
+    {
+      "category": "modules",
+      "query": "нет",
+      "names": []
+    },
+    {
+      "category": "modules",
+      "query": "﻿mouse﻿",
+      "names": [
+        "mouse.x",
+        "mouse.y"
+      ]
+    },
+    {
+      "category": "locals",
+      "query": "",
+      "names": [
+        "swing_x",
+        "same"
+      ]
+    },
+    {
+      "category": "locals",
+      "query": "m",
+      "names": [
+        "same"
+      ]
+    },
+    {
+      "category": "locals",
+      "query": "mx",
+      "names": []
+    },
+    {
+      "category": "locals",
+      "query": "mouse",
+      "names": []
+    },
+    {
+      "category": "locals",
+      "query": " ГОЛОС ",
+      "names": []
+    },
+    {
+      "category": "locals",
+      "query": "sx",
+      "names": [
+        "swing_x"
+      ]
+    },
+    {
+      "category": "locals",
+      "query": "уникальная",
+      "names": []
+    },
+    {
+      "category": "locals",
+      "query": "скр",
+      "names": []
+    },
+    {
+      "category": "locals",
+      "query": "time",
+      "names": []
+    },
+    {
+      "category": "locals",
+      "query": "😀x",
+      "names": []
+    },
+    {
+      "category": "locals",
+      "query": "нет",
+      "names": []
+    },
+    {
+      "category": "locals",
+      "query": "﻿mouse﻿",
+      "names": []
+    },
+    {
+      "category": "globals",
+      "query": "",
+      "names": [
+        "global_speed",
+        "same"
+      ]
+    },
+    {
+      "category": "globals",
+      "query": "m",
+      "names": [
+        "same"
+      ]
+    },
+    {
+      "category": "globals",
+      "query": "mx",
+      "names": []
+    },
+    {
+      "category": "globals",
+      "query": "mouse",
+      "names": []
+    },
+    {
+      "category": "globals",
+      "query": " ГОЛОС ",
+      "names": []
+    },
+    {
+      "category": "globals",
+      "query": "sx",
+      "names": []
+    },
+    {
+      "category": "globals",
+      "query": "уникальная",
+      "names": [
+        "same"
+      ]
+    },
+    {
+      "category": "globals",
+      "query": "скр",
+      "names": [
+        "global_speed"
+      ]
+    },
+    {
+      "category": "globals",
+      "query": "time",
+      "names": []
+    },
+    {
+      "category": "globals",
+      "query": "😀x",
+      "names": []
+    },
+    {
+      "category": "globals",
+      "query": "нет",
+      "names": [
+        "same"
+      ]
+    },
+    {
+      "category": "globals",
+      "query": "﻿mouse﻿",
+      "names": []
+    }
+  ]
+}

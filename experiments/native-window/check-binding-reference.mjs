@@ -12,12 +12,21 @@ const root=process.cwd(),temp=path.join(root,'.cache','binding-reference-js');
 const target=path.join(root,'experiments/native-window/rig-demo/tests/fixtures/base_binding_reference.json');
 await mkdir(temp,{recursive:true});
 try {
-  for(const name of ['scalarValue','scripts','baseBindings']) {
+  for(const name of ['scalarValue','scripts','baseBindings','parameterSearch']) {
     const source=await readFile(path.join(root,'src/engine',`${name}.ts`),'utf8');
     const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText
       .replaceAll("'./scalarValue'","'./scalarValue.mjs'").replaceAll("'./scripts'","'./scripts.mjs'");
     await writeFile(path.join(temp,`${name}.mjs`),js);
   }
+  const {searchParameters}=await import(pathToFileURL(path.join(temp,'parameterSearch.mjs')));
+  const groups=[{title:'входы',category:'modules',items:[{name:'mouse.x',note:'Мышь X'},{name:'mouse.y',note:'Мышь Y'},{name:'mic.talking',note:'Голос'},{name:'same',note:'первая'}]},
+    {title:'глобальные',items:[{name:'global_speed',note:'скорость'},{name:'same',note:'уникальная заметка'}]},
+    {title:'свои переменные',items:[{name:'swing_x'},{name:'same',note:'локальная'}]},
+    {title:'прочие',items:[{name:'signal.time'},{name:'emoji😀x',note:'лицо'}]}];
+  const queries=['','m','mx','mouse',' ГОЛОС ','sx','уникальная','скр','time','😀x','нет','\uFEFFmouse\uFEFF'];
+  const searchText=JSON.stringify({groups,cases:['all','modules','locals','globals'].flatMap(category=>queries.map(query=>({category,query,names:searchParameters(groups,query,category).map(x=>x.name)})))},null,2)+'\n';
+  const searchTarget=path.join(root,'experiments/native-window/rig-demo/tests/fixtures/parameter_search_reference.json');
+  if(process.argv.includes('--check')){if((await readFile(searchTarget,'utf8')).replaceAll('\r\n','\n')!==searchText)throw new Error('parameter search reference differs');}else await writeFile(searchTarget,searchText);
   const {scalarValue}=await import(pathToFileURL(path.join(temp,'scalarValue.mjs')));
   const scalarTexts=['','   ','0','-0','+1.5','-.25','1.','1e3','-2.5e-2','  1,5  ','1,2,3','1 + 2','mouse.x',' twitch.redeem_test ','a','a.b.c','foo..bar','_x.y_2','1e','Infinity','NaN','false','-Infinity','1e999','+','0xzz'];
   const scalarText=JSON.stringify(scalarTexts.map(text=>({text,result:scalarValue(text)})),null,2)+'\n';
