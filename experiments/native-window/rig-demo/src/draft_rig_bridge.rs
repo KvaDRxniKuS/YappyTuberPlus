@@ -70,9 +70,9 @@ pub fn plan_literal_layer(before:&Value,after:&Value)->Result<rig_core::instance
     result.ok_or_else(||"no layer change".into())
 }
 /// One constrained binding addition. This plan is still speculative: only an
-/// block-free, unparented object with no prior bindings or target assignment may bind X/Y/rotation/nonzero size to mouse.x or mouse.y.
-#[derive(Clone,Debug,PartialEq)] pub struct MouseBindingChange {pub id:String,pub field:String,pub before:BasePose,pub old_script:String,pub source:String,pub remove:bool}
-pub fn plan_mouse_binding(before:&Value,after:&Value)->Result<MouseBindingChange,String>{
+/// block-free, unparented object with no prior bindings or target assignment may bind a supported transform to a mouse axis or a configured Twitch input.
+#[derive(Clone,Debug,PartialEq)] pub struct InputBindingChange {pub id:String,pub field:String,pub before:BasePose,pub old_script:String,pub source:String,pub remove:bool}
+pub fn plan_input_binding(before:&Value,after:&Value)->Result<InputBindingChange,String>{
     let a=before.as_object().ok_or("invalid previous project")?;let b=after.as_object().ok_or("invalid candidate project")?;
     if !same_except(a,b,"objects"){return Err("project metadata changed".into());}
     let old=a.get("objects").and_then(Value::as_array).ok_or("missing previous objects")?;let new=b.get("objects").and_then(Value::as_array).ok_or("missing candidate objects")?;
@@ -87,19 +87,27 @@ pub fn plan_mouse_binding(before:&Value,after:&Value)->Result<MouseBindingChange
         let bindings=right.get("baseBindings").and_then(Value::as_object).ok_or("missing candidate binding")?;
         if bindings.len()!=1{return Err("only one binding is supported".into());}
         let (field,source)=bindings.iter().next().unwrap();let source=source.as_str().ok_or("missing binding source")?;
-        if !matches!(field.as_str(),"x"|"y"|"rotation"|"sizeX"|"sizeY") || !matches!(source,"mouse.x"|"mouse.y"){return Err("only supported transform bound to a mouse axis is supported".into());}
-        crate::draft_binding_compile::compile_append_mouse_root(&Value::Object(right.clone()))?;
+        if !matches!(field.as_str(),"x"|"y"|"rotation"|"sizeX"|"sizeY"){return Err("unsupported transform input binding".into());}
+        crate::draft_binding_compile::compile_append_input_root(&Value::Object(right.clone()))?;
+        if !matches!(source,"mouse.x"|"mouse.y") {
+            let (name,_)=source.split_once('.').ok_or("invalid input source")?;
+            if old.iter().any(|v|v.get("id").and_then(Value::as_str)==Some(name)){return Err("input source conflicts with object".into());}
+            let matching:Vec<_>=a.get("modules").and_then(Value::as_array).into_iter().flatten().filter(|m|m.get("enabled").and_then(Value::as_bool)==Some(true)&&m.get("name").and_then(Value::as_str)==Some(name)).collect();
+            if matching.len()!=1 || matching[0].get("type").and_then(Value::as_str)!=Some("twitch") {return Err("unavailable or ambiguous input provider".into());}
+            let twitch=crate::twitch_events::TwitchEvents::compile(matching[0])?;
+            if !twitch.provides_numeric_input(source){return Err("Twitch input is disabled or unavailable".into());}
+        }
         let before:BasePose=serde_json::from_value(left.get("base").cloned().ok_or("missing base")?).map_err(|_|"invalid base")?;
         let base=match field.as_str(){"x"=>before.x,"y"=>before.y,"rotation"=>before.rotation,"sizeX"=>before.size_x,"sizeY"=>before.size_y,_=>unreachable!()};if !base.is_finite()||base.abs()>1_000_000.||(matches!(field.as_str(),"sizeX"|"sizeY")&&base==0.){return Err("invalid binding base".into());}
         let old_script=left.get("script").and_then(Value::as_str).ok_or("missing script")?.to_owned();
-        result=Some(MouseBindingChange{id:id.into(),field:field.clone(),before,old_script,source:source.into(),remove:false});
+        result=Some(InputBindingChange{id:id.into(),field:field.clone(),before,old_script,source:source.into(),remove:false});
     }
     result.ok_or_else(||"no binding change".into())
 }
 /// Removing the same constrained binding is planned in reverse; the rig will
 /// additionally require proof that this instance originally installed it.
-pub fn plan_remove_mouse_binding(before:&Value,after:&Value)->Result<MouseBindingChange,String>{
-    let mut change=plan_mouse_binding(after,before)?;change.remove=true;Ok(change)
+pub fn plan_remove_input_binding(before:&Value,after:&Value)->Result<InputBindingChange,String>{
+    let mut change=plan_input_binding(after,before)?;change.remove=true;Ok(change)
 }
 #[cfg(test)] mod tests {
  use super::*;
@@ -129,14 +137,24 @@ pub fn plan_remove_mouse_binding(before:&Value,after:&Value)->Result<MouseBindin
  #[test] fn mouse_binding_plan_is_narrow_and_rejects_unrelated_edits(){
     use crate::project_properties::BindingField;
     let p=serde_json::json!({"objects":[{"id":"a","parentId":null,"script":"","base":{"x":10,"y":2,"rotation":0,"sizeX":1,"sizeY":1}},{"id":"b","script":"","base":{"x":3,"y":4,"rotation":0,"sizeX":1,"sizeY":1}}],"future":"kept"});
-    let mut d=Draft::new(&p).unwrap();assert!(d.set_binding("a",BindingField::X,"mouse.x").unwrap());let plan=plan_mouse_binding(&p,d.raw()).unwrap();assert_eq!(plan.id,"a");assert_eq!(plan.before.x,10.);
-    let mut bad=d.raw().clone();bad["objects"][1]["base"]["x"]=9.into();assert!(plan_mouse_binding(&p,&bad).is_err());
-    let mut bad=d.raw().clone();bad["objects"][0]["script"]="x = time".into();assert!(plan_mouse_binding(&p,&bad).is_err());
-    let mut bad=d.raw().clone();bad["objects"][0]["baseBindings"]["x"]="mouse.left".into();assert!(plan_mouse_binding(&p,&bad).is_err());
-    let mut bad=d.raw().clone();bad["objects"][0]["baseBindings"]["y"]="mouse.y".into();assert!(plan_mouse_binding(&p,&bad).is_err());
-    let mut bad=d.raw().clone();bad["future"]="changed".into();assert!(plan_mouse_binding(&p,&bad).is_err());
-    let mut prior=p.clone();prior["objects"][0]["parentId"]="b".into();let mut d=Draft::new(&prior).unwrap();d.set_binding("a",BindingField::X,"mouse.x").unwrap();assert!(plan_mouse_binding(&prior,d.raw()).is_err());
-    let mut prior=p.clone();prior["objects"][0]["baseBindings"]=serde_json::json!({"x":"mouse.y"});let mut d=Draft::new(&prior).unwrap();d.set_binding("a",BindingField::X,"mouse.x").unwrap();assert!(plan_mouse_binding(&prior,d.raw()).is_err());
+    let mut d=Draft::new(&p).unwrap();assert!(d.set_binding("a",BindingField::X,"mouse.x").unwrap());let plan=plan_input_binding(&p,d.raw()).unwrap();assert_eq!(plan.id,"a");assert_eq!(plan.before.x,10.);
+    let mut bad=d.raw().clone();bad["objects"][1]["base"]["x"]=9.into();assert!(plan_input_binding(&p,&bad).is_err());
+    let mut bad=d.raw().clone();bad["objects"][0]["script"]="x = time".into();assert!(plan_input_binding(&p,&bad).is_err());
+    let mut bad=d.raw().clone();bad["objects"][0]["baseBindings"]["x"]="mouse.left".into();assert!(plan_input_binding(&p,&bad).is_err());
+    let mut bad=d.raw().clone();bad["objects"][0]["baseBindings"]["y"]="mouse.y".into();assert!(plan_input_binding(&p,&bad).is_err());
+    let mut bad=d.raw().clone();bad["future"]="changed".into();assert!(plan_input_binding(&p,&bad).is_err());
+    let mut prior=p.clone();prior["objects"][0]["parentId"]="b".into();let mut d=Draft::new(&prior).unwrap();d.set_binding("a",BindingField::X,"mouse.x").unwrap();assert!(plan_input_binding(&prior,d.raw()).is_err());
+    let mut prior=p.clone();prior["objects"][0]["baseBindings"]=serde_json::json!({"x":"mouse.y"});let mut d=Draft::new(&prior).unwrap();d.set_binding("a",BindingField::X,"mouse.x").unwrap();assert!(plan_input_binding(&prior,d.raw()).is_err());
+ }
+ #[test] fn twitch_source_requires_one_enabled_unambiguous_numeric_mapping(){
+    use crate::project_properties::BindingField;
+    let p=serde_json::json!({"objects":[{"id":"a","parentId":null,"script":"y = time","base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1}}],"modules":[{"type":"twitch","name":"twitch","enabled":true,"config":{"source":{"transport":"twitch","mapping":[{"input":"redeem_test","path":"$.payload.value"}]}}}]});
+    let stage=|p:&Value,source:&str|{let mut d=Draft::new(p).unwrap();d.set_binding("a",BindingField::X,source).unwrap();plan_input_binding(p,d.raw())};
+    assert!(stage(&p,"twitch.redeem_test").is_ok());assert!(stage(&p,"twitch.unknown").is_err());assert!(stage(&p,"missing.redeem_test").is_err());assert!(stage(&p,"mouse.left").is_err());
+    let mut bad=p.clone();bad["modules"][0]["enabled"]=false.into();assert!(stage(&bad,"twitch.redeem_test").is_err());
+    let mut bad=p.clone();bad["modules"][0]["disabledInputs"]=serde_json::json!(["redeem_test"]);assert!(stage(&bad,"twitch.redeem_test").is_err());
+    let mut bad=p.clone();let duplicate=bad["modules"][0].clone();bad["modules"].as_array_mut().unwrap().push(duplicate);assert!(stage(&bad,"twitch.redeem_test").is_err());
+    let mut bad=p.clone();bad["objects"][0]["id"]="twitch".into();let mut d=Draft::new(&bad).unwrap();d.set_binding("twitch",BindingField::X,"twitch.redeem_test").unwrap();assert!(plan_input_binding(&bad,d.raw()).is_err());
  }
  #[test] fn original_rig_keeps_time_and_rejects_replayed_plan(){
     let mut p:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();

@@ -518,5 +518,31 @@
     "watch": [
       "base_bound_sizeY"
     ]
+  },
+  {
+    "object": {
+      "id": "o",
+      "script": "y = time",
+      "parentId": null,
+      "base": {
+        "x": 0,
+        "y": 0,
+        "rotation": 0,
+        "sizeX": 1,
+        "sizeY": 1,
+        "skewX": 0,
+        "skewY": 0,
+        "opacity": 1,
+        "visible": 1,
+        "layer": 0
+      },
+      "baseBindings": {
+        "x": "twitch.redeem_test"
+      }
+    },
+    "script": "y = time\nx = (0) + ((base_bound_x) - (0))\nbase_bound_x = twitch.redeem_test",
+    "watch": [
+      "base_bound_x"
+    ]
   }
 ]

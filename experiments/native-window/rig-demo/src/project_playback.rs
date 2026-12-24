@@ -151,7 +151,7 @@ impl ProjectPlayback {
         if !stage.matches_source(revision,&self.inspection){return Err("stale project candidate".into());}
         let mut motion=self.motion.fork()?;motion.compare_and_update_bases(&stage.changes)?;
         if let Some(layer)=&stage.layer_change {motion.compare_and_update_literal_layer(layer)?;}
-        if let Some(binding)=&stage.mouse_binding {motion.compare_and_update_mouse_binding(binding)?;}
+        if let Some(binding)=&stage.input_binding {motion.compare_and_update_input_binding(binding)?;}
         let token=self.speculation.get_or_insert_with(||Rc::new(())).clone();
         Ok(SpeculativeEdit{guard:PlaybackGuard{token,revision,stage},motion})
     }
@@ -454,16 +454,16 @@ impl ProjectPlayback {
     live.preview_visibility().select_index(0);live.preview_visibility().toggle_index(0);let first=live.prepare(0.,Default::default()).unwrap();
     let id=raw["objects"][0]["id"].as_str().unwrap();let x=raw["objects"][0]["base"]["x"].as_f64().unwrap();let mut draft=Draft::new(&raw).unwrap();
     let staged=draft_scene_stage::prepare_action(18,&original,&draft,DraftAction::SetBinding{id,field:BindingField::X,source:"mouse.x"},None).unwrap().unwrap();
-    assert!(staged.scene().mouse_binding.is_some());let mut input=InputValues::default();input.values.insert("mouse.x".into(),x+12.);
+    assert!(staged.scene().input_binding.is_some());let mut input=InputValues::default();input.values.insert("mouse.x".into(),x+12.);
     let frame=live.begin_speculative_edit(18,staged.scene()).unwrap().render(&live,18,1.,input.clone()).unwrap();
     assert!((frame.frame().points[0].x-first.points[0].x-12.).abs()<1e-5);assert!((frame.frame().points[0].y-first.points[0].y-1.).abs()<1e-5);assert_eq!(frame.frame().points[0].color[3],0.);assert_eq!(frame.frame().selection.as_ref().unwrap().0,id);
     let candidate=frame.into_gpu_payload().unwrap().prepare_cpu(&live,18).unwrap();assert!(candidate.is_current(&live,18));assert!(staged.is_current(&draft,18));
     let (_gpu,frame)=apply_cpu_for_test(candidate,&mut live,18).unwrap();draft=staged.into_draft(&draft,18).unwrap();assert_eq!(draft.raw(),live.inspection.raw());assert_eq!(draft.raw()["objects"][0]["script"],"y = time");assert_eq!(draft.raw()["objects"][0]["baseBindings"]["x"],"mouse.x");
     assert_eq!(live.last_time,Some(1.));input.values.insert("mouse.x".into(),x+15.);let next=live.prepare(2.,input).unwrap();assert!((next.points[0].x-frame.points[0].x-3.).abs()<1e-5);assert_eq!(next.points[0].color[3],0.);assert_eq!(next.selection.as_ref().unwrap().0,id);
-    let source=live.inspection.clone();let undo=draft_scene_stage::prepare_action(19,&source,&draft,DraftAction::Undo,None).unwrap().unwrap();assert!(undo.scene().mouse_binding.as_ref().unwrap().remove);
+    let source=live.inspection.clone();let undo=draft_scene_stage::prepare_action(19,&source,&draft,DraftAction::Undo,None).unwrap().unwrap();assert!(undo.scene().input_binding.as_ref().unwrap().remove);
     let mut input=InputValues::default();input.values.insert("mouse.x".into(),x+15.);let candidate=live.begin_speculative_edit(19,undo.scene()).unwrap().render(&live,19,3.,input).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,19).unwrap();
     let (_gpu,undone)=apply_cpu_for_test(candidate,&mut live,19).unwrap();draft=undo.into_draft(&draft,19).unwrap();assert_eq!(draft.raw(),&raw);assert_eq!(draft.raw(),live.inspection.raw());assert!((undone.points[0].x-first.points[0].x).abs()<1e-5);assert_eq!(undone.points[0].color[3],0.);
-    let source=live.inspection.clone();let redo=draft_scene_stage::prepare_action(20,&source,&draft,DraftAction::Redo,None).unwrap().unwrap();assert!(!redo.scene().mouse_binding.as_ref().unwrap().remove);
+    let source=live.inspection.clone();let redo=draft_scene_stage::prepare_action(20,&source,&draft,DraftAction::Redo,None).unwrap().unwrap();assert!(!redo.scene().input_binding.as_ref().unwrap().remove);
     let mut input=InputValues::default();input.values.insert("mouse.x".into(),x+17.);let candidate=live.begin_speculative_edit(20,redo.scene()).unwrap().render(&live,20,4.,input).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,20).unwrap();
     let (_gpu,redone)=apply_cpu_for_test(candidate,&mut live,20).unwrap();draft=redo.into_draft(&draft,20).unwrap();assert_eq!(draft.raw(),live.inspection.raw());assert!((redone.points[0].x-first.points[0].x-17.).abs()<1e-5);assert_eq!(redone.selection.as_ref().unwrap().0,id);assert!((redone.points[0].y-first.points[0].y-4.).abs()<1e-5);assert_eq!(live.last_time,Some(4.));assert_eq!(original.raw(),&raw);
  }
@@ -606,6 +606,22 @@ impl ProjectPlayback {
     assert!(ready.is_current(&live,81)&&stage.is_current(&draft,81));assert!((ready.frame().points[0].x-first.points[0].x-5.).abs()<1e-5);assert!((ready.frame().points[0].y-first.points[0].y-20.).abs()<1e-5);
     let (_gpu,_frame)=apply_cpu_for_test(ready,&mut live,81).unwrap();draft=stage.into_draft(&draft,81).unwrap();assert_eq!(draft.raw(),live.inspection.raw());
     let held=live.prepare(1.,input.clone()).unwrap();assert!((held.points[0].y-first.points[0].y-20.).abs()<1e-5);let expired=live.prepare(4.,input).unwrap();assert!((expired.points[0].y-first.points[0].y).abs()<1e-5);assert!((expired.points[0].x-first.points[0].x-5.).abs()<1e-5);assert_eq!(original.raw(),&raw);
+ }
+ /// Offline-only, no real Twitch connection or GPU publication.
+ #[test] fn synthetic_twitch_input_binding_is_guarded_and_reversible(){
+    use crate::{draft_scene_stage::{self,DraftAction},project_properties::{Draft,BindingField}};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["base"]["x"]=0.into();sprite["script"]="y = time".into();raw["objects"]=serde_json::json!([sprite]);
+    raw["modules"]=serde_json::json!([{"type":"twitch","name":"twitch","enabled":true,"config":{"source":{"transport":"twitch","mapping":[{"input":"redeem_test","path":"$.payload.event.reward.title","kind":"flag","fallback":1,"holdMs":3000,"rewardMode":"timed-toggle","event":"channel.channel_points_custom_reward_redemption.add","when":{"path":"$.payload.event.reward.title","equals":"Reward"}}]}}}]);
+    let bytes=serde_json::to_vec(&raw).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=ProjectPlayback::new_with_twitch(scene,inspect()).unwrap();let first=live.prepare(0.,Default::default()).unwrap();
+    let id=raw["objects"][0]["id"].as_str().unwrap();let mut draft=Draft::new(&raw).unwrap();let stage=draft_scene_stage::prepare_action(91,&original,&draft,DraftAction::SetBinding{id,field:BindingField::X,source:"twitch.redeem_test"},None).unwrap().unwrap();
+    let stale=live.begin_speculative_edit(91,stage.scene()).unwrap().render(&live,91,0.05,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,91).unwrap();
+    let event=br#"{"payload":{"event":{"reward":{"title":"Reward"}}}}"#;live.ingest_twitch_bytes(0,event,0.1).unwrap();assert!(!stale.is_current(&live,91));drop(stale);
+    let ready=live.begin_speculative_edit(91,stage.scene()).unwrap().render(&live,91,0.2,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,91).unwrap();assert!((ready.frame().points[0].x-first.points[0].x-1.).abs()<1e-5);assert!((ready.frame().points[0].y-first.points[0].y-0.2).abs()<1e-5);
+    assert!(ready.is_current(&live,91)&&stage.is_current(&draft,91));let (_gpu,_frame)=apply_cpu_for_test(ready,&mut live,91).unwrap();draft=stage.into_draft(&draft,91).unwrap();
+    let source=live.inspection.clone();let undo=draft_scene_stage::prepare_action(92,&source,&draft,DraftAction::Undo,None).unwrap().unwrap();let ready=live.begin_speculative_edit(92,undo.scene()).unwrap().render(&live,92,0.5,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,92).unwrap();assert!((ready.frame().points[0].x-first.points[0].x).abs()<1e-5);
+    assert!(ready.is_current(&live,92)&&undo.is_current(&draft,92));let (_gpu,_frame)=apply_cpu_for_test(ready,&mut live,92).unwrap();draft=undo.into_draft(&draft,92).unwrap();assert_eq!(draft.raw(),&raw);
+    let source=live.inspection.clone();let redo=draft_scene_stage::prepare_action(93,&source,&draft,DraftAction::Redo,None).unwrap().unwrap();let ready=live.begin_speculative_edit(93,redo.scene()).unwrap().render(&live,93,1.,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,93).unwrap();assert!((ready.frame().points[0].x-first.points[0].x-1.).abs()<1e-5);
+    assert!(ready.is_current(&live,93)&&redo.is_current(&draft,93));let (_gpu,_frame)=apply_cpu_for_test(ready,&mut live,93).unwrap();draft=redo.into_draft(&draft,93).unwrap();assert_eq!(draft.raw(),live.inspection.raw());let expired=live.prepare(4.,Default::default()).unwrap();assert!((expired.points[0].x-first.points[0].x).abs()<1e-5);assert!((expired.points[0].y-first.points[0].y-4.).abs()<1e-5);assert_eq!(original.raw(),&raw);
  }
  #[test] fn synthetic_twitch_reward_reaches_rig_frame_but_production_refuses(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();

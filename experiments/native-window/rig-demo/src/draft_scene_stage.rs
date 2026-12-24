@@ -8,7 +8,7 @@ pub struct StagedScene {
     revision:u64,
     pub(crate) changes:Vec<BaseChange>,
     pub(crate) layer_change:Option<rig_core::instances::LiteralLayerChange>,
-    pub(crate) mouse_binding:Option<draft_rig_bridge::MouseBindingChange>,
+    pub(crate) input_binding:Option<draft_rig_bridge::InputBindingChange>,
     pub(crate) inspection:Inspection,
     pub(crate) scene:Rc<StaticProject>,
     pub(crate) meshes:AnimatedMeshes,
@@ -41,9 +41,9 @@ impl StagedScene {
     /// Project revisions must be unique for every replacement, including a
     /// reopen of identical content; equal poses alone cannot distinguish ABA.
     pub fn matches_source(&self,current_revision:u64,current:&Inspection)->bool {
-        current_revision!=0 && current_revision==self.revision && match (&self.layer_change,&self.mouse_binding) {
+        current_revision!=0 && current_revision==self.revision && match (&self.layer_change,&self.input_binding) {
           (Some(layer),None)=>self.changes.is_empty() && draft_rig_bridge::plan_literal_layer(current.raw(),self.inspection.raw()).is_ok_and(|p|p==*layer),
-          (None,Some(binding))=>self.changes.is_empty() && (if binding.remove {draft_rig_bridge::plan_remove_mouse_binding(current.raw(),self.inspection.raw())}else{draft_rig_bridge::plan_mouse_binding(current.raw(),self.inspection.raw())}).is_ok_and(|p|p==*binding),
+          (None,Some(binding))=>self.changes.is_empty() && (if binding.remove {draft_rig_bridge::plan_remove_input_binding(current.raw(),self.inspection.raw())}else{draft_rig_bridge::plan_input_binding(current.raw(),self.inspection.raw())}).is_ok_and(|p|p==*binding),
           (None,None)=>draft_rig_bridge::plan(current.raw(),self.inspection.raw()).is_ok_and(|p|p==self.changes),
           _=>false,
         }
@@ -54,24 +54,24 @@ impl StagedScene {
 /// preserve clock/input state by itself; this function cannot publish anything.
 pub fn prepare(revision:u64,current:&Inspection,draft:&Draft,path:Option<&Path>)->Result<Option<StagedScene>,String> {
     if revision==0{return Err("invalid project revision".into());}
-    let (changes,layer_change,mouse_binding)=match draft_rig_bridge::plan(current.raw(),draft.raw()) {
+    let (changes,layer_change,input_binding)=match draft_rig_bridge::plan(current.raw(),draft.raw()) {
         Ok(changes)=>(changes,None,None),
         Err(base_error)=>match draft_rig_bridge::plan_literal_layer(current.raw(),draft.raw()) {
-            Ok(layer)=>(Vec::new(),Some(layer),None),Err(_)=>match draft_rig_bridge::plan_mouse_binding(current.raw(),draft.raw()) {
-                Ok(binding)=>(Vec::new(),None,Some(binding)),Err(_)=>match draft_rig_bridge::plan_remove_mouse_binding(current.raw(),draft.raw()) {
+            Ok(layer)=>(Vec::new(),Some(layer),None),Err(_)=>match draft_rig_bridge::plan_input_binding(current.raw(),draft.raw()) {
+                Ok(binding)=>(Vec::new(),None,Some(binding)),Err(_)=>match draft_rig_bridge::plan_remove_input_binding(current.raw(),draft.raw()) {
                     Ok(binding)=>(Vec::new(),None,Some(binding)),Err(_)=>return Err(base_error),
                 },
             },
         },
     };
-    if changes.is_empty() && layer_change.is_none() && mouse_binding.is_none(){return Ok(None);}
+    if changes.is_empty() && layer_change.is_none() && input_binding.is_none(){return Ok(None);}
     let json=serde_json::to_vec(draft.raw()).map_err(|e|format!("draft JSON: {e}"))?;
     let inspection=crate::project_inspect::inspect_reader(json.as_slice()).map_err(|e|format!("draft inspection: {e:?}"))?;
     let scene=Rc::new(crate::static_project::from_inspection_at(&inspection,path)?);
     let meshes=AnimatedMeshes::compile(&inspection)?;
     let masks=AnimatedMasks::compile(&scene,&inspection)?;
     let order=AnimatedOrder::compile(&scene,&inspection)?;
-    Ok(Some(StagedScene{revision,changes,layer_change,mouse_binding,inspection,scene,meshes,masks,order}))
+    Ok(Some(StagedScene{revision,changes,layer_change,input_binding,inspection,scene,meshes,masks,order}))
 }
 /// A proposed history transition and its CPU scene, both isolated from the
 /// caller. They must be published together only after all future CPU/GPU and
@@ -135,7 +135,7 @@ pub fn prepare_action(revision:u64,current:&Inspection,draft:&Draft,action:Draft
     let mut item=p["objects"][0].clone();item.as_object_mut().unwrap().remove("artMesh");item["script"]="".into();p["objects"]=serde_json::json!([item]);
     let data=serde_json::to_vec(&p).unwrap();let original=crate::project_inspect::inspect_reader(data.as_slice()).unwrap();let id=p["objects"][0]["id"].as_str().unwrap();
     let mut d=Draft::new(&p).unwrap();d.set_binding(id,BindingField::X,"mouse.x").unwrap();let mut stage=prepare(1,&original,&d,None).unwrap().unwrap();assert!(stage.matches_source(1,&original));
-    let change=stage.mouse_binding.as_ref().unwrap();let mut changed=change.before.clone();changed.y+=1.;stage.changes.push(BaseChange{id:change.id.clone(),before:change.before.clone(),after:changed});
+    let change=stage.input_binding.as_ref().unwrap();let mut changed=change.before.clone();changed.y+=1.;stage.changes.push(BaseChange{id:change.id.clone(),before:change.before.clone(),after:changed});
     assert!(!stage.matches_source(1,&original));
     let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=crate::project_playback::ProjectPlayback::new(scene,original).unwrap();assert!(live.begin_speculative_edit(1,&stage).is_err());
  }

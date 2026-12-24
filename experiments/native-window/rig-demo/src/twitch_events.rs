@@ -37,6 +37,12 @@ impl TwitchEvents {
     let text=if let Some(t)=source.get("text").filter(|v|v.is_object()) {let input=t.get("input").and_then(Value::as_str).map(str::to_owned).or_else(||rules.iter().find(|r|r.count).map(|r|r.input.clone())).or_else(||rules.first().map(|r|r.input.clone())).unwrap_or_else(||"text".into());if !ident(&input){return Err("Twitch: invalid text input".into());}Some(TextConfig{path:path(t,"path")?,author:if t.get("authorPath").and_then(Value::as_str).is_some_and(|s|!s.trim().is_empty()){Some(path(t,"authorPath")?)}else{None},input,history:optional(t,"history")?.unwrap_or(12.).round().clamp(1.,100.) as usize,retain:optional(t,"retainSeconds")?.unwrap_or(300.).round().clamp(0.,86400.)})}else{None};
     Ok(Self{name,rules,disabled,values:HashMap::new(),counts:HashMap::new(),holds:HashMap::new(),marks:HashMap::new(),text,lines:VecDeque::new(),clock:0.})
  }
+ /// True only for an enabled numeric mapping of this exact adapter. This
+ /// confirms configuration, not a live connection or delivery of an event.
+ pub fn provides_numeric_input(&self,source:&str)->bool {
+    let Some((name,input))=source.split_once('.') else{return false;};
+    name==self.name && !self.disabled.contains(input) && self.rules.iter().any(|r|r.input==input)
+ }
  /// Match the original external-source error/needs-auth transition: clear
  /// live values and holds, retain count/mark/text history until normal expiry.
  /// This does not imply an active connection or manufacture an event.
