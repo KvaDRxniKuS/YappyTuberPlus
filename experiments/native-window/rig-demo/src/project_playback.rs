@@ -151,7 +151,7 @@ impl ProjectPlayback {
         if !stage.matches_source(revision,&self.inspection){return Err("stale project candidate".into());}
         let mut motion=self.motion.fork()?;motion.compare_and_update_bases(&stage.changes)?;
         if let Some(layer)=&stage.layer_change {motion.compare_and_update_literal_layer(layer)?;}
-        if let Some(binding)=&stage.mouse_x_binding {motion.compare_and_add_mouse_x_binding(binding)?;}
+        if let Some(binding)=&stage.mouse_x_binding {motion.compare_and_update_mouse_x_binding(binding)?;}
         let token=self.speculation.get_or_insert_with(||Rc::new(())).clone();
         Ok(SpeculativeEdit{guard:PlaybackGuard{token,revision,stage},motion})
     }
@@ -431,9 +431,12 @@ impl ProjectPlayback {
     let candidate=frame.into_gpu_payload().unwrap().prepare_cpu(&live,18).unwrap();assert!(candidate.is_current(&live,18));assert!(staged.is_current(&draft,18));
     let (_gpu,frame)=apply_cpu_for_test(candidate,&mut live,18).unwrap();draft=staged.into_draft(&draft,18).unwrap();assert_eq!(draft.raw(),live.inspection.raw());assert_eq!(draft.raw()["objects"][0]["script"],"");assert_eq!(draft.raw()["objects"][0]["baseBindings"]["x"],"mouse.x");
     assert_eq!(live.last_time,Some(1.));input.values.insert("mouse.x".into(),x+15.);let next=live.prepare(2.,input).unwrap();assert!((next.points[0].x-frame.points[0].x-3.).abs()<1e-5);assert_eq!(next.points[0].color[3],0.);assert_eq!(next.selection.as_ref().unwrap().0,id);
-    // Removing a binding is not implemented on the existing rig; attempting
-    // staged undo must fail without advancing either history or playback.
-    assert!(draft_scene_stage::prepare_action(19,&live.inspection,&draft,DraftAction::Undo,None).is_err());assert_eq!(draft.raw(),live.inspection.raw());assert_eq!(original.raw(),&raw);
+    let source=live.inspection.clone();let undo=draft_scene_stage::prepare_action(19,&source,&draft,DraftAction::Undo,None).unwrap().unwrap();assert!(undo.scene().mouse_x_binding.as_ref().unwrap().remove);
+    let mut input=InputValues::default();input.values.insert("mouse.x".into(),x+15.);let candidate=live.begin_speculative_edit(19,undo.scene()).unwrap().render(&live,19,3.,input).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,19).unwrap();
+    let (_gpu,undone)=apply_cpu_for_test(candidate,&mut live,19).unwrap();draft=undo.into_draft(&draft,19).unwrap();assert_eq!(draft.raw(),&raw);assert_eq!(draft.raw(),live.inspection.raw());assert!((undone.points[0].x-first.points[0].x).abs()<1e-5);assert_eq!(undone.points[0].color[3],0.);
+    let source=live.inspection.clone();let redo=draft_scene_stage::prepare_action(20,&source,&draft,DraftAction::Redo,None).unwrap().unwrap();assert!(!redo.scene().mouse_x_binding.as_ref().unwrap().remove);
+    let mut input=InputValues::default();input.values.insert("mouse.x".into(),x+17.);let candidate=live.begin_speculative_edit(20,redo.scene()).unwrap().render(&live,20,4.,input).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,20).unwrap();
+    let (_gpu,redone)=apply_cpu_for_test(candidate,&mut live,20).unwrap();draft=redo.into_draft(&draft,20).unwrap();assert_eq!(draft.raw(),live.inspection.raw());assert!((redone.points[0].x-first.points[0].x-17.).abs()<1e-5);assert_eq!(redone.selection.as_ref().unwrap().0,id);assert_eq!(live.last_time,Some(4.));assert_eq!(original.raw(),&raw);
  }
  #[test] fn simulated_cpu_handoff_continues_clock_visibility_and_mask_cache(){
     use crate::{draft_scene_stage,project_properties::{Draft,Field}};

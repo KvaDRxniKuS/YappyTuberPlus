@@ -43,7 +43,7 @@ impl StagedScene {
     pub fn matches_source(&self,current_revision:u64,current:&Inspection)->bool {
         current_revision!=0 && current_revision==self.revision && match (&self.layer_change,&self.mouse_x_binding) {
           (Some(layer),None)=>draft_rig_bridge::plan_literal_layer(current.raw(),self.inspection.raw()).is_ok_and(|p|p==*layer),
-          (None,Some(binding))=>draft_rig_bridge::plan_mouse_x_binding(current.raw(),self.inspection.raw()).is_ok_and(|p|p==*binding),
+          (None,Some(binding))=>if binding.remove {draft_rig_bridge::plan_remove_mouse_x_binding(current.raw(),self.inspection.raw())}else{draft_rig_bridge::plan_mouse_x_binding(current.raw(),self.inspection.raw())}.is_ok_and(|p|p==*binding),
           (None,None)=>draft_rig_bridge::plan(current.raw(),self.inspection.raw()).is_ok_and(|p|p==self.changes),
           _=>false,
         }
@@ -58,7 +58,9 @@ pub fn prepare(revision:u64,current:&Inspection,draft:&Draft,path:Option<&Path>)
         Ok(changes)=>(changes,None,None),
         Err(base_error)=>match draft_rig_bridge::plan_literal_layer(current.raw(),draft.raw()) {
             Ok(layer)=>(Vec::new(),Some(layer),None),Err(_)=>match draft_rig_bridge::plan_mouse_x_binding(current.raw(),draft.raw()) {
-                Ok(binding)=>(Vec::new(),None,Some(binding)),Err(_)=>return Err(base_error),
+                Ok(binding)=>(Vec::new(),None,Some(binding)),Err(_)=>match draft_rig_bridge::plan_remove_mouse_x_binding(current.raw(),draft.raw()) {
+                    Ok(binding)=>(Vec::new(),None,Some(binding)),Err(_)=>return Err(base_error),
+                },
             },
         },
     };

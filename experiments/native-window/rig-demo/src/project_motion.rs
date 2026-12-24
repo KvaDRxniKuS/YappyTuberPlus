@@ -57,7 +57,10 @@ impl ProjectMotion {
     pub fn compare_and_update_bases(&mut self,changes:&[rig_core::instances::BaseChange])->Result<(),String>{self.instances.compare_and_update_bases(self.id,changes).map_err(|e|format!("rig base update: {e:?}"))}
     pub fn compare_and_update_literal_layer(&mut self,change:&rig_core::instances::LiteralLayerChange)->Result<(),String>{self.instances.compare_and_update_literal_layer(self.id,change).map_err(|e|format!("rig layer update: {e:?}"))}
     /// Fork-only narrow X/mouse binding; not a general script hot reload.
-    pub fn compare_and_add_mouse_x_binding(&mut self,change:&crate::draft_rig_bridge::MouseXBindingChange)->Result<(),String>{self.instances.compare_and_add_mouse_x_binding(self.id,&change.id,&change.before).map_err(|e|format!("rig binding update: {e:?}"))}
+    pub fn compare_and_update_mouse_x_binding(&mut self,change:&crate::draft_rig_bridge::MouseXBindingChange)->Result<(),String>{
+        let result=if change.remove {self.instances.compare_and_remove_mouse_x_binding(self.id,&change.id,&change.before)}else{self.instances.compare_and_add_mouse_x_binding(self.id,&change.id,&change.before)};
+        result.map_err(|e|format!("rig binding update: {e:?}"))
+    }
     pub fn pause(&mut self)->Result<(),String>{self.instances.pause(self.id).map_err(|e|format!("rig pause: {e:?}"))}
     pub fn play(&mut self)->Result<(),String>{self.instances.play(self.id).map_err(|e|format!("rig play: {e:?}"))}
     pub fn tick(&mut self,now:f64,inputs:InputValues)->Result<Frame,String> {

@@ -71,7 +71,7 @@ pub fn plan_literal_layer(before:&Value,after:&Value)->Result<rig_core::instance
 }
 /// One constrained binding addition. This plan is still speculative: only an
 /// empty, unparented object with no prior bindings may bind X to mouse.x.
-#[derive(Clone,Debug,PartialEq)] pub struct MouseXBindingChange {pub id:String,pub before:BasePose}
+#[derive(Clone,Debug,PartialEq)] pub struct MouseXBindingChange {pub id:String,pub before:BasePose,pub remove:bool}
 pub fn plan_mouse_x_binding(before:&Value,after:&Value)->Result<MouseXBindingChange,String>{
     let a=before.as_object().ok_or("invalid previous project")?;let b=after.as_object().ok_or("invalid candidate project")?;
     if !same_except(a,b,"objects"){return Err("project metadata changed".into());}
@@ -89,9 +89,14 @@ pub fn plan_mouse_x_binding(before:&Value,after:&Value)->Result<MouseXBindingCha
         crate::draft_binding_compile::compile_empty_root(&Value::Object(right.clone()))?;
         let before:BasePose=serde_json::from_value(left.get("base").cloned().ok_or("missing base")?).map_err(|_|"invalid base")?;
         if !before.x.is_finite()||before.x.abs()>1_000_000.{return Err("invalid base X".into());}
-        result=Some(MouseXBindingChange{id:id.into(),before});
+        result=Some(MouseXBindingChange{id:id.into(),before,remove:false});
     }
     result.ok_or_else(||"no binding change".into())
+}
+/// Removing the same constrained binding is planned in reverse; the rig will
+/// additionally require proof that this instance originally installed it.
+pub fn plan_remove_mouse_x_binding(before:&Value,after:&Value)->Result<MouseXBindingChange,String>{
+    let mut change=plan_mouse_x_binding(after,before)?;change.remove=true;Ok(change)
 }
 #[cfg(test)] mod tests {
  use super::*;
