@@ -323,6 +323,23 @@ impl ProjectPlayback {
     target.images[index]=Rc::new(crate::project_images::Image{width:image.width,height:image.height,rgba});
     assert!(live.begin_speculative_edit(8,&candidate).is_err());let after=live.prepare(0.,Default::default()).unwrap();assert_eq!(first.points[0].x,after.points[0].x);assert_eq!(original.raw(),&raw);
  }
+ #[test] fn sidecar_replacement_is_rejected_before_publication(){
+    use crate::{draft_scene_stage,project_properties::{Draft,Field}};
+    use std::sync::atomic::{AtomicU64,Ordering};static NEXT:AtomicU64=AtomicU64::new(0);
+    struct Temp(std::path::PathBuf);impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    fn png(pixel:[u8;4])->Vec<u8>{let mut out=Vec::new();{let mut enc=png::Encoder::new(&mut out,1,1);enc.set_color(png::ColorType::Rgba);enc.set_depth(png::BitDepth::Eight);let mut writer=enc.write_header().unwrap();writer.write_image_data(&pixel).unwrap();}out}
+    fn install(dir:&std::path::Path,data:&[u8]){std::fs::write(dir.join("one.png"),data).unwrap();let index=serde_json::json!({"version":1,"assets":[{"id":"one","file":"one.png","size":data.len(),"name":"one.png","mime":"image/png"}]});std::fs::write(dir.join("index.json"),serde_json::to_vec(&index).unwrap()).unwrap();}
+    let root=std::env::temp_dir().join(format!("yappy-edit-assets-{}-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),NEXT.fetch_add(1,Ordering::Relaxed)));
+    std::fs::create_dir(&root).unwrap();let _cleanup=Temp(root.clone());let project=root.join("model.yappy.json");let dir=root.join("model.assets");std::fs::create_dir(&dir).unwrap();
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="y = time".into();sprite["image"]="asset:one".into();raw["objects"]=serde_json::json!([sprite]);
+    let bytes=serde_json::to_vec(&raw).unwrap();std::fs::write(&project,&bytes).unwrap();install(&dir,&png([10,20,30,255]));
+    let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();let scene=Rc::new(crate::static_project::from_inspection_at(&original,Some(&project)).unwrap());let mut live=ProjectPlayback::new(scene,inspect()).unwrap();let first=live.prepare(0.,Default::default()).unwrap();
+    let id=raw["objects"][0]["id"].as_str().unwrap();let x=raw["objects"][0]["base"]["x"].as_f64().unwrap();let mut draft=Draft::new(&raw).unwrap();draft.set(id,Field::X,x+5.).unwrap();
+    let unchanged=draft_scene_stage::prepare(9,&original,&draft,Some(&project)).unwrap().unwrap();assert!(live.begin_speculative_edit(9,&unchanged).is_ok());
+    install(&dir,&png([11,20,30,255]));let changed=draft_scene_stage::prepare(9,&original,&draft,Some(&project)).unwrap().unwrap();
+    assert!(live.begin_speculative_edit(9,&changed).is_err());assert_eq!(live.prepare(0.,Default::default()).unwrap().points[0].x,first.points[0].x);
+    assert_eq!(std::fs::read(&project).unwrap(),bytes);assert_eq!(original.raw(),&raw);
+ }
  // A CPU-only experiment: deliberately compiled only in tests. It is NOT a
  // GPU publication path; the caller must not use this with live surfaces.
  fn apply_cpu_for_test(candidate:PreparedCpuCandidate<'_>,live:&mut ProjectPlayback,revision:u64)->Result<(crate::draft_gpu_payload::GpuPayload,PreparedFrame),String>{
