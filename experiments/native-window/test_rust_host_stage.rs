@@ -71,7 +71,7 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
     let binding_inspect=||native_window_rig_demo::project_inspect::inspect_reader(binding_bytes.as_slice()).unwrap();let binding_original=binding_inspect();
     let binding_scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&binding_original).unwrap());let mut binding_live=ProjectPlayback::new(binding_scene,binding_inspect()).unwrap();let baseline=binding_live.prepare(0.,Default::default()).unwrap();
     let binding_draft=Draft::new(&binding_raw).unwrap();let binding_stage=draft_scene_stage::prepare_action(21,&binding_original,&binding_draft,draft_scene_stage::DraftAction::SetBinding{id,field:BindingField::X,source:"mouse.x"},None).unwrap().unwrap();
-    let mut inputs=rig_core::InputValues::default();inputs.values.insert("mouse.x".into(),x+5.);
+    let inputs=serde_json::from_value(serde_json::json!({"values":{"mouse.x":x+5.}})).unwrap();
     let edit=HistoryBoundEdit::begin(&binding_stage,&binding_draft,21,&epoch,&mut binding_live).unwrap();let candidate=edit.prepare(&binding_draft,&epoch,&binding_live,1.,inputs).unwrap();
     let pending=candidate.stage_gpu(&binding_draft,&binding_live,&epoch,9,9,&mut gpu).unwrap();assert!(pending.is_current(&binding_draft,&binding_live,21,&epoch));
     assert!((pending.candidate().frame().points[0].x-baseline.points[0].x-5.).abs()<1e-5);drop(pending);assert_eq!(unsafe{test_rust_abort_count()},7);assert_eq!(binding_draft.raw(),&binding_raw);
