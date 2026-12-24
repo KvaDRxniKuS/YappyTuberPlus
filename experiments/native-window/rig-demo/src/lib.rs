@@ -42,6 +42,7 @@ pub mod object_tree;
 pub mod project_properties;
 pub mod inspector_edit;
 pub mod parameter_search;
+pub mod parameter_picker;
 pub mod draft_preview;
 pub mod draft_rig_bridge;
 pub mod draft_scene_stage;
