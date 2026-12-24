@@ -26,6 +26,49 @@ function Describe-UpdateError([string]$phase,$record) {
     }
     return $description
 }
+# Parse the Git smart-HTTP v0 ref advertisement, not HTML or a mutable
+# branch ZIP. Reject malformed packets and ambiguous/missing branch tips.
+function Resolve-GitBranchAdvertisement([byte[]]$bytes,[string]$branch) {
+    if (!$bytes -or $bytes.Length -gt 2097152) { Fail 'Invalid Git ref advertisement size.' }
+    $offset=0;$service=$false;$result=$null;$wanted='refs/heads/'+$branch
+    while ($offset -lt $bytes.Length) {
+        if ($bytes.Length-$offset -lt 4) { Fail 'Truncated Git ref packet.' }
+        $header=[Text.Encoding]::ASCII.GetString($bytes,$offset,4);$length=0
+        if ($header -cnotmatch '^[0-9a-fA-F]{4}$' -or ![int]::TryParse($header,[Globalization.NumberStyles]::HexNumber,[Globalization.CultureInfo]::InvariantCulture,[ref]$length)) { Fail 'Invalid Git ref packet length.' }
+        $offset+=4
+        if ($length -eq 0) { continue }
+        if ($length -lt 4 -or $length -gt 65520 -or $length-4 -gt $bytes.Length-$offset) { Fail 'Truncated or invalid Git ref packet.' }
+        $line=[Text.Encoding]::ASCII.GetString($bytes,$offset,$length-4);$offset+=$length-4
+        if (!$service) {
+            if ($line -cne "# service=git-upload-pack`n") { Fail 'Unexpected Git ref advertisement.' }
+            $service=$true;continue
+        }
+        if ($line -cmatch '^([a-f0-9]{40}) (refs/heads/[^\x00\r\n]+)\n$' -and $Matches[2] -ceq $wanted) {
+            if ($null -ne $result) { Fail 'Ambiguous Git branch advertisement.' }
+            $result=$Matches[1]
+        }
+    }
+    if (!$service -or $null -eq $result) { Fail 'Git branch not found in advertisement.' }
+    return $result
+}
+function Get-BranchCommit([string]$repo,[string]$branch) {
+    # Fixed HTTPS GitHub host and repository, anonymous read-only request.
+    $request=[Net.HttpWebRequest]::Create("https://github.com/$repo.git/info/refs?service=git-upload-pack")
+    $request.UserAgent='YappyTuberPlus-native-test-updater';$request.Timeout=15000;$request.ReadWriteTimeout=15000
+    $response=$request.GetResponse()
+    try {
+        if ($response.ResponseUri.Scheme -cne 'https' -or $response.ResponseUri.Host -cne 'github.com') { Fail 'Unexpected Git ref redirect.' }
+        if ($response.ContentLength -gt 2097152) { Fail 'Git ref advertisement is too large.' }
+        $stream=$response.GetResponseStream();$buffer=New-Object byte[] 8192;$memory=New-Object IO.MemoryStream
+        try {
+            while (($count=$stream.Read($buffer,0,$buffer.Length)) -gt 0) {
+                if ($memory.Length+$count -gt 2097152) { Fail 'Git ref advertisement is too large.' }
+                $memory.Write($buffer,0,$count)
+            }
+            return Resolve-GitBranchAdvertisement ($memory.ToArray()) $branch
+        } finally { $stream.Dispose();$memory.Dispose() }
+    } finally { $response.Dispose() }
+}
 function Ensure-NotReparse([string]$path) {
     if (Test-Path -LiteralPath $path) {
         $item = Get-Item -LiteralPath $path -Force
@@ -98,8 +141,7 @@ try {
     Write-Host 'Checking the experimental test build in the repository...'
     $branch='arena/e287965b-yappytuberplus'
     $phase='checking repository branch'
-    $branchInfo=Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/branches/$branch" -Headers $headers
-    $commit=[string]$branchInfo.commit.sha
+    $commit=Get-BranchCommit $repo $branch
     if ($commit -cnotmatch '^[a-f0-9]{40}$') { Fail 'Invalid repository commit identifier.' }
     # Resolve the branch once: manifest and archive must come from the same commit.
     $base="https://github.com/$repo/raw/$commit/native-test-build"

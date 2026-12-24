@@ -5,6 +5,22 @@ $text=Get-Content -LiteralPath 'experiments/native-window/updater/update.ps1' -R
 $match=[regex]::Match($text,'(?m)^try\s*\{\s*\r?\n\s*\[Net\.ServicePointManager\]')
 if (!$match.Success) { throw 'Cannot isolate updater archive functions' }
 . ([scriptblock]::Create($text.Substring($text.IndexOf('function Fail'),$match.Index-$text.IndexOf('function Fail'))))
+# Git smart-HTTP branch resolution is bounded and pins manifest/archive to one
+# commit. Packet parser tests are deterministic and do not contact GitHub.
+function Packet([string]$line) { $bytes=[Text.Encoding]::ASCII.GetBytes($line);return ('{0:x4}' -f ($bytes.Length+4))+$line }
+$sha='0123456789abcdef0123456789abcdef01234567';$branch='arena/e287965b-yappytuberplus'
+$service=Packet "# service=git-upload-pack`n";$ref=Packet "$sha refs/heads/$branch`n"
+$advert=[Text.Encoding]::ASCII.GetBytes($service+'0000'+$ref+'0000')
+if ((Resolve-GitBranchAdvertisement $advert $branch) -cne $sha) {throw 'Git branch advertisement did not resolve'}
+foreach ($bad in @(
+    [Text.Encoding]::ASCII.GetBytes($service+'0000'+$ref+$ref+'0000'),
+    [Text.Encoding]::ASCII.GetBytes($service+'0000'+$ref.Substring(0,$ref.Length-1)),
+    [Text.Encoding]::ASCII.GetBytes($service+'0000'+'zzzz'),
+    [Text.Encoding]::ASCII.GetBytes($service+'0000'+(Packet "$sha refs/heads/another-branch`n")+'0000')
+)) {
+    $rejected=$false;try { $null=Resolve-GitBranchAdvertisement $bad $branch } catch {$rejected=$true}
+    if (!$rejected) {throw 'Accepted invalid Git ref advertisement'}
+}
 # Verify useful, non-sensitive diagnostics without making network requests.
 $record=[pscustomobject]@{Exception=[pscustomobject]@{Message='Forbidden';Response=[pscustomobject]@{StatusCode=403;Headers=@{'X-RateLimit-Remaining'='0';'X-RateLimit-Reset'='12345';'Retry-After'='30'}}}}
 $reported=Describe-UpdateError 'checking repository branch' $record
