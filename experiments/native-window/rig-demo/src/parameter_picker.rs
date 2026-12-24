@@ -176,6 +176,16 @@ impl ProjectPicker {
     pub fn stage_choice(&mut self,index:usize,edit:&mut crate::inspector_edit::InspectorEdit,current:&crate::project_inspect::Inspection,draft:&crate::project_properties::Draft,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch,path:Option<&std::path::Path>)->Result<Option<crate::draft_scene_stage::StagedDraft>,String>{
         self.check(current,revision,selected,epoch)?;self.picker.stage_choice(index,epoch,edit,current,draft,revision,selected,path)
     }
+    /// Blur confirms the typed value rather than the highlighted suggestion.
+    pub fn stage_guarded_blur(&mut self,edit:&mut crate::inspector_edit::InspectorEdit,current:&crate::project_inspect::Inspection,draft:&crate::project_properties::Draft,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch,path:Option<&std::path::Path>)->Result<Option<GuardedInspectorStage>,String>{
+        let stage=self.stage_blur(edit,current,draft,revision,selected,epoch,path)?;
+        Ok(stage.map(|stage|GuardedInspectorStage{stage,selected:self.selected.clone(),token:epoch.0.clone()}))
+    }
+    /// Pointer selection must use the same publication guard as keyboard Enter.
+    pub fn stage_guarded_choice(&mut self,index:usize,edit:&mut crate::inspector_edit::InspectorEdit,current:&crate::project_inspect::Inspection,draft:&crate::project_properties::Draft,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch,path:Option<&std::path::Path>)->Result<Option<GuardedInspectorStage>,String>{
+        let stage=self.stage_choice(index,edit,current,draft,revision,selected,epoch,path)?;
+        Ok(stage.map(|stage|GuardedInspectorStage{stage,selected:self.selected.clone(),token:epoch.0.clone()}))
+    }
     pub fn close(&mut self){self.picker.close();}
 }
 
@@ -205,6 +215,23 @@ impl ProjectPicker {
     assert_eq!(stage.checked(&draft,3,Some(id),&epoch).unwrap().draft().raw()["objects"][0]["base"]["x"],4.);
     assert!(stage.checked(&draft,3,None,&epoch).is_err());assert!(stage.checked(&draft,3,Some("other"),&epoch).is_err());assert!(stage.checked(&draft,4,Some(id),&epoch).is_err());
     let mut changed=draft.clone();changed.set(id,Field::X,1.).unwrap();changed.undo().unwrap();assert_eq!(changed.raw(),draft.raw());assert!(stage.checked(&changed,3,Some(id),&epoch).is_err());
+    epoch.invalidate();assert!(stage.checked(&draft,3,Some(id),&epoch).is_err());assert_eq!(draft.raw(),&raw);
+ }
+ #[test] fn guarded_blur_and_pointer_choice_share_selection_guard(){
+    use crate::{inspector_edit::InspectorEdit,project_properties::{BindingField,Draft}};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["base"]["x"]=0.into();sprite["script"]="y = time".into();raw["objects"]=serde_json::json!([sprite]);
+    raw["modules"]=serde_json::json!([{"type":"mouse","name":"mouse","enabled":true,"config":{}}]);
+    let source=inspect(&raw);let draft=Draft::new(&raw).unwrap();let id=raw["objects"][0]["id"].as_str().unwrap();let mut epoch=CatalogEpoch::new();
+    let mut picker=ProjectPicker::begin(&source,3,id,&epoch).unwrap();picker.show(&source,3,Some(id),&epoch).unwrap();picker.arrow(true,&source,3,Some(id),&epoch).unwrap();
+    let mut edit=InspectorEdit::begin(3,&source,&draft,id,BindingField::X,"0").unwrap();edit.text_mut().backspace();edit.text_mut().commit("2");
+    let stage=picker.stage_guarded_blur(&mut edit,&source,&draft,3,Some(id),&epoch,None).unwrap().unwrap();assert_eq!(stage.checked(&draft,3,Some(id),&epoch).unwrap().draft().raw()["objects"][0]["base"]["x"],2.);
+    epoch.invalidate();assert!(stage.checked(&draft,3,Some(id),&epoch).is_err());
+    let mut picker=ProjectPicker::begin(&source,3,id,&epoch).unwrap();picker.show(&source,3,Some(id),&epoch).unwrap();
+    let choices=picker.choices(&source,3,Some(id),&epoch).unwrap();let index=choices.iter().position(|i|i.name=="mouse.x").unwrap();drop(choices);
+    let mut edit=InspectorEdit::begin(3,&source,&draft,id,BindingField::X,"0").unwrap();edit.text_mut().preedit("1",0,1);
+    assert!(picker.stage_guarded_choice(index,&mut edit,&source,&draft,3,Some(id),&epoch,None).is_err());edit.text_mut().commit("1");
+    let stage=picker.stage_guarded_choice(index,&mut edit,&source,&draft,3,Some(id),&epoch,None).unwrap().unwrap();assert_eq!(stage.checked(&draft,3,Some(id),&epoch).unwrap().draft().raw()["objects"][0]["baseBindings"]["x"],"mouse.x");
     epoch.invalidate();assert!(stage.checked(&draft,3,Some(id),&epoch).is_err());assert_eq!(draft.raw(),&raw);
  }
  #[test] fn project_picker_enter_blur_and_ime_do_not_mutate_live_draft(){
