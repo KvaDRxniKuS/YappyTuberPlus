@@ -150,9 +150,16 @@ impl Draft {
     /// Returns (changed, coalesced). Work happens on a clone so any failure
     /// leaves the draft, history, and checkpoint intact.
     pub fn set_inspector_text_at(&mut self,id:&str,field:BindingField,text:&str,now_ms:u64)->Result<(bool,bool),&'static str>{
+        self.set_inspector_text_at_policy(id,field,text,now_ms,true)
+    }
+    /// Fallback when the narrower runtime bridge cannot undo a merged step.
+    pub(crate) fn set_inspector_text_at_unmerged(&mut self,id:&str,field:BindingField,text:&str,now_ms:u64)->Result<(bool,bool),&'static str>{
+        self.set_inspector_text_at_policy(id,field,text,now_ms,false)
+    }
+    fn set_inspector_text_at_policy(&mut self,id:&str,field:BindingField,text:&str,now_ms:u64,allow_merge:bool)->Result<(bool,bool),&'static str>{
         let numeric=matches!(parse_inspector_text(text)?,InspectorScalar::Number(_));
         let eligible=numeric && field!=BindingField::Layer;
-        let coalesce=eligible && self.undo.last().and_then(|c|c.coalesce_at).is_some_and(|last|now_ms>=last && now_ms-last<700);
+        let coalesce=allow_merge && eligible && self.undo.last().and_then(|c|c.coalesce_at).is_some_and(|last|now_ms>=last && now_ms-last<700);
         let prior=self.undo.clone();let mut next=self.clone();
         if !next.set_inspector_text(id,field,text)?{return Ok((false,false));}
         if coalesce {
