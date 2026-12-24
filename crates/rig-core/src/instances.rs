@@ -325,7 +325,9 @@ mod tests {
     #[test]
     fn simple_mouse_binding_rejects_unsupported_target_without_mutating_rig(){
         for (script,parent) in [("x = time",None),("",Some("other"))] {
-            let mut cfg=preset();cfg.objects[0].script=script.into();cfg.objects[0].parent_id=parent.map(str::to_owned);let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();
+            let mut cfg=preset();cfg.objects[0].script=script.into();cfg.objects[0].parent_id=parent.map(str::to_owned);
+            if parent.is_some(){let mut parent=cfg.objects[0].clone();parent.id="other".into();parent.parent_id=None;parent.script="".into();cfg.objects.push(parent);}
+            let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();
             let before=live.items[&id].preset.objects[0].clone();assert!(live.compare_and_add_mouse_x_binding(id,"o",&before.base).is_err());
             assert_eq!(live.items[&id].preset.objects[0].script,before.script);assert_eq!(live.items[&id].preset.objects[0].watch,before.watch);
         }
