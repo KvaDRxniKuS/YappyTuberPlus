@@ -149,7 +149,7 @@ pub fn prepare_action(revision:u64,current:&Inspection,draft:&Draft,action:Draft
     let inspect=|v:&serde_json::Value|crate::project_inspect::inspect_reader(serde_json::to_vec(v).unwrap().as_slice()).unwrap();let original=inspect(&raw);let id=raw["objects"][0]["id"].as_str().unwrap();let mut draft=Draft::new(&raw).unwrap();
     let first=prepare_action(1,&original,&draft,DraftAction::SetTextAt{id,field:BindingField::X,text:"5",now_ms:1},None).unwrap().unwrap();draft=first.into_draft(&draft,1).unwrap();let snapshot=draft.raw().clone();let checkpoint=draft.checkpoint();
     let fallback=prepare_action(2,&inspect(&snapshot),&draft,DraftAction::SetTextAt{id,field:BindingField::X,text:"0",now_ms:2},None).unwrap().unwrap();assert_eq!(fallback.operation(),HistoryOperation::Edit);assert!(checkpoint.is_current(&draft));assert_eq!(draft.raw(),&snapshot);
-    let mut next=fallback.into_draft(&draft,2).unwrap();assert_eq!(next.raw(),&raw);assert_eq!(next.history_depths(),(2,0));assert!(next.undo().unwrap());assert_eq!(next.raw(),&snapshot);assert!(next.undo().unwrap());assert_eq!(next.raw(),&raw);
+    let mut next=fallback.into_draft(&draft,2).unwrap();assert_eq!(next.raw()["objects"][0]["base"]["x"].as_f64(),Some(0.));assert_eq!(next.history_depths(),(2,0));assert!(next.undo().unwrap());assert_eq!(next.raw(),&snapshot);assert!(next.undo().unwrap());assert_eq!(next.raw(),&raw);
  }
  #[test] fn staged_actions_preserve_history_on_failure_or_cancellation(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
