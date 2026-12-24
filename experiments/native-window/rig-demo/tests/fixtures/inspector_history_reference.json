@@ -1,0 +1,536 @@
+[
+  {
+    "name": "coalesce-and-selection",
+    "ops": [
+      {
+        "edit": "a",
+        "field": "x",
+        "value": 3,
+        "at": 100
+      },
+      {
+        "select": "b"
+      },
+      {
+        "edit": "b",
+        "field": "y",
+        "value": 4,
+        "at": 799
+      },
+      {
+        "undo": 800
+      },
+      {
+        "redo": 801
+      },
+      {
+        "undo": 802
+      }
+    ],
+    "result": [
+      {
+        "objects": {
+          "a": {
+            "x": 3,
+            "y": 0
+          },
+          "b": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        "selection": [
+          "a"
+        ],
+        "undo": true,
+        "redo": false,
+        "depth": 1
+      },
+      {
+        "objects": {
+          "a": {
+            "x": 3,
+            "y": 0
+          },
+          "b": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        "selection": [
+          "b"
+        ],
+        "undo": true,
+        "redo": false,
+        "depth": 1
+      },
+      {
+        "objects": {
+          "a": {
+            "x": 3,
+            "y": 0
+          },
+          "b": {
+            "x": 0,
+            "y": 4
+          }
+        },
+        "selection": [
+          "b"
+        ],
+        "undo": true,
+        "redo": false,
+        "depth": 1
+      },
+      {
+        "objects": {
+          "a": {
+            "x": 0,
+            "y": 0
+          },
+          "b": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        "selection": [
+          "a"
+        ],
+        "undo": false,
+        "redo": true,
+        "depth": 0
+      },
+      {
+        "objects": {
+          "a": {
+            "x": 3,
+            "y": 0
+          },
+          "b": {
+            "x": 0,
+            "y": 4
+          }
+        },
+        "selection": [
+          "b"
+        ],
+        "undo": true,
+        "redo": false,
+        "depth": 1
+      },
+      {
+        "objects": {
+          "a": {
+            "x": 0,
+            "y": 0
+          },
+          "b": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        "selection": [
+          "a"
+        ],
+        "undo": false,
+        "redo": true,
+        "depth": 0
+      }
+    ]
+  },
+  {
+    "name": "boundary-and-redo-key",
+    "ops": [
+      {
+        "edit": "a",
+        "field": "x",
+        "value": 3,
+        "at": 100
+      },
+      {
+        "edit": "a",
+        "field": "y",
+        "value": 4,
+        "at": 800
+      },
+      {
+        "undo": 801
+      },
+      {
+        "redo": 802
+      },
+      {
+        "edit": "b",
+        "field": "x",
+        "value": 7,
+        "at": 803
+      },
+      {
+        "undo": 804
+      },
+      {
+        "undo": 805
+      },
+      {
+        "redo": 806
+      }
+    ],
+    "result": [
+      {
+        "objects": {
+          "a": {
+            "x": 3,
+            "y": 0
+          },
+          "b": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        "selection": [
+          "a"
+        ],
+        "undo": true,
+        "redo": false,
+        "depth": 1
+      },
+      {
+        "objects": {
+          "a": {
+            "x": 3,
+            "y": 4
+          },
+          "b": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        "selection": [
+          "a"
+        ],
+        "undo": true,
+        "redo": false,
+        "depth": 2
+      },
+      {
+        "objects": {
+          "a": {
+            "x": 3,
+            "y": 0
+          },
+          "b": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        "selection": [
+          "a"
+        ],
+        "undo": true,
+        "redo": true,
+        "depth": 1
+      },
+      {
+        "objects": {
+          "a": {
+            "x": 3,
+            "y": 4
+          },
+          "b": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        "selection": [
+          "a"
+        ],
+        "undo": true,
+        "redo": false,
+        "depth": 2
+      },
+      {
+        "objects": {
+          "a": {
+            "x": 3,
+            "y": 4
+          },
+          "b": {
+            "x": 7,
+            "y": 0
+          }
+        },
+        "selection": [
+          "a"
+        ],
+        "undo": true,
+        "redo": false,
+        "depth": 3
+      },
+      {
+        "objects": {
+          "a": {
+            "x": 3,
+            "y": 4
+          },
+          "b": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        "selection": [
+          "a"
+        ],
+        "undo": true,
+        "redo": true,
+        "depth": 2
+      },
+      {
+        "objects": {
+          "a": {
+            "x": 3,
+            "y": 0
+          },
+          "b": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        "selection": [
+          "a"
+        ],
+        "undo": true,
+        "redo": true,
+        "depth": 1
+      },
+      {
+        "objects": {
+          "a": {
+            "x": 3,
+            "y": 4
+          },
+          "b": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        "selection": [
+          "a"
+        ],
+        "undo": true,
+        "redo": true,
+        "depth": 2
+      }
+    ]
+  },
+  {
+    "name": "undo-branch-and-binding-key",
+    "ops": [
+      {
+        "edit": "a",
+        "field": "x",
+        "value": 2,
+        "at": 1
+      },
+      {
+        "edit": "b",
+        "field": "x",
+        "value": 3,
+        "at": 2
+      },
+      {
+        "undo": 3
+      },
+      {
+        "edit": "a",
+        "field": "y",
+        "value": 4,
+        "at": 4
+      },
+      {
+        "edit": "a",
+        "field": "x",
+        "value": "mouse.x",
+        "at": 5
+      },
+      {
+        "edit": "b",
+        "field": "y",
+        "value": 7,
+        "at": 6
+      },
+      {
+        "undo": 7
+      },
+      {
+        "undo": 8
+      },
+      {
+        "undo": 9
+      }
+    ],
+    "result": [
+      {
+        "objects": {
+          "a": {
+            "x": 2,
+            "y": 0
+          },
+          "b": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        "selection": [
+          "a"
+        ],
+        "undo": true,
+        "redo": false,
+        "depth": 1
+      },
+      {
+        "objects": {
+          "a": {
+            "x": 2,
+            "y": 0
+          },
+          "b": {
+            "x": 3,
+            "y": 0
+          }
+        },
+        "selection": [
+          "a"
+        ],
+        "undo": true,
+        "redo": false,
+        "depth": 1
+      },
+      {
+        "objects": {
+          "a": {
+            "x": 0,
+            "y": 0
+          },
+          "b": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        "selection": [
+          "a"
+        ],
+        "undo": false,
+        "redo": true,
+        "depth": 0
+      },
+      {
+        "objects": {
+          "a": {
+            "x": 0,
+            "y": 4
+          },
+          "b": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        "selection": [
+          "a"
+        ],
+        "undo": true,
+        "redo": false,
+        "depth": 1
+      },
+      {
+        "objects": {
+          "a": {
+            "x": "mouse.x",
+            "y": 4
+          },
+          "b": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        "selection": [
+          "a"
+        ],
+        "undo": true,
+        "redo": false,
+        "depth": 2
+      },
+      {
+        "objects": {
+          "a": {
+            "x": "mouse.x",
+            "y": 4
+          },
+          "b": {
+            "x": 0,
+            "y": 7
+          }
+        },
+        "selection": [
+          "a"
+        ],
+        "undo": true,
+        "redo": false,
+        "depth": 3
+      },
+      {
+        "objects": {
+          "a": {
+            "x": "mouse.x",
+            "y": 4
+          },
+          "b": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        "selection": [
+          "a"
+        ],
+        "undo": true,
+        "redo": true,
+        "depth": 2
+      },
+      {
+        "objects": {
+          "a": {
+            "x": 0,
+            "y": 4
+          },
+          "b": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        "selection": [
+          "a"
+        ],
+        "undo": true,
+        "redo": true,
+        "depth": 1
+      },
+      {
+        "objects": {
+          "a": {
+            "x": 0,
+            "y": 0
+          },
+          "b": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        "selection": [
+          "a"
+        ],
+        "undo": false,
+        "redo": true,
+        "depth": 0
+      }
+    ]
+  }
+]

@@ -19,6 +19,36 @@ try {
       .replaceAll('"./scripts"','"./scripts.mjs"').replaceAll('"./scriptNames"','"./scriptNames.mjs"').replaceAll('"./visibility"','"./visibility.mjs"');
     await writeFile(path.join(temp,`${name}.mjs`),js);
   }
+  // History uses the actual WebView implementation and retained-size code.
+  // assetIdOf is irrelevant here: none of these snapshots contains assets or
+  // calls assetIds, so its import is replaced with an inert local stub.
+  for (const name of ['retainedSize','history']) {
+    const source=await readFile(path.join(root,'src/engine',`${name}.ts`),'utf8');
+    const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText
+      .replaceAll('"./retainedSize"','"./retainedSize.mjs"').replaceAll('"./assets"','"./history-assets-stub.mjs"');
+    await writeFile(path.join(temp,`${name}.mjs`),js);
+  }
+  await writeFile(path.join(temp,'history-assets-stub.mjs'),'export function assetIdOf(){ return null; }\n');
+  const {History}=await import(pathToFileURL(path.join(temp,'history.mjs')));
+  const scenarios=[
+    {name:'coalesce-and-selection',ops:[{edit:'a',field:'x',value:3,at:100},{select:'b'},{edit:'b',field:'y',value:4,at:799},{undo:800},{redo:801},{undo:802}]},
+    {name:'boundary-and-redo-key',ops:[{edit:'a',field:'x',value:3,at:100},{edit:'a',field:'y',value:4,at:800},{undo:801},{redo:802},{edit:'b',field:'x',value:7,at:803},{undo:804},{undo:805},{redo:806}]},
+    {name:'undo-branch-and-binding-key',ops:[{edit:'a',field:'x',value:2,at:1},{edit:'b',field:'x',value:3,at:2},{undo:3},{edit:'a',field:'y',value:4,at:4},{edit:'a',field:'x',value:'mouse.x',at:5},{edit:'b',field:'y',value:7,at:6},{undo:7},{undo:8},{undo:9}]},
+  ];
+  const historyText=JSON.stringify(scenarios.map(test=>{
+    const history=new History();let objects={a:{x:0,y:0},b:{x:0,y:0}},selection=['a'];
+    const snapshot=()=>({preset:{objects},selection:[...selection]});
+    const result=[];
+    for(const op of test.ops){
+      if(op.select)selection=[op.select];
+      else if(op.edit){history.record(snapshot(),'base',typeof op.value==='number'?'multi-base':undefined,op.at);objects={...objects,[op.edit]:{...objects[op.edit],[op.field]:op.value}};}
+      else {const restored=op.undo!==undefined?history.undo(snapshot(),op.undo):history.redo(snapshot(),op.redo);if(restored){objects=restored.preset.objects;selection=restored.selection;}}
+      result.push({objects,selection,undo:history.canUndo,redo:history.canRedo,depth:history.depth});
+    }
+    return {...test,result};
+  }),null,2)+'\n';
+  const historyTarget=path.join(root,'experiments/native-window/rig-demo/tests/fixtures/inspector_history_reference.json');
+  if(process.argv.includes('--check')){if((await readFile(historyTarget,'utf8')).replaceAll('\r\n','\n')!==historyText)throw new Error('inspector history reference differs');}else await writeFile(historyTarget,historyText);
   // Exercise the actual WebView mouse and external mapping helpers, with the
   // checked-in module definitions. No network or project files are used.
   for(const name of ['tracker','external','pointer','pulse','viseme','manual','autoblink','physics']) {

@@ -76,6 +76,30 @@ fn validate_selection(draft:&Draft,selected:Option<&str>)->Result<(),String>{
     let undo=draft_scene_stage::prepare_action(4,&inspect(&draft),&draft,DraftAction::Undo,None).unwrap().unwrap();let plan=history.prepare(&draft,&undo,4,None,&host).unwrap();let(next,selected)=plan.checked(&history,&draft,&undo,4,None,&host).unwrap();assert_eq!(selected.as_deref(),Some(a.as_str()));draft=undo.into_draft(&draft,4).unwrap();history=next;
     let branch=draft_scene_stage::prepare_action(5,&inspect(&draft),&draft,DraftAction::Set{id:&b,field:Field::X,value:8.},None).unwrap().unwrap();let plan=history.prepare(&draft,&branch,5,Some(&b),&host).unwrap();let(next,_)=plan.checked(&history,&draft,&branch,5,Some(&b),&host).unwrap();draft=branch.into_draft(&draft,5).unwrap();history=next;assert_eq!(history.depths(),(1,0));assert_eq!(draft.history_depths(),history.depths());assert!(draft_scene_stage::prepare_action(6,&inspect(&draft),&draft,DraftAction::Redo,None).unwrap().is_none());
  }
+ #[test] fn narrow_numeric_and_selection_history_matches_webview_reference(){
+    use crate::project_properties::BindingField;
+    let scenarios:serde_json::Value=serde_json::from_str(include_str!("../tests/fixtures/inspector_history_reference.json")).unwrap();
+    for case in scenarios.as_array().unwrap(){
+        let(mut raw,_,_,_,_)=fixture();raw["objects"][0]["id"]="a".into();raw["objects"][0]["base"]["y"]=0.into();raw["objects"][1]["id"]="b".into();raw["objects"][1]["base"]["y"]=0.into();
+        let mut draft=Draft::new(&raw).unwrap();let mut history=SelectionHistory::begin(&draft).unwrap();let host=HostEpoch::new();let mut selected=Some("a".to_owned());let mut revision=1u64;
+        for (op,expected) in case["ops"].as_array().unwrap().iter().zip(case["result"].as_array().unwrap()){
+            if let Some(id)=op.get("select").and_then(|v|v.as_str()){selected=Some(id.to_owned());}else{
+                let source=inspect(&draft);
+                let action=if let Some(id)=op.get("edit").and_then(|v|v.as_str()){
+                    let field=match op["field"].as_str().unwrap(){"x"=>BindingField::X,"y"=>BindingField::Y,_=>panic!("unsupported test field")};
+                    let text=match &op["value"]{serde_json::Value::String(s)=>s.clone(),v=>v.to_string()};
+                    // Keep the text alive until prepare_action has returned.
+                    let stage=draft_scene_stage::prepare_action(revision,&source,&draft,DraftAction::SetTextAt{id,field,text:&text,now_ms:op["at"].as_u64().unwrap()},None).unwrap().unwrap();
+                    let plan=history.prepare(&draft,&stage,revision,selected.as_deref(),&host).unwrap();let(next,target)=plan.checked(&history,&draft,&stage,revision,selected.as_deref(),&host).unwrap();draft=stage.into_draft(&draft,revision).unwrap();history=next;selected=target;revision+=1;
+                    None
+                }else if op.get("undo").is_some(){Some(DraftAction::Undo)}else{Some(DraftAction::Redo)};
+                if let Some(action)=action {if let Some(stage)=draft_scene_stage::prepare_action(revision,&source,&draft,action,None).unwrap(){let plan=history.prepare(&draft,&stage,revision,selected.as_deref(),&host).unwrap();let(next,target)=plan.checked(&history,&draft,&stage,revision,selected.as_deref(),&host).unwrap();draft=stage.into_draft(&draft,revision).unwrap();history=next;selected=target;revision+=1;}}
+            }
+            for id in ["a","b"] {let object=draft.raw()["objects"].as_array().unwrap().iter().find(|o|o["id"]==id).unwrap();for field in ["x","y"] {let actual=object.get("baseBindings").and_then(|v|v.get(field)).unwrap_or(&object["base"][field]);let want=&expected["objects"][id][field];if want.is_number(){assert_eq!(actual.as_f64(),want.as_f64(),"{} {op}",case["name"]);}else{assert_eq!(actual,want,"{} {op}",case["name"]);}}}
+            let expected_selection=expected["selection"].as_array().unwrap().first().and_then(|v|v.as_str());assert_eq!(selected.as_deref(),expected_selection,"{} {op}",case["name"]);assert_eq!(history.depths().0,expected["depth"].as_u64().unwrap() as usize);assert_eq!(history.depths().0>0,expected["undo"].as_bool().unwrap());assert_eq!(history.depths().1>0,expected["redo"].as_bool().unwrap());
+        }
+    }
+ }
  #[test] fn coalesced_numeric_edits_keep_first_selection_and_one_undo(){
     use crate::project_properties::BindingField;
     let(raw,source,mut draft,a,b)=fixture();let mut history=SelectionHistory::begin(&draft).unwrap();let host=HostEpoch::new();

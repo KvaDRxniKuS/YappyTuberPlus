@@ -126,6 +126,8 @@ pub fn prepare_action(revision:u64,current:&Inspection,draft:&Draft,action:Draft
         let mut reverse=next.clone();if !reverse.undo().map_err(str::to_owned)?{return Err("missing timed undo".into());}
         let (changes,layer,binding)=plan_transition(next.raw(),reverse.raw()).map_err(|e|format!("timed edit cannot be undone: {e}"))?;
         if changes.is_empty()&&layer.is_none()&&binding.is_none(){return Err("timed edit would produce an empty undo".into());}
+        let (redo_changes,redo_layer,redo_binding)=plan_transition(reverse.raw(),next.raw()).map_err(|e|format!("timed edit cannot be redone: {e}"))?;
+        if redo_changes.is_empty()&&redo_layer.is_none()&&redo_binding.is_none(){return Err("timed edit would produce an empty redo".into());}
     }
     let scene=prepare(revision,current,&next,path)?.ok_or("history operation produced no scene change")?;
     Ok(Some(StagedDraft{draft:next,scene,source_history,source_revision:revision,operation}))

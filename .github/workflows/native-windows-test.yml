@@ -7,6 +7,8 @@ on:
       - 'experiments/native-window/**'
       - 'src/engine/baseBindings.ts'
       - 'src/engine/scalarValue.ts'
+      - 'src/engine/history.ts'
+      - 'src/engine/retainedSize.ts'
       - 'src/engine/scripts.ts'
       - 'crates/native-ui-core/**'
       - 'crates/rig-core/**'
