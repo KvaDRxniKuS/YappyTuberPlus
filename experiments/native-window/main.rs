@@ -128,6 +128,7 @@ struct ProjectAnimation {playback:native_window_rig_demo::project_playback::Proj
     host_epoch:native_window_rig_demo::draft_gpu_transaction::HostEpoch,
     catalog_epoch:native_window_rig_demo::parameter_picker::CatalogEpoch,
     editor_draft:Option<native_window_rig_demo::project_properties::Draft>,
+    selection_history:Option<native_window_rig_demo::draft_selection_history::SelectionHistory>,
     // Surfaces borrow this payload's order/draw buffers after publication.
     // host_forget_project_gpu must run before dropping it on replacement/exit.
     published_gpu:Option<native_window_rig_demo::draft_gpu_payload::GpuPayload>,
@@ -151,7 +152,11 @@ impl ProjectAnimation {
         use native_window_rig_demo::{inspector_edit::InspectorEdit,parameter_picker::ProjectPicker,project_properties::Draft};
         if !self.running||self.failed{return Err("project animation is not available".into());}
         let id=self.playback.selected_id().ok_or("no selected object")?.to_owned();
-        if self.editor_draft.is_none(){self.editor_draft=Some(Draft::new(self.playback.inspection().raw())?);}
+        if self.editor_draft.is_none(){
+            let draft=Draft::new(self.playback.inspection().raw())?;
+            let history=native_window_rig_demo::draft_selection_history::SelectionHistory::begin(&draft)?;
+            self.editor_draft=Some(draft);self.selection_history=Some(history);
+        }
         let draft=self.editor_draft.as_ref().ok_or("missing draft")?;
         let edit=InspectorEdit::begin_from_project(self.project_revision,self.playback.inspection(),draft,&id,field)?;
         let mut picker=ProjectPicker::begin(self.playback.inspection(),self.project_revision,&id,&self.catalog_epoch)?;
@@ -165,6 +170,16 @@ impl ProjectAnimation {
         let draft=self.editor_draft.as_ref().ok_or("missing editor draft")?;
         session.picker.stage_guarded_enter(&mut session.edit,self.playback.inspection(),draft,self.project_revision,self.playback.selected_id(),&self.catalog_epoch,Some(&self.project_path))
     }
+    /// Prepare undo or redo from the current draft. WebView's history also
+    /// coalesces numeric edits, uses a byte budget and supports multi-selection;
+    /// these are not implemented, so this is not yet bound to input commands.
+    #[allow(dead_code)]
+    fn stage_history(&self,undo:bool)->Result<Option<native_window_rig_demo::draft_scene_stage::StagedDraft>,String>{
+        use native_window_rig_demo::draft_scene_stage::{prepare_action,DraftAction};
+        if !self.running||self.failed{return Err("project animation is not available".into());}
+        let Some(draft)=self.editor_draft.as_ref() else{return Ok(None)};
+        prepare_action(self.project_revision,self.playback.inspection(),draft,if undo{DraftAction::Undo}else{DraftAction::Redo},Some(&self.project_path))
+    }
     /// Synchronous event-thread publication for a previously staged inspector
     /// change. Not called by UI yet. No event dispatch or window mutation may
     /// occur here; the caller must pass the actual PROJECT_STATIC slot and mark
@@ -172,10 +187,20 @@ impl ProjectAnimation {
     /// unhandled and this function must not be exposed as production-ready.
     #[allow(dead_code)]
     fn publish_staged(&mut self,guarded:&native_window_rig_demo::parameter_picker::GuardedInspectorStage,static_slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>)->Result<(),String>{
+        let stage=guarded.checked(self.editor_draft.as_ref().ok_or("missing editor draft")?,self.project_revision,self.playback.selected_id(),&self.catalog_epoch)?;
+        self.publish_prechecked(stage,static_slot)
+    }
+    /// Only history transitions may enter this path without the inspector's
+    /// selection/catalog guard. It remains an experimental event-thread API.
+    #[allow(dead_code)]
+    fn publish_history(&mut self,stage:&native_window_rig_demo::draft_scene_stage::StagedDraft,static_slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>)->Result<(),String>{
+        if stage.operation()==native_window_rig_demo::draft_scene_stage::HistoryOperation::Edit{return Err("expected undo or redo".into());}
+        self.publish_prechecked(stage,static_slot)
+    }
+    fn publish_prechecked(&mut self,stage:&native_window_rig_demo::draft_scene_stage::StagedDraft,static_slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>)->Result<(),String>{
         use native_window_rig_demo::{draft_gpu_transaction::HistoryBoundEdit,twitch_worker::WorkerEvent};
         use std::sync::mpsc::TryRecvError;
         if !self.running||self.failed{return Err("project animation is not available".into());}
-        let stage=guarded.checked(self.editor_draft.as_ref().ok_or("missing editor draft")?,self.project_revision,self.playback.selected_id(),&self.catalog_epoch)?;
         let (revision,scene)=static_slot.as_ref().ok_or("project scene is unavailable")?;
         if *revision!=self.project_revision || !std::rc::Rc::ptr_eq(scene,self.playback.scene_owner()){return Err("stale host project scene".into());}
         let now=self.started.elapsed().as_secs_f64();
@@ -192,11 +217,14 @@ impl ProjectAnimation {
         }}}
         if let Some(error)=disconnected {drop(frozen);self.playback.disconnect_twitch();self.twitch.take();return Err(error);}
         let draft=self.editor_draft.as_mut().ok_or("missing editor draft")?;
+        let history=self.selection_history.as_ref().ok_or("missing selection history")?;
+        let selection_plan=history.prepare(draft,stage,self.project_revision,self.playback.selected_id(),&self.host_epoch)?;
+        let (next_history,target_selection)=selection_plan.checked(history,draft,stage,self.project_revision,self.playback.selected_id(),&self.host_epoch)?;
         let next_frame=self.revision.checked_add(1).ok_or("project frame revision exhausted")?;
         // Reserve even on failure: a scene revision is never reused.
         let next_revision=PROJECT_REVISION.with(|r|{let n=r.get().checked_add(1).ok_or("project revision exhausted")?;r.set(n);Ok::<_,String>(n)})?;
         self.catalog_epoch.invalidate();
-        let edit=HistoryBoundEdit::begin(stage,draft,self.project_revision,&self.host_epoch,&mut self.playback)?;
+        let edit=HistoryBoundEdit::begin(stage,draft,self.project_revision,&self.host_epoch,&mut self.playback)?.with_selection(target_selection.as_deref());
         let candidate=edit.prepare(draft,&self.host_epoch,&self.playback,now,Default::default())?;
         let mut gpu=gpu_host_stager::SdlGpuStager;
         let pending=candidate.stage_gpu(draft,&self.playback,&self.host_epoch,next_revision,next_frame,&mut gpu)?;
@@ -205,7 +233,7 @@ impl ProjectAnimation {
         // held, there is no dispatch/re-entry, and SDL validates every surface.
         // The payload is installed below before control can return to drawing.
         let published=unsafe{pending.publish(draft,&mut self.playback,self.project_revision,&self.host_epoch)}?;
-        self.frame=published.frame;self.published_gpu=Some(published.payload);
+        self.frame=published.frame;self.published_gpu=Some(published.payload);self.selection_history=Some(next_history);
         self.revision=next_frame;self.project_revision=next_revision;*static_slot=Some((next_revision,next_scene));
         drop(frozen);Ok(())
     }
@@ -853,7 +881,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                                 else {match native_window_rig_demo::twitch_worker::TwitchWorker::start(module){Ok(worker)=>Some(worker),Err(e)=>{twitch_offline=Some(e.chars().filter(|c|*c!='\0').take(1000).collect());None}}}
                             }else{None};
                             #[cfg(not(windows))] let twitch={if !twitch_modules.is_empty(){twitch_offline=Some("подключение доступно только на Windows".into());}None};
-                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse,twitch,diagnostic_sample:None,costs:Default::default(),project_revision:revision,project_path,host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,published_gpu:None})
+                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse,twitch,diagnostic_sample:None,costs:Default::default(),project_revision:revision,project_path,host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,selection_history:None,published_gpu:None})
                         })();
                         let animation_error=animation_result.as_ref().err().cloned();
                         if let Some(reason)=&animation_error{set_project_status(reason.clone());}else if let Some(reason)=&twitch_offline{set_project_status(format!("Twitch не подключён: {reason}"));}else if !twitch_modules.is_empty(){set_project_status("Twitch: ожидание кода и подписки");}else{set_project_status("Ограниченный просмотр подготовлен");}

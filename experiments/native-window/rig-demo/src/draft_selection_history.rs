@@ -75,6 +75,24 @@ fn validate_selection(draft:&Draft,selected:Option<&str>)->Result<(),String>{
     let undo=draft_scene_stage::prepare_action(4,&inspect(&draft),&draft,DraftAction::Undo,None).unwrap().unwrap();let plan=history.prepare(&draft,&undo,4,None,&host).unwrap();let(next,selected)=plan.checked(&history,&draft,&undo,4,None,&host).unwrap();assert_eq!(selected.as_deref(),Some(a.as_str()));draft=undo.into_draft(&draft,4).unwrap();history=next;
     let branch=draft_scene_stage::prepare_action(5,&inspect(&draft),&draft,DraftAction::Set{id:&b,field:Field::X,value:8.},None).unwrap().unwrap();let plan=history.prepare(&draft,&branch,5,Some(&b),&host).unwrap();let(next,_)=plan.checked(&history,&draft,&branch,5,Some(&b),&host).unwrap();draft=branch.into_draft(&draft,5).unwrap();history=next;assert_eq!(history.depths(),(1,0));assert_eq!(draft.history_depths(),history.depths());assert!(draft_scene_stage::prepare_action(6,&inspect(&draft),&draft,DraftAction::Redo,None).unwrap().is_none());
  }
+ #[test] fn selection_history_and_fake_gpu_handoff_stay_atomic(){
+    use crate::{draft_gpu_payload::GpuPayload,draft_gpu_transaction::{GpuCommitter,GpuStager,HistoryBoundEdit,PublishedGpu},project_playback::ProjectPlayback};
+    struct Fake{pending:bool,fail:bool,committed:usize}
+    impl GpuStager for Fake {type Token=();fn stage(&mut self,_:&GpuPayload,_:u64,_:u64)->Result<(),String>{self.pending=true;Ok(())}fn is_pending(&self,_:&())->bool{self.pending}fn abort(&mut self,_:()){self.pending=false;}}
+    unsafe impl GpuCommitter for Fake {fn commit(&mut self,_:&())->Result<(),String>{if self.fail{return Err("injected failure".into());}self.pending=false;self.committed+=1;Ok(())}}
+    fn publish(stage:&StagedDraft,history:&mut SelectionHistory,draft:&mut Draft,live:&mut ProjectPlayback,host:&HostEpoch,gpu:&mut Fake,rev:u64)->Result<PublishedGpu,String>{
+        let plan=history.prepare(draft,stage,rev,live.selected_id(),host)?;let(next,selection)=plan.checked(history,draft,stage,rev,live.selected_id(),host)?;
+        let edit=HistoryBoundEdit::begin(stage,draft,rev,host,live)?.with_selection(selection.as_deref());let candidate=edit.prepare(draft,host,live,rev as f64,Default::default())?;
+        let pending=candidate.stage_gpu(draft,live,host,rev+10,rev+10,gpu)?;let published=unsafe{pending.publish(draft,live,rev,host)}?;*history=next;Ok(published)
+    }
+    let(raw,source,mut draft,a,b)=fixture();let scene=Rc::new(crate::static_project::from_inspection(&source).unwrap());let ai=scene.draw_ids.iter().position(|v|v==&a).unwrap();let bi=scene.draw_ids.iter().position(|v|v==&b).unwrap();
+    let mut live=ProjectPlayback::new(scene,source.clone()).unwrap();assert!(live.preview_visibility().select_index(ai));live.prepare(0.,Default::default()).unwrap();let mut history=SelectionHistory::begin(&draft).unwrap();let mut host=HostEpoch::new();let mut gpu=Fake{pending:false,fail:false,committed:0};
+    let stage=draft_scene_stage::prepare_action(1,&source,&draft,DraftAction::Set{id:&a,field:Field::X,value:5.},None).unwrap().unwrap();let first=publish(&stage,&mut history,&mut draft,&mut live,&host,&mut gpu,1).unwrap();assert_eq!(history.depths(),(1,0));assert_eq!(first.frame.selection.as_ref().map(|v|v.0.as_str()),Some(a.as_str()));
+    host.invalidate();assert!(live.preview_visibility().select_index(bi));let undo=draft_scene_stage::prepare_action(2,live.inspection(),&draft,DraftAction::Undo,None).unwrap().unwrap();
+    gpu.fail=true;assert!(publish(&undo,&mut history,&mut draft,&mut live,&host,&mut gpu,2).is_err());assert_eq!(history.depths(),(1,0));assert_eq!(live.selected_id(),Some(b.as_str()));assert_eq!(draft.history_depths(),(1,0));
+    gpu.fail=false;let second=publish(&undo,&mut history,&mut draft,&mut live,&host,&mut gpu,2).unwrap();assert_eq!(history.depths(),(0,1));assert_eq!(draft.raw(),&raw);assert_eq!(live.selected_id(),Some(a.as_str()));assert_eq!(second.frame.selection.as_ref().map(|v|v.0.as_str()),Some(a.as_str()));
+    let redo=draft_scene_stage::prepare_action(3,live.inspection(),&draft,DraftAction::Redo,None).unwrap().unwrap();let third=publish(&redo,&mut history,&mut draft,&mut live,&host,&mut gpu,3).unwrap();assert_eq!(history.depths(),(1,0));assert_eq!(live.selected_id(),Some(b.as_str()));assert_eq!(third.frame.selection.as_ref().map(|v|v.0.as_str()),Some(b.as_str()));assert_eq!(gpu.committed,3);drop((first,second,third));
+ }
  #[test] fn stale_draft_selection_host_or_stage_rejected_without_mutation(){
     let(raw,source,draft,a,b)=fixture();let history=SelectionHistory::begin(&draft).unwrap();let mut host=HostEpoch::new();
     let edit=draft_scene_stage::prepare_action(3,&source,&draft,DraftAction::Set{id:&a,field:Field::X,value:2.},None).unwrap().unwrap();
