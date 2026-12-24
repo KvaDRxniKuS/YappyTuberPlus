@@ -246,7 +246,7 @@ offscreen test, not an OBS or real-window test. Do not bypass security warnings.
 Optional Rust/SDL real GPU staging diagnostic (no project files): from the
 selected version folder, run test-rust-gpu-stage.exe in Command Prompt. It
 opens two to four temporary windows and prints Rust SDL GPU staging test: OK
-Host-bound CPU/GPU staging test: OK, and Rust SDL GPU commit and four-window
-draw test: OK on success. It checks staging, cancellation, a GPU-only commit
+Host-bound CPU/GPU staging test: OK, Mouse binding CPU/GPU staging test: OK,
+and Rust SDL GPU commit and four-window draw test: OK on success. It checks staging, cancellation, a GPU-only commit
 and draw submission; it does not check CPU/GPU coordinated publication, pixel
 readback, OBS, device loss or asynchronous GPU errors. It defaults to DX12.
