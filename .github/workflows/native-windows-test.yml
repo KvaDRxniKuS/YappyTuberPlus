@@ -296,6 +296,7 @@ jobs:
           Copy-Item out/package out/full-package -Recurse
           Copy-Item out/test-static-project-gpu.exe out/full-package/
           Copy-Item out/test-rust-gpu-stage.exe out/full-package/
+          Copy-Item experiments/native-window/updater/TEST-NATIVE-GPU.bat out/full-package/
           [IO.File]::WriteAllText("$pwd/out/full-package/updater-protocol-4.txt",'4',[Text.Encoding]::ASCII)
           Compress-Archive out/full-package/* out/YappyTuberPlus-native-windows-full.zip
           $hash=(Get-FileHash out/YappyTuberPlus-native-windows-test.zip -Algorithm SHA256).Hash.ToLowerInvariant()
