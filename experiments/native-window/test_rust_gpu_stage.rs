@@ -98,6 +98,25 @@ fn run()->Result<(),String>{
     if !pending.is_current(&binding_draft,&binding_live,21,&epoch) || (pending.candidate().frame().points[0].x-binding_baseline.points[0].x-5.).abs()>0.0001 || (pending.candidate().frame().points[0].y-binding_baseline.points[0].y-1.).abs()>0.0001{return Err("mouse binding candidate mismatch".into());}
     pending.cancel();if binding_draft.raw()!=&binding_raw{return Err("draft changed during binding staging".into());}
     eprintln!("Mouse binding CPU/GPU staging test: OK");
+    // Independently stage each source on Y with an authored X animation.
+    // No CPU/GPU publication or pixel-readback is performed here.
+    for source in ["mouse.x","mouse.y"] {
+        let mut y_raw=raw.clone();y_raw["objects"][0]["script"]="x = time".into();
+        let y=y_raw["objects"][0]["base"]["y"].as_f64().ok_or("missing base Y")?;
+        let bytes=serde_json::to_vec(&y_raw).map_err(|e|e.to_string())?;
+        let inspect=||native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).map_err(|e|format!("inspection: {e:?}"));let original=inspect()?;
+        let scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&original)?);let mut playback=ProjectPlayback::new(scene,inspect()?)?;let baseline=playback.prepare(0.,Default::default())?;
+        let draft=Draft::new(&y_raw)?;let stage=draft_scene_stage::prepare_action(22,&original,&draft,draft_scene_stage::DraftAction::SetBinding{id,field:BindingField::Y,source},None)?.ok_or("no Y binding candidate")?;
+        let values=if source=="mouse.x" {serde_json::json!({"values":{"mouse.x":y+8.,"mouse.y":y+100.}})}else{serde_json::json!({"values":{"mouse.x":y+100.,"mouse.y":y+8.}})};
+        let inputs=serde_json::from_value(values).map_err(|e|format!("binding input: {e}"))?;
+        let edit=HistoryBoundEdit::begin(&stage,&draft,22,&epoch,&mut playback)?;let candidate=edit.prepare(&draft,&epoch,&playback,1.,inputs)?;
+        let pending=candidate.stage_gpu(&draft,&playback,&epoch,8,8,&mut gpu)?;
+        if !pending.is_current(&draft,&playback,22,&epoch) || (pending.candidate().frame().points[0].x-baseline.points[0].x-1.).abs()>0.0001 || (pending.candidate().frame().points[0].y-baseline.points[0].y-8.).abs()>0.0001 {return Err(format!("Y binding candidate mismatch for {source}"));}
+        pending.cancel();if draft.raw()!=&y_raw || original.raw()!=&y_raw{return Err("draft changed during Y binding staging".into());}
+        let active=playback.prepare(1.,Default::default())?;if (active.points[0].y-baseline.points[0].y).abs()>0.0001{return Err("live Y changed during staging".into());}
+    }
+    eprintln!("Y mouse binding CPU/GPU staging test: OK");
+
     let frame=live.prepare(1.,Default::default())?;
     if (frame.points[0].x-baseline.points[0].x).abs()>0.0001 || original.raw()!=&raw{return Err("live scene changed during staging".into());}
     eprintln!("Rust SDL GPU staging test: OK");eprintln!("Host-bound CPU/GPU staging test: OK");
