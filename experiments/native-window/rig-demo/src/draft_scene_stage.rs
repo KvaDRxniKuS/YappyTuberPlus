@@ -89,7 +89,7 @@ impl StagedDraft {
         if !self.is_current(source,revision){return Err("stale draft candidate".into());}Ok(self.draft)
     }
 }
-pub enum DraftAction<'a> {Set {id:&'a str,field:crate::project_properties::Field,value:f64},SetBinding {id:&'a str,field:crate::project_properties::BindingField,source:&'a str},Undo,Redo}
+pub enum DraftAction<'a> {SetText {id:&'a str,field:crate::project_properties::BindingField,text:&'a str},Set {id:&'a str,field:crate::project_properties::Field,value:f64},SetBinding {id:&'a str,field:crate::project_properties::BindingField,source:&'a str},Undo,Redo}
 /// Stage a single draft operation without changing the input draft or its undo
 /// and redo stacks. A history operation is meaningful only against the exact
 /// project currently represented by the draft; refuse stale/divergent input.
@@ -98,6 +98,7 @@ pub fn prepare_action(revision:u64,current:&Inspection,draft:&Draft,action:Draft
     if current.raw()!=draft.raw(){return Err("draft does not match current project".into());}
     let source_history=draft.checkpoint();let mut next=draft.clone();
     let changed=match action {
+        DraftAction::SetText{id,field,text}=>next.set_inspector_text(id,field,text),
         DraftAction::Set{id,field,value}=>next.set(id,field,value),
         DraftAction::SetBinding{id,field,source}=>next.set_binding(id,field,source),
         DraftAction::Undo=>next.undo(),DraftAction::Redo=>next.redo(),

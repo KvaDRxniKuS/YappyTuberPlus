@@ -18,6 +18,11 @@ try {
       .replaceAll("'./scalarValue'","'./scalarValue.mjs'").replaceAll("'./scripts'","'./scripts.mjs'");
     await writeFile(path.join(temp,`${name}.mjs`),js);
   }
+  const {scalarValue}=await import(pathToFileURL(path.join(temp,'scalarValue.mjs')));
+  const scalarTexts=['','   ','0','-0','+1.5','-.25','1.','1e3','-2.5e-2','  1,5  ','1,2,3','1 + 2','mouse.x',' twitch.redeem_test ','a','a.b.c','foo..bar','_x.y_2','1e','Infinity','NaN','false','-Infinity','1e999','+','0xzz'];
+  const scalarText=JSON.stringify(scalarTexts.map(text=>({text,result:scalarValue(text)})),null,2)+'\n';
+  const scalarTarget=path.join(root,'experiments/native-window/rig-demo/tests/fixtures/scalar_value_reference.json');
+  if(process.argv.includes('--check')){if((await readFile(scalarTarget,'utf8')).replaceAll('\r\n','\n')!==scalarText)throw new Error('scalar reference differs');}else await writeFile(scalarTarget,scalarText);
   const {compileBaseBindings,baseBindingWatch}=await import(pathToFileURL(path.join(temp,'baseBindings.mjs')));
   const cases=[['x',10],['y',-4],['rotation',-10],['sizeX',2],['sizeY',-2],['skewX',10],['skewY',-3],['opacity',0.5],['layer',3],
     ['x',10,'y = time'],['x',10,'y = smooth(mouse.y, 100)\nrotation = 7'],['x',10,'// x = ignored\ny = time\n'],['x',10,'','mouse.y'],['x',-4,'y = time','mouse.y'],['y',3,'x = time','mouse.x'],['y',-3,'x = time','mouse.y'],['rotation',-15,'x = time','mouse.x'],['rotation',20,'y = time','mouse.y'],['sizeX',2,'y = time','mouse.x'],['sizeY',-2,'x = time','mouse.y'],['x',0,'y = time','twitch.redeem_test']];

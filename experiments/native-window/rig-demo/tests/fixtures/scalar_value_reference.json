@@ -1,0 +1,106 @@
+[
+  {
+    "text": "",
+    "result": null
+  },
+  {
+    "text": "   ",
+    "result": null
+  },
+  {
+    "text": "0",
+    "result": 0
+  },
+  {
+    "text": "-0",
+    "result": 0
+  },
+  {
+    "text": "+1.5",
+    "result": 1.5
+  },
+  {
+    "text": "-.25",
+    "result": -0.25
+  },
+  {
+    "text": "1.",
+    "result": 1
+  },
+  {
+    "text": "1e3",
+    "result": 1000
+  },
+  {
+    "text": "-2.5e-2",
+    "result": -0.025
+  },
+  {
+    "text": "  1,5  ",
+    "result": 1.5
+  },
+  {
+    "text": "1,2,3",
+    "result": null
+  },
+  {
+    "text": "1 + 2",
+    "result": null
+  },
+  {
+    "text": "mouse.x",
+    "result": "mouse.x"
+  },
+  {
+    "text": " twitch.redeem_test ",
+    "result": "twitch.redeem_test"
+  },
+  {
+    "text": "a",
+    "result": "a"
+  },
+  {
+    "text": "a.b.c",
+    "result": "a.b.c"
+  },
+  {
+    "text": "foo..bar",
+    "result": null
+  },
+  {
+    "text": "_x.y_2",
+    "result": "_x.y_2"
+  },
+  {
+    "text": "1e",
+    "result": null
+  },
+  {
+    "text": "Infinity",
+    "result": "Infinity"
+  },
+  {
+    "text": "NaN",
+    "result": "NaN"
+  },
+  {
+    "text": "false",
+    "result": "false"
+  },
+  {
+    "text": "-Infinity",
+    "result": null
+  },
+  {
+    "text": "1e999",
+    "result": null
+  },
+  {
+    "text": "+",
+    "result": null
+  },
+  {
+    "text": "0xzz",
+    "result": null
+  }
+]

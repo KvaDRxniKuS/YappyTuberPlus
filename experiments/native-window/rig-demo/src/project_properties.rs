@@ -33,6 +33,22 @@ impl BindingField {
     fn key(self)->&'static str{match self{Self::X=>"x",Self::Y=>"y",Self::Rotation=>"rotation",Self::SizeX=>"sizeX",Self::SizeY=>"sizeY",Self::SkewX=>"skewX",Self::SkewY=>"skewY",Self::Opacity=>"opacity",Self::Layer=>"layer"}}
     fn multiplicative(self)->bool{matches!(self,Self::SizeX|Self::SizeY|Self::Opacity)}
 }
+impl From<BindingField> for Field {
+    fn from(field:BindingField)->Self{match field{BindingField::X=>Self::X,BindingField::Y=>Self::Y,BindingField::Rotation=>Self::Rotation,BindingField::SizeX=>Self::SizeX,BindingField::SizeY=>Self::SizeY,BindingField::SkewX=>Self::SkewX,BindingField::SkewY=>Self::SkewY,BindingField::Opacity=>Self::Opacity,BindingField::Layer=>Self::Layer}}
+}
+/// Narrow, ASCII-only text parsing for a future native inspector. This is not
+/// yet a UI: hexadecimal/octal/binary and Unicode whitespace are refused, even
+/// where WebView accepts them. No JavaScript expressions are evaluated.
+#[derive(Debug,PartialEq)] pub enum InspectorScalar<'a>{Number(f64),Source(&'a str)}
+pub fn parse_inspector_text(text:&str)->Result<InspectorScalar<'_>,&'static str>{
+    if text.len()>256 || !text.is_ascii(){return Err("unsupported scalar text");}
+    let text=text.trim();if text.is_empty(){return Err("empty scalar text");}
+    let normalized=text.replacen(',',".",1);
+    if normalized.bytes().all(|c|c.is_ascii_digit()||matches!(c,b'+'|b'-'|b'.'|b'e'|b'E')) {
+        if let Ok(value)=normalized.parse::<f64>() {if value.is_finite(){return Ok(InspectorScalar::Number(value));}}
+    }
+    if source_name(text){Ok(InspectorScalar::Source(text))}else{Err("invalid scalar text")}
+}
 // Mirrors the source-name branch of scalarValue. Numeric strings are not
 // sources; noncanonical existing data is rejected rather than discarded.
 fn source_name(source:&str)->bool {
@@ -88,6 +104,15 @@ impl Draft {
             let bindings=if forward {&m.after_bindings}else{&m.before_bindings};if let Some(v)=bindings {obj.insert("baseBindings".into(),v.clone());}else{obj.remove("baseBindings");}
             let script=if forward {&m.after_script}else{&m.before_script};if let Some(v)=script {obj.insert("script".into(),v.clone());}else{obj.remove("script");}}
         Ok(())
+    }
+    /// Routes a confirmed scalar field edit into the isolated draft only.
+    /// Staging may reject additional unsupported scenes/sources. This does not
+    /// modify a live scene, history in the host, GPU resources or a project file.
+    pub fn set_inspector_text(&mut self,id:&str,field:BindingField,text:&str)->Result<bool,&'static str>{
+        match parse_inspector_text(text)? {
+            InspectorScalar::Number(value)=>self.set(id,field.into(),value),
+            InspectorScalar::Source(source)=>self.set_binding(id,field,source),
+        }
     }
     /// Numeric single-object inspector edit, with original propagateBase for
     /// translation, rotation and scale. Canonical base binding names are
@@ -204,6 +229,22 @@ impl Draft {
     assert!(d.set_binding("a",BindingField::Opacity,"auto.alpha").unwrap());assert_eq!(d.raw()["objects"][0]["base"]["opacity"],1.);
     assert!(d.undo().unwrap());assert_eq!(d.raw(),&snapshot);assert!(d.undo().unwrap());assert_eq!(d.raw(),&p);assert!(d.redo().unwrap());assert_eq!(d.raw(),&snapshot);
     assert!(d.set("a",Field::SizeX,2.).unwrap());assert!(d.raw()["objects"][0]["baseBindings"].get("sizeX").is_none());assert!(d.undo().unwrap());assert_eq!(d.raw(),&snapshot);
+ }
+ #[test] fn inspector_text_matches_bounded_webview_reference_and_draft_history(){
+    let cases:Vec<Value>=serde_json::from_str(include_str!("../tests/fixtures/scalar_value_reference.json")).unwrap();
+    for case in cases {let text=case["text"].as_str().unwrap();let result=parse_inspector_text(text);match &case["result"] {
+        Value::Null=>assert!(result.is_err(),"{text:?}: {result:?}"),
+        Value::String(expected)=>assert_eq!(result.unwrap(),InspectorScalar::Source(expected),"{text:?}"),
+        Value::Number(expected)=>assert_eq!(result.unwrap(),InspectorScalar::Number(expected.as_f64().unwrap()),"{text:?}"),_=>panic!("invalid reference")
+    }}
+    // These are intentionally outside the supported subset, not parity claims.
+    for text in ["0x10","0b101","0o12","\u{00a0}1\u{00a0}"]{assert!(parse_inspector_text(text).is_err(),"{text:?}");}
+    let p=serde_json::json!({"objects":[{"id":"a","base":{"x":1,"y":2,"rotation":0,"sizeX":1,"sizeY":1,"opacity":0.5},"script":""}]});let mut d=Draft::new(&p).unwrap();
+    assert!(d.set_inspector_text("a",BindingField::X," 2,5 ").unwrap());assert_eq!(d.raw()["objects"][0]["base"]["x"],2.5);
+    assert!(d.set_inspector_text("a",BindingField::Opacity,"2").unwrap());assert_eq!(d.raw()["objects"][0]["base"]["opacity"],1.);
+    assert!(d.set_inspector_text("a",BindingField::Y," mouse.y ").unwrap());assert_eq!(d.raw()["objects"][0]["baseBindings"]["y"],"mouse.y");
+    let snapshot=d.raw().clone();let checkpoint=d.checkpoint();for bad in ["", "1 + 2", "0x10"]{assert!(d.set_inspector_text("a",BindingField::Y,bad).is_err());assert_eq!(d.raw(),&snapshot);assert!(checkpoint.is_current(&d));}
+    assert!(d.undo().unwrap());assert!(d.raw()["objects"][0].get("baseBindings").is_none());assert!(d.redo().unwrap());assert_eq!(d.raw(),&snapshot);
  }
  #[test] fn numeric_skew_and_opacity_match_inspector_clamping_and_do_not_move_children(){
     let p=serde_json::json!({"objects":[{"id":"a","base":{"x":1,"y":2,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":0.5},"baseBindings":{"opacity":"mic.level","skewX":"mouse.x"}},
