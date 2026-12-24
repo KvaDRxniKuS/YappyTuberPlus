@@ -177,6 +177,25 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
     assert_eq!(unsafe{test_rust_commit_count()},1);assert_eq!(unsafe{test_rust_active_valid()},1);assert_eq!(unsafe{test_rust_abort_count()},20);
     let token=gpu.stage(next.payload(),7,7).unwrap();assert_eq!(unsafe{host_commit_project_gpu(token)},1);assert_eq!(unsafe{test_rust_active_valid()},1);
     drop(active);assert_eq!(unsafe{test_rust_active_valid()},1);
-    host.close();assert_eq!(unsafe{test_rust_surface_count()},0);drop(next);
+    // Coordinated API through the actual SDL slot and fake four-window GPU:
+    // stale and failed candidates keep both old pointers and history intact.
+    let mut source=Draft::new(&raw).unwrap();
+    let staged=draft_scene_stage::prepare_action(31,&original,&source,draft_scene_stage::DraftAction::Set{id,field:Field::X,value:x+5.},None).unwrap().unwrap();
+    let edit=HistoryBoundEdit::begin(&staged,&source,31,&epoch,&mut live).unwrap();let candidate=edit.prepare(&source,&epoch,&live,2.,Default::default()).unwrap();
+    let pending=candidate.stage_gpu(&source,&live,&epoch,8,8,&mut gpu).unwrap();epoch.invalidate();
+    assert!(unsafe{pending.publish(&mut source,&mut live,31,&epoch)}.is_err());assert_eq!(source.raw(),&raw);assert_eq!(unsafe{test_rust_commit_count()},2);assert_eq!(unsafe{test_rust_active_valid()},1);
+    let edit=HistoryBoundEdit::begin(&staged,&source,31,&epoch,&mut live).unwrap();let candidate=edit.prepare(&source,&epoch,&live,2.,Default::default()).unwrap();
+    let pending=candidate.stage_gpu(&source,&live,&epoch,8,8,&mut gpu).unwrap();unsafe{test_rust_commit_fail(1)};
+    assert!(unsafe{pending.publish(&mut source,&mut live,31,&epoch)}.is_err());unsafe{test_rust_commit_fail(0)};
+    assert_eq!(source.raw(),&raw);assert_eq!(unsafe{test_rust_commit_count()},2);assert_eq!(unsafe{test_rust_active_valid()},1);
+    let edit=HistoryBoundEdit::begin(&staged,&source,31,&epoch,&mut live).unwrap();let candidate=edit.prepare(&source,&epoch,&live,2.,Default::default()).unwrap();
+    let pending=candidate.stage_gpu(&source,&live,&epoch,8,8,&mut gpu).unwrap();
+    // SAFETY: single event thread, no callbacks or event dispatch during
+    // publish; both GPU generations remain owned until the host releases them.
+    let published=unsafe{pending.publish(&mut source,&mut live,31,&epoch)}.unwrap();
+    assert_eq!(unsafe{test_rust_commit_count()},3);assert_eq!(unsafe{test_rust_active_valid()},1);assert_eq!(source.raw()["objects"][0]["base"]["x"],x+5.);
+    assert!((published.frame.points[0].x-first.points[0].x-5.).abs()<1e-5);
+    drop(next);assert_eq!(unsafe{test_rust_active_valid()},1);
+    host.close();assert_eq!(unsafe{test_rust_surface_count()},0);drop(published);
 
 }
