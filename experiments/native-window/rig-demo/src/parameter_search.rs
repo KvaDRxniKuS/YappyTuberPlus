@@ -10,7 +10,7 @@ impl Group {
     fn category(&self)->Category {self.category.unwrap_or_else(||if self.title.contains("локаль")||self.title.contains("свои"){Category::Locals}else if self.title.contains("глобаль"){Category::Globals}else{Category::Modules})}
 }
 // ECMAScript String.trim whitespace (not all Rust Unicode whitespace).
-fn js_space(c:char)->bool {matches!(c,'\u{0009}'..='\u{000d}'|'\u{0020}'|'\u{00a0}'|'\u{1680}'|'\u{2000}'..='\u{200a}'|'\u{2028}'|'\u{2029}'|'\u{202f}'|'\u{205f}'|'\u{3000}'|'\u{feff}')}
+pub(crate) fn js_space(c:char)->bool {matches!(c,'\u{0009}'..='\u{000d}'|'\u{0020}'|'\u{00a0}'|'\u{1680}'|'\u{2000}'..='\u{200a}'|'\u{2028}'|'\u{2029}'|'\u{202f}'|'\u{205f}'|'\u{3000}'|'\u{feff}')}
 fn find(hay:&[u16],needle:&[u16],start:usize)->Option<usize>{if needle.is_empty(){return Some(start.min(hay.len()));}if needle.len()>hay.len(){return None;} (start..=hay.len().saturating_sub(needle.len())).find(|&i|hay[i..].starts_with(needle))}
 /// UTF-16 positions and stable sorting mirror JS string indexing. Rust/JS
 /// Unicode case mappings may differ across runtime versions; this is not a

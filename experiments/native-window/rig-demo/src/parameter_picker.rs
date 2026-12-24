@@ -29,7 +29,7 @@ impl Picker {
     /// must subsequently be validated by the scalar/draft staging path.
     pub fn enter(&mut self,text:&str)->Result<String,&'static str>{
         let picked=if self.open && self.navigating {self.choices()?.get(self.active).map(|i|i.name.clone())}else{None};
-        self.open=false;Ok(picked.unwrap_or_else(||text.trim().to_owned()))
+        self.open=false;Ok(picked.unwrap_or_else(||text.trim_matches(parameter_search::js_space).to_owned()))
     }
     pub fn choose(&mut self,index:usize)->Result<String,&'static str>{
         let picked=self.choices()?.get(index).map(|i|i.name.clone()).ok_or("parameter choice no longer available")?;self.open=false;Ok(picked)
