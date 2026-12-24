@@ -1,14 +1,15 @@
-//! SDL host implementation for cancellable GPU staging. Only the event thread
-//! may call these functions. This does not provide publication or commit.
+//! SDL host implementation for guarded GPU staging. Only the event thread
+//! may call these functions. The application does not yet publish edits.
 #[repr(C)] struct ProjectImageInput {rgba:*const u8,width:u32,height:u32}
 unsafe extern "C" {
     fn host_stage_project_gpu(images:*const ProjectImageInput,image_count:u32,draws:*const native_window_rig_demo::static_project::Draw,order:*const u32,draw_count:u32,points:*const f32,point_count:u32,revision:u64,frame_revision:u64)->u64;
     fn host_abort_project_gpu(token:u64)->std::ffi::c_int;
+    fn host_commit_project_gpu(token:u64)->std::ffi::c_int;
     fn host_project_gpu_pending(token:u64)->std::ffi::c_int;
 }
-/// Event-thread adapter for cancellation-only staging. Not used by the editor:
-/// publishing still requires a coordinated CPU/GPU transaction and lifetime
-/// ownership after commit. The C host handles window changes by aborting.
+/// Event-thread adapter. Not used by the editor: lifecycle invalidation,
+/// async GPU faults, and ownership after commit still require host integration.
+/// The C host handles window changes by aborting the pending stage.
 pub struct SdlGpuStager;
 impl native_window_rig_demo::draft_gpu_transaction::GpuStager for SdlGpuStager {
     type Token=u64;
@@ -26,4 +27,13 @@ impl native_window_rig_demo::draft_gpu_transaction::GpuStager for SdlGpuStager {
     }
     fn is_pending(&self,token:&u64)->bool{unsafe{host_project_gpu_pending(*token)!=0}}
     fn abort(&mut self,token:u64){unsafe{host_abort_project_gpu(token);}}
+}
+
+// The C host validates every surface and resource before an all-or-nothing
+// synchronous ownership swap, without pumping SDL events. This does not make
+// asynchronous wgpu errors or device loss detectable.
+unsafe impl native_window_rig_demo::draft_gpu_transaction::GpuCommitter for SdlGpuStager {
+    fn commit(&mut self,token:&u64)->Result<(),String>{
+        if unsafe{host_commit_project_gpu(*token)}==0{Err("GPU candidate commit failed".into())}else{Ok(())}
+    }
 }

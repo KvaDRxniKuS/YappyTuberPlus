@@ -45,6 +45,11 @@ impl PreparedCpuCandidate<'_> {
     pub fn is_current(&self,playback:&ProjectPlayback,revision:u64)->bool{self.guard.matches(playback,revision)}
     pub fn gpu(&self)->&crate::draft_gpu_payload::GpuPayload{&self.gpu}
     pub fn frame(&self)->&PreparedFrame{&self.cpu.frame}
+    /// Caller has already checked the exact playback guard and completed an
+    /// all-or-nothing GPU commit without re-entry. No fallible work here.
+    pub(crate) fn install_prevalidated(self,live:&mut ProjectPlayback)->(crate::draft_gpu_payload::GpuPayload,PreparedFrame){
+        let Self{gpu,cpu,..}=self;(gpu,cpu.install_prevalidated(live))
+    }
 }
 
 impl<'a> GuardedGpuPayload<'a> {
