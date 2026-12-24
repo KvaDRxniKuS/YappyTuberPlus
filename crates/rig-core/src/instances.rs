@@ -144,7 +144,7 @@ impl Instances {
         item.preset.objects[index].script=script;item.preset.objects[index].base=base;Ok(())
     }
     /// Experimental rig-only update, not a general binding hot reload: only an
-    /// block-free script without the target on an unparented object may bind X/Y to mouse.x or mouse.y. Call on
+    /// block-free script without the target on an unparented object may bind X/Y/rotation to mouse.x or mouse.y. Call on
     /// an isolated fork; the caller must guard and stage scene, GPU, history,
     /// input queues and time separately. No project data or files are changed.
     pub fn compare_and_add_mouse_binding(&mut self,id:InstanceId,object_id:&str,field:&str,before:&BasePose,old_script:&str,source:&str)->Result<(),Error>{
@@ -385,6 +385,18 @@ mod tests {
             let mut values=input(11.);values.values.insert("mouse.y".into(),13.);let f=fork.tick(id,1.,values).unwrap().unwrap();assert_eq!(f.objects["o"]["y"],if source=="mouse.x" {7.}else{9.});assert_eq!(f.objects["o"]["x"],1.);
             assert!(fork.compare_and_remove_mouse_binding(id,"o","x",&before,"","mouse.x").is_err());fork.compare_and_remove_mouse_binding(id,"o","y",&before,"x = time",source).unwrap();assert_eq!(fork.items[&id].preset.objects[0].script,"x = time");
             let f=fork.tick(id,2.,input(20.)).unwrap().unwrap();assert_eq!(f.objects["o"]["y"],0.);assert_eq!(f.objects["o"]["x"],2.);
+        }
+    }
+    #[test]
+    fn rotation_binding_preserves_unrelated_animation_and_origin(){
+        for source in ["mouse.x","mouse.y"] {
+            let mut cfg=preset();cfg.objects[0].script="x = time".into();cfg.objects[0].base.rotation=15.;let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();
+            let before=BasePose{rotation:15.,..BasePose::default()};live.tick(id,0.,input(0.)).unwrap();let mut fork=live.fork(id).unwrap();
+            fork.compare_and_add_mouse_binding(id,"o","rotation",&before,"x = time",source).unwrap();let mut inputs=input(35.);inputs.values.insert("mouse.y".into(),45.);
+            let f=fork.tick(id,1.,inputs).unwrap().unwrap();let expected=if source=="mouse.x" {35.}else{45.};assert_eq!(f.objects["o"]["rotation"],expected-15.);assert_eq!(f.vars["o"]["base_bound_rotation"],expected);assert_eq!(f.objects["o"]["x"],1.);
+            assert!(fork.compare_and_remove_mouse_binding(id,"o","rotation",&before,"x = time",if source=="mouse.x" {"mouse.y"}else{"mouse.x"}).is_err());
+            fork.compare_and_remove_mouse_binding(id,"o","rotation",&before,"x = time",source).unwrap();let f=fork.tick(id,2.,input(0.)).unwrap().unwrap();assert_eq!(f.objects["o"]["rotation"],0.);assert_eq!(f.objects["o"]["x"],2.);
+            fork.compare_and_add_mouse_binding(id,"o","rotation",&before,"x = time",source).unwrap();fork.stop(id).unwrap();fork.play(id).unwrap();let mut v=input(35.);v.values.insert("mouse.y".into(),45.);let f=fork.tick(id,3.,v).unwrap().unwrap();assert_eq!(f.objects["o"]["rotation"],expected-15.);
         }
     }
     #[test]

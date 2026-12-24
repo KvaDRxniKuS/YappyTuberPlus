@@ -493,6 +493,20 @@ impl ProjectPlayback {
     let (_gpu,_frame)=apply_cpu_for_test(ready,&mut live,43).unwrap();draft=redo.into_draft(&draft,43).unwrap();assert_eq!(draft.raw(),live.inspection.raw());assert_eq!(draft.raw()["objects"][0]["baseBindings"]["y"],binding_source);assert_eq!(original.raw(),&raw);
     }
  }
+ #[test] fn rotation_mouse_binding_changes_geometry_and_undo_restores_it(){
+    use crate::{draft_scene_stage::{self,DraftAction},project_properties::{Draft,BindingField}};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="x = time".into();sprite["base"]["rotation"]=0.into();raw["objects"]=serde_json::json!([sprite]);
+    let bytes=serde_json::to_vec(&raw).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());
+    let mut live=ProjectPlayback::new(scene.clone(),inspect()).unwrap();let mut control=ProjectPlayback::new(scene,inspect()).unwrap();live.prepare(0.,Default::default()).unwrap();control.prepare(0.,Default::default()).unwrap();
+    let id=raw["objects"][0]["id"].as_str().unwrap();let mut draft=Draft::new(&raw).unwrap();let staged=draft_scene_stage::prepare_action(51,&original,&draft,DraftAction::SetBinding{id,field:BindingField::Rotation,source:"mouse.y"},None).unwrap().unwrap();
+    let mut input=InputValues::default();input.values.insert("mouse.y".into(),90.);let baseline=control.prepare(1.,input.clone()).unwrap();
+    let ready=live.begin_speculative_edit(51,staged.scene()).unwrap().render(&live,51,1.,input.clone()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,51).unwrap();
+    assert!(ready.frame().points.iter().zip(&baseline.points).any(|(a,b)|(a.x-b.x).abs()>0.01||(a.y-b.y).abs()>0.01));assert!(ready.is_current(&live,51)&&staged.is_current(&draft,51));
+    let (_gpu,_frame)=apply_cpu_for_test(ready,&mut live,51).unwrap();draft=staged.into_draft(&draft,51).unwrap();
+    let source=live.inspection.clone();let undo=draft_scene_stage::prepare_action(52,&source,&draft,DraftAction::Undo,None).unwrap().unwrap();let baseline=control.prepare(2.,input.clone()).unwrap();
+    let ready=live.begin_speculative_edit(52,undo.scene()).unwrap().render(&live,52,2.,input).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,52).unwrap();
+    assert!(ready.frame().points.iter().zip(&baseline.points).all(|(a,b)|(a.x-b.x).abs()<1e-5&&(a.y-b.y).abs()<1e-5));let (_gpu,_frame)=apply_cpu_for_test(ready,&mut live,52).unwrap();draft=undo.into_draft(&draft,52).unwrap();assert_eq!(draft.raw(),&raw);assert_eq!(original.raw(),&raw);
+ }
  #[test] fn simulated_cpu_handoff_continues_clock_visibility_and_mask_cache(){
     use crate::{draft_scene_stage,project_properties::{Draft,Field}};
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();

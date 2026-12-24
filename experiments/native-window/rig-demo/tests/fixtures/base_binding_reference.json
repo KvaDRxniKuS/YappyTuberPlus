@@ -414,5 +414,57 @@
     "watch": [
       "base_bound_y"
     ]
+  },
+  {
+    "object": {
+      "id": "o",
+      "script": "x = time",
+      "parentId": null,
+      "base": {
+        "x": 0,
+        "y": 0,
+        "rotation": -15,
+        "sizeX": 1,
+        "sizeY": 1,
+        "skewX": 0,
+        "skewY": 0,
+        "opacity": 1,
+        "visible": 1,
+        "layer": 0
+      },
+      "baseBindings": {
+        "rotation": "mouse.x"
+      }
+    },
+    "script": "x = time\nrotation = (0) + ((base_bound_rotation) - (-15))\nbase_bound_rotation = mouse.x",
+    "watch": [
+      "base_bound_rotation"
+    ]
+  },
+  {
+    "object": {
+      "id": "o",
+      "script": "y = time",
+      "parentId": null,
+      "base": {
+        "x": 0,
+        "y": 0,
+        "rotation": 20,
+        "sizeX": 1,
+        "sizeY": 1,
+        "skewX": 0,
+        "skewY": 0,
+        "opacity": 1,
+        "visible": 1,
+        "layer": 0
+      },
+      "baseBindings": {
+        "rotation": "mouse.y"
+      }
+    },
+    "script": "y = time\nrotation = (0) + ((base_bound_rotation) - (20))\nbase_bound_rotation = mouse.y",
+    "watch": [
+      "base_bound_rotation"
+    ]
   }
 ]
