@@ -409,7 +409,7 @@ mod tests {
             fork.compare_and_remove_mouse_binding(id,"o",field,&before,"x = time",source).unwrap();let f=fork.tick(id,4.,input(0.)).unwrap().unwrap();assert_eq!(f.objects["o"][field],1.);assert_eq!(f.objects["o"]["x"],4.);
             fork.compare_and_add_mouse_binding(id,"o",field,&before,"x = time",source).unwrap();fork.stop(id).unwrap();fork.play(id).unwrap();let mut v=input(4.);v.values.insert("mouse.y".into(),4.);let f=fork.tick(id,5.,v).unwrap().unwrap();assert!((f.objects["o"][field]-4./base).abs()<1e-9);
         }}
-        let mut cfg=preset();cfg.objects[0].base.size_x=0.;let before=cfg.objects[0].base.clone();let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();
+        let mut cfg=preset();cfg.objects[0].script="".into();cfg.objects[0].base.size_x=0.;let before=cfg.objects[0].base.clone();let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();
         assert!(live.compare_and_add_mouse_binding(id,"o","sizeX",&before,"","mouse.x").is_err());assert_eq!(live.items[&id].preset.objects[0].script,"");
     }
     #[test]
