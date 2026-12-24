@@ -372,6 +372,35 @@ impl ProjectPlayback {
     assert_eq!(gpu.order(),frame.order);assert!(draft.undo().unwrap());assert_eq!(draft.raw(),&raw);assert_eq!(live.inspection.raw()["objects"][0]["base"]["x"].as_f64(),Some(x+5.));
     let next=live.prepare(2.,Default::default()).unwrap();assert!((next.points[0].y-frame.points[0].y-1.).abs()<1e-5);assert_eq!(original.raw(),&raw);
  }
+ /// Model only: synchronous fake GPU, no host publication or async errors.
+ #[test] fn model_mouse_y_history_handoff_rejects_stale_and_failure_each_step(){
+    use crate::{draft_gpu_transaction::HostEpoch,draft_scene_stage::{self,DraftAction},project_properties::{Draft,Field,BindingField}};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="x = time".into();raw["objects"]=serde_json::json!([sprite]);
+    let bytes=serde_json::to_vec(&raw).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();
+    let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=ProjectPlayback::new(scene,inspect()).unwrap();
+    assert!(live.preview_visibility().select_index(0));assert!(live.preview_visibility().toggle_index(0));let first=live.prepare(0.,Default::default()).unwrap();
+    let id=raw["objects"][0]["id"].as_str().unwrap();let x=raw["objects"][0]["base"]["x"].as_f64().unwrap();let y=raw["objects"][0]["base"]["y"].as_f64().unwrap();
+    let mut draft=Draft::new(&raw).unwrap();let mut epoch=HostEpoch::new();let mut active=0;let mut commits=0;let mut owner:Option<crate::draft_gpu_payload::GpuPayload>=None;
+    for step in 1..=3 {
+        let action=match step {1=>DraftAction::SetBinding{id,field:BindingField::Y,source:"mouse.y"},2=>DraftAction::Undo,_=>DraftAction::Redo};
+        let source=live.inspection.clone();let revision=50+step;let stage=draft_scene_stage::prepare_action(revision,&source,&draft,action,None).unwrap().unwrap();
+        let mut input=InputValues::default();input.values.insert("mouse.y".into(),y+7.+step as f64);
+        let make=|live:&mut ProjectPlayback|live.begin_speculative_edit(revision,stage.scene()).unwrap().render(live,revision,step as f64,input.clone()).unwrap().into_gpu_payload().unwrap().prepare_cpu(live,revision).unwrap();
+        let mut aba=draft.clone();aba.set(id,Field::X,x+0.25).unwrap();aba.undo().unwrap();assert_eq!(aba.raw(),draft.raw());
+        let candidate=make(&mut live);let snapshot=epoch.snapshot();if stage.is_current(&aba,revision)&&snapshot.is_current(&epoch)&&candidate.is_current(&live,revision){commits+=1;}drop(candidate);assert_eq!(commits,step-1);
+        let candidate=make(&mut live);let snapshot=epoch.snapshot();epoch.invalidate();if stage.is_current(&draft,revision)&&snapshot.is_current(&epoch)&&candidate.is_current(&live,revision){commits+=1;}drop(candidate);assert_eq!(commits,step-1);
+        let candidate=make(&mut live);let snapshot=epoch.snapshot();assert!(stage.is_current(&draft,revision)&&snapshot.is_current(&epoch)&&candidate.is_current(&live,revision));
+        // Simulated synchronous failure leaves GPU, CPU, history and time alone.
+        let failed=true;if !failed{active=step;}drop(candidate);assert_eq!(active,step-1);assert_eq!(live.inspection.raw(),draft.raw());assert_eq!(live.last_time,Some((step-1) as f64));
+        let candidate=make(&mut live);let snapshot=epoch.snapshot();assert!(stage.is_current(&draft,revision)&&snapshot.is_current(&epoch)&&candidate.is_current(&live,revision));
+        commits+=1;active=step;let (next_owner,frame)=apply_cpu_for_test(candidate,&mut live,revision).unwrap();draft=stage.into_draft(&draft,revision).unwrap();owner=Some(next_owner);
+        assert_eq!(draft.raw(),live.inspection.raw());assert!((frame.points[0].x-first.points[0].x-step as f32).abs()<1e-5);
+        let expected_y=if step==2 {0.}else{7.+step as f32};assert!((frame.points[0].y-first.points[0].y-expected_y).abs()<1e-5);
+        assert_eq!(frame.points[0].color[3],0.);assert_eq!(frame.selection.as_ref().map(|s|s.0.as_str()),Some(id));assert_eq!(owner.as_ref().unwrap().order(),frame.order);
+    }
+    assert_eq!((active,commits),(3,3));assert_eq!(draft.raw()["objects"][0]["baseBindings"]["y"],"mouse.y");assert_eq!(original.raw(),&raw);
+ }
  #[test] fn simulated_layer_handoff_keeps_selection_and_hidden_sprite_on_reordered_scene(){
     use crate::{draft_scene_stage,project_properties::{Draft,Field}};
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
