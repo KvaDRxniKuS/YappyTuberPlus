@@ -27,6 +27,12 @@ impl List {
         if index>=count || self.capacity==0 {return self.offset;}
         if index<self.offset {index} else if index>=self.offset.saturating_add(self.capacity) {index+1-self.capacity} else {self.offset}
     }
+    /// A synchronized selection must not pull another window's viewport away
+    /// from the range its user left there. Normal capacity clamping still
+    /// applies when the tree itself shrinks or the window is resized.
+    pub fn reveal_in_window(&self,index:usize,count:usize,origin:bool)->usize {
+        if origin {self.reveal(index,count)}else{self.offset}
+    }
     pub fn scroll(&self,delta:i32,count:usize)->usize {
         if delta>=0 {self.offset.saturating_sub(delta as usize).min(count.saturating_sub(self.capacity))}
         else {self.offset.saturating_add(delta.unsigned_abs() as usize).min(count.saturating_sub(self.capacity))}
@@ -40,6 +46,17 @@ impl List {
         assert_eq!(l.hit(40.,120.),None);assert_eq!(l.scroll(-3,12),3);assert_eq!(l.scroll(i32::MIN,12),8);
         let last=List::new(panel,12,100,20.);assert_eq!(last.offset,8);assert_eq!(last.hit(70.,40.),Some(Hit::Select(8)));
         assert_eq!(last.scroll(99,12),0);assert_eq!(last.reveal(2,12),2);assert_eq!(l.reveal(10,12),7);assert_eq!(l.reveal(99,12),0);
+    }
+    #[test] fn shared_selection_does_not_scroll_other_windows(){
+        let panel=Rect{x:0.,y:0.,width:200.,height:100.};
+        let active=List::new(panel,30,0,20.);let other=List::new(panel,30,17,20.);
+        assert_eq!(active.reveal_in_window(12,30,true),9);
+        assert_eq!(other.reveal_in_window(12,30,false),17);
+        let other_now_active=List::new(panel,30,17,20.);
+        assert_eq!(other_now_active.reveal_in_window(3,30,true),3);
+        assert_eq!(active.reveal_in_window(3,30,false),0);
+        // A collapsed tree cannot retain an out-of-range old offset.
+        let collapsed=List::new(panel,6,17,20.);assert_eq!(collapsed.reveal_in_window(3,6,false),2);
     }
     #[test] fn zero_space_and_small_lists_are_safe(){
         let panel=Rect{x:0.,y:0.,width:100.,height:15.};let l=List::new(panel,10,9,20.);assert!(l.rows.is_empty());assert!(l.hit(1.,1.).is_none());

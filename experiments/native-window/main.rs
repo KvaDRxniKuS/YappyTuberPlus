@@ -479,16 +479,19 @@ impl WindowView {
     fn active(&self)->bool {self.visible && !self.minimized}
 }
 #[cfg(surface)]
-fn reveal_selection(windows:&mut [WindowView]) {
+fn reveal_selection(windows:&mut [WindowView],origin:u32) {
     // Invalidate source choices before a selection/tree change is exposed to
     // another window. A picker also compares its exact selected ID and project.
     PROJECT_ANIMATION.with(|slot|{if let Some(a)=slot.borrow_mut().as_mut(){a.catalog_epoch.invalidate();}});
-    let selected=PROJECT_ANIMATION.with(|slot|slot.borrow_mut().as_mut().and_then(|a|a.playback.preview_visibility().selected_row()));
-    let Some(index)=selected else{return;};
-    for window in windows {if let Some((_,list))=project_list(&window.view) {
-        let count=PROJECT_ANIMATION.with(|slot|slot.borrow_mut().as_mut().map(|a|a.playback.preview_visibility().row_count()).unwrap_or(0));
-        window.view.list_scroll.set(list.reveal(index,count));window.dirty=true;
-    }}
+    let (selected,count)=PROJECT_ANIMATION.with(|slot|{let mut slot=slot.borrow_mut();let Some(a)=slot.as_mut() else{return (None,0)};let v=a.playback.preview_visibility();(v.selected_row(),v.row_count())});
+    for window in windows {
+        // Selection is shared, but each tree's scroll position belongs to its
+        // window. Redraw all windows without pulling inactive views to origin.
+        window.dirty=true;
+        if let (Some(index),Some((_,list)))=(selected,project_list(&window.view)) {
+            window.view.list_scroll.set(list.reveal_in_window(index,count,window.id==origin));
+        }
+    }
 }
 #[cfg(surface)]
 fn select_canvas_at(view:&View,x:i32,y:i32)->bool {
@@ -668,7 +671,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
             let visibility=a.playback.preview_visibility();
             match e.kind {21=>visibility.select(e.shift!=0),22=>visibility.toggle(),23=>visibility.reset(),_=>{}}
         }});
-        if e.kind==21 {reveal_selection(windows);}
+        if e.kind==21 {reveal_selection(windows,e.window_id);}
         return true;
     }
     #[cfg(surface)]
@@ -873,7 +876,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                 let v=a.playback.preview_visibility();match hit {native_ui_core::object_list::Hit::Select(i)=>{v.select_row(i);},native_ui_core::object_list::Hit::Toggle(i)=>{v.toggle_row(i);},native_ui_core::object_list::Hit::Expand(i)=>{v.expand_row(i);}}
             }});}}
             for w in windows.iter_mut(){w.dirty=true;}
-            if confirmed && matches!(hit,Some(native_ui_core::object_list::Hit::Select(_)|native_ui_core::object_list::Hit::Expand(_))) {reveal_selection(windows);}return true;
+            if confirmed && matches!(hit,Some(native_ui_core::object_list::Hit::Select(_)|native_ui_core::object_list::Hit::Expand(_))) {reveal_selection(windows,e.window_id);}return true;
         }
     }
     #[cfg(surface)]
@@ -889,7 +892,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
     #[cfg(surface)]
     if e.kind==5 && windows[index].view.canvas_press.is_some() {
         let (x,y)=windows[index].view.canvas_press.take().unwrap();unsafe{host_capture(0)};
-        if (e.x as i64-x as i64).abs()<=6 && (e.y as i64-y as i64).abs()<=6 && select_canvas_at(&windows[index].view,e.x,e.y) {for w in windows.iter_mut(){w.dirty=true;}reveal_selection(windows);}
+        if (e.x as i64-x as i64).abs()<=6 && (e.y as i64-y as i64).abs()<=6 && select_canvas_at(&windows[index].view,e.x,e.y) {for w in windows.iter_mut(){w.dirty=true;}reveal_selection(windows,e.window_id);}
         return true;
     }
     if e.kind==7 || e.kind==6 {workspace.cancel();sync_tabs(windows,workspace);}
