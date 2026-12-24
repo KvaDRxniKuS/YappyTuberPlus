@@ -139,6 +139,20 @@ impl Instances {
         item.rig.install_literal_layer(prepared).map_err(Error::InvalidBaseUpdate)?;
         item.preset.objects[index].script=script;item.preset.objects[index].base=base;Ok(())
     }
+    /// Experimental rig-only update, not a general binding hot reload: only an
+    /// empty script on an unparented object may acquire X <- mouse.x. Call on
+    /// an isolated fork; the caller must guard and stage scene, GPU, history,
+    /// input queues and time separately. No project data or files are changed.
+    pub fn compare_and_add_mouse_x_binding(&mut self,id:InstanceId,object_id:&str,before:&BasePose)->Result<(),Error>{
+        let item=self.items.get_mut(&id).ok_or(Error::MissingInstance)?;
+        let index=item.preset.objects.iter().position(|o|o.id==object_id).ok_or_else(||Error::InvalidBaseUpdate("unknown object".into()))?;
+        let object=&item.preset.objects[index];if object.base!=*before || !object.script.is_empty(){return Err(Error::StaleBaseUpdate(object_id.into()));}
+        let prepared=item.rig.prepare_mouse_x_binding(object_id,before,&object.watch).map_err(Error::InvalidBaseUpdate)?;
+        // Make all preset copies before installing; install reserves its maps
+        // before mutation. The stop preset and active rig are updated together.
+        let script=prepared.script.clone();let watch=prepared.watch.clone();item.rig.install_mouse_x_binding(prepared).map_err(Error::InvalidBaseUpdate)?;
+        item.preset.objects[index].script=script;item.preset.objects[index].watch=watch;Ok(())
+    }
     /// Recreate only this rig, with no frame emitted. The caller supplies any
     /// desired neutral frame and delivery sequence. Other instances are intact.
     pub fn stop(&mut self, id: InstanceId) -> Result<(), Error> {
@@ -292,6 +306,29 @@ mod tests {
         assert_eq!(a.physics["physics.tail"][1].x,b.physics["physics.tail"][1].x);assert_eq!(a.objects["o"]["x"],b.objects["o"]["x"]);
         assert_eq!(a.objects["o"]["layer"],3.);assert_eq!(b.objects["o"]["layer"],0.);assert_eq!(live.items[&id].preset.objects[0].base,before);
         candidate.stop(id).unwrap();candidate.play(id).unwrap();let restarted=candidate.tick(id,1.,values(0.)).unwrap().unwrap();assert_eq!(restarted.objects["o"]["layer"],3.);
+    }
+    #[test]
+    fn simple_mouse_binding_on_fork_preserves_clock_events_physics_and_stop_preset(){
+        let mut cfg=preset();cfg.objects[0].script="".into();cfg.objects[0].base.x=10.;
+        cfg.globals="event speak() { mic.talking > 0.5 in 300 }\non speak {\n ticks = ticks + 1\n}".into();
+        cfg.physics=serde_json::from_value(json!([{ "name":"physics.tail","gainX":100,"x":[{"param":"mouse.x","weight":1,"mode":"sum"}],"nodes":[{"name":"tip","length":60,"rest":30,"stiffness":30,"damping":6,"output":"angle"}] }])).unwrap();
+        let values=|x|{let mut v=input(x);v.values.insert("mic.talking".into(),1.);v};
+        let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();live.tick(id,0.,values(10.)).unwrap();live.tick(id,200.,values(20.)).unwrap();
+        let before=BasePose{x:10.,..BasePose::default()};let mut candidate=live.fork(id).unwrap();let mut stale=before.clone();stale.x=11.;
+        assert!(candidate.compare_and_add_mouse_x_binding(id,"o",&stale).is_err());assert_eq!(candidate.items[&id].preset.objects[0].script,"");
+        candidate.compare_and_add_mouse_x_binding(id,"o",&before).unwrap();assert!(candidate.compare_and_add_mouse_x_binding(id,"o",&before).is_err());
+        let a=candidate.tick(id,400.,values(27.)).unwrap().unwrap();let b=live.tick(id,400.,values(27.)).unwrap().unwrap();
+        assert!(a.diagnostics.is_empty(),"{:?}",a.diagnostics);assert_eq!(a.time,b.time);assert_eq!(a.seq,b.seq);assert_eq!(a.globals["ticks"],1.);assert_eq!(a.globals["ticks"],b.globals["ticks"]);
+        assert_eq!(a.physics["physics.tail"][1].x,b.physics["physics.tail"][1].x);assert_eq!(a.objects["o"]["x"],17.);assert_eq!(a.vars["o"]["base_bound_x"],27.);assert_eq!(b.objects["o"]["x"],0.);
+        assert_eq!(live.items[&id].preset.objects[0].script,"");candidate.stop(id).unwrap();candidate.play(id).unwrap();let restarted=candidate.tick(id,500.,values(22.)).unwrap().unwrap();assert_eq!(restarted.objects["o"]["x"],12.);assert_eq!(restarted.vars["o"]["base_bound_x"],22.);
+    }
+    #[test]
+    fn simple_mouse_binding_rejects_unsupported_target_without_mutating_rig(){
+        for (script,parent) in [("x = time",None),("",Some("other"))] {
+            let mut cfg=preset();cfg.objects[0].script=script.into();cfg.objects[0].parent_id=parent.map(str::to_owned);let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();
+            let before=live.items[&id].preset.objects[0].clone();assert!(live.compare_and_add_mouse_x_binding(id,"o",&before.base).is_err());
+            assert_eq!(live.items[&id].preset.objects[0].script,before.script);assert_eq!(live.items[&id].preset.objects[0].watch,before.watch);
+        }
     }
     #[test]
     fn literal_layer_patch_preserves_timed_event_in_same_object(){
