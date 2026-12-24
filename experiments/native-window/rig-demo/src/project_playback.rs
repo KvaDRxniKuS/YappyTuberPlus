@@ -176,6 +176,10 @@ impl ProjectPlayback {
         Ok((inputs,next))
     }
     pub fn property_lines(&self)->Vec<String>{crate::project_properties::lines(self.inspection.raw(),self.visibility.selected_id(&self.scene))}
+    /// Read-only inspector inputs from this exact live playback. These getters
+    /// neither alter selection nor invalidate speculative rendering.
+    pub fn inspection(&self)->&Inspection{&self.inspection}
+    pub fn selected_id(&self)->Option<&str>{self.visibility.selected_id(&self.scene)}
     pub fn mask_image(&self,index:u32)->Option<&crate::project_images::Image>{self.masks.image(index)}
     pub fn preview_visibility(&mut self)->&mut crate::preview_visibility::PreviewVisibility {self.invalidate_speculation();&mut self.visibility}
     pub fn set_manual(&mut self,name:&str,value:f64)->Result<(),String>{self.invalidate_speculation();self.manual.set(name,value)}
@@ -233,6 +237,7 @@ impl ProjectPlayback {
     let before=playback.prepare(0.,Default::default()).unwrap();
     let candidate=playback.begin_speculative_edit(42,&stage).unwrap();
     assert!(candidate.is_current(&playback,42));assert!(!candidate.is_current(&playback,41));
+    assert_eq!(playback.inspection().raw(),&raw);assert!(playback.selected_id().is_none());assert!(candidate.is_current(&playback,42));
     let other_candidate=other.begin_speculative_edit(42,&stage).unwrap();assert!(!candidate.is_current(&other,42));assert!(!other_candidate.is_current(&playback,42));
     let frame=candidate.render(&playback,42,1.,Default::default()).unwrap();
     assert!(frame.is_current(&playback,42));assert!((frame.frame().points[0].x-before.points[0].x-5.).abs()<1e-5);

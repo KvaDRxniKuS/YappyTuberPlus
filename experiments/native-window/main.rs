@@ -124,9 +124,37 @@ impl Drop for GlobalMouse {fn drop(&mut self){unsafe{host_mouse_release()}}}
 struct ProjectAnimation {playback:native_window_rig_demo::project_playback::ProjectPlayback,frame:native_window_rig_demo::project_playback::PreparedFrame,revision:u64,started:Instant,running:bool,failed:bool,microphone:Option<Microphone>,trackers:Vec<native_window_rig_demo::vtube_udp::VtubeUdp>,mouse:Option<GlobalMouse>,twitch:Option<native_window_rig_demo::twitch_worker::TwitchWorker>,diagnostic_sample:Option<Vec<native_window_rig_demo::fixture_preview::Point>>,costs:native_window_rig_demo::playback_diagnostics::CostStats,
     // Identity and path for an eventual inspector transaction. The path is
     // retained for read-only sidecar resolution, never used for saving.
-    #[allow(dead_code)] project_revision:u64,#[allow(dead_code)] project_path:std::path::PathBuf,
+    project_revision:u64,#[allow(dead_code)] project_path:std::path::PathBuf,
     host_epoch:native_window_rig_demo::draft_gpu_transaction::HostEpoch,
     catalog_epoch:native_window_rig_demo::parameter_picker::CatalogEpoch,
+    editor_draft:Option<native_window_rig_demo::project_properties::Draft>,
+}
+// A future input widget owns both parts of the *same* selected-field session.
+// Neither component writes the project, publishes a GPU, or proves input live.
+#[cfg(surface)]
+#[allow(dead_code)]
+struct ProjectInspectorSession {
+    edit:native_window_rig_demo::inspector_edit::InspectorEdit,
+    picker:native_window_rig_demo::parameter_picker::ProjectPicker,
+}
+#[cfg(surface)]
+impl ProjectAnimation {
+    /// Open from the actual selected project object, not the rounded property
+    /// summary or a fixture. Draft creation is lazy and never touches disk.
+    /// The host must still route lifecycle/IME, show incomplete-catalog warnings,
+    /// and coordinate CPU/GPU/history before any edit is published.
+    #[allow(dead_code)]
+    fn begin_inspector(&mut self,field:native_window_rig_demo::project_properties::BindingField)->Result<ProjectInspectorSession,String>{
+        use native_window_rig_demo::{inspector_edit::InspectorEdit,parameter_picker::ProjectPicker,project_properties::Draft};
+        if !self.running||self.failed{return Err("project animation is not available".into());}
+        let id=self.playback.selected_id().ok_or("no selected object")?.to_owned();
+        if self.editor_draft.is_none(){self.editor_draft=Some(Draft::new(self.playback.inspection().raw())?);}
+        let draft=self.editor_draft.as_ref().ok_or("missing draft")?;
+        let edit=InspectorEdit::begin_from_project(self.project_revision,self.playback.inspection(),draft,&id,field)?;
+        let mut picker=ProjectPicker::begin(self.playback.inspection(),self.project_revision,&id,&self.catalog_epoch)?;
+        picker.show(self.playback.inspection(),self.project_revision,Some(&id),&self.catalog_epoch)?;
+        Ok(ProjectInspectorSession{edit,picker})
+    }
 }
 #[cfg(surface)]
 thread_local! {
@@ -771,7 +799,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                                 else {match native_window_rig_demo::twitch_worker::TwitchWorker::start(module){Ok(worker)=>Some(worker),Err(e)=>{twitch_offline=Some(e.chars().filter(|c|*c!='\0').take(1000).collect());None}}}
                             }else{None};
                             #[cfg(not(windows))] let twitch={if !twitch_modules.is_empty(){twitch_offline=Some("подключение доступно только на Windows".into());}None};
-                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse,twitch,diagnostic_sample:None,costs:Default::default(),project_revision:revision,project_path,host_epoch:Default::default(),catalog_epoch:Default::default()})
+                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse,twitch,diagnostic_sample:None,costs:Default::default(),project_revision:revision,project_path,host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None})
                         })();
                         let animation_error=animation_result.as_ref().err().cloned();
                         if let Some(reason)=&animation_error{set_project_status(reason.clone());}else if let Some(reason)=&twitch_offline{set_project_status(format!("Twitch не подключён: {reason}"));}else if !twitch_modules.is_empty(){set_project_status("Twitch: ожидание кода и подписки");}else{set_project_status("Ограниченный просмотр подготовлен");}
