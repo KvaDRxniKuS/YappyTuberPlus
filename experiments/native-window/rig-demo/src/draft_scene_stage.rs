@@ -55,21 +55,24 @@ impl StagedScene {
         }
     }
 }
+fn plan_transition(current:&serde_json::Value,next:&serde_json::Value)->Result<(Vec<BaseChange>,Option<rig_core::instances::LiteralLayerChange>,Option<draft_rig_bridge::InputBindingChange>),String>{
+    match draft_rig_bridge::plan(current,next) {
+        Ok(changes)=>Ok((changes,None,None)),
+        Err(base_error)=>match draft_rig_bridge::plan_literal_layer(current,next) {
+            Ok(layer)=>Ok((Vec::new(),Some(layer),None)),Err(_)=>match draft_rig_bridge::plan_input_binding(current,next) {
+                Ok(binding)=>Ok((Vec::new(),None,Some(binding))),Err(_)=>match draft_rig_bridge::plan_remove_input_binding(current,next) {
+                    Ok(binding)=>Ok((Vec::new(),None,Some(binding))),Err(_)=>Err(base_error),
+                },
+            },
+        },
+    }
+}
 /// Builds independent CPU resources, without consuming or updating the live
 /// playback. Candidate compilation does not demonstrate GPU readiness or
 /// preserve clock/input state by itself; this function cannot publish anything.
 pub fn prepare(revision:u64,current:&Inspection,draft:&Draft,path:Option<&Path>)->Result<Option<StagedScene>,String> {
     if revision==0{return Err("invalid project revision".into());}
-    let (changes,layer_change,input_binding)=match draft_rig_bridge::plan(current.raw(),draft.raw()) {
-        Ok(changes)=>(changes,None,None),
-        Err(base_error)=>match draft_rig_bridge::plan_literal_layer(current.raw(),draft.raw()) {
-            Ok(layer)=>(Vec::new(),Some(layer),None),Err(_)=>match draft_rig_bridge::plan_input_binding(current.raw(),draft.raw()) {
-                Ok(binding)=>(Vec::new(),None,Some(binding)),Err(_)=>match draft_rig_bridge::plan_remove_input_binding(current.raw(),draft.raw()) {
-                    Ok(binding)=>(Vec::new(),None,Some(binding)),Err(_)=>return Err(base_error),
-                },
-            },
-        },
-    };
+    let (changes,layer_change,input_binding)=plan_transition(current.raw(),draft.raw())?;
     if changes.is_empty() && layer_change.is_none() && input_binding.is_none(){return Ok(None);}
     let json=serde_json::to_vec(draft.raw()).map_err(|e|format!("draft JSON: {e}"))?;
     let inspection=crate::project_inspect::inspect_reader(json.as_slice()).map_err(|e|format!("draft inspection: {e:?}"))?;
@@ -105,6 +108,7 @@ pub enum DraftAction<'a> {SetText {id:&'a str,field:crate::project_properties::B
 pub fn prepare_action(revision:u64,current:&Inspection,draft:&Draft,action:DraftAction<'_>,path:Option<&Path>)->Result<Option<StagedDraft>,String>{
     if revision==0{return Err("invalid project revision".into());}
     if current.raw()!=draft.raw(){return Err("draft does not match current project".into());}
+    let timed=matches!(&action,DraftAction::SetTextAt{..});
     let mut operation=match &action {DraftAction::Undo=>HistoryOperation::Undo,DraftAction::Redo=>HistoryOperation::Redo,_=>HistoryOperation::Edit};
     let source_history=draft.checkpoint();let mut next=draft.clone();
     let changed=match action {
@@ -115,12 +119,28 @@ pub fn prepare_action(revision:u64,current:&Inspection,draft:&Draft,action:Draft
         DraftAction::Undo=>next.undo(),DraftAction::Redo=>next.redo(),
     }.map_err(str::to_owned)?;
     if !changed{return Ok(None);}
+    if timed {
+        // Never publish a timed edit whose entire resulting history step cannot
+        // be undone by the currently supported runtime bridge. In particular,
+        // a coalesced step may span objects or cancel back to its start.
+        let mut reverse=next.clone();if !reverse.undo().map_err(str::to_owned)?{return Err("missing timed undo".into());}
+        let (changes,layer,binding)=plan_transition(next.raw(),reverse.raw()).map_err(|e|format!("timed edit cannot be undone: {e}"))?;
+        if changes.is_empty()&&layer.is_none()&&binding.is_none(){return Err("timed edit would produce an empty undo".into());}
+    }
     let scene=prepare(revision,current,&next,path)?.ok_or("history operation produced no scene change")?;
     Ok(Some(StagedDraft{draft:next,scene,source_history,source_revision:revision,operation}))
 }
 #[cfg(test)] mod tests {
  use super::*;
  use crate::project_properties::Field;
+ #[test] fn timed_coalescing_cannot_publish_an_unreversible_step(){
+    use crate::project_properties::BindingField;
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["base"]["x"]=0.into();sprite["script"]="y = time".into();raw["objects"]=serde_json::json!([sprite]);
+    let inspect=|v:&serde_json::Value|crate::project_inspect::inspect_reader(serde_json::to_vec(v).unwrap().as_slice()).unwrap();let original=inspect(&raw);let id=raw["objects"][0]["id"].as_str().unwrap();let mut draft=Draft::new(&raw).unwrap();
+    let first=prepare_action(1,&original,&draft,DraftAction::SetTextAt{id,field:BindingField::X,text:"5",now_ms:1},None).unwrap().unwrap();draft=first.into_draft(&draft,1).unwrap();let snapshot=draft.raw().clone();let checkpoint=draft.checkpoint();
+    let error=match prepare_action(2,&inspect(&snapshot),&draft,DraftAction::SetTextAt{id,field:BindingField::X,text:"0",now_ms:2},None){Err(e)=>e,Ok(_)=>panic!("empty undo accepted")};assert!(error.contains("empty undo"));assert!(checkpoint.is_current(&draft));assert_eq!(draft.raw(),&snapshot);assert_eq!(draft.history_depths(),(1,0));
+    let undo=prepare_action(2,&inspect(&snapshot),&draft,DraftAction::Undo,None).unwrap().unwrap();assert_eq!(undo.draft().raw(),&raw);
+ }
  #[test] fn staged_actions_preserve_history_on_failure_or_cancellation(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
     let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["script"]="layer = 0".into();a["base"]["layer"]=0.into();p["objects"]=serde_json::json!([a]);
