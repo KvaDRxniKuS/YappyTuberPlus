@@ -216,8 +216,8 @@ pub fn prepare_action(revision:u64,current:&Inspection,draft:&Draft,action:Draft
     let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=crate::project_playback::ProjectPlayback::new(scene,inspect()).unwrap();
     let before=live.prepare(0.,Default::default()).unwrap();let id=p["objects"][0]["id"].as_str().unwrap();let mut layer=Draft::new(&p).unwrap();
     layer.set(id,Field::Layer,2.).unwrap();assert!(prepare(12,&original,&layer,None).is_err());assert_eq!(layer.raw()["objects"][0]["script"],"y = time\nlayer = 2");
-    let mut binding=Draft::new(&p).unwrap();binding.set_binding(id,BindingField::X,"mouse.x").unwrap();assert!(prepare(12,&original,&binding,None).is_err());
-    assert_eq!(binding.raw()["objects"][0]["baseBindings"]["x"],"mouse.x");let next=live.prepare(1.,Default::default()).unwrap();
+    let mut binding=Draft::new(&p).unwrap();binding.set_binding(id,BindingField::X,"mouse.y").unwrap();assert!(prepare(12,&original,&binding,None).is_err());
+    assert_eq!(binding.raw()["objects"][0]["baseBindings"]["x"],"mouse.y");let next=live.prepare(1.,Default::default()).unwrap();
     assert!((next.points[0].y-before.points[0].y-1.).abs()<1e-5);assert_eq!(original.raw(),&p);assert!(layer.undo().unwrap());assert_eq!(layer.raw(),&p);assert!(binding.undo().unwrap());assert_eq!(binding.raw(),&p);
  }
  #[test] fn unsupported_binding_mutation_rejects_without_consuming_draft(){
