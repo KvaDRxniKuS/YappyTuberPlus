@@ -237,7 +237,7 @@ impl ProjectPicker {
     let guarded=picker.stage_guarded_enter(&mut edit,&source,&draft,7,Some(&id),&epoch,None).unwrap().unwrap();let stage=guarded.checked(&draft,7,live.selected_id(),&epoch).unwrap();
     let candidate=HistoryBoundEdit::begin(stage,&draft,7,&host,&mut live).unwrap().prepare(&draft,&host,&live,1.,Default::default()).unwrap();
     let pending=candidate.stage_gpu(&draft,&live,&host,8,2,&mut gpu).unwrap();let published=unsafe{pending.publish(&mut draft,&mut live,7,&host)}.unwrap();
-    assert_eq!((gpu.staged,gpu.committed),(1,1));assert_eq!(draft.raw()["objects"][0]["base"]["x"],5.);assert_eq!(live.selected_id(),Some(id.as_str()));assert_eq!(source.raw(),&raw);drop(published);
+    assert_eq!((gpu.staged,gpu.committed),(1,1));let edited=draft.raw()["objects"].as_array().unwrap().iter().find(|o|o["id"].as_str()==Some(id.as_str())).unwrap();assert_eq!(edited["base"]["x"],5.);assert_eq!(live.selected_id(),Some(id.as_str()));assert_eq!(source.raw(),&raw);drop(published);
  }
  #[test] fn guarded_blur_and_pointer_choice_share_selection_guard(){
     use crate::{inspector_edit::InspectorEdit,project_properties::{BindingField,Draft}};
