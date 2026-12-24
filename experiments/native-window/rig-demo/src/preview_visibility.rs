@@ -62,6 +62,20 @@ impl PreviewVisibility {
     pub fn len(&self)->usize {self.labels.len()}
     pub fn item(&self,i:usize)->Option<(&str,bool,bool)> {Some((self.labels.get(i)?,*self.hidden.get(i)?,self.selected==Some(i)))}
     pub fn select_index(&mut self,i:usize)->bool {if i>=self.labels.len(){return false;}self.selected=Some(i);if let Some(t)=&mut self.tree {t.select_draw(i);self.rows_revision=self.rows_revision.wrapping_add(1);}true}
+    /// Restore a single history selection by ID without opening collapsed tree
+    /// nodes or changing preview visibility. As in WebView's history snapshot,
+    /// selection and tree expansion are separate. Invalid IDs fail before any
+    /// mutation; the caller may then abandon the whole staged history change.
+    pub fn restore_selection(&mut self,scene:&StaticProject,id:Option<&str>)->Result<(),String>{
+        let Some(id)=id else{self.clear_selection();return Ok(());};
+        if let Some(t)=&mut self.tree {
+            let node=t.tree.nodes().iter().position(|n|n.id==id).ok_or("history selection missing")?;
+            self.selected=t.tree.nodes()[node].draw_index;t.selected_node=Some(node);return Ok(());
+        }
+        let index=scene.draw_ids.iter().position(|v|v==id).ok_or("history selection missing")?;
+        if index>=self.hidden.len(){return Err("history selection layout mismatch".into());}
+        self.selected=Some(index);Ok(())
+    }
     pub fn selected_id<'a>(&'a self,scene:&'a StaticProject)->Option<&'a str> {
         match &self.tree {Some(t)=>Some(t.tree.nodes().get(t.selected_node?)?.id.as_str()),None=>Some(scene.draw_ids.get(self.selected?)?.as_str())}
     }
@@ -131,6 +145,17 @@ impl PreviewVisibility {
 }
 #[cfg(test)] mod tests {
     use super::*;
+    #[test] fn history_selection_restores_hidden_tree_nodes_without_expanding_or_unhiding(){
+        let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+        let mut child=raw["objects"][0].clone();child.as_object_mut().unwrap().remove("artMesh");child["parentId"]="group".into();
+        let child_id=child["id"].as_str().unwrap().to_owned();let mut group=child.clone();group["id"]="group".into();group["kind"]="group".into();group["parentId"]=serde_json::Value::Null;group["image"]=serde_json::Value::Null;
+        raw["objects"]=serde_json::json!([group,child]);let bytes=serde_json::to_vec(&raw).unwrap();let source=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=crate::static_project::from_inspection(&source).unwrap();
+        let mut v=PreviewVisibility::new(&scene,&source).unwrap();assert!(v.has_tree());assert!(v.toggle_index(0));assert!(v.expand_row(0));assert_eq!(v.row_count(),1);
+        v.restore_selection(&scene,Some(&child_id)).unwrap();assert_eq!(v.selected_id(&scene),Some(child_id.as_str()));assert_eq!(v.selected_row(),None);assert_eq!(v.row_count(),1);assert!(v.item(0).unwrap().1);
+        assert!(v.restore_selection(&scene,Some("missing")).is_err());assert_eq!(v.selected_id(&scene),Some(child_id.as_str()));assert_eq!(v.row_count(),1);
+        v.restore_selection(&scene,Some("group")).unwrap();assert_eq!(v.selected_id(&scene),Some("group"));assert_eq!(v.selected_row(),Some(0));assert_eq!(v.selected_index(),None);
+        v.restore_selection(&scene,None).unwrap();assert!(v.selected_id(&scene).is_none());assert_eq!(v.row_count(),1);assert!(v.item(0).unwrap().1);
+    }
     #[test] fn reorders_overrides_and_selection_by_id_and_rejects_layout_changes(){
         let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
         let mut a=p["objects"][0].clone();let mut b=p["objects"][1].clone();a.as_object_mut().unwrap().remove("artMesh");b.as_object_mut().unwrap().remove("artMesh");
