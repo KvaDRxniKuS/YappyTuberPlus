@@ -155,6 +155,17 @@ fn run()->Result<(),String>{
     if !pending.is_current(&mask_draft,&mask_live,25,&epoch) || alpha(&pending.candidate().gpu().images()[mask as usize].rgba)!=0 || alpha(&mask_live.mask_image(mask).ok_or("missing live mask")?.rgba)!=255{return Err("mask binding candidate mismatch".into());}
     pending.cancel();if alpha(&mask_live.mask_image(mask).ok_or("missing live mask")?.rgba)!=255 || mask_draft.raw()!=&raw{return Err("live mask changed during staging".into());}
     eprintln!("Mask mouse binding CPU/GPU staging test: OK");
+    // Synthetic notification only: no Twitch authentication or websocket.
+    let mut twitch_raw=raw.clone();twitch_raw["objects"][0]["base"]["x"]=0.into();twitch_raw["modules"]=serde_json::json!([{"type":"twitch","name":"twitch","enabled":true,"config":{"source":{"transport":"twitch","mapping":[{"input":"redeem_test","path":"$.payload.event.reward.title","kind":"flag","fallback":1,"holdMs":3000,"rewardMode":"timed-toggle","event":"channel.channel_points_custom_reward_redemption.add","when":{"path":"$.payload.event.reward.title","equals":"Reward"}}]}}}]);
+    let bytes=serde_json::to_vec(&twitch_raw).map_err(|e|e.to_string())?;let twitch_inspect=||native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).map_err(|e|format!("inspection: {e:?}"));let twitch_original=twitch_inspect()?;
+    let scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&twitch_original)?);let mut playback=ProjectPlayback::new_with_twitch(scene,twitch_inspect()?)?;let baseline=playback.prepare(0.,Default::default())?;let draft=Draft::new(&twitch_raw)?;
+    let stage=draft_scene_stage::prepare_action(26,&twitch_original,&draft,draft_scene_stage::DraftAction::SetBinding{id,field:BindingField::X,source:"twitch.redeem_test"},None)?.ok_or("no Twitch binding candidate")?;
+    let edit=HistoryBoundEdit::begin(&stage,&draft,26,&epoch,&mut playback)?;let stale=edit.prepare(&draft,&epoch,&playback,0.05,Default::default())?;playback.ingest_twitch_bytes(0,br#"{"payload":{"event":{"reward":{"title":"Reward"}}}}"#,0.1)?;
+    if stale.stage_gpu(&draft,&playback,&epoch,12,12,&mut gpu).is_ok(){return Err("stale Twitch event candidate accepted".into());}
+    let edit=HistoryBoundEdit::begin(&stage,&draft,26,&epoch,&mut playback)?;let candidate=edit.prepare(&draft,&epoch,&playback,1.,Default::default())?;let pending=candidate.stage_gpu(&draft,&playback,&epoch,12,12,&mut gpu)?;
+    if !pending.is_current(&draft,&playback,26,&epoch) || (pending.candidate().frame().points[0].x-baseline.points[0].x-1.).abs()>0.0001 || (pending.candidate().frame().points[0].y-baseline.points[0].y-1.).abs()>0.0001{return Err("synthetic Twitch binding candidate mismatch".into());}
+    pending.cancel();if draft.raw()!=&twitch_raw || twitch_original.raw()!=&twitch_raw{return Err("draft changed during Twitch staging".into());}
+    eprintln!("Synthetic Twitch binding CPU/GPU staging test: OK");
 
     let frame=live.prepare(1.,Default::default())?;
     if (frame.points[0].x-baseline.points[0].x).abs()>0.0001 || original.raw()!=&raw{return Err("live scene changed during staging".into());}
