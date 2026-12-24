@@ -29,7 +29,13 @@ impl StagedScene {
     /// with these base changes, and separately guard all live input/state epochs.
     /// This operation does not commit the mask cache or publish a GPU frame.
     pub fn render_frame(&self,source_scene:&StaticProject,visibility:&crate::preview_visibility::PreviewVisibility,frame:&rig_core::Frame)->Result<StagedFrame,String> {
-        let visibility=visibility.remap(source_scene,&self.scene,&self.inspection)?;
+        self.render_frame_with_selection(source_scene,visibility,frame,None)
+    }
+    /// `None` preserves current selection; `Some(None)` clears it; `Some(Some`
+    /// restores a history ID. This only changes the isolated candidate.
+    pub(crate) fn render_frame_with_selection(&self,source_scene:&StaticProject,visibility:&crate::preview_visibility::PreviewVisibility,frame:&rig_core::Frame,selection:Option<Option<&str>>)->Result<StagedFrame,String> {
+        let mut visibility=visibility.remap(source_scene,&self.scene,&self.inspection)?;
+        if let Some(id)=selection {visibility.restore_selection(&self.scene,id)?;}
         if !frame.diagnostics.is_empty() {return Err(format!("animation diagnostics: {}",frame.diagnostics.join("; ")));}
         let mut points=crate::animated_scene::evaluate(&self.scene,&self.inspection,&self.meshes,frame)?;
         visibility.apply(&self.scene,&mut points)?;

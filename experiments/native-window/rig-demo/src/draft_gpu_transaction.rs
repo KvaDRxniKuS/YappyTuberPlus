@@ -72,6 +72,7 @@ impl<'scene> HostBoundEdit<'scene> {
         let snapshot=host.snapshot();let edit=playback.begin_speculative_edit(revision,stage)?;
         Ok(Self{edit,host:snapshot,revision})
     }
+    pub fn with_selection(mut self,selected:Option<&str>)->Self{self.edit=self.edit.with_selection(selected);self}
     pub fn prepare(self,host:&HostEpoch,playback:&ProjectPlayback,now:f64,inputs:rig_core::InputValues)->Result<HostBoundCandidate<'scene>,String>{
         if !self.host.is_current(host){return Err("stale host candidate".into());}
         let frame=self.edit.render(playback,self.revision,now,inputs)?;
@@ -118,6 +119,9 @@ impl<'scene> HistoryBoundEdit<'scene>{
         if !stage.is_current(draft,revision){return Err("stale draft candidate".into());}
         let edit=HostBoundEdit::begin(host,playback,revision,stage.scene())?;Ok(Self{stage,edit,revision})
     }
+    /// Override only the candidate's selection; callers must guard the source
+    /// and target history and install them together after GPU publication.
+    pub fn with_selection(mut self,selected:Option<&str>)->Self{self.edit=self.edit.with_selection(selected);self}
     pub fn prepare(self,draft:&crate::project_properties::Draft,host:&HostEpoch,playback:&ProjectPlayback,now:f64,inputs:rig_core::InputValues)->Result<HistoryBoundCandidate<'scene>,String>{
         if !self.stage.is_current(draft,self.revision){return Err("stale draft candidate".into());}
         let bound=self.edit.prepare(host,playback,now,inputs)?;
@@ -236,6 +240,20 @@ impl<B:GpuCommitter> HistoryBoundPending<'_,'_,B>{
     assert_eq!(draft.raw()["objects"][0]["base"]["x"],x+5.);let (draw,order)=gpu.active.unwrap();assert_eq!(draw,published.payload.draws().as_ptr());assert_eq!(order,published.payload.order().as_ptr());
     let next=live.prepare(2.,Default::default()).unwrap();assert!((next.points[0].x-baseline.points[0].x-5.).abs()<1e-5);assert!(draft.undo().unwrap());assert_eq!(draft.raw(),&raw);
     gpu.active=None;drop(published);assert_eq!(original.raw(),&raw);
+ }
+ #[test] fn staged_selection_and_frame_publish_together_or_not_at_all(){
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut a=raw["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["base"]["x"]=0.into();a["script"]="y = time".into();let mut b=a.clone();b["id"]="other_object".into();raw["objects"]=serde_json::json!([a,b]);
+    let bytes=serde_json::to_vec(&raw).unwrap();let original=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());
+    let a=raw["objects"][0]["id"].as_str().unwrap();let b="other_object";let bi=scene.draw_ids.iter().position(|id|id==b).unwrap();let mut live=ProjectPlayback::new(scene,original.clone()).unwrap();assert!(live.preview_visibility().select_index(bi));live.prepare(0.,Default::default()).unwrap();
+    let mut draft=Draft::new(&raw).unwrap();let stage=draft_scene_stage::prepare_action(7,&original,&draft,draft_scene_stage::DraftAction::Set{id:a,field:Field::X,value:5.},None).unwrap().unwrap();let host=HostEpoch::new();let mut gpu=CommitFake{pending:false,fail:true,aborted:0,commits:0,active:None};
+    let edit=HistoryBoundEdit::begin(&stage,&draft,7,&host,&mut live).unwrap().with_selection(Some("missing"));assert!(edit.prepare(&draft,&host,&live,1.,Default::default()).is_err());assert_eq!(gpu.commits,0);assert_eq!(live.selected_id(),Some(b));
+    let edit=HistoryBoundEdit::begin(&stage,&draft,7,&host,&mut live).unwrap().with_selection(Some(a));let candidate=edit.prepare(&draft,&host,&live,1.,Default::default()).unwrap();assert_eq!(candidate.bound.candidate.frame().selection.as_ref().map(|s|s.0.as_str()),Some(a));assert_eq!(live.selected_id(),Some(b));
+    let pending=candidate.stage_gpu(&draft,&live,&host,8,2,&mut gpu).unwrap();assert!(unsafe{pending.publish(&mut draft,&mut live,7,&host)}.is_err());assert_eq!(live.selected_id(),Some(b));assert_eq!(draft.raw(),&raw);
+    gpu.fail=false;let edit=HistoryBoundEdit::begin(&stage,&draft,7,&host,&mut live).unwrap().with_selection(Some(a));let candidate=edit.prepare(&draft,&host,&live,1.,Default::default()).unwrap();let pending=candidate.stage_gpu(&draft,&live,&host,9,3,&mut gpu).unwrap();let published=unsafe{pending.publish(&mut draft,&mut live,7,&host)}.unwrap();
+    assert_eq!(live.selected_id(),Some(a));assert_eq!(published.frame.selection.as_ref().map(|s|s.0.as_str()),Some(a));assert_eq!(live.prepare(1.1,Default::default()).unwrap().selection.as_ref().map(|s|s.0.as_str()),Some(a));
+    let undo=draft_scene_stage::prepare_action(9,live.inspection(),&draft,draft_scene_stage::DraftAction::Undo,None).unwrap().unwrap();let edit=HistoryBoundEdit::begin(&undo,&draft,9,&host,&mut live).unwrap().with_selection(None);let candidate=edit.prepare(&draft,&host,&live,2.,Default::default()).unwrap();assert!(candidate.bound.candidate.frame().selection.is_none());assert_eq!(live.selected_id(),Some(a));
+    let pending=candidate.stage_gpu(&draft,&live,&host,10,4,&mut gpu).unwrap();let undone=unsafe{pending.publish(&mut draft,&mut live,9,&host)}.unwrap();assert!(live.selected_id().is_none());assert!(undone.frame.selection.is_none());assert_eq!(draft.raw(),&raw);gpu.active=None;drop(published);drop(undone);
  }
  #[test] fn history_bound_staging_rejects_aba_at_each_step_and_aborts_pending(){
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();

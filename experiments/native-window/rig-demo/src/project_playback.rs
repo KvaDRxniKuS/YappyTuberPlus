@@ -16,11 +16,11 @@ impl PlaybackGuard<'_> {
     }
 }
 /// A separate rig prepared from the live state; never publishes or mutates it.
-pub struct SpeculativeEdit<'a> {guard:PlaybackGuard<'a>,motion:ProjectMotion}
+pub struct SpeculativeEdit<'a> {guard:PlaybackGuard<'a>,motion:ProjectMotion,selection_override:Option<Option<String>>}
 /// A speculative result remains bound to its live source and exact scene.
-pub struct SpeculativeFrame<'a> {guard:PlaybackGuard<'a>,frame:crate::draft_scene_stage::StagedFrame,next_motion:ProjectMotion,next_adapters:AdvancedAdapters,now:f64}
+pub struct SpeculativeFrame<'a> {guard:PlaybackGuard<'a>,frame:crate::draft_scene_stage::StagedFrame,next_motion:ProjectMotion,next_adapters:AdvancedAdapters,now:f64,selection_override:Option<Option<String>>}
 /// Owner for arrays borrowed by GPU staging and later by the active surfaces.
-pub struct GuardedGpuPayload<'a> {guard:PlaybackGuard<'a>,payload:crate::draft_gpu_payload::GpuPayload,next_motion:ProjectMotion,next_adapters:AdvancedAdapters,now:f64}
+pub struct GuardedGpuPayload<'a> {guard:PlaybackGuard<'a>,payload:crate::draft_gpu_payload::GpuPayload,next_motion:ProjectMotion,next_adapters:AdvancedAdapters,now:f64,selection_override:Option<Option<String>>}
 /// All fallible CPU preparation is complete, but no publication is performed.
 /// The GPU, external input queues, wall time and window set need separate guards.
 pub struct PreparedCpuCandidate<'a> {guard:PlaybackGuard<'a>,gpu:crate::draft_gpu_payload::GpuPayload,cpu:PreparedCpu}
@@ -60,7 +60,8 @@ impl<'a> GuardedGpuPayload<'a> {
     pub fn prepare_cpu(self,playback:&ProjectPlayback,revision:u64)->Result<PreparedCpuCandidate<'a>,String>{
         if !self.guard.matches(playback,revision){return Err("stale playback candidate".into());}
         let scene=self.payload.scene_owner();let inspection=self.guard.stage.inspection.clone();
-        let visibility=playback.visibility.remap(&playback.scene,&scene,&inspection)?;
+        let mut visibility=playback.visibility.remap(&playback.scene,&scene,&inspection)?;
+        if let Some(id)=self.selection_override.as_ref(){visibility.restore_selection(&scene,id.as_deref())?;}
         let meshes=AnimatedMeshes::compile(&inspection)?;let order=AnimatedOrder::compile(&scene,&inspection)?;
         let mut masks=AnimatedMasks::compile(&scene,&inspection)?;
         masks.commit(self.payload.mask_updates().to_vec())?;
@@ -73,6 +74,9 @@ impl<'a> GuardedGpuPayload<'a> {
 
 impl<'a> SpeculativeEdit<'a> {
     pub fn is_current(&self,playback:&ProjectPlayback,revision:u64)->bool{self.guard.matches(playback,revision)}
+    /// Restore a single history selection only inside the prepared candidate.
+    /// The host must guard selection/history and publish it with this frame.
+    pub fn with_selection(mut self,selected:Option<&str>)->Self{self.selection_override=Some(selected.map(str::to_owned));self}
     /// Resolve the same next-tick adapter inputs on independent snapshots.
     /// The caller still supplies the same external inputs and time that would be
     /// given to prepare; unconsumed host queues and wall time need their own
@@ -81,8 +85,8 @@ impl<'a> SpeculativeEdit<'a> {
         if !self.guard.matches(playback,revision){return Err("stale playback candidate".into());}
         let (inputs,next_adapters)=playback.speculative_inputs(now,inputs)?;
         let frame=self.motion.tick(now,inputs)?;
-        let frame=self.guard.stage.render_frame(&playback.scene,&playback.visibility,&frame)?;
-        Ok(SpeculativeFrame{guard:self.guard,frame,next_motion:self.motion,next_adapters,now})
+        let frame=self.guard.stage.render_frame_with_selection(&playback.scene,&playback.visibility,&frame,self.selection_override.as_ref().map(|v|v.as_deref()))?;
+        Ok(SpeculativeFrame{guard:self.guard,frame,next_motion:self.motion,next_adapters,now,selection_override:self.selection_override})
     }
 }
 impl<'a> SpeculativeFrame<'a> {
@@ -92,7 +96,7 @@ impl<'a> SpeculativeFrame<'a> {
     /// before any GPU commit; the host must also guard time/queues/windows.
     pub fn into_gpu_payload(self)->Result<GuardedGpuPayload<'a>,String>{
         let payload=crate::draft_gpu_payload::GpuPayload::build(self.guard.stage,self.frame)?;
-        Ok(GuardedGpuPayload{guard:self.guard,payload,next_motion:self.next_motion,next_adapters:self.next_adapters,now:self.now})
+        Ok(GuardedGpuPayload{guard:self.guard,payload,next_motion:self.next_motion,next_adapters:self.next_adapters,now:self.now,selection_override:self.selection_override})
     }
 }
 
@@ -161,7 +165,7 @@ impl ProjectPlayback {
         if let Some(layer)=&stage.layer_change {motion.compare_and_update_literal_layer(layer)?;}
         if let Some(binding)=&stage.input_binding {motion.compare_and_update_input_binding(binding)?;}
         let token=self.speculation.get_or_insert_with(||Rc::new(())).clone();
-        Ok(SpeculativeEdit{guard:PlaybackGuard{token,revision,stage},motion})
+        Ok(SpeculativeEdit{guard:PlaybackGuard{token,revision,stage},motion,selection_override:None})
     }
     /// Mirrors prepare's input order, without advancing live adapter state.
     /// Pending external packets are not part of this snapshot.
