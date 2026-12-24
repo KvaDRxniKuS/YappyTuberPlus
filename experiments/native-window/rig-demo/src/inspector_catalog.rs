@@ -61,3 +61,57 @@ pub fn build(module_inputs:Vec<Item>,global_script:&str,objects:&[(String,String
     assert!(local_names(&"x".repeat(1_000_001)).is_err());
  }
 }
+
+/// Catalog extracted from an inspected project. Unsupported or unrecognized
+/// modules are reported individually: a partial list must never look complete.
+/// Names describe presentation, not whether the runtime can bind that input.
+pub struct ProjectCatalog { pub groups:Vec<Group>, pub omitted_modules:Vec<String> }
+impl ProjectCatalog {
+    pub fn from_inspection(inspection:&crate::project_inspect::Inspection)->Result<Self,String>{
+        let raw=inspection.raw();
+        let modules=raw.get("modules").and_then(|v|v.as_array()).ok_or("project modules are not an array")?;
+        if modules.len()>1024{return Err("too many modules".into());}
+        let objects=raw.get("objects").and_then(|v|v.as_array()).ok_or("project objects are not an array")?;
+        if objects.len()>10000{return Err("too many objects".into());}
+        let globals=raw.get("globals").and_then(|v|v.as_str()).ok_or("project globals are not a string")?;
+        let mut module_inputs=Vec::new();let mut omitted_modules=Vec::new();
+        for (index,module) in modules.iter().enumerate(){
+            match crate::inspector_module_inputs::enumerate(std::slice::from_ref(module)){
+                Ok(result)=>{module_inputs.extend(result.items);omitted_modules.extend(result.unsupported);},
+                Err(reason)=>omitted_modules.push(format!("module {}: {}",index+1,reason)),
+            }
+            if module_inputs.len()>10000{return Err("catalog too large".into());}
+        }
+        let mut scripts=Vec::with_capacity(objects.len());
+        for object in objects{
+            let id=object.get("id").and_then(|v|v.as_str()).ok_or("object id is not a string")?;
+            let script=object.get("script").and_then(|v|v.as_str()).ok_or("object script is not a string")?;
+            scripts.push((id.to_owned(),script.to_owned()));
+        }
+        let groups=build(module_inputs,globals,&scripts)?;
+        Ok(Self{groups,omitted_modules})
+    }
+}
+
+#[cfg(test)] mod project_tests {
+ use super::*;
+ fn inspect(raw:&serde_json::Value)->crate::project_inspect::Inspection{
+    let bytes=serde_json::to_vec(raw).unwrap();crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap()
+ }
+ #[test] fn project_catalog_uses_actual_project_and_reports_incomplete_modules(){
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    raw["objects"]=serde_json::json!([{"id":"sprite","script":"local = 1\nx = 2"}]);
+    raw["globals"]=serde_json::json!("speed = 1\nx = 3");
+    raw["modules"]=serde_json::json!([
+        {"type":"mouse","name":"mouse","enabled":false,"config":{}},
+        {"type":"physics","name":"physics","config":{"chains":[{"name":"не нормализовано","nodes":[]}]}},
+        {"type":"new_kind","name":"new","config":{}},
+        {"type":"twitch","name":"twitch","config":{"source":{"transport":"twitch","mapping":[{"input":"redeem","path":"$.event","label":"Награда"}]}}}
+    ]);
+    let before=raw.clone();let inspection=inspect(&raw);let catalog=ProjectCatalog::from_inspection(&inspection).unwrap();
+    assert_eq!(catalog.omitted_modules.len(),2);
+    let names:Vec<_>=catalog.groups.iter().flat_map(|g|g.items.iter().map(|i|i.name.as_str())).collect();
+    assert!(names.contains(&"mouse.x"));assert!(names.contains(&"twitch.redeem"));assert!(names.contains(&"speed"));assert!(names.contains(&"sprite.local"));assert!(!names.contains(&"sprite.x"));
+    assert_eq!(inspection.raw(),&before);assert_eq!(raw,before);
+ }
+}

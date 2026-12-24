@@ -96,3 +96,64 @@ impl GuardedPicker {
     let input=serde_json::from_value(serde_json::json!({"values":{"mouse.x":100.,"mouse.y":5.}})).unwrap();let candidate=playback.begin_speculative_edit(12,stage.scene()).unwrap().render(&playback,12,1.,input).unwrap().into_gpu_payload().unwrap().prepare_cpu(&playback,12).unwrap();assert!((candidate.frame().points[0].x-first.points[0].x-5.).abs()<1e-5);assert!((candidate.frame().points[0].y-first.points[0].y-1.).abs()<1e-5);assert_eq!(draft.raw(),&raw);assert_eq!(original.raw(),&raw);
  }
 }
+
+/// A project-derived picker snapshot for the future host. Every operation
+/// checks project JSON, revision, selected ID and the external catalog epoch;
+/// changes to live device availability still require host invalidation. This
+/// does not render a popup or publish a staged edit.
+pub struct ProjectPicker {
+    picker:GuardedPicker,source:crate::project_inspect::Inspection,revision:u64,selected:String,
+    omitted_modules:Vec<String>,
+}
+impl ProjectPicker {
+    pub fn begin(source:&crate::project_inspect::Inspection,revision:u64,selected:&str,epoch:&CatalogEpoch)->Result<Self,String>{
+        if revision==0{return Err("invalid project revision".into());}
+        let matches=source.raw().get("objects").and_then(|v|v.as_array()).ok_or("invalid project objects")?.iter()
+            .filter(|o|o.get("id").and_then(|v|v.as_str())==Some(selected)).count();
+        if matches!=1{return Err("selected object missing or ambiguous".into());}
+        let catalog=crate::inspector_catalog::ProjectCatalog::from_inspection(source)?;
+        Ok(Self{picker:GuardedPicker::new(catalog.groups,epoch)?,source:source.clone(),revision,selected:selected.into(),omitted_modules:catalog.omitted_modules})
+    }
+    fn check(&self,current:&crate::project_inspect::Inspection,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch)->Result<(),String>{
+        if self.revision!=revision||selected!=Some(self.selected.as_str())||self.source.raw()!=current.raw()||!self.picker.is_current(epoch){return Err("stale project picker".into());}Ok(())
+    }
+    pub fn omitted_modules(&self)->&[String]{&self.omitted_modules}
+    pub fn show(&mut self,current:&crate::project_inspect::Inspection,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch)->Result<(),String>{
+        self.check(current,revision,selected,epoch)?;self.picker.show(epoch)?;Ok(())
+    }
+    pub fn choices(&self,current:&crate::project_inspect::Inspection,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch)->Result<Vec<&Item>,String>{
+        self.check(current,revision,selected,epoch)?;Ok(self.picker.choices(epoch)?)
+    }
+    pub fn input_changed(&mut self,text:&str,current:&crate::project_inspect::Inspection,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch)->Result<(),String>{
+        self.check(current,revision,selected,epoch)?;self.picker.input_changed(text,epoch)?;Ok(())
+    }
+    pub fn search_changed(&mut self,text:&str,current:&crate::project_inspect::Inspection,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch)->Result<(),String>{
+        self.check(current,revision,selected,epoch)?;self.picker.search_changed(text,epoch)?;Ok(())
+    }
+    pub fn set_category(&mut self,category:Option<Category>,current:&crate::project_inspect::Inspection,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch)->Result<(),String>{
+        self.check(current,revision,selected,epoch)?;self.picker.set_category(category,epoch)?;Ok(())
+    }
+    pub fn arrow(&mut self,down:bool,current:&crate::project_inspect::Inspection,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch)->Result<(),String>{
+        self.check(current,revision,selected,epoch)?;self.picker.arrow(down,epoch)?;Ok(())
+    }
+    pub fn stage_choice(&mut self,index:usize,edit:&mut crate::inspector_edit::InspectorEdit,current:&crate::project_inspect::Inspection,draft:&crate::project_properties::Draft,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch,path:Option<&std::path::Path>)->Result<Option<crate::draft_scene_stage::StagedDraft>,String>{
+        self.check(current,revision,selected,epoch)?;self.picker.stage_choice(index,epoch,edit,current,draft,revision,selected,path)
+    }
+}
+
+#[cfg(test)] mod project_picker_tests {
+ use super::*;
+ fn inspect(raw:&serde_json::Value)->crate::project_inspect::Inspection{let bytes=serde_json::to_vec(raw).unwrap();crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap()}
+ #[test] fn project_picker_invalidates_on_project_selection_revision_and_catalog_change(){
+    let raw:serde_json::Value=serde_json::json!({"version":9,"globals":"speed = 1","modules":[{"type":"mouse","name":"mouse","config":{}}],"objects":[{"id":"one","script":"local = 1"},{"id":"two","script":"other = 1"}]});
+    let source=inspect(&raw);let mut epoch=CatalogEpoch::new();let mut picker=ProjectPicker::begin(&source,4,"one",&epoch).unwrap();
+    assert!(picker.omitted_modules().is_empty());picker.show(&source,4,Some("one"),&epoch).unwrap();
+    assert!(picker.choices(&source,4,Some("one"),&epoch).unwrap().iter().any(|i|i.name=="mouse.x"));
+    assert!(picker.choices(&source,5,Some("one"),&epoch).is_err());assert!(picker.choices(&source,4,Some("two"),&epoch).is_err());
+    let mut changed=raw.clone();changed["objects"][1]["script"]=serde_json::json!("changed = 1");
+    assert!(picker.choices(&inspect(&changed),4,Some("one"),&epoch).is_err());
+    epoch.invalidate();assert!(picker.choices(&source,4,Some("one"),&epoch).is_err());
+    assert!(ProjectPicker::begin(&source,4,"missing",&epoch).is_err());
+    let mut duplicate=raw.clone();duplicate["objects"][1]["id"]=serde_json::json!("one");assert!(ProjectPicker::begin(&inspect(&duplicate),4,"one",&epoch).is_err());
+ }
+}
