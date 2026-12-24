@@ -18,6 +18,10 @@ impl Drop for Host {fn drop(&mut self){unsafe{host_close()}}}
 // draw/order arrays that a committed GPU scene borrows. This guard owns both
 // on every success/error path and is for the standalone diagnostic only.
 struct ActiveGpu<'a> {_host:Host,payload:GuardedGpuPayload<'a>}
+// The host closes first on every return path, then both generations of GPU
+// buffer owners are released. This is a diagnostic, not application lifecycle.
+struct ActivePublication<'a>{_prior:ActiveGpu<'a>,published:native_window_rig_demo::draft_gpu_transaction::PublishedGpu}
+
 fn initialize_view(id:u32,scene:&StaticProject)->Result<(),String>{
     let images:Vec<_>=scene.images.iter().map(|x|ImageInput{rgba:x.rgba.as_ptr(),width:x.width,height:x.height}).collect();
     let ic=u32::try_from(images.len()).map_err(|_|"too many images")?;let dc=u32::try_from(scene.draws.len()).map_err(|_|"too many draws")?;
@@ -201,6 +205,25 @@ fn run()->Result<(),String>{
     if unsafe{host_project_gpu_pending(token)}==0{return Err("commit token missing".into());}
     if unsafe{host_commit_project_gpu(token)}==0{return Err("GPU commit failed".into());}
     if unsafe{host_project_gpu_pending(token)}!=0 || unsafe{host_commit_project_gpu(token)}!=0{return Err("commit token was reused".into());}
+    // Coordinated CPU/history/GPU publication against four real windows.
+    // The source is synthetic; input queues/device loss/async errors remain
+    // outside this diagnostic. All ownership is retained until host_close.
+    let mut published_playback=ProjectPlayback::new(scene.clone(),inspect()?)?;
+    let published_baseline=published_playback.prepare(0.,Default::default())?;
+    let mut published_draft=Draft::new(&raw)?;
+    let history=draft_scene_stage::prepare_action(40,&original,&published_draft,draft_scene_stage::DraftAction::Set{id,field:Field::X,value:x+5.},None)?.ok_or("no publication history")?;
+    let edit=HistoryBoundEdit::begin(&history,&published_draft,40,&epoch,&mut published_playback)?;
+    let candidate=edit.prepare(&published_draft,&epoch,&published_playback,1.,Default::default())?;
+    let pending=candidate.stage_gpu(&published_draft,&published_playback,&epoch,5,5,&mut gpu)?;
+    // SAFETY: this diagnostic runs on the SDL event thread without re-entry;
+    // no event processing occurs during the commit, and ActivePublication
+    // keeps the exact draw/order owner alive until all surfaces have closed.
+    let published=unsafe{pending.publish(&mut published_draft,&mut published_playback,40,&epoch)}?;
+    let committed=ActivePublication{_prior:active,published};
+    if (committed.published.frame.points[0].x-published_baseline.points[0].x-5.).abs()>0.0001 ||
+       published_draft.raw()["objects"][0]["base"]["x"].as_f64()!=Some(x+5.) {return Err("CPU/history publication mismatch".into());}
+    let next=published_playback.prepare(2.,Default::default())?;
+    if (next.points[0].x-published_baseline.points[0].x-5.).abs()>0.0001{return Err("published playback did not retain edit".into());}
     // Three empty UI vertices keep the scene path active; readback and
     // asynchronous GPU errors remain outside this diagnostic's coverage.
     let ui=[0f32;24];for id in [a,b,c,d] {
@@ -212,6 +235,7 @@ fn run()->Result<(),String>{
         if !presented{return Err("committed window timed out".into());}
     }
     if original.raw()!=&raw{return Err("project changed during GPU commit diagnostic".into());}
+    eprintln!("Guarded CPU/history and four-window GPU publication: OK");
     eprintln!("Rust SDL GPU commit and four-window draw test: OK");Ok(())
 }
 fn run_offscreen_guard_test()->Result<(),String>{
