@@ -1,0 +1,82 @@
+[
+  {
+    "script": "a = 1\nb=2\na=3",
+    "names": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "script": "x=1\nrotation=0\nsizeX=1\ntime=5\nstate=1\nlocal = 3",
+    "names": [
+      "local"
+    ]
+  },
+  {
+    "script": "// comment = 2\na = \"{not block}\"\non event {\ninside = 1\n}\nafter=2",
+    "names": [
+      "a",
+      "after"
+    ]
+  },
+  {
+    "script": "str = 'he\\'llo' // hi\nother = 4",
+    "names": [
+      "str",
+      "other"
+    ]
+  },
+  {
+    "script": "a == 1\nb != 2\nc = 3",
+    "names": [
+      "c"
+    ]
+  },
+  {
+    "script": "x_behaviour=2\ntext=\"x\"\nfoo_bar = 1",
+    "names": [
+      "foo_bar"
+    ]
+  },
+  {
+    "script": "event go() {\n x = 1\n}\nlocal=4",
+    "names": [
+      "local"
+    ]
+  },
+  {
+    "script": "}\nname=2\n{\nskip=3\n}\nend=4",
+    "names": [
+      "name",
+      "end"
+    ]
+  },
+  {
+    "script": "a = 1 // {\nb = 2",
+    "names": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "script": "one = \"str }\"\ntwo=2",
+    "names": [
+      "one",
+      "two"
+    ]
+  },
+  {
+    "script": "a=1\n/* block */\nx=2\nend=3",
+    "names": [
+      "a",
+      "end"
+    ]
+  },
+  {
+    "script": "_a=1\n ABC_2 = 2\n2bad = 3\nbad.name = 4",
+    "names": [
+      "_a",
+      "ABC_2"
+    ]
+  }
+]

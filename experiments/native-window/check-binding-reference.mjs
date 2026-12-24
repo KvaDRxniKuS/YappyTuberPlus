@@ -12,12 +12,22 @@ const root=process.cwd(),temp=path.join(root,'.cache','binding-reference-js');
 const target=path.join(root,'experiments/native-window/rig-demo/tests/fixtures/base_binding_reference.json');
 await mkdir(temp,{recursive:true});
 try {
-  for(const name of ['scalarValue','scripts','baseBindings','parameterSearch']) {
+  for(const name of ['scalarValue','scripts','baseBindings','parameterSearch','scriptNames','visibility','rename']) {
     const source=await readFile(path.join(root,'src/engine',`${name}.ts`),'utf8');
     const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText
-      .replaceAll("'./scalarValue'","'./scalarValue.mjs'").replaceAll("'./scripts'","'./scripts.mjs'");
+      .replaceAll("'./scalarValue'","'./scalarValue.mjs'").replaceAll("'./scripts'","'./scripts.mjs'")
+      .replaceAll('"./scripts"','"./scripts.mjs"').replaceAll('"./scriptNames"','"./scriptNames.mjs"').replaceAll('"./visibility"','"./visibility.mjs"');
     await writeFile(path.join(temp,`${name}.mjs`),js);
   }
+  const {localNames}=await import(pathToFileURL(path.join(temp,'rename.mjs')));
+  const scripts=['a = 1\nb=2\na=3','x=1\nrotation=0\nsizeX=1\ntime=5\nstate=1\nlocal = 3',
+    '// comment = 2\na = "{not block}"\non event {\ninside = 1\n}\nafter=2',
+    'str = \'he\\\'llo\' // hi\nother = 4','a == 1\nb != 2\nc = 3','x_behaviour=2\ntext="x"\nfoo_bar = 1',
+    'event go() {\n x = 1\n}\nlocal=4','}\nname=2\n{\nskip=3\n}\nend=4','a = 1 // {\nb = 2',
+    'one = \"str }\"\ntwo=2','a=1\n/* block */\nx=2\nend=3','_a=1\n ABC_2 = 2\n2bad = 3\nbad.name = 4'];
+  const namesText=JSON.stringify(scripts.map(script=>({script,names:localNames(script)})),null,2)+'\n';
+  const namesTarget=path.join(root,'experiments/native-window/rig-demo/tests/fixtures/inspector_names_reference.json');
+  if(process.argv.includes('--check')){if((await readFile(namesTarget,'utf8')).replaceAll('\r\n','\n')!==namesText)throw new Error('inspector names reference differs');}else await writeFile(namesTarget,namesText);
   const {searchParameters}=await import(pathToFileURL(path.join(temp,'parameterSearch.mjs')));
   const groups=[{title:'входы',category:'modules',items:[{name:'mouse.x',note:'Мышь X'},{name:'mouse.y',note:'Мышь Y'},{name:'mic.talking',note:'Голос'},{name:'same',note:'первая'}]},
     {title:'глобальные',items:[{name:'global_speed',note:'скорость'},{name:'same',note:'уникальная заметка'}]},
