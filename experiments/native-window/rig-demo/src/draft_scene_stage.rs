@@ -8,6 +8,7 @@ pub struct StagedScene {
     revision:u64,
     pub changes:Vec<BaseChange>,
     pub layer_change:Option<rig_core::instances::LiteralLayerChange>,
+    pub mouse_x_binding:Option<draft_rig_bridge::MouseXBindingChange>,
     pub inspection:Inspection,
     pub scene:Rc<StaticProject>,
     pub meshes:AnimatedMeshes,
@@ -40,9 +41,11 @@ impl StagedScene {
     /// Project revisions must be unique for every replacement, including a
     /// reopen of identical content; equal poses alone cannot distinguish ABA.
     pub fn matches_source(&self,current_revision:u64,current:&Inspection)->bool {
-        current_revision!=0 && current_revision==self.revision && match &self.layer_change {
-          Some(layer)=>draft_rig_bridge::plan_literal_layer(current.raw(),self.inspection.raw()).is_ok_and(|p|p==*layer),
-          None=>draft_rig_bridge::plan(current.raw(),self.inspection.raw()).is_ok_and(|p|p==self.changes),
+        current_revision!=0 && current_revision==self.revision && match (&self.layer_change,&self.mouse_x_binding) {
+          (Some(layer),None)=>draft_rig_bridge::plan_literal_layer(current.raw(),self.inspection.raw()).is_ok_and(|p|p==*layer),
+          (None,Some(binding))=>draft_rig_bridge::plan_mouse_x_binding(current.raw(),self.inspection.raw()).is_ok_and(|p|p==*binding),
+          (None,None)=>draft_rig_bridge::plan(current.raw(),self.inspection.raw()).is_ok_and(|p|p==self.changes),
+          _=>false,
         }
     }
 }
@@ -51,20 +54,22 @@ impl StagedScene {
 /// preserve clock/input state by itself; this function cannot publish anything.
 pub fn prepare(revision:u64,current:&Inspection,draft:&Draft,path:Option<&Path>)->Result<Option<StagedScene>,String> {
     if revision==0{return Err("invalid project revision".into());}
-    let (changes,layer_change)=match draft_rig_bridge::plan(current.raw(),draft.raw()) {
-        Ok(changes)=>(changes,None),
+    let (changes,layer_change,mouse_x_binding)=match draft_rig_bridge::plan(current.raw(),draft.raw()) {
+        Ok(changes)=>(changes,None,None),
         Err(base_error)=>match draft_rig_bridge::plan_literal_layer(current.raw(),draft.raw()) {
-            Ok(layer)=>(Vec::new(),Some(layer)),Err(_)=>return Err(base_error),
+            Ok(layer)=>(Vec::new(),Some(layer),None),Err(_)=>match draft_rig_bridge::plan_mouse_x_binding(current.raw(),draft.raw()) {
+                Ok(binding)=>(Vec::new(),None,Some(binding)),Err(_)=>return Err(base_error),
+            },
         },
     };
-    if changes.is_empty() && layer_change.is_none(){return Ok(None);}
+    if changes.is_empty() && layer_change.is_none() && mouse_x_binding.is_none(){return Ok(None);}
     let json=serde_json::to_vec(draft.raw()).map_err(|e|format!("draft JSON: {e}"))?;
     let inspection=crate::project_inspect::inspect_reader(json.as_slice()).map_err(|e|format!("draft inspection: {e:?}"))?;
     let scene=Rc::new(crate::static_project::from_inspection_at(&inspection,path)?);
     let meshes=AnimatedMeshes::compile(&inspection)?;
     let masks=AnimatedMasks::compile(&scene,&inspection)?;
     let order=AnimatedOrder::compile(&scene,&inspection)?;
-    Ok(Some(StagedScene{revision,changes,layer_change,inspection,scene,meshes,masks,order}))
+    Ok(Some(StagedScene{revision,changes,layer_change,mouse_x_binding,inspection,scene,meshes,masks,order}))
 }
 /// A proposed history transition and its CPU scene, both isolated from the
 /// caller. They must be published together only after all future CPU/GPU and
@@ -82,7 +87,7 @@ impl StagedDraft {
         if !self.is_current(source,revision){return Err("stale draft candidate".into());}Ok(self.draft)
     }
 }
-pub enum DraftAction<'a> {Set {id:&'a str,field:crate::project_properties::Field,value:f64},Undo,Redo}
+pub enum DraftAction<'a> {Set {id:&'a str,field:crate::project_properties::Field,value:f64},SetBinding {id:&'a str,field:crate::project_properties::BindingField,source:&'a str},Undo,Redo}
 /// Stage a single draft operation without changing the input draft or its undo
 /// and redo stacks. A history operation is meaningful only against the exact
 /// project currently represented by the draft; refuse stale/divergent input.
@@ -92,6 +97,7 @@ pub fn prepare_action(revision:u64,current:&Inspection,draft:&Draft,action:Draft
     let source_history=draft.checkpoint();let mut next=draft.clone();
     let changed=match action {
         DraftAction::Set{id,field,value}=>next.set(id,field,value),
+        DraftAction::SetBinding{id,field,source}=>next.set_binding(id,field,source),
         DraftAction::Undo=>next.undo(),DraftAction::Redo=>next.redo(),
     }.map_err(str::to_owned)?;
     if !changed{return Ok(None);}

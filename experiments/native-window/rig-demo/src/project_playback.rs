@@ -151,6 +151,7 @@ impl ProjectPlayback {
         if !stage.matches_source(revision,&self.inspection){return Err("stale project candidate".into());}
         let mut motion=self.motion.fork()?;motion.compare_and_update_bases(&stage.changes)?;
         if let Some(layer)=&stage.layer_change {motion.compare_and_update_literal_layer(layer)?;}
+        if let Some(binding)=&stage.mouse_x_binding {motion.compare_and_add_mouse_x_binding(binding)?;}
         let token=self.speculation.get_or_insert_with(||Rc::new(())).clone();
         Ok(SpeculativeEdit{guard:PlaybackGuard{token,revision,stage},motion})
     }
@@ -412,6 +413,27 @@ impl ProjectPlayback {
         assert_eq!(live.inspection.raw(),draft.raw());assert_eq!(live.last_time,Some(step as f64));
     }
     assert_eq!(original.raw(),&raw);assert_eq!(raw["objects"][0]["script"],"y = time\nlayer = 0");
+ }
+ /// The only currently supported binding handoff is a test-only CPU model.
+ /// It does not publish to SDL/GPU or make the source project writable.
+ #[test] fn simulated_mouse_binding_fork_preserves_animation_and_visibility(){
+    use crate::{draft_scene_stage::{self,DraftAction},project_properties::{Draft,BindingField}};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="".into();raw["objects"]=serde_json::json!([sprite]);
+    let data=serde_json::to_vec(&raw).unwrap();let inspect=||crate::project_inspect::inspect_reader(data.as_slice()).unwrap();let original=inspect();
+    let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=ProjectPlayback::new(scene,inspect()).unwrap();
+    live.preview_visibility().select_index(0);live.preview_visibility().toggle_index(0);let first=live.prepare(0.,Default::default()).unwrap();
+    let id=raw["objects"][0]["id"].as_str().unwrap();let x=raw["objects"][0]["base"]["x"].as_f64().unwrap();let mut draft=Draft::new(&raw).unwrap();
+    let staged=draft_scene_stage::prepare_action(18,&original,&draft,DraftAction::SetBinding{id,field:BindingField::X,source:"mouse.x"},None).unwrap().unwrap();
+    assert!(staged.scene().mouse_x_binding.is_some());let mut input=InputValues::default();input.values.insert("mouse.x".into(),x+12.);
+    let frame=live.begin_speculative_edit(18,staged.scene()).unwrap().render(&live,18,1.,input.clone()).unwrap();
+    assert!((frame.frame().points[0].x-first.points[0].x-12.).abs()<1e-5);assert_eq!(frame.frame().points[0].color[3],0.);assert_eq!(frame.frame().selection.as_ref().unwrap().0,id);
+    let candidate=frame.into_gpu_payload().unwrap().prepare_cpu(&live,18).unwrap();assert!(candidate.is_current(&live,18));assert!(staged.is_current(&draft,18));
+    let (_gpu,frame)=apply_cpu_for_test(candidate,&mut live,18).unwrap();draft=staged.into_draft(&draft,18).unwrap();assert_eq!(draft.raw(),live.inspection.raw());assert_eq!(draft.raw()["objects"][0]["script"],"");assert_eq!(draft.raw()["objects"][0]["baseBindings"]["x"],"mouse.x");
+    assert_eq!(live.last_time,Some(1.));input.values.insert("mouse.x".into(),x+15.);let next=live.prepare(2.,input).unwrap();assert!((next.points[0].x-frame.points[0].x-3.).abs()<1e-5);assert_eq!(next.points[0].color[3],0.);assert_eq!(next.selection.as_ref().unwrap().0,id);
+    // Removing a binding is not implemented on the existing rig; attempting
+    // staged undo must fail without advancing either history or playback.
+    assert!(draft_scene_stage::prepare_action(19,&live.inspection,&draft,DraftAction::Undo,None).is_err());assert_eq!(draft.raw(),live.inspection.raw());assert_eq!(original.raw(),&raw);
  }
  #[test] fn simulated_cpu_handoff_continues_clock_visibility_and_mask_cache(){
     use crate::{draft_scene_stage,project_properties::{Draft,Field}};
