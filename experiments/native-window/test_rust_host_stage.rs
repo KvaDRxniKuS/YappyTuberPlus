@@ -57,20 +57,22 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
     // History-aware preflight through the real SDL host and fake GPU. A draft
     // can return to identical JSON after undo while retaining different redo
     // history; such an ABA candidate must not reach or remain current on GPU.
-    let source_draft=Draft::new(&raw).unwrap();let staged_history=draft_scene_stage::prepare_action(3,&original,&source_draft,draft_scene_stage::DraftAction::Set{id,field:Field::X,value:x+5.},None).unwrap().unwrap();
+    let source_draft=Draft::new(&raw).unwrap();let text_value=format!("{}",x+5.);
+    assert!(draft_scene_stage::prepare_action(3,&original,&source_draft,draft_scene_stage::DraftAction::SetText{id,field:BindingField::X,text:"1 + 2"},None).is_err());assert_eq!(source_draft.raw(),&raw);
+    let staged_history=draft_scene_stage::prepare_action(3,&original,&source_draft,draft_scene_stage::DraftAction::SetText{id,field:BindingField::X,text:&text_value},None).unwrap().unwrap();
     let mut aba=source_draft.clone();aba.set(id,Field::X,x+1.).unwrap();aba.undo().unwrap();assert_eq!(aba.raw(),source_draft.raw());
     let start=unsafe{test_rust_stage_count()};assert!(HistoryBoundEdit::begin(&staged_history,&aba,3,&epoch,&mut live).is_err());assert_eq!(unsafe{test_rust_stage_count()},start);
     let edit=HistoryBoundEdit::begin(&staged_history,&source_draft,3,&epoch,&mut live).unwrap();let candidate=edit.prepare(&source_draft,&epoch,&live,1.,Default::default()).unwrap();
     assert!(candidate.stage_gpu(&aba,&live,&epoch,8,8,&mut gpu).is_err());assert_eq!(unsafe{test_rust_stage_count()},start);
     let edit=HistoryBoundEdit::begin(&staged_history,&source_draft,3,&epoch,&mut live).unwrap();let candidate=edit.prepare(&source_draft,&epoch,&live,1.,Default::default()).unwrap();
-    let pending=candidate.stage_gpu(&source_draft,&live,&epoch,8,8,&mut gpu).unwrap();assert!(pending.is_current(&source_draft,&live,3,&epoch));assert!(!pending.is_current(&aba,&live,3,&epoch));
+    let pending=candidate.stage_gpu(&source_draft,&live,&epoch,8,8,&mut gpu).unwrap();assert!(pending.is_current(&source_draft,&live,3,&epoch));assert!(!pending.is_current(&aba,&live,3,&epoch));assert!((pending.candidate().frame().points[0].x-first.points[0].x-5.).abs()<1e-5);
     drop(pending);assert_eq!(unsafe{test_rust_abort_count()},6);assert_eq!(source_draft.raw(),&raw);
     // Narrow real-rig binding through the SDL host and fake GPU. The extra
     // playback is independent; no CPU/GPU candidate can be committed here.
     let binding_raw=raw.clone();let binding_bytes=serde_json::to_vec(&binding_raw).unwrap();
     let binding_inspect=||native_window_rig_demo::project_inspect::inspect_reader(binding_bytes.as_slice()).unwrap();let binding_original=binding_inspect();
     let binding_scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&binding_original).unwrap());let mut binding_live=ProjectPlayback::new(binding_scene,binding_inspect()).unwrap();let baseline=binding_live.prepare(0.,Default::default()).unwrap();
-    let binding_draft=Draft::new(&binding_raw).unwrap();let binding_stage=draft_scene_stage::prepare_action(21,&binding_original,&binding_draft,draft_scene_stage::DraftAction::SetBinding{id,field:BindingField::X,source:"mouse.x"},None).unwrap().unwrap();
+    let binding_draft=Draft::new(&binding_raw).unwrap();let binding_stage=draft_scene_stage::prepare_action(21,&binding_original,&binding_draft,draft_scene_stage::DraftAction::SetText{id,field:BindingField::X,text:" mouse.x "},None).unwrap().unwrap();
     let inputs=serde_json::from_value(serde_json::json!({"values":{"mouse.x":x+5.}})).unwrap();
     let edit=HistoryBoundEdit::begin(&binding_stage,&binding_draft,21,&epoch,&mut binding_live).unwrap();let candidate=edit.prepare(&binding_draft,&epoch,&binding_live,1.,inputs).unwrap();
     let pending=candidate.stage_gpu(&binding_draft,&binding_live,&epoch,9,9,&mut gpu).unwrap();assert!(pending.is_current(&binding_draft,&binding_live,21,&epoch));
