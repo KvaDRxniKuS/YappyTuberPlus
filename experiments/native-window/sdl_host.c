@@ -391,6 +391,10 @@ int host_event(HostEvent *out,int timeout) {
         else if(e.key.keysym.sym==SDLK_RIGHT)out->kind=13;
         else if(e.key.keysym.sym==SDLK_BACKSPACE)out->kind=14;
         else if(e.key.keysym.sym==SDLK_DELETE)out->kind=15;
+        /* Reserved for a future text inspector: key repeats are ignored.
+         * They do not commit anything unless an explicit UI session handles them. */
+        else if(!e.key.repeat && (e.key.keysym.sym==SDLK_RETURN || e.key.keysym.sym==SDLK_KP_ENTER))out->kind=25;
+        else if(!e.key.repeat && e.key.keysym.sym==SDLK_ESCAPE)out->kind=26;
 #ifdef HOST_WGPU
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_F6)out->kind=16;
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_o && (e.key.keysym.mod & KMOD_CTRL))out->kind=17;

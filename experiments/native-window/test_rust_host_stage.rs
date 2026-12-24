@@ -5,10 +5,14 @@ use native_window_rig_demo::{draft_gpu_transaction::{PendingGpu,PendingPreparedG
 use std::rc::Rc;
 unsafe extern "C" {
     fn test_rust_host_start()->i32;fn test_rust_host_add()->u32;fn test_rust_host_end();
+    fn test_rust_push_inspector_key(enter:i32,repeat:i32)->i32;fn host_test_text(text:*const i8,editing:i32,start:i32,length:i32)->i32;fn host_event(event:*mut TestEvent,timeout:i32)->i32;
     fn test_rust_stage_fail(fail:i32);fn test_rust_stage_count()->i32;fn test_rust_abort_count()->i32;
     fn test_rust_window_count()->i32;fn test_rust_surface_count()->i32;
     fn host_commit_project_gpu(token:u64)->i32;fn test_rust_commit_fail(fail:i32);fn test_rust_commit_count()->i32;fn test_rust_active_valid()->i32;
 }
+#[repr(C)] #[derive(Default)]
+struct TestEvent {kind:i32,x:i32,y:i32,width:i32,height:i32,window_id:u32,text:[u8;32],start:i32,length:i32,shift:i32}
+fn next_kind(kind:i32)->TestEvent {for _ in 0..100 {let mut e=TestEvent::default();if unsafe{host_event(&mut e,100)}!=0 && e.kind==kind{return e;}}panic!("missing SDL event {kind}")}
 struct Host(bool);
 impl Host {fn close(&mut self){if self.0 {unsafe{test_rust_host_end()};self.0=false;}}}
 impl Drop for Host {fn drop(&mut self){self.close()}}
@@ -59,7 +63,15 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
     // history; such an ABA candidate must not reach or remain current on GPU.
     let source_draft=Draft::new(&raw).unwrap();let text_value=format!("{}",x+5.);
     assert!(draft_scene_stage::prepare_action(3,&original,&source_draft,draft_scene_stage::DraftAction::SetText{id,field:BindingField::X,text:"1 + 2"},None).is_err());assert_eq!(source_draft.raw(),&raw);
-    let staged_history=draft_scene_stage::prepare_action(3,&original,&source_draft,draft_scene_stage::DraftAction::SetText{id,field:BindingField::X,text:&text_value},None).unwrap().unwrap();
+    // Feed synthetic events through SDL's real queue/translation into the
+    // isolated session; this never wires it to the user-facing editor.
+    let mut session=native_window_rig_demo::inspector_edit::InspectorEdit::begin(3,&original,&source_draft,id,BindingField::X,"").unwrap();
+    let typed=std::ffi::CString::new(text_value).unwrap();assert_eq!(unsafe{host_test_text(typed.as_ptr(),0,0,0)},1);let event=next_kind(10);let end=event.text.iter().position(|&b|b==0).unwrap();session.text_mut().commit(std::str::from_utf8(&event.text[..end]).unwrap());
+    assert_eq!(unsafe{test_rust_push_inspector_key(1,0)},1);let event=next_kind(25);assert_ne!(event.window_id,0);
+    let staged_history=session.confirm(&original,&source_draft,3,Some(id),None).unwrap().unwrap();
+    let mut cancelled=native_window_rig_demo::inspector_edit::InspectorEdit::begin(3,&original,&source_draft,id,BindingField::X,"").unwrap();cancelled.text_mut().commit("9");assert_eq!(unsafe{test_rust_push_inspector_key(0,0)},1);let event=next_kind(26);assert_ne!(event.window_id,0);cancelled.cancel();assert_eq!(source_draft.raw(),&raw);
+    let mut composing=native_window_rig_demo::inspector_edit::InspectorEdit::begin(3,&original,&source_draft,id,BindingField::X,"").unwrap();let pre=std::ffi::CString::new("7").unwrap();assert_eq!(unsafe{host_test_text(pre.as_ptr(),1,0,1)},1);let event=next_kind(11);let end=event.text.iter().position(|&b|b==0).unwrap();composing.text_mut().preedit(std::str::from_utf8(&event.text[..end]).unwrap(),event.start,event.length);
+    assert_eq!(unsafe{test_rust_push_inspector_key(1,0)},1);next_kind(25);assert!(composing.confirm(&original,&source_draft,3,Some(id),None).is_err());
     let mut aba=source_draft.clone();aba.set(id,Field::X,x+1.).unwrap();aba.undo().unwrap();assert_eq!(aba.raw(),source_draft.raw());
     let start=unsafe{test_rust_stage_count()};assert!(HistoryBoundEdit::begin(&staged_history,&aba,3,&epoch,&mut live).is_err());assert_eq!(unsafe{test_rust_stage_count()},start);
     let edit=HistoryBoundEdit::begin(&staged_history,&source_draft,3,&epoch,&mut live).unwrap();let candidate=edit.prepare(&source_draft,&epoch,&live,1.,Default::default()).unwrap();
