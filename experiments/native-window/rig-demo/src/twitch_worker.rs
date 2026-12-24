@@ -176,6 +176,27 @@ fn spawn<S:Service>(service:S,config:Config)->TwitchWorker{
   let module=serde_json::json!({"config":{"source":{"transport":"twitch","mapping":[{"event":"channel.cheer"}]}}});let plan=TwitchPlan::compile(&module).unwrap();let fake=Fake{messages:VecDeque::new()};let worker=spawn(fake,Config{plan,channel:"test".into()});
   assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::AuthorizationCode(_)));worker.cancel();assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::Error(_)));
  }
+ #[test] fn live_worker_queue_stays_stable_during_snapshot(){
+  struct Controlled{messages:mpsc::Receiver<SocketMessage>,seen:mpsc::Sender<()>}
+  impl Service for Controlled {
+   type Token=();type Socket=();
+   fn challenge(&mut self,_:&[&str],now:f64)->Result<(String,DeviceFlow),String>{Ok(("ABCD-1234".into(),DeviceFlow::new("secret".into(),"ABCD-1234".into(),1.,30.,now).unwrap()))}
+   fn poll(&mut self,_:&str,_:&[&str])->Result<Auth<()>,String>{Ok(Auth::Authorized(()))}fn expires(&self,_:&())->u64{3600}fn refresh(&mut self,_:&())->Result<(),String>{Ok(())}
+   fn user(&mut self,_:&(),_:Option<&str>)->Result<String,String>{Ok("123".into())}fn open(&mut self,_:Option<&str>)->Result<(),String>{Ok(())}
+   fn receive(&mut self,_:&mut())->Result<SocketMessage,String>{let m=self.messages.recv_timeout(Duration::from_secs(3)).map_err(|_|"mock timeout")?;self.seen.send(()).map_err(|_|"mock closed")?;Ok(m)}
+   fn subscribe(&mut self,_:&(),_:&Value)->Result<String,String>{Ok("sub".into())}
+  }
+  let module=serde_json::json!({"config":{"source":{"transport":"twitch","mapping":[{"event":"channel.cheer"}]}}});let plan=TwitchPlan::compile(&module).unwrap();
+  let (messages,rx)=mpsc::channel();let (seen_tx,seen)=mpsc::channel();let worker=spawn(Controlled{messages:rx,seen:seen_tx},Config{plan,channel:"test".into()});
+  assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::AuthorizationCode(_)));
+  messages.send(text(serde_json::json!({"metadata":{"message_type":"session_welcome"},"payload":{"session":{"id":"session","keepalive_timeout_seconds":10}}}))).unwrap();seen.recv_timeout(Duration::from_secs(3)).unwrap();
+  assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::Live));
+  let guard=worker.freeze_queue();messages.send(text(serde_json::json!({"metadata":{"message_type":"notification","message_id":"m","subscription_type":"channel.cheer"},"payload":{"subscription":{"id":"sub","type":"channel.cheer"},"event":{"bits":5}}}))).unwrap();
+  seen.recv_timeout(Duration::from_secs(3)).unwrap();assert!(matches!(worker.try_recv(),Err(mpsc::TryRecvError::Empty)));drop(guard);
+  assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::Notification(_)));
+  let guard=worker.freeze_queue();messages.send(SocketMessage::Closed).unwrap();seen.recv_timeout(Duration::from_secs(3)).unwrap();assert!(matches!(worker.try_recv(),Err(mpsc::TryRecvError::Empty)));drop(guard);
+  assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::Error(_)));
+ }
  #[test] fn frozen_queue_serializes_send_and_sender_disconnect(){
   let (tx,rx)=mpsc::sync_channel(2);let gate=Arc::new(Mutex::new(()));let held=gate.lock().unwrap();
   let (started_tx,started_rx)=mpsc::channel();let worker_gate=gate.clone();
