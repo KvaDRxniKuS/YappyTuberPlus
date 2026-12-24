@@ -521,6 +521,23 @@ impl ProjectPlayback {
         assert!(ready.frame().points.iter().zip(&baseline.points).all(|(a,b)|(a.x-b.x).abs()<1e-5&&(a.y-b.y).abs()<1e-5));let (_gpu,_frame)=apply_cpu_for_test(ready,&mut live,62).unwrap();draft=undo.into_draft(&draft,62).unwrap();assert_eq!(draft.raw(),&raw);assert_eq!(original.raw(),&raw);
     }
  }
+ /// CPU-only mask/geometry handoff; no GPU or editor publication.
+ #[test] fn mask_shape_mouse_binding_handoff_preserves_cache_and_undo(){
+    use crate::{draft_scene_stage::{self,DraftAction},project_properties::{Draft,BindingField}};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="x = time".into();sprite["mask"]=serde_json::json!({"kind":"shape","shapeId":"cut","feather":0});
+    let shape=serde_json::json!({"id":"cut","kind":"shape","enabled":true,"parentId":null,"image":null,"width":40,"height":40,"pivot":{"x":0,"y":0},"base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"visible":1,"layer":0},"script":"y = time","shape":{"draw":false,"items":[{"kind":"rect","x":0,"y":0,"width":40,"height":40}]}});
+    raw["canvas"]=serde_json::json!({"width":100,"height":100});raw["objects"]=serde_json::json!([sprite,shape]);let bytes=serde_json::to_vec(&raw).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();
+    let original=inspect();let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let index=scene.draws[0].mask;let mut live=ProjectPlayback::new(scene,inspect()).unwrap();
+    let first=live.prepare(0.,Default::default()).unwrap();live.commit_masks(first.masks).unwrap();let alpha=|image:&crate::project_images::Image,x:usize|image.rgba[(10*100+x)*4+3];assert_eq!(alpha(live.mask_image(index).unwrap(),5),255);
+    let mut draft=Draft::new(&raw).unwrap();let stage=draft_scene_stage::prepare_action(71,&original,&draft,DraftAction::SetBinding{id:"cut",field:BindingField::X,source:"mouse.x"},None).unwrap().unwrap();let mut input=InputValues::default();input.values.insert("mouse.x".into(),30.);
+    let ready=live.begin_speculative_edit(71,stage.scene()).unwrap().render(&live,71,1.,input.clone()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,71).unwrap();
+    assert_eq!(alpha(&ready.gpu().images()[index as usize],5),0);assert_eq!(alpha(live.mask_image(index).unwrap(),5),255);assert!(std::ptr::eq(ready.cpu.masks.image(index).unwrap(),ready.gpu().images()[index as usize].as_ref()));
+    assert!(ready.is_current(&live,71)&&stage.is_current(&draft,71));let (gpu,_frame)=apply_cpu_for_test(ready,&mut live,71).unwrap();draft=stage.into_draft(&draft,71).unwrap();assert!(std::ptr::eq(live.mask_image(index).unwrap(),gpu.images()[index as usize].as_ref()));
+    assert_eq!(alpha(live.mask_image(index).unwrap(),5),0);assert_eq!(draft.raw(),live.inspection.raw());
+    let source=live.inspection.clone();let undo=draft_scene_stage::prepare_action(72,&source,&draft,DraftAction::Undo,None).unwrap().unwrap();let ready=live.begin_speculative_edit(72,undo.scene()).unwrap().render(&live,72,2.,input).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,72).unwrap();
+    assert_eq!(alpha(&ready.gpu().images()[index as usize],5),255);assert_eq!(alpha(live.mask_image(index).unwrap(),5),0);assert!(ready.is_current(&live,72)&&undo.is_current(&draft,72));
+    let (gpu,_frame)=apply_cpu_for_test(ready,&mut live,72).unwrap();draft=undo.into_draft(&draft,72).unwrap();assert!(std::ptr::eq(live.mask_image(index).unwrap(),gpu.images()[index as usize].as_ref()));assert_eq!(draft.raw(),&raw);assert_eq!(original.raw(),&raw);
+ }
  #[test] fn simulated_cpu_handoff_continues_clock_visibility_and_mask_cache(){
     use crate::{draft_scene_stage,project_properties::{Draft,Field}};
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
