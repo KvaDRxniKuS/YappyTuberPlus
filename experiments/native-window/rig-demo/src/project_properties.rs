@@ -88,7 +88,19 @@ fn set_layer_script(script:&str,value:f64)->String{
     }).collect();
     if !found{lines.push(format!("layer = {value}"));}lines.join("\n")
 }
-#[derive(Clone)] struct Change {objects:Vec<Mutation>}
+// `coalesce_at` is present only for numeric inspector edits. Ordinary draft
+// calls remain independent steps; time is supplied explicitly by the host.
+#[derive(Clone)] struct Change {objects:Vec<Mutation>,coalesce_at:Option<u64>}
+const HISTORY_LIMIT:usize=100;
+fn compose_changes(mut before:Change,after:Change)->Result<Change,&'static str>{
+    for next in after.objects {
+        if let Some(prev)=before.objects.iter_mut().find(|m|m.id==next.id){
+            if prev.after!=next.before||prev.after_bindings!=next.before_bindings||prev.after_script!=next.before_script{return Err("cannot coalesce divergent history");}
+            prev.after=next.after;prev.after_bindings=next.after_bindings;prev.after_script=next.after_script;
+        }else{before.objects.push(next);}
+    }
+    Ok(before)
+}
 #[derive(Clone)] pub struct Draft {root:Value,undo:Vec<Change>,redo:Vec<Change>,history_token:std::rc::Rc<()>}
 /// Identity of a draft history, including its undo/redo stacks. Equal JSON is
 /// not enough: undo followed by redo can restore bytes but change the history.
@@ -129,6 +141,26 @@ impl Draft {
             InspectorScalar::Number(value)=>self.set(id,field.into(),value),
             InspectorScalar::Source(source)=>self.set_binding(id,field,source),
         }
+    }
+    /// Inspector-only coalescing corresponding to updateSelectedBases'
+    /// `multi-base` key. A numeric non-layer edit within 700 ms of the last
+    /// such history step is one undo step, even across fields/objects. Bindings
+    /// and layer are separate steps. Clock is monotonic host time in millis.
+    /// No-op edits do not record a step (a deliberate remaining difference).
+    /// Returns (changed, coalesced). Work happens on a clone so any failure
+    /// leaves the draft, history, and checkpoint intact.
+    pub fn set_inspector_text_at(&mut self,id:&str,field:BindingField,text:&str,now_ms:u64)->Result<(bool,bool),&'static str>{
+        let numeric=matches!(parse_inspector_text(text)?,InspectorScalar::Number(_));
+        let eligible=numeric && field!=BindingField::Layer;
+        let coalesce=eligible && self.undo.last().and_then(|c|c.coalesce_at).is_some_and(|last|now_ms>=last && now_ms-last<700);
+        let prior=self.undo.clone();let mut next=self.clone();
+        if !next.set_inspector_text(id,field,text)?{return Ok((false,false));}
+        if coalesce {
+            let latest=next.undo.pop().ok_or("missing edit history")?;
+            let mut history=prior;let previous=history.pop().ok_or("missing coalesce history")?;
+            let mut combined=compose_changes(previous,latest)?;combined.coalesce_at=Some(now_ms);history.push(combined);next.undo=history;
+        }else if eligible {next.undo.last_mut().ok_or("missing edit history")?.coalesce_at=Some(now_ms);}
+        *self=next;Ok((true,coalesce))
     }
     /// Numeric single-object inspector edit, with original propagateBase for
     /// translation, rotation and scale. Canonical base binding names are
@@ -178,8 +210,8 @@ impl Draft {
             if sy!=1. {let size=get(before,"sizeY")?*sy;if !size.is_finite()||size.abs()>1_000_000.{return Err("invalid propagated scale");}after["sizeY"]=size.into();}
             let bindings=obj.get("baseBindings").cloned();changes.push(Mutation{id:obj["id"].as_str().ok_or("invalid id")?.to_owned(),before:Value::Object(before.clone()),after,before_bindings:bindings.clone(),after_bindings:bindings,before_script:obj.get("script").cloned(),after_script:obj.get("script").cloned()});
         }
-        let change=Change{objects:changes};self.write(&change,true)?;
-        self.undo.push(change);if self.undo.len()>128{self.undo.remove(0);}self.redo.clear();self.invalidate_checkpoint();Ok(true)
+        let change=Change{objects:changes,coalesce_at:None};self.write(&change,true)?;
+        self.undo.push(change);if self.undo.len()>HISTORY_LIMIT{self.undo.remove(0);}self.redo.clear();self.invalidate_checkpoint();Ok(true)
     }
     /// Set a source name as in Inspector/baseValue + setBaseBinding. This is
     /// draft-only: live binding compilation and playback publication are not
@@ -197,11 +229,11 @@ impl Draft {
         // Zero scale -> 1 uses propagateBase's zero-divisor rule (ratio 1),
         // so even group descendants remain unchanged for this operation.
         let script=target.get("script").cloned();
-        let change=Change{objects:vec![Mutation{id:id.to_owned(),before,after,before_bindings,after_bindings,before_script:script.clone(),after_script:script}]};
-        self.write(&change,true)?;self.undo.push(change);if self.undo.len()>128{self.undo.remove(0);}self.redo.clear();self.invalidate_checkpoint();Ok(true)
+        let change=Change{objects:vec![Mutation{id:id.to_owned(),before,after,before_bindings,after_bindings,before_script:script.clone(),after_script:script}],coalesce_at:None};
+        self.write(&change,true)?;self.undo.push(change);if self.undo.len()>HISTORY_LIMIT{self.undo.remove(0);}self.redo.clear();self.invalidate_checkpoint();Ok(true)
     }
-    pub fn undo(&mut self)->Result<bool,&'static str>{let Some(c)=self.undo.last().cloned() else{return Ok(false);};self.write(&c,false)?;self.undo.pop();self.redo.push(c);self.invalidate_checkpoint();Ok(true)}
-    pub fn redo(&mut self)->Result<bool,&'static str>{let Some(c)=self.redo.last().cloned() else{return Ok(false);};self.write(&c,true)?;self.redo.pop();self.undo.push(c);self.invalidate_checkpoint();Ok(true)}
+    pub fn undo(&mut self)->Result<bool,&'static str>{let Some(c)=self.undo.last().cloned() else{return Ok(false);};self.write(&c,false)?;self.undo.pop();let mut c=c;c.coalesce_at=None;self.redo.push(c);self.invalidate_checkpoint();Ok(true)}
+    pub fn redo(&mut self)->Result<bool,&'static str>{let Some(c)=self.redo.last().cloned() else{return Ok(false);};self.write(&c,true)?;self.redo.pop();let mut c=c;c.coalesce_at=None;self.undo.push(c);self.invalidate_checkpoint();Ok(true)}
 }
 
 #[cfg(test)] mod tests {
@@ -213,6 +245,22 @@ impl Draft {
  }
  #[test] fn base_properties_are_explicit_sanitized_and_read_only(){let p=serde_json::json!({"objects":[{"id":"a","name":"A\nB","kind":"sprite","base":{"x":1,"y":2,"rotation":3},"future":{"x":99}}]});let copy=p.clone();let summary=lines(&p,Some("a"));assert_eq!(summary[1],"Имя: AB");assert!(summary[3].contains("1"));assert!(summary[5].contains('—'));assert_eq!(p,copy);assert_eq!(lines(&p,Some("missing"))[1],"Нет выбранного объекта");}
  #[test] fn draft_undo_redo_isolated_and_rejects_invalid_input(){let p=serde_json::json!({"objects":[{"id":"a","base":{"x":1,"y":2,"rotation":3},"future":{"x":99}}],"unknown":[1,2]});let mut d=Draft::new(&p).unwrap();assert!(d.set("a",Field::X,4.).unwrap());assert_eq!(d.raw()["objects"][0]["base"]["x"],4.);assert_eq!(p["objects"][0]["base"]["x"],1);assert!(d.set("a",Field::Y,f64::NAN).is_err());assert!(d.set("bad",Field::X,2.).is_err());assert!(d.undo().unwrap());assert_eq!(d.raw(),&p);assert!(d.redo().unwrap());assert_eq!(d.raw()["unknown"],p["unknown"]);assert!(d.undo().unwrap());assert!(d.set("a",Field::Rotation,5.).unwrap());assert!(!d.redo().unwrap());assert!(!d.set("a",Field::Rotation,5.).unwrap());}
+ #[test] fn timed_numeric_inspector_history_coalesces_like_multi_base(){
+    let base=serde_json::json!({"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"layer":0});
+    let original=serde_json::json!({"objects":[{"id":"a","base":base,"script":"layer = 0"},{"id":"b","base":base,"script":"layer = 0"}]});let mut d=Draft::new(&original).unwrap();
+    assert_eq!(d.set_inspector_text_at("a",BindingField::X,"1",100).unwrap(),(true,false));assert_eq!(d.set_inspector_text_at("b",BindingField::Y,"2",799).unwrap(),(true,true));assert_eq!(d.set_inspector_text_at("a",BindingField::Rotation,"30",1498).unwrap(),(true,true));assert_eq!(d.history_depths(),(1,0));let edited=d.raw().clone();
+    assert!(d.undo().unwrap());assert_eq!(d.raw(),&original);assert!(d.redo().unwrap());assert_eq!(d.raw(),&edited);
+    // WebView redo adds a step without a coalescing key.
+    assert_eq!(d.set_inspector_text_at("a",BindingField::X,"3",1500).unwrap(),(true,false));assert_eq!(d.set_inspector_text_at("a",BindingField::Y,"4",2200).unwrap(),(true,false));
+    // Binding/layer have no coalescing key; failed/no-op calls do not mutate.
+    assert_eq!(d.set_inspector_text_at("a",BindingField::X,"mouse.x",2201).unwrap(),(true,false));assert_eq!(d.set_inspector_text_at("a",BindingField::Layer,"2",2202).unwrap(),(true,false));let checkpoint=d.checkpoint();let snapshot=d.raw().clone();assert!(d.set_inspector_text_at("a",BindingField::X,"not valid!",2203).is_err());assert!(checkpoint.is_current(&d));assert_eq!(d.raw(),&snapshot);
+    assert_eq!(d.set_inspector_text_at("b",BindingField::X,"9",2203).unwrap(),(true,false));assert_eq!(d.set_inspector_text_at("b",BindingField::X,"9",2204).unwrap(),(false,false));assert_eq!(d.set_inspector_text_at("b",BindingField::Y,"8",2205).unwrap(),(true,true));assert!(d.undo().unwrap());assert_eq!(d.raw(),&snapshot);
+ }
+ #[test] fn coalesced_history_preserves_descendant_and_binding_changes(){
+    let base=serde_json::json!({"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"layer":0});
+    let original=serde_json::json!({"objects":[{"id":"p","base":base,"script":""},{"id":"c","parentId":"p","base":base,"script":"","baseBindings":{"x":"mouse.x"}}]});let mut d=Draft::new(&original).unwrap();
+    assert_eq!(d.set_inspector_text_at("p",BindingField::X,"2",1).unwrap(),(true,false));assert_eq!(d.set_inspector_text_at("c",BindingField::X,"3",2).unwrap(),(true,true));assert_eq!(d.history_depths(),(1,0));let edited=d.raw().clone();assert!(d.undo().unwrap());assert_eq!(d.raw(),&original);assert!(d.redo().unwrap());assert_eq!(d.raw(),&edited);
+ }
  #[test] fn parent_edits_propagate_once_and_undo_as_one_transaction(){
     let root=serde_json::json!({"objects":[
       {"id":"p","parentId":null,"base":{"x":10,"y":20,"rotation":0,"sizeX":1,"future":7}},

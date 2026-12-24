@@ -194,7 +194,7 @@ impl ProjectAnimation {
     /// selection/catalog guard. It remains an experimental event-thread API.
     #[allow(dead_code)]
     fn publish_history(&mut self,stage:&native_window_rig_demo::draft_scene_stage::StagedDraft,static_slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>)->Result<(),String>{
-        if stage.operation()==native_window_rig_demo::draft_scene_stage::HistoryOperation::Edit{return Err("expected undo or redo".into());}
+        if !matches!(stage.operation(),native_window_rig_demo::draft_scene_stage::HistoryOperation::Undo|native_window_rig_demo::draft_scene_stage::HistoryOperation::Redo){return Err("expected undo or redo".into());}
         self.publish_prechecked(stage,static_slot)
     }
     fn publish_prechecked(&mut self,stage:&native_window_rig_demo::draft_scene_stage::StagedDraft,static_slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>)->Result<(),String>{

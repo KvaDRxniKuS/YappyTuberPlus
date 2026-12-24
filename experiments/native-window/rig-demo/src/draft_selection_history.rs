@@ -24,7 +24,8 @@ impl SelectionHistory {
         validate_selection(draft,selected)?;
         let mut past=self.past.clone();let mut future=self.future.clone();let current=selected.map(str::to_owned);
         let selection=match stage.operation(){
-            HistoryOperation::Edit=>{past.push(current.clone());if past.len()>128{past.remove(0);}future.clear();current},
+            HistoryOperation::Edit=>{past.push(current.clone());if past.len()>100{past.remove(0);}future.clear();current},
+            HistoryOperation::CoalescedEdit=>{if past.is_empty(){return Err("missing coalesced selection history".into());}future.clear();current},
             HistoryOperation::Undo=>{let target=past.pop().ok_or("missing selection undo")?;future.push(current);target},
             HistoryOperation::Redo=>{let target=future.pop().ok_or("missing selection redo")?;past.push(current);target},
         };
@@ -74,6 +75,15 @@ fn validate_selection(draft:&Draft,selected:Option<&str>)->Result<(),String>{
     let plan=history.prepare(&draft,&redo,3,Some(&a),&host).unwrap();let (next,selected)=plan.checked(&history,&draft,&redo,3,Some(&a),&host).unwrap();assert_eq!(selected.as_deref(),Some(b.as_str()));draft=redo.into_draft(&draft,3).unwrap();history=next;assert_eq!(history.depths(),(1,0));
     let undo=draft_scene_stage::prepare_action(4,&inspect(&draft),&draft,DraftAction::Undo,None).unwrap().unwrap();let plan=history.prepare(&draft,&undo,4,None,&host).unwrap();let(next,selected)=plan.checked(&history,&draft,&undo,4,None,&host).unwrap();assert_eq!(selected.as_deref(),Some(a.as_str()));draft=undo.into_draft(&draft,4).unwrap();history=next;
     let branch=draft_scene_stage::prepare_action(5,&inspect(&draft),&draft,DraftAction::Set{id:&b,field:Field::X,value:8.},None).unwrap().unwrap();let plan=history.prepare(&draft,&branch,5,Some(&b),&host).unwrap();let(next,_)=plan.checked(&history,&draft,&branch,5,Some(&b),&host).unwrap();draft=branch.into_draft(&draft,5).unwrap();history=next;assert_eq!(history.depths(),(1,0));assert_eq!(draft.history_depths(),history.depths());assert!(draft_scene_stage::prepare_action(6,&inspect(&draft),&draft,DraftAction::Redo,None).unwrap().is_none());
+ }
+ #[test] fn coalesced_numeric_edits_keep_first_selection_and_one_undo(){
+    use crate::project_properties::BindingField;
+    let(raw,source,mut draft,a,b)=fixture();let mut history=SelectionHistory::begin(&draft).unwrap();let host=HostEpoch::new();
+    let first=draft_scene_stage::prepare_action(1,&source,&draft,DraftAction::SetTextAt{id:&a,field:BindingField::X,text:"3",now_ms:100},None).unwrap().unwrap();assert_eq!(first.operation(),HistoryOperation::Edit);
+    let plan=history.prepare(&draft,&first,1,Some(&a),&host).unwrap();let(next,_)=plan.checked(&history,&draft,&first,1,Some(&a),&host).unwrap();draft=first.into_draft(&draft,1).unwrap();history=next;
+    let second=draft_scene_stage::prepare_action(2,&inspect(&draft),&draft,DraftAction::SetTextAt{id:&b,field:BindingField::Y,text:"4",now_ms:799},None).unwrap().unwrap();assert_eq!(second.operation(),HistoryOperation::CoalescedEdit);
+    let plan=history.prepare(&draft,&second,2,Some(&b),&host).unwrap();let(next,selected)=plan.checked(&history,&draft,&second,2,Some(&b),&host).unwrap();assert_eq!(selected.as_deref(),Some(b.as_str()));draft=second.into_draft(&draft,2).unwrap();history=next;assert_eq!(history.depths(),(1,0));
+    let undo=draft_scene_stage::prepare_action(3,&inspect(&draft),&draft,DraftAction::Undo,None).unwrap().unwrap();let plan=history.prepare(&draft,&undo,3,Some(&b),&host).unwrap();let(next,selected)=plan.checked(&history,&draft,&undo,3,Some(&b),&host).unwrap();assert_eq!(selected.as_deref(),Some(a.as_str()));draft=undo.into_draft(&draft,3).unwrap();history=next;assert_eq!(draft.raw(),&raw);assert_eq!(history.depths(),(0,1));
  }
  #[test] fn selection_history_and_fake_gpu_handoff_stay_atomic(){
     use crate::{draft_gpu_payload::GpuPayload,draft_gpu_transaction::{GpuCommitter,GpuStager,HistoryBoundEdit,PublishedGpu},project_playback::ProjectPlayback};
