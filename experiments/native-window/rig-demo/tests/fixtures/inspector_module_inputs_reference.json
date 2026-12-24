@@ -258,5 +258,306 @@
         "note": "reward"
       }
     ]
+  },
+  {
+    "label": "static-and-oscillator",
+    "modules": [
+      {
+        "type": "loudness",
+        "name": "mic",
+        "config": {}
+      },
+      {
+        "type": "key",
+        "name": "key",
+        "config": {}
+      },
+      {
+        "type": "oscillator",
+        "name": "osc",
+        "config": {
+          "frequency": 1
+        }
+      }
+    ],
+    "items": [
+      {
+        "name": "mic.speak",
+        "note": "Речь (RMS, сглаженная)"
+      },
+      {
+        "name": "mic.loudness",
+        "note": "Пик (мгновенный)"
+      },
+      {
+        "name": "mic.db",
+        "note": "Децибелы"
+      },
+      {
+        "name": "mic.talking",
+        "note": "Разговор"
+      },
+      {
+        "name": "key.down",
+        "note": "Нажата"
+      },
+      {
+        "name": "key.hold",
+        "note": "Держится"
+      },
+      {
+        "name": "key.hits",
+        "note": "Нажатий"
+      },
+      {
+        "name": "osc.value",
+        "note": "Сигнал"
+      }
+    ]
+  },
+  {
+    "label": "manual",
+    "modules": [
+      {
+        "type": "manual",
+        "name": "m",
+        "config": {
+          "mode": "enum",
+          "states": [
+            {
+              "name": "idle",
+              "label": "Покой"
+            },
+            {
+              "name": "walk",
+              "label": "Идёт"
+            }
+          ]
+        }
+      },
+      {
+        "type": "manual",
+        "name": "plain",
+        "config": {
+          "mode": "flag"
+        }
+      },
+      {
+        "type": "manual",
+        "name": "default",
+        "config": {
+          "mode": "enum",
+          "states": []
+        }
+      }
+    ],
+    "items": [
+      {
+        "name": "m.value",
+        "note": "Состояние"
+      },
+      {
+        "name": "m.idle",
+        "note": "Покой"
+      },
+      {
+        "name": "m.walk",
+        "note": "Идёт"
+      },
+      {
+        "name": "plain.value",
+        "note": "Значение"
+      },
+      {
+        "name": "default.value",
+        "note": "Состояние"
+      },
+      {
+        "name": "default.idle",
+        "note": "Покой"
+      },
+      {
+        "name": "default.walk",
+        "note": "Идёт"
+      },
+      {
+        "name": "default.run",
+        "note": "Бежит"
+      }
+    ]
+  },
+  {
+    "label": "dynamic",
+    "modules": [
+      {
+        "type": "autoblink",
+        "name": "auto",
+        "config": {
+          "outputs": [
+            {
+              "name": "blink",
+              "label": "Моргание"
+            },
+            {
+              "name": "eye",
+              "label": "Глаз"
+            }
+          ]
+        }
+      },
+      {
+        "type": "autoblink",
+        "name": "legacy",
+        "config": {
+          "name": "slow",
+          "label": "Медленно"
+        }
+      },
+      {
+        "type": "viseme",
+        "name": "mouth",
+        "config": {
+          "visemes": [
+            {
+              "name": "a",
+              "label": "А",
+              "templates": []
+            },
+            {
+              "name": "o",
+              "label": "О",
+              "templates": []
+            }
+          ]
+        }
+      },
+      {
+        "type": "viseme",
+        "name": "default",
+        "config": {}
+      },
+      {
+        "type": "physics",
+        "name": "phys",
+        "config": {
+          "chains": [
+            {
+              "name": "Tail",
+              "nodes": [
+                {
+                  "name": "Tip"
+                },
+                {
+                  "name": "Base"
+                }
+              ]
+            },
+            {
+              "name": "Hair",
+              "nodes": [
+                {
+                  "name": "First"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "items": [
+      {
+        "name": "auto.blink",
+        "note": "Моргание"
+      },
+      {
+        "name": "auto.eye",
+        "note": "Глаз"
+      },
+      {
+        "name": "legacy.slow",
+        "note": "Медленно"
+      },
+      {
+        "name": "mouth.a",
+        "note": "А"
+      },
+      {
+        "name": "mouth.o",
+        "note": "О"
+      },
+      {
+        "name": "default.a",
+        "note": "a"
+      },
+      {
+        "name": "default.e",
+        "note": "e"
+      },
+      {
+        "name": "default.i",
+        "note": "i"
+      },
+      {
+        "name": "default.o",
+        "note": "o"
+      },
+      {
+        "name": "default.u",
+        "note": "u"
+      },
+      {
+        "name": "phys.Tail.Tip",
+        "note": "Tail / Tip"
+      },
+      {
+        "name": "phys.Tail.Base",
+        "note": "Tail / Base"
+      },
+      {
+        "name": "phys.Hair.First",
+        "note": "Hair / First"
+      }
+    ]
+  },
+  {
+    "label": "external-tracker",
+    "modules": [
+      {
+        "type": "vtuberstudio",
+        "name": "vts",
+        "config": {
+          "source": {
+            "transport": "vtuberstudio",
+            "mapping": [
+              {
+                "input": "head_x",
+                "path": "$.Rotation.x",
+                "label": "Голова X"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "type": "external",
+        "name": "bridge",
+        "config": {
+          "source": {
+            "transport": "ws",
+            "mapping": []
+          }
+        }
+      }
+    ],
+    "items": [
+      {
+        "name": "vts.head_x",
+        "note": "Голова X"
+      },
+      {
+        "name": "bridge.value",
+        "note": "Значение"
+      }
+    ]
   }
 ]

@@ -21,22 +21,36 @@ try {
   }
   // Exercise the actual WebView mouse and external mapping helpers, with the
   // checked-in module definitions. No network or project files are used.
-  for(const name of ['tracker','external','pointer']) {
+  for(const name of ['tracker','external','pointer','pulse','viseme','manual','autoblink','physics']) {
     const source=await readFile(path.join(root,'src/modules',`${name}.ts`),'utf8');
-    const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText.replaceAll('"./tracker"','"./tracker.mjs"');
+    const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText.replaceAll('"./tracker"','"./tracker.mjs"').replaceAll('"../engine/scalarValue"','"./scalarValue.mjs"');
     await writeFile(path.join(temp,`${name}.mjs`),js);
   }
   const {externalInputs}=await import(pathToFileURL(path.join(temp,'external.mjs')));
   const {mouseButtons,mouseButtonLabel}=await import(pathToFileURL(path.join(temp,'pointer.mjs')));
+  const {pulseInputs}=await import(pathToFileURL(path.join(temp,'pulse.mjs')));
+  const {visemeInputs}=await import(pathToFileURL(path.join(temp,'viseme.mjs')));
+  const {enumInputs,manualMode}=await import(pathToFileURL(path.join(temp,'manual.mjs')));
+  const {autoBlinkInputs}=await import(pathToFileURL(path.join(temp,'autoblink.mjs')));
+  const {physicsInputs}=await import(pathToFileURL(path.join(temp,'physics.mjs')));
+  const definitions={};for(const kind of ['mouse','twitch','external','vtuberstudio','ifacialmocap','facemotion3d','pulse','manual','key','loudness']) definitions[kind]=JSON.parse(await readFile(path.join(root,'public/modules',`${kind}.json`),'utf8'));
   const mouseDef=JSON.parse(await readFile(path.join(root,'public/modules/mouse.json'),'utf8'));
   const twitchDef=JSON.parse(await readFile(path.join(root,'public/modules/twitch.json'),'utf8'));
   const moduleCases=[{label:'mouse-default',modules:[{type:'mouse',name:'mouse',enabled:true,config:{}}]},
     {label:'mouse-custom-disabled',modules:[{type:'mouse',name:'cursor',enabled:false,disabledInputs:['x'],config:{buttons:[{button:'back',name:'side'},{button:'forward',name:'next'},{button:'back',name:'ignored'},{button:'left',name:'side'}]}}]},
     {label:'twitch-mapping',modules:[{type:'twitch',name:'twitch',enabled:true,config:{source:{transport:'twitch',mapping:[{input:'redeem_test',path:'$.payload.event.reward.title',label:'Награда'},{input:'cheer',path:'$.payload.event.bits'},{input:'cheer',path:'$.other',label:'Дубликат'}]}}}]},
     {label:'twitch-fallback',modules:[{type:'twitch',name:'stream',enabled:false,config:{source:{transport:'twitch',mapping:[]}}}]},
-    {label:'mixed',modules:[{type:'mouse',name:'mouse',enabled:true,config:{}},{type:'twitch',name:'twitch',enabled:true,config:{source:{transport:'twitch',mapping:[{input:'reward',path:'$.event.reward'}]}}}]}];
+    {label:'mixed',modules:[{type:'mouse',name:'mouse',enabled:true,config:{}},{type:'twitch',name:'twitch',enabled:true,config:{source:{transport:'twitch',mapping:[{input:'reward',path:'$.event.reward'}]}}}]},
+    {label:'static-and-oscillator',modules:[{type:'loudness',name:'mic',config:{}},{type:'key',name:'key',config:{}},{type:'oscillator',name:'osc',config:{frequency:1}}]},
+    {label:'manual',modules:[{type:'manual',name:'m',config:{mode:'enum',states:[{name:'idle',label:'Покой'},{name:'walk',label:'Идёт'}]}},{type:'manual',name:'plain',config:{mode:'flag'}},{type:'manual',name:'default',config:{mode:'enum',states:[]}}]},
+    {label:'dynamic',modules:[{type:'autoblink',name:'auto',config:{outputs:[{name:'blink',label:'Моргание'},{name:'eye',label:'Глаз'}]}},{type:'autoblink',name:'legacy',config:{name:'slow',label:'Медленно'}},{type:'viseme',name:'mouth',config:{visemes:[{name:'a',label:'А',templates:[]},{name:'o',label:'О',templates:[]}]}},{type:'viseme',name:'default',config:{}},{type:'physics',name:'phys',config:{chains:[{name:'Tail',nodes:[{name:'Tip'},{name:'Base'}]},{name:'Hair',nodes:[{name:'First'}]}]}}]},
+    {label:'external-tracker',modules:[{type:'vtuberstudio',name:'vts',config:{source:{transport:'vtuberstudio',mapping:[{input:'head_x',path:'$.Rotation.x',label:'Голова X'}]}}},{type:'external',name:'bridge',config:{source:{transport:'ws',mapping:[]}}}]}];
   const moduleText=JSON.stringify(moduleCases.map(test=>({...test,items:test.modules.flatMap(module=>{
-    const inputs=module.type==='mouse'?[...mouseDef.inputs,...mouseButtons(module).map(item=>({name:item.name,label:mouseButtonLabel(item.button)}))]:externalInputs(module,twitchDef.inputs);
+    const kind=module.type;
+    const inputs=kind==='mouse'?[...mouseDef.inputs,...mouseButtons(module).map(item=>({name:item.name,label:mouseButtonLabel(item.button)}))]
+      :kind==='oscillator'?pulseInputs(module):kind==='viseme'?visemeInputs(module):kind==='autoblink'?autoBlinkInputs(module):kind==='physics'?physicsInputs(module)
+      :kind==='manual'?(manualMode(module)==='enum'?enumInputs(module):definitions.manual.inputs)
+      :kind==='key'||kind==='loudness'?definitions[kind].inputs:externalInputs(module,definitions[kind].inputs);
     return inputs.map(input=>({name:`${module.name}.${input.name}`,note:input.label}));
   })})),null,2)+'\n';
   const moduleTarget=path.join(root,'experiments/native-window/rig-demo/tests/fixtures/inspector_module_inputs_reference.json');

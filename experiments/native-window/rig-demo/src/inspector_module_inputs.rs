@@ -1,6 +1,5 @@
-//! Partial inspector module input catalog: mouse and Twitch only. Other module
-//! types are explicitly reported as unsupported, never silently represented as
-//! complete. This enumerates names/labels, not live input or binding support.
+//! Partial inspector module input catalog for explicitly supported module kinds.
+//! Other types are reported as unsupported, never silently represented as complete. This enumerates names/labels, not live input or binding support.
 use crate::parameter_search::{self,Item};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -8,6 +7,7 @@ use std::collections::HashSet;
 pub struct ModuleInputs {pub items:Vec<Item>,pub unsupported:Vec<String>}
 fn trim(s:&str)->&str{s.trim_matches(parameter_search::js_space)}
 fn identifier(s:&str)->bool{let mut b=s.bytes();b.next().is_some_and(|c|c.is_ascii_lowercase()||c==b'_')&&b.all(|c|c.is_ascii_lowercase()||c.is_ascii_digit()||c==b'_')}
+fn physics_identifier(s:&str)->bool{let mut b=s.bytes();b.next().is_some_and(|c|c.is_ascii_alphabetic()||c==b'_')&&b.all(|c|c.is_ascii_alphanumeric()||c==b'_')}
 fn definitions(raw:&str)->Result<Vec<(String,String)>,String>{
     let v:Value=serde_json::from_str(raw).map_err(|_|"module definition JSON")?;
     v.get("inputs").and_then(Value::as_array).ok_or("missing module inputs")?.iter().map(|v|Ok((v.get("name").and_then(Value::as_str).ok_or("missing input name")?.into(),v.get("label").and_then(Value::as_str).ok_or("missing input label")?.into()))).collect()
@@ -19,7 +19,10 @@ fn button_label(s:&str)->&str{match s{"left"=>"ЛКМ","right"=>"ПКМ","middle
 pub fn enumerate(modules:&[Value])->Result<ModuleInputs,String>{
     if modules.len()>1024{return Err("too many modules".into());}
     let mouse=definitions(include_str!("../../../../public/modules/mouse.json"))?;
-    let twitch=definitions(include_str!("../../../../public/modules/twitch.json"))?;
+    let external_def=|kind:&str|->Result<Vec<(String,String)>,String>{definitions(match kind{
+        "twitch"=>include_str!("../../../../public/modules/twitch.json"),"external"=>include_str!("../../../../public/modules/external.json"),
+        "vtuberstudio"=>include_str!("../../../../public/modules/vtuberstudio.json"),"ifacialmocap"=>include_str!("../../../../public/modules/ifacialmocap.json"),
+        "facemotion3d"=>include_str!("../../../../public/modules/facemotion3d.json"),"pulse"=>include_str!("../../../../public/modules/pulse.json"),_=>return Err("unsupported external template".into())})};
     let mut items=Vec::new();let mut unsupported=Vec::new();
     for module in modules {
         let kind=module.get("type").and_then(Value::as_str).ok_or("missing module type")?;
@@ -36,9 +39,8 @@ pub fn enumerate(modules:&[Value])->Result<ModuleInputs,String>{
                     }
                 }
             },
-            "twitch"=>{
-                let source=config.get("source").filter(|v|v.is_object()).ok_or("missing Twitch source")?;
-                if source.get("transport").and_then(Value::as_str)!=Some("twitch"){return Err("unsupported Twitch transport".into());}
+            "twitch"|"external"|"vtuberstudio"|"ifacialmocap"|"facemotion3d"|"pulse"=>{
+                let source=config.get("source").filter(|v|v.is_object()).ok_or("missing external source")?;
                 let mapping=source.get("mapping").and_then(Value::as_array).ok_or("missing Twitch mapping")?;if mapping.len()>1024{return Err("too many Twitch mappings".into());}
                 let mut names=HashSet::new();
                 for row in mapping {let input=trim(row.get("input").and_then(Value::as_str).ok_or("unsupported Twitch input")?);
@@ -50,7 +52,35 @@ pub fn enumerate(modules:&[Value])->Result<ModuleInputs,String>{
                     let label=match row.get("label").and_then(Value::as_str).map(trim).filter(|s|!s.is_empty()){Some(s) if s.encode_utf16().count()<=24=>s,Some(_)=>return Err("Twitch label requires truncation".into()),None=>input};
                     inputs.push((input.into(),label.into()));
                 }
-                if inputs.is_empty(){inputs.extend(twitch.iter().cloned());}
+                if inputs.is_empty(){inputs.extend(external_def(kind)?);}
+            },
+            "loudness"=>inputs.extend(definitions(include_str!("../../../../public/modules/loudness.json"))?),
+            "key"=>inputs.extend(definitions(include_str!("../../../../public/modules/key.json"))?),
+            "oscillator"=>inputs.push(("value".into(),"Сигнал".into())),
+            "manual"=>{
+                if config.get("mode").and_then(Value::as_str)==Some("enum"){
+                    inputs.push(("value".into(),"Состояние".into()));
+                    match config.get("states").and_then(Value::as_array).filter(|a|!a.is_empty()){
+                        None=>inputs.extend([("idle".into(),"Покой".into()),("walk".into(),"Идёт".into()),("run".into(),"Бежит".into())]),
+                        Some(rows)=>{if rows.len()>1024{return Err("too many manual states".into());}for row in rows{let n=row.get("name").and_then(Value::as_str).ok_or("invalid manual state")?;let label=row.get("label").and_then(Value::as_str).ok_or("invalid manual label")?;if n.len()>256||label.len()>4096{return Err("manual state too long".into());}inputs.push((n.into(),label.into()));}}
+                    }
+                }else{inputs.extend(definitions(include_str!("../../../../public/modules/manual.json"))?);}
+            },
+            "viseme"=>match config.get("visemes").and_then(Value::as_array).filter(|a|!a.is_empty()){
+                None=>for n in ["a","e","i","o","u"]{inputs.push((n.into(),n.into()));},
+                Some(rows)=>{if rows.len()>1024{return Err("too many visemes".into());}for row in rows{let n=row.get("name").and_then(Value::as_str).ok_or("invalid viseme name")?;let label=row.get("label").and_then(Value::as_str).ok_or("invalid viseme label")?;if !row.get("templates").is_some_and(Value::is_array)||n.len()>256||label.len()>4096{return Err("unsupported viseme".into());}inputs.push((n.into(),label.into()));}}
+            },
+            "autoblink"=>{
+                let rows=config.get("outputs").and_then(Value::as_array).filter(|a|!a.is_empty());let mut seen=HashSet::new();
+                if let Some(rows)=rows {if rows.len()>1024{return Err("too many blink outputs".into());}for (i,row) in rows.iter().enumerate(){if !row.is_object(){return Err("unsupported blink output".into());}let fallback=if i==0{"blink".to_owned()}else{format!("blink_{}",i+1)};let n=row.get("name").and_then(Value::as_str).map(trim).filter(|s|!s.is_empty()).unwrap_or(&fallback);if n.len()>24||!identifier(n)||!seen.insert(n.to_owned()){return Err("blink name requires normalization".into());}let label=row.get("label").and_then(Value::as_str).filter(|s|!s.is_empty()).unwrap_or(n);if label.encode_utf16().count()>32{return Err("blink label requires truncation".into());}inputs.push((n.into(),label.into()));}}
+                else {let n=config.get("name").and_then(Value::as_str).map(trim).filter(|s|!s.is_empty()).unwrap_or("blink");if n.len()>24||!identifier(n){return Err("blink name requires normalization".into());}let label=config.get("label").and_then(Value::as_str).filter(|s|!s.is_empty()).unwrap_or(n);if label.encode_utf16().count()>32{return Err("blink label requires truncation".into());}inputs.push((n.into(),label.into()));}
+            },
+            "physics"=>{
+                if let Some(chains)=config.get("chains").and_then(Value::as_array){let mut seen_chains=HashSet::new();if chains.len()>1024{return Err("too many physics chains".into());}
+                    for chain in chains{let cn=chain.get("name").and_then(Value::as_str).filter(|s|physics_identifier(s)).ok_or("physics chain requires normalization")?;if !seen_chains.insert(cn){return Err("duplicate physics chain".into());}let mut seen_nodes=HashSet::new();let nodes=chain.get("nodes").and_then(Value::as_array).ok_or("physics nodes missing")?;if nodes.len()>1024{return Err("too many physics nodes".into());}
+                        for node in nodes{let nn=node.get("name").and_then(Value::as_str).filter(|s|physics_identifier(s)).ok_or("physics node requires normalization")?;if !seen_nodes.insert(nn){return Err("duplicate physics node".into());}inputs.push((format!("{cn}.{nn}"),format!("{cn} / {nn}")));}
+                    }
+                }
             },
             _=>{unsupported.push(format!("{name} ({kind})"));continue;}
         }
@@ -65,7 +95,7 @@ pub fn enumerate(modules:&[Value])->Result<ModuleInputs,String>{
     for case in fixture {let modules=case["modules"].as_array().unwrap();let actual=enumerate(modules).unwrap();assert!(actual.unsupported.is_empty());let values:Vec<_>=actual.items.iter().map(|item|serde_json::json!({"name":item.name,"note":item.note})).collect();assert_eq!(Value::Array(values),case["items"],"{}",case["label"]);}
  }
  #[test] fn incomplete_and_unnormalized_inputs_are_explicit(){
-    let mut project=vec![serde_json::json!({"type":"mouse","name":"mouse","enabled":false,"disabledInputs":["x"],"config":{}}),serde_json::json!({"type":"manual","name":"manual","config":{}})];let got=enumerate(&project).unwrap();assert_eq!(got.unsupported,["manual (manual)"]);assert!(got.items.iter().any(|i|i.name=="mouse.x"));
+    let mut project=vec![serde_json::json!({"type":"mouse","name":"mouse","enabled":false,"disabledInputs":["x"],"config":{}}),serde_json::json!({"type":"unknown","name":"manual","config":{}})];let got=enumerate(&project).unwrap();assert_eq!(got.unsupported,["manual (unknown)"]);assert!(got.items.iter().any(|i|i.name=="mouse.x"));
     project.push(serde_json::json!({"type":"twitch","name":"twitch","config":{"source":{"transport":"twitch","mapping":[{"input":"Русский","path":"$.a"}]}}}));assert!(enumerate(&project).is_err());
  }
 }
