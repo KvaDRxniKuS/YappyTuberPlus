@@ -53,6 +53,7 @@ unsafe extern "C" {
     #[cfg(surface)] fn host_gpu_scene_clip(first:u32,overlay_count:u32,x:c_int,y:c_int,w:c_int,h:c_int);
     #[cfg(surface)] fn host_gpu_fixture_frame(points:*const f32,count:u32,revision:u64,transform:*const f32)->c_int;
     #[cfg(surface)] fn host_gpu_project(images:*const ProjectImageInput,count:u32,revision:u64,draws:*const native_window_rig_demo::static_project::Draw,draw_count:u32)->c_int;
+    #[cfg(surface)] fn host_forget_project_gpu();
     #[cfg(surface)] fn host_gpu_project_frame(points:*const f32,count:u32,revision:u64,transform:*const f32)->c_int;
     #[cfg(surface)] fn host_gpu_project_order(order:*const u32,count:u32,revision:u64)->c_int;
     #[cfg(surface)] fn host_gpu_project_masks(updates:*const ProjectMaskInput,count:u32,revision:u64)->c_int;
@@ -698,6 +699,9 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
     if e.kind==17 || e.kind==18 {
         if !windows.iter().any(|w|w.id==e.window_id && w.visible) {return true;}
         if e.kind==18 {
+            // Surfaces borrow the old scene/order: clear all window pointers
+            // before releasing any active playback or scene owners.
+            unsafe{host_forget_project_gpu()};
             PROJECT_SOURCE.with(|source|source.borrow_mut().clear());
             PROJECT_STATIC.with(|source|*source.borrow_mut()=None);PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);PROJECT_PENDING.with(|s|*s.borrow_mut()=None);
             PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);set_project_status("Проект закрыт");
@@ -727,6 +731,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                 let message=match loaded {
                     Loaded::Fixture=>{
                         if let Err(e)=prepare_fixture() {if let Ok(msg)=std::ffi::CString::new(format!("Тестовый проект не загружен: {e}")) {unsafe{host_preview_notice(1,msg.as_ptr())};}return true;}
+                        unsafe{host_forget_project_gpu()};
                         PROJECT_SOURCE.with(|s|s.borrow_mut().clear());PROJECT_STATIC.with(|s|*s.borrow_mut()=None);PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);PROJECT_PENDING.with(|s|*s.borrow_mut()=None);
                         PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);set_project_status("Встроенный тестовый fixture");
                         std::ffi::CString::new("Тестовый проект: встроенные текстуры и веса состояний. Файл не изменяется.").unwrap()
@@ -769,6 +774,10 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                         if let Some(reason)=&animation_error{set_project_status(reason.clone());}else if let Some(reason)=&twitch_offline{set_project_status(format!("Twitch не подключён: {reason}"));}else if !twitch_modules.is_empty(){set_project_status("Twitch: ожидание кода и подписки");}else{set_project_status("Ограниченный просмотр подготовлен");}
                         let mut animation=animation_result.ok();let pending=animation.as_ref().is_some_and(|a|a.twitch.is_some());let animated=animation.is_some()&&!pending;
                         if animated {if let Some(a)=&mut animation {for tracker in &mut a.trackers {tracker.restart_clock();}}}
+                        // Preparation succeeded. All old borrowed arrays must
+                        // be detached before the previous owner is dropped;
+                        // each window restores the new scene on its next draw.
+                        unsafe{host_forget_project_gpu()};
                         PROJECT_SOURCE.with(|s|s.borrow_mut().clear());PROJECT_STATIC.with(|s|*s.borrow_mut()=Some((revision,scene)));
                         PROJECT_PENDING.with(|s|*s.borrow_mut()=None);PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);
                         if pending {PROJECT_PENDING.with(|s|*s.borrow_mut()=animation);}else{PROJECT_ANIMATION.with(|s|*s.borrow_mut()=animation);}
@@ -781,6 +790,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                         }
                     }
                     Loaded::Legacy(scene)=>{
+                        unsafe{host_forget_project_gpu()};
                         PROJECT_SOURCE.with(|s|s.borrow_mut().replace(scene));PROJECT_STATIC.with(|s|*s.borrow_mut()=None);PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);PROJECT_PENDING.with(|s|*s.borrow_mut()=None);
                         PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);set_project_status("Только геометрия rest-мешей, без анимации и ресурсов");
                         std::ffi::CString::new("Показана только геометрия rest-мешей. Текстуры, позы, скрипты, состояния и модули не отображаются. Файл проекта не изменяется.").unwrap()
@@ -1232,7 +1242,7 @@ fn main()->Result<(),String> {
         }
     }
     for w in &mut windows {unsafe{host_select(w.id)};w.view.router.cancel_all();unsafe{host_capture(0)};}
-    #[cfg(surface)] {PROJECT_ANIMATION.with(|slot|*slot.borrow_mut()=None);PROJECT_PENDING.with(|slot|*slot.borrow_mut()=None);}
+    #[cfg(surface)] {unsafe{host_forget_project_gpu()};PROJECT_ANIMATION.with(|slot|*slot.borrow_mut()=None);PROJECT_PENDING.with(|slot|*slot.borrow_mut()=None);}
     Ok(())
 }
 #[cfg(not(surface))]
