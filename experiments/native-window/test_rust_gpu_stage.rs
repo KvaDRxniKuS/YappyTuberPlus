@@ -165,8 +165,18 @@ fn run()->Result<(),String>{
     if stale.stage_gpu(&draft,&playback,&epoch,12,12,&mut gpu).is_ok(){return Err("stale Twitch event candidate accepted".into());}
     let edit=HistoryBoundEdit::begin(&stage,&draft,26,&epoch,&mut playback)?;let candidate=edit.prepare(&draft,&epoch,&playback,1.,Default::default())?;let pending=candidate.stage_gpu(&draft,&playback,&epoch,12,12,&mut gpu)?;
     if !pending.is_current(&draft,&playback,26,&epoch) || (pending.candidate().frame().points[0].x-twitch_baseline.points[0].x-1.).abs()>0.0001 || (pending.candidate().frame().points[0].y-twitch_baseline.points[0].y-1.).abs()>0.0001{return Err("synthetic Twitch binding candidate mismatch".into());}
-    pending.cancel();if draft.raw()!=&twitch_raw || twitch_original.raw()!=&twitch_raw{return Err("draft changed during Twitch staging".into());}
+    // While the GPU candidate is pending, model a worker disconnect. The
+    // pre-disconnect candidate must become stale and be aborted, while an
+    // offline candidate must retain unrelated time-driven animation.
+    playback.disconnect_twitch();if pending.is_current(&draft,&playback,26,&epoch){return Err("Twitch disconnect did not invalidate pending GPU candidate".into());}pending.cancel();
+    let edit=HistoryBoundEdit::begin(&stage,&draft,26,&epoch,&mut playback)?;let candidate=edit.prepare(&draft,&epoch,&playback,1.,Default::default())?;let pending=candidate.stage_gpu(&draft,&playback,&epoch,13,13,&mut gpu)?;
+    if !pending.is_current(&draft,&playback,26,&epoch) || (pending.candidate().frame().points[0].x-twitch_baseline.points[0].x).abs()>0.0001 || (pending.candidate().frame().points[0].y-twitch_baseline.points[0].y-1.).abs()>0.0001{return Err("offline Twitch candidate mismatch".into());}pending.cancel();
+    playback.ingest_twitch_bytes(0,br#"{"payload":{"event":{"reward":{"title":"Reward"}}}}"#,0.2)?;
+    let edit=HistoryBoundEdit::begin(&stage,&draft,26,&epoch,&mut playback)?;let candidate=edit.prepare(&draft,&epoch,&playback,1.,Default::default())?;let pending=candidate.stage_gpu(&draft,&playback,&epoch,14,14,&mut gpu)?;
+    if !pending.is_current(&draft,&playback,26,&epoch) || (pending.candidate().frame().points[0].x-twitch_baseline.points[0].x-1.).abs()>0.0001{return Err("renewed Twitch event candidate mismatch".into());}pending.cancel();
+    if draft.raw()!=&twitch_raw || twitch_original.raw()!=&twitch_raw{return Err("draft changed during Twitch staging".into());}
     eprintln!("Synthetic Twitch binding CPU/GPU staging test: OK");
+    eprintln!("Synthetic Twitch disconnect/re-event GPU staging test: OK");
     }
 
     let frame=live.prepare(1.,Default::default())?;
