@@ -77,7 +77,11 @@ fn run()->Result<(),String>{
     // checks no coordinated publication or asynchronous GPU errors.
     let source=Draft::new(&raw)?;let text_value=format!("{}",x+5.);
     if draft_scene_stage::prepare_action(3,&original,&source,draft_scene_stage::DraftAction::SetText{id,field:BindingField::X,text:"1 + 2"},None).is_ok(){return Err("invalid inspector text accepted".into());}
-    let history=draft_scene_stage::prepare_action(3,&original,&source,draft_scene_stage::DraftAction::SetText{id,field:BindingField::X,text:&text_value},None)?.ok_or("no history candidate")?;
+    // Isolated field session; these are synthetic edits, not real keyboard or
+    // IME input. The current display and selection are validated before stage.
+    let mut field=native_window_rig_demo::inspector_edit::InspectorEdit::begin(3,&original,&source,id,BindingField::X,&format!("{}",x))?;
+    while field.text().caret()>0 {field.text_mut().backspace();}field.text_mut().commit(&text_value);
+    let history=field.confirm(&original,&source,3,Some(id),None)?.ok_or("no history candidate")?;
     let mut aba=source.clone();aba.set(id,Field::X,x+1.)?;aba.undo()?;
     if aba.raw()!=source.raw() || history.is_current(&aba,3){return Err("history ABA not detected".into());}
     if HistoryBoundEdit::begin(&history,&aba,3,&epoch,&mut live).is_ok(){return Err("stale history accepted".into());}
@@ -93,7 +97,10 @@ fn run()->Result<(),String>{
     let binding_raw=raw.clone();let binding_bytes=serde_json::to_vec(&binding_raw).map_err(|e|e.to_string())?;
     let binding_inspect=||native_window_rig_demo::project_inspect::inspect_reader(binding_bytes.as_slice()).map_err(|e|format!("inspection: {e:?}"));let binding_original=binding_inspect()?;
     let binding_scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&binding_original)?);let mut binding_live=ProjectPlayback::new(binding_scene,binding_inspect()?)?;let binding_baseline=binding_live.prepare(0.,Default::default())?;
-    let binding_draft=Draft::new(&binding_raw)?;let binding_stage=draft_scene_stage::prepare_action(21,&binding_original,&binding_draft,draft_scene_stage::DraftAction::SetText{id,field:BindingField::X,text:" mouse.x "},None)?.ok_or("no binding candidate")?;
+    let binding_draft=Draft::new(&binding_raw)?;
+    let mut field=native_window_rig_demo::inspector_edit::InspectorEdit::begin(21,&binding_original,&binding_draft,id,BindingField::X,&format!("{}",x))?;
+    while field.text().caret()>0 {field.text_mut().backspace();}field.text_mut().commit(" mouse.x ");
+    let binding_stage=field.confirm(&binding_original,&binding_draft,21,Some(id),None)?.ok_or("no binding candidate")?;
     let inputs=serde_json::from_value(serde_json::json!({"values":{"mouse.x":x+5.}})).map_err(|e|format!("binding input: {e}"))?;
     let edit=HistoryBoundEdit::begin(&binding_stage,&binding_draft,21,&epoch,&mut binding_live)?;let candidate=edit.prepare(&binding_draft,&epoch,&binding_live,1.,inputs)?;
     let pending=candidate.stage_gpu(&binding_draft,&binding_live,&epoch,7,7,&mut gpu)?;
@@ -101,6 +108,7 @@ fn run()->Result<(),String>{
     pending.cancel();if binding_draft.raw()!=&binding_raw{return Err("draft changed during binding staging".into());}
     eprintln!("Mouse binding CPU/GPU staging test: OK");
     eprintln!("Inspector text numeric/binding GPU staging test: OK");
+    eprintln!("Inspector edit session GPU staging test: OK");
     // Independently stage each source on Y with an authored X animation.
     // No CPU/GPU publication or pixel-readback is performed here.
     for source in ["mouse.x","mouse.y"] {
