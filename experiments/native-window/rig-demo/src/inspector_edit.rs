@@ -36,11 +36,17 @@ impl InspectorEdit {
     /// confirmation attempt ends the session, including invalid or stale input.
     /// A returned StagedDraft still requires all playback/host/GPU guards.
     pub fn confirm(&mut self,current:&Inspection,draft:&Draft,revision:u64,selected:Option<&str>,path:Option<&Path>)->Result<Option<StagedDraft>,String>{
+        let text=self.text.text().to_owned();self.confirm_value(&text,current,draft,revision,selected,path)
+    }
+    /// A popup choice uses the same field/selection/history validation as a
+    /// typed confirmation. This is crate-private so a host must route choices
+    /// through the guarded catalog rather than trusting an arbitrary string.
+    pub(crate) fn confirm_value(&mut self,text:&str,current:&Inspection,draft:&Draft,revision:u64,selected:Option<&str>,path:Option<&Path>)->Result<Option<StagedDraft>,String>{
         if self.finished{return Err("inspector edit already finished".into());}
         if self.text.composition().is_some(){return Err("inspector composition pending".into());}
         self.finished=true;
         if !self.text.focused() || revision!=self.revision || selected!=Some(self.id.as_str()) || !self.checkpoint.is_current(draft) || current.raw()!=draft.raw(){return Err("stale inspector edit".into());}
-        draft_scene_stage::prepare_action(revision,current,draft,DraftAction::SetText{id:&self.id,field:self.field,text:self.text.text()},path)
+        draft_scene_stage::prepare_action(revision,current,draft,DraftAction::SetText{id:&self.id,field:self.field,text},path)
     }
 }
 

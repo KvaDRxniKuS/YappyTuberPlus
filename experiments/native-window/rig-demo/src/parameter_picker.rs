@@ -60,6 +60,13 @@ impl GuardedPicker {
     pub fn enter(&mut self,text:&str,epoch:&CatalogEpoch)->Result<String,&'static str>{self.check(epoch)?;self.picker.enter(text)}
     pub fn choose(&mut self,index:usize,epoch:&CatalogEpoch)->Result<String,&'static str>{self.check(epoch)?;self.picker.choose(index)}
     pub fn close(&mut self){self.picker.close();}
+    /// Resolve a popup choice directly into an isolated staged draft while the
+    /// catalog and edit source still match. This is not GPU or host publication.
+    pub fn stage_choice(&mut self,index:usize,epoch:&CatalogEpoch,edit:&mut crate::inspector_edit::InspectorEdit,current:&crate::project_inspect::Inspection,draft:&crate::project_properties::Draft,revision:u64,selected:Option<&str>,path:Option<&std::path::Path>)->Result<Option<crate::draft_scene_stage::StagedDraft>,String>{
+        self.check(epoch)?;let source=self.picker.choose(index)?;self.check(epoch)?;
+        let stage=edit.confirm_value(&source,current,draft,revision,selected,path)?;
+        self.check(epoch)?;Ok(stage)
+    }
 }
 #[cfg(test)] mod tests {
  use super::*;
@@ -83,8 +90,9 @@ impl GuardedPicker {
     use crate::{inspector_edit::InspectorEdit,project_properties::{BindingField,Draft},project_playback::ProjectPlayback};use std::rc::Rc;
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["base"]["x"]=0.into();sprite["script"]="y = time".into();raw["objects"]=serde_json::json!([sprite]);
     let bytes=serde_json::to_vec(&raw).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut playback=ProjectPlayback::new(scene,inspect()).unwrap();let first=playback.prepare(0.,Default::default()).unwrap();let id=raw["objects"][0]["id"].as_str().unwrap();let draft=Draft::new(&raw).unwrap();
-    let epoch=CatalogEpoch::new();let mut picker=GuardedPicker::new(groups(),&epoch).unwrap();picker.show(&epoch).unwrap();picker.arrow(true,&epoch).unwrap();let choice=picker.enter("ignored",&epoch).unwrap();assert_eq!(choice,"mouse.y");
-    let mut edit=InspectorEdit::begin(12,&original,&draft,id,BindingField::X,"0").unwrap();edit.text_mut().select_all();edit.text_mut().commit(&choice);let stage=edit.confirm(&original,&draft,12,Some(id),None).unwrap().unwrap();
+    let mut epoch=CatalogEpoch::new();let mut picker=GuardedPicker::new(groups(),&epoch).unwrap();picker.show(&epoch).unwrap();picker.arrow(true,&epoch).unwrap();
+    let mut edit=InspectorEdit::begin(12,&original,&draft,id,BindingField::X,"0").unwrap();epoch.invalidate();assert!(picker.stage_choice(1,&epoch,&mut edit,&original,&draft,12,Some(id),None).is_err());assert_eq!(draft.raw(),&raw);
+    let mut picker=GuardedPicker::new(groups(),&epoch).unwrap();picker.show(&epoch).unwrap();picker.arrow(true,&epoch).unwrap();let stage=picker.stage_choice(1,&epoch,&mut edit,&original,&draft,12,Some(id),None).unwrap().unwrap();
     let input=serde_json::from_value(serde_json::json!({"values":{"mouse.x":100.,"mouse.y":5.}})).unwrap();let candidate=playback.begin_speculative_edit(12,stage.scene()).unwrap().render(&playback,12,1.,input).unwrap().into_gpu_payload().unwrap().prepare_cpu(&playback,12).unwrap();assert!((candidate.frame().points[0].x-first.points[0].x-5.).abs()<1e-5);assert!((candidate.frame().points[0].y-first.points[0].y-1.).abs()<1e-5);assert_eq!(draft.raw(),&raw);assert_eq!(original.raw(),&raw);
  }
 }
