@@ -6,6 +6,25 @@ use std::{cmp::Ordering,collections::HashMap,rc::Rc};
 #[repr(C)]
 #[derive(Debug,Clone,Copy)] pub struct Draw {pub first:u32,pub count:u32,pub image:u32,pub mask:u32}
 pub struct StaticProject {pub geometry:FixtureGeometry,pub draws:Vec<Draw>,pub images:Vec<Rc<Image>>,pub draw_ids:Vec<String>}
+/// A base edit must not silently reload a changed sidecar image. Compare the
+/// decoded sprite inputs by object ID, independent of draw order; shape-mask
+/// images are intentionally excluded because edited transforms may change
+/// those. Shared textures are compared once, avoiding O(draws * image bytes).
+pub(crate) fn ensure_same_sprite_images(before:&StaticProject,after:&StaticProject)->Result<(),String>{
+    use std::collections::{HashMap,HashSet};
+    if before.draw_ids.len()!=before.draws.len()||after.draw_ids.len()!=after.draws.len()||before.draws.len()!=after.draws.len(){return Err("sprite image layout changed".into());}
+    let mut by_id=HashMap::with_capacity(before.draws.len());
+    for (index,id) in before.draw_ids.iter().enumerate(){if by_id.insert(id.as_str(),index).is_some(){return Err("duplicate source sprite ID".into());}}
+    let mut seen=HashSet::new();let mut compared=HashSet::new();
+    for (index,id) in after.draw_ids.iter().enumerate(){
+        if !seen.insert(id.as_str()){return Err("duplicate candidate sprite ID".into());}
+        let source=*by_id.get(id.as_str()).ok_or("sprite image layout changed")?;
+        let left=before.draws[source].image as usize;let right=after.draws[index].image as usize;
+        let a=before.images.get(left).ok_or("invalid source sprite image")?;let b=after.images.get(right).ok_or("invalid candidate sprite image")?;
+        if compared.insert((left,right))&&!Rc::ptr_eq(a,b)&&(a.width!=b.width||a.height!=b.height||a.rgba!=b.rgba){return Err(format!("sprite image changed while preparing edit: {id}"));}
+    }
+    Ok(())
+}
 fn num(v:&serde_json::Value,key:&str)->Result<f64,String>{v.get(key).and_then(|x|x.as_f64()).filter(|x|x.is_finite()).ok_or_else(||format!("invalid {key}"))}
 fn parent_index(v:&serde_json::Value,ids:&HashMap<String,usize>)->Result<Option<usize>,String>{
     match v.get("parentId") {None|Some(serde_json::Value::Null)=>Ok(None),Some(p)=>{let id=p.as_str().ok_or("invalid parent")?;Ok(Some(*ids.get(id).ok_or("missing parent")?))}}

@@ -154,6 +154,9 @@ impl ProjectPlayback {
     /// The revision must be globally unique for every project replacement.
     pub fn begin_speculative_edit<'a>(&mut self,revision:u64,stage:&'a crate::draft_scene_stage::StagedScene)->Result<SpeculativeEdit<'a>,String>{
         if !stage.matches_source(revision,&self.inspection){return Err("stale project candidate".into());}
+        // Static scene preparation may reread sidecar files. Refuse changed
+        // sprite pixels rather than silently publishing unrelated asset edits.
+        crate::static_project::ensure_same_sprite_images(&self.scene,&stage.scene)?;
         let mut motion=self.motion.fork()?;motion.compare_and_update_bases(&stage.changes)?;
         if let Some(layer)=&stage.layer_change {motion.compare_and_update_literal_layer(layer)?;}
         if let Some(binding)=&stage.input_binding {motion.compare_and_update_input_binding(binding)?;}
@@ -307,6 +310,18 @@ impl ProjectPlayback {
     assert!((next_transferred.points[0].x-next_live.points[0].x-5.).abs()<1e-5);assert!((next_transferred.points[0].y-next_live.points[0].y).abs()<1e-5);
     assert_eq!(project(&transferred.blink,&transferred.vtube,&transferred.twitch),project(&playback.blink,&playback.vtube,&playback.twitch));
     assert_eq!(original.raw(),&p);
+ }
+ #[test] fn speculative_edit_rejects_changed_sprite_pixels_before_mutating_playback(){
+    use crate::{draft_scene_stage,project_properties::{Draft,Field}};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="y = time".into();raw["objects"]=serde_json::json!([sprite]);
+    let bytes=serde_json::to_vec(&raw).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();
+    let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=ProjectPlayback::new(scene.clone(),inspect()).unwrap();let first=live.prepare(0.,Default::default()).unwrap();
+    let id=raw["objects"][0]["id"].as_str().unwrap();let x=raw["objects"][0]["base"]["x"].as_f64().unwrap();let mut draft=Draft::new(&raw).unwrap();draft.set(id,Field::X,x+5.).unwrap();
+    let mut candidate=draft_scene_stage::prepare(8,&original,&draft,None).unwrap().unwrap();assert!(live.begin_speculative_edit(8,&candidate).is_ok());
+    let target=Rc::get_mut(&mut candidate.scene).unwrap();let index=target.draws[0].image as usize;let image=&target.images[index];let mut rgba=image.rgba.clone();rgba[0]^=1;
+    target.images[index]=Rc::new(crate::project_images::Image{width:image.width,height:image.height,rgba});
+    assert!(live.begin_speculative_edit(8,&candidate).is_err());let after=live.prepare(0.,Default::default()).unwrap();assert_eq!(first.points[0].x,after.points[0].x);assert_eq!(original.raw(),&raw);
  }
  // A CPU-only experiment: deliberately compiled only in tests. It is NOT a
  // GPU publication path; the caller must not use this with live surfaces.
