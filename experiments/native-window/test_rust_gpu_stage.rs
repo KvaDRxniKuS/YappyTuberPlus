@@ -20,7 +20,7 @@ impl Drop for Host {fn drop(&mut self){unsafe{host_close()}}}
 struct ActiveGpu<'a> {_host:Host,payload:GuardedGpuPayload<'a>}
 // The host closes first on every return path, then both generations of GPU
 // buffer owners are released. This is a diagnostic, not application lifecycle.
-struct ActivePublication<'a>{_prior:ActiveGpu<'a>,published:native_window_rig_demo::draft_gpu_transaction::PublishedGpu}
+struct ActivePublication<'a>{_prior:ActiveGpu<'a>,published:native_window_rig_demo::draft_gpu_transaction::PublishedGpu,more:Vec<native_window_rig_demo::draft_gpu_transaction::PublishedGpu>}
 
 fn initialize_view(id:u32,scene:&StaticProject)->Result<(),String>{
     let images:Vec<_>=scene.images.iter().map(|x|ImageInput{rgba:x.rgba.as_ptr(),width:x.width,height:x.height}).collect();
@@ -219,7 +219,7 @@ fn run()->Result<(),String>{
     // no event processing occurs during the commit, and ActivePublication
     // keeps the exact draw/order owner alive until all surfaces have closed.
     let published=unsafe{pending.publish(&mut published_draft,&mut published_playback,40,&epoch)}?;
-    let committed=ActivePublication{_prior:active,published};
+    let mut committed=ActivePublication{_prior:active,published,more:Vec::with_capacity(4)};
     if (committed.published.frame.points[0].x-published_baseline.points[0].x-5.).abs()>0.0001 ||
        published_draft.raw()["objects"][0]["base"]["x"].as_f64()!=Some(x+5.) {return Err("CPU/history publication mismatch".into());}
     let next=published_playback.prepare(2.,Default::default())?;
@@ -233,6 +233,44 @@ fn run()->Result<(),String>{
             1=>{presented=true;break;},0=>std::thread::sleep(std::time::Duration::from_millis(20)),_=>return Err("committed window draw failed".into())
         }}
         if !presented{return Err("committed window timed out".into());}
+    }
+    // Single-selection undo/redo and coalescing with a synthetic two-sprite
+    // scene, four real windows and real staged GPU resources. This does not
+    // exercise the application editor, live Twitch/IME or GPU pixel readback.
+    {
+        use native_window_rig_demo::{draft_scene_stage::{DraftAction,HistoryOperation,StagedDraft},draft_selection_history::SelectionHistory};
+        fn publish(stage:&StagedDraft,draft:&mut Draft,history:&mut SelectionHistory,live:&mut ProjectPlayback,epoch:&HostEpoch,gpu:&mut gpu_host_stager::SdlGpuStager,owners:&mut Vec<native_window_rig_demo::draft_gpu_transaction::PublishedGpu>,revision:u64)->Result<(),String>{
+            let plan=history.prepare(draft,stage,revision,live.selected_id(),epoch)?;let(next,target)=plan.checked(history,draft,stage,revision,live.selected_id(),epoch)?;
+            let edit=HistoryBoundEdit::begin(stage,draft,revision,epoch,live)?.with_selection(target.as_deref());let candidate=edit.prepare(draft,epoch,live,(revision-49) as f64,Default::default())?;
+            let pending=candidate.stage_gpu(draft,live,epoch,revision+100,revision+100,gpu)?;
+            // No event dispatch or callbacks occur during publication. All
+            // owners remain inside ActivePublication until host_close, even if
+            // any subsequent diagnostic step returns an error.
+            let published=unsafe{pending.publish(draft,live,revision,epoch)}?;owners.push(published);*history=next;Ok(())
+        }
+        fn draw_windows(ids:[u32;4],ui:&[f32;24])->Result<(),String>{
+            for id in ids {if unsafe{host_select(id)}==0{return Err("history diagnostic window unavailable".into());}
+                unsafe{host_gpu_scene_clip(3,0,0,0,800,600)};let mut presented=false;
+                for _ in 0..8 {match unsafe{host_gpu_draw(ui.as_ptr(),3)}{1=>{presented=true;break;},0=>std::thread::sleep(std::time::Duration::from_millis(20)),_=>return Err("history diagnostic window draw failed".into())}}
+                if !presented{return Err("history diagnostic window timed out".into());}
+            }Ok(())
+        }
+        let mut synthetic=raw.clone();let mut one=synthetic["objects"][0].clone();one["id"]="history_a".into();one["base"]["x"]=0.into();one["base"]["y"]=0.into();let mut two=one.clone();two["id"]="history_b".into();synthetic["objects"].as_array_mut().ok_or("missing fixture objects")?.insert(0,two);synthetic["objects"][1]=one;
+        let bytes=serde_json::to_vec(&synthetic).map_err(|e|e.to_string())?;let inspection=native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).map_err(|e|format!("history inspection: {e:?}"))?;
+        let scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&inspection)?);let ai=scene.draw_ids.iter().position(|v|v=="history_a").ok_or("missing history A")?;let bi=scene.draw_ids.iter().position(|v|v=="history_b").ok_or("missing history B")?;
+        let mut live=ProjectPlayback::new(scene,inspection.clone())?;if !live.preview_visibility().select_index(ai){return Err("cannot select history A".into());}live.prepare(0.,Default::default())?;
+        let mut draft=Draft::new(&synthetic)?;let mut history=SelectionHistory::begin(&draft)?;let mut host=HostEpoch::new();
+        let first=draft_scene_stage::prepare_action(50,live.inspection(),&draft,DraftAction::SetTextAt{id:"history_a",field:BindingField::X,text:"3",now_ms:100},None)?.ok_or("missing first history edit")?;
+        if first.operation()!=HistoryOperation::Edit{return Err("first history edit incorrectly coalesced".into());}publish(&first,&mut draft,&mut history,&mut live,&host,&mut gpu,&mut committed.more,50)?;draw_windows([a,b,c,d],&ui)?;
+        host.invalidate();if !live.preview_visibility().select_index(bi){return Err("cannot select history B".into());}
+        let second=draft_scene_stage::prepare_action(51,live.inspection(),&draft,DraftAction::SetTextAt{id:"history_b",field:BindingField::Y,text:"4",now_ms:799},None)?.ok_or("missing second history edit")?;
+        if second.operation()!=HistoryOperation::CoalescedEdit{return Err("history edits did not coalesce".into());}publish(&second,&mut draft,&mut history,&mut live,&host,&mut gpu,&mut committed.more,51)?;draw_windows([a,b,c,d],&ui)?;
+        if history.depths()!=(1,0)||live.selected_id()!=Some("history_b"){return Err("unexpected coalesced history state".into());}
+        let undo=draft_scene_stage::prepare_action(52,live.inspection(),&draft,DraftAction::Undo,None)?.ok_or("missing history undo")?;publish(&undo,&mut draft,&mut history,&mut live,&host,&mut gpu,&mut committed.more,52)?;draw_windows([a,b,c,d],&ui)?;
+        if draft.raw()!=&synthetic||live.selected_id()!=Some("history_a")||committed.more.last().and_then(|p|p.frame.selection.as_ref()).map(|s|s.0.as_str())!=Some("history_a"){return Err("undo did not restore fixture and selection".into());}
+        let redo=draft_scene_stage::prepare_action(53,live.inspection(),&draft,DraftAction::Redo,None)?.ok_or("missing history redo")?;publish(&redo,&mut draft,&mut history,&mut live,&host,&mut gpu,&mut committed.more,53)?;draw_windows([a,b,c,d],&ui)?;
+        if live.selected_id()!=Some("history_b")||committed.more.last().and_then(|p|p.frame.selection.as_ref()).map(|s|s.0.as_str())!=Some("history_b")||history.depths()!=(1,0){return Err("redo did not restore selection history".into());}
+        eprintln!("Four-window coalesced history and selection GPU handoff: OK");
     }
     if original.raw()!=&raw{return Err("project changed during GPU commit diagnostic".into());}
     // Keep the published owner alive while the host clears all four surfaces;
