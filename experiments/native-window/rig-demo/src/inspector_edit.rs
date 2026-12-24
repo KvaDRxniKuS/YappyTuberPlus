@@ -57,11 +57,18 @@ impl InspectorEdit {
     /// typed confirmation. This is crate-private so a host must route choices
     /// through the guarded catalog rather than trusting an arbitrary string.
     pub(crate) fn confirm_value(&mut self,text:&str,current:&Inspection,draft:&Draft,revision:u64,selected:Option<&str>,path:Option<&Path>)->Result<Option<StagedDraft>,String>{
+        self.confirm_value_inner(text,current,draft,revision,selected,path,None)
+    }
+    pub(crate) fn confirm_value_at(&mut self,text:&str,current:&Inspection,draft:&Draft,revision:u64,selected:Option<&str>,path:Option<&Path>,now_ms:u64)->Result<Option<StagedDraft>,String>{
+        self.confirm_value_inner(text,current,draft,revision,selected,path,Some(now_ms))
+    }
+    fn confirm_value_inner(&mut self,text:&str,current:&Inspection,draft:&Draft,revision:u64,selected:Option<&str>,path:Option<&Path>,now_ms:Option<u64>)->Result<Option<StagedDraft>,String>{
         if self.finished{return Err("inspector edit already finished".into());}
         if self.text.composition().is_some(){return Err("inspector composition pending".into());}
         self.finished=true;
         if !self.text.focused() || revision!=self.revision || selected!=Some(self.id.as_str()) || !self.checkpoint.is_current(draft) || current.raw()!=draft.raw(){return Err("stale inspector edit".into());}
-        draft_scene_stage::prepare_action(revision,current,draft,DraftAction::SetText{id:&self.id,field:self.field,text},path)
+        let action=match now_ms {Some(now_ms)=>DraftAction::SetTextAt{id:&self.id,field:self.field,text,now_ms},None=>DraftAction::SetText{id:&self.id,field:self.field,text}};
+        draft_scene_stage::prepare_action(revision,current,draft,action,path)
     }
 }
 

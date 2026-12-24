@@ -168,11 +168,12 @@ impl ProjectAnimation {
     #[allow(dead_code)]
     fn stage_inspector_enter(&mut self,session:&mut ProjectInspectorSession)->Result<Option<native_window_rig_demo::parameter_picker::GuardedInspectorStage>,String>{
         let draft=self.editor_draft.as_ref().ok_or("missing editor draft")?;
-        session.picker.stage_guarded_enter(&mut session.edit,self.playback.inspection(),draft,self.project_revision,self.playback.selected_id(),&self.catalog_epoch,Some(&self.project_path))
+        let now_ms=u64::try_from(self.started.elapsed().as_millis()).map_err(|_|"history clock exhausted")?;
+        session.picker.stage_guarded_enter_at(&mut session.edit,self.playback.inspection(),draft,self.project_revision,self.playback.selected_id(),&self.catalog_epoch,Some(&self.project_path),now_ms)
     }
     /// Prepare undo or redo from the current draft. WebView's history also
-    /// coalesces numeric edits, uses a byte budget and supports multi-selection;
-    /// these are not implemented, so this is not yet bound to input commands.
+    /// uses a byte budget and supports multi-selection; those are not yet
+    /// implemented, so this is not bound to input commands.
     #[allow(dead_code)]
     fn stage_history(&self,undo:bool)->Result<Option<native_window_rig_demo::draft_scene_stage::StagedDraft>,String>{
         use native_window_rig_demo::draft_scene_stage::{prepare_action,DraftAction};

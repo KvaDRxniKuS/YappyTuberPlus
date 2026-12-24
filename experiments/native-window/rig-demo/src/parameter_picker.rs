@@ -186,6 +186,24 @@ impl ProjectPicker {
         let stage=self.stage_choice(index,edit,current,draft,revision,selected,epoch,path)?;
         Ok(stage.map(|stage|GuardedInspectorStage{stage,selected:self.selected.clone(),token:epoch.0.clone()}))
     }
+    /// Timed variants use the same source/IME guards but stage numeric changes
+    /// with the original multi-base history key. No UI events are routed here.
+    pub fn stage_guarded_enter_at(&mut self,edit:&mut crate::inspector_edit::InspectorEdit,current:&crate::project_inspect::Inspection,draft:&crate::project_properties::Draft,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch,path:Option<&std::path::Path>,now_ms:u64)->Result<Option<GuardedInspectorStage>,String>{
+        self.check(current,revision,selected,epoch)?;if edit.text().composition().is_some(){return Err("inspector composition pending".into());}
+        let text=edit.text().text().to_owned();let value=self.picker.enter(&text,epoch)?;
+        let stage=edit.confirm_value_at(&value,current,draft,revision,selected,path,now_ms)?;
+        Ok(stage.map(|stage|GuardedInspectorStage{stage,selected:self.selected.clone(),token:epoch.0.clone()}))
+    }
+    pub fn stage_guarded_blur_at(&mut self,edit:&mut crate::inspector_edit::InspectorEdit,current:&crate::project_inspect::Inspection,draft:&crate::project_properties::Draft,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch,path:Option<&std::path::Path>,now_ms:u64)->Result<Option<GuardedInspectorStage>,String>{
+        self.check(current,revision,selected,epoch)?;if edit.text().composition().is_some(){return Err("inspector composition pending".into());}
+        self.picker.close();let text=edit.text().text().to_owned();let stage=edit.confirm_value_at(&text,current,draft,revision,selected,path,now_ms)?;
+        Ok(stage.map(|stage|GuardedInspectorStage{stage,selected:self.selected.clone(),token:epoch.0.clone()}))
+    }
+    pub fn stage_guarded_choice_at(&mut self,index:usize,edit:&mut crate::inspector_edit::InspectorEdit,current:&crate::project_inspect::Inspection,draft:&crate::project_properties::Draft,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch,path:Option<&std::path::Path>,now_ms:u64)->Result<Option<GuardedInspectorStage>,String>{
+        self.check(current,revision,selected,epoch)?;if edit.text().composition().is_some(){return Err("inspector composition pending".into());}
+        let value=self.picker.choose(index,epoch)?;let stage=edit.confirm_value_at(&value,current,draft,revision,selected,path,now_ms)?;
+        Ok(stage.map(|stage|GuardedInspectorStage{stage,selected:self.selected.clone(),token:epoch.0.clone()}))
+    }
     pub fn close(&mut self){self.picker.close();}
 }
 
@@ -203,6 +221,18 @@ impl ProjectPicker {
     epoch.invalidate();assert!(picker.choices(&source,4,Some("one"),&epoch).is_err());
     assert!(ProjectPicker::begin(&source,4,"missing",&epoch).is_err());
     let mut duplicate=raw.clone();duplicate["objects"][1]["id"]=serde_json::json!("one");assert!(ProjectPicker::begin(&inspect(&duplicate),4,"one",&epoch).is_err());
+ }
+ #[test] fn timed_enter_blur_and_choice_keep_guard_and_history_semantics(){
+    use crate::{draft_scene_stage::HistoryOperation,inspector_edit::InspectorEdit,project_properties::{BindingField,Draft}};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["base"]["x"]=0.into();sprite["base"]["y"]=0.into();sprite["script"]="y = time".into();raw["objects"]=serde_json::json!([sprite]);raw["modules"]=serde_json::json!([{"type":"mouse","name":"mouse","enabled":true,"config":{}}]);
+    let mut source=inspect(&raw);let mut draft=Draft::new(&raw).unwrap();let id=raw["objects"][0]["id"].as_str().unwrap();let mut epoch=CatalogEpoch::new();
+    let mut picker=ProjectPicker::begin(&source,1,id,&epoch).unwrap();picker.show(&source,1,Some(id),&epoch).unwrap();let mut edit=InspectorEdit::begin_from_project(1,&source,&draft,id,BindingField::X).unwrap();edit.text_mut().backspace();edit.text_mut().commit("2");
+    let staged=picker.stage_guarded_enter_at(&mut edit,&source,&draft,1,Some(id),&epoch,None,100).unwrap().unwrap();let stage=staged.checked(&draft,1,Some(id),&epoch).unwrap();assert_eq!(stage.operation(),HistoryOperation::Edit);draft=stage.draft().clone();source=inspect(draft.raw());
+    let mut picker=ProjectPicker::begin(&source,2,id,&epoch).unwrap();picker.show(&source,2,Some(id),&epoch).unwrap();picker.arrow(true,&source,2,Some(id),&epoch).unwrap();let mut edit=InspectorEdit::begin_from_project(2,&source,&draft,id,BindingField::Y).unwrap();edit.text_mut().backspace();edit.text_mut().commit("3");
+    let staged=picker.stage_guarded_blur_at(&mut edit,&source,&draft,2,Some(id),&epoch,None,799).unwrap().unwrap();let stage=staged.checked(&draft,2,Some(id),&epoch).unwrap();assert_eq!(stage.operation(),HistoryOperation::CoalescedEdit);draft=stage.draft().clone();assert_eq!(draft.history_depths(),(1,0));source=inspect(draft.raw());
+    let mut picker=ProjectPicker::begin(&source,3,id,&epoch).unwrap();picker.show(&source,3,Some(id),&epoch).unwrap();let choices=picker.choices(&source,3,Some(id),&epoch).unwrap();let index=choices.iter().position(|i|i.name=="mouse.x").unwrap();drop(choices);
+    let mut edit=InspectorEdit::begin_from_project(3,&source,&draft,id,BindingField::X).unwrap();edit.text_mut().preedit("1",0,1);assert!(picker.stage_guarded_choice_at(index,&mut edit,&source,&draft,3,Some(id),&epoch,None,800).is_err());edit.text_mut().commit("1");
+    let staged=picker.stage_guarded_choice_at(index,&mut edit,&source,&draft,3,Some(id),&epoch,None,800).unwrap().unwrap();assert_eq!(staged.checked(&draft,3,Some(id),&epoch).unwrap().operation(),HistoryOperation::Edit);epoch.invalidate();assert!(staged.checked(&draft,3,Some(id),&epoch).is_err());assert_eq!(draft.history_depths(),(1,0));
  }
  #[test] fn confirmed_stage_rejects_selection_aba_and_other_stale_sources(){
     use crate::{inspector_edit::InspectorEdit,project_properties::{BindingField,Draft,Field}};
