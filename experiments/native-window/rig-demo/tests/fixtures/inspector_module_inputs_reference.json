@@ -520,6 +520,91 @@
     ]
   },
   {
+    "label": "physics-normalization",
+    "modules": [
+      {
+        "type": "physics",
+        "name": "phys",
+        "config": {
+          "chains": [
+            null,
+            2,
+            {
+              "name": "хвост",
+              "nodes": [
+                null,
+                {
+                  "name": "узел"
+                },
+                {
+                  "name": "node1"
+                },
+                {
+                  "name": "node1"
+                },
+                {
+                  "name": "Node_2"
+                },
+                {}
+              ]
+            },
+            {
+              "name": "chain1",
+              "nodes": [
+                {
+                  "name": "a"
+                }
+              ]
+            },
+            {
+              "name": "chain1",
+              "nodes": [
+                {
+                  "name": "b"
+                }
+              ]
+            },
+            {
+              "name": "",
+              "nodes": []
+            },
+            {}
+          ]
+        }
+      }
+    ],
+    "items": [
+      {
+        "name": "phys.chain1.node1",
+        "note": "chain1 / node1"
+      },
+      {
+        "name": "phys.chain1.node1_",
+        "note": "chain1 / node1_"
+      },
+      {
+        "name": "phys.chain1.node1__",
+        "note": "chain1 / node1__"
+      },
+      {
+        "name": "phys.chain1.Node_2",
+        "note": "chain1 / Node_2"
+      },
+      {
+        "name": "phys.chain1.node5",
+        "note": "chain1 / node5"
+      },
+      {
+        "name": "phys.chain1_.a",
+        "note": "chain1_ / a"
+      },
+      {
+        "name": "phys.chain1__.b",
+        "note": "chain1__ / b"
+      }
+    ]
+  },
+  {
     "label": "external-tracker",
     "modules": [
       {

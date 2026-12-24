@@ -76,9 +76,20 @@ pub fn enumerate(modules:&[Value])->Result<ModuleInputs,String>{
                 else {let n=config.get("name").and_then(Value::as_str).map(trim).filter(|s|!s.is_empty()).unwrap_or("blink");if n.len()>24||!identifier(n){return Err("blink name requires normalization".into());}let label=config.get("label").and_then(Value::as_str).filter(|s|!s.is_empty()).unwrap_or(n);if label.encode_utf16().count()>32{return Err("blink label requires truncation".into());}inputs.push((n.into(),label.into()));}
             },
             "physics"=>{
+                // physicsChains filters non-objects before assigning positional
+                // fallback names, and makes repeated names unique with `_`.
                 if let Some(chains)=config.get("chains").and_then(Value::as_array){let mut seen_chains=HashSet::new();if chains.len()>1024{return Err("too many physics chains".into());}
-                    for chain in chains{let cn=chain.get("name").and_then(Value::as_str).filter(|s|physics_identifier(s)).ok_or("physics chain requires normalization")?;if !seen_chains.insert(cn){return Err("duplicate physics chain".into());}let mut seen_nodes=HashSet::new();let nodes=chain.get("nodes").and_then(Value::as_array).ok_or("physics nodes missing")?;if nodes.len()>1024{return Err("too many physics nodes".into());}
-                        for node in nodes{let nn=node.get("name").and_then(Value::as_str).filter(|s|physics_identifier(s)).ok_or("physics node requires normalization")?;if !seen_nodes.insert(nn){return Err("duplicate physics node".into());}inputs.push((format!("{cn}.{nn}"),format!("{cn} / {nn}")));}
+                    for (i,chain) in chains.iter().filter(|v|v.is_object()||v.is_array()).enumerate(){
+                        let mut cn=chain.get("name").and_then(Value::as_str).filter(|s|physics_identifier(s)).map(str::to_owned).unwrap_or_else(||format!("chain{}",i+1));
+                        if cn.len()>256{return Err("physics chain name too long".into());}while seen_chains.contains(&cn){cn.push('_');if cn.len()>4096{return Err("physics chain name too long".into());}}seen_chains.insert(cn.clone());
+                        let mut seen_nodes=HashSet::new();
+                        if let Some(nodes)=chain.get("nodes").and_then(Value::as_array){if nodes.len()>1024{return Err("too many physics nodes".into());}
+                            for (j,node) in nodes.iter().filter(|v|v.is_object()||v.is_array()).enumerate(){
+                                let mut nn=node.get("name").and_then(Value::as_str).filter(|s|physics_identifier(s)).map(str::to_owned).unwrap_or_else(||format!("node{}",j+1));
+                                if nn.len()>256{return Err("physics node name too long".into());}while seen_nodes.contains(&nn){nn.push('_');if nn.len()>4096{return Err("physics node name too long".into());}}seen_nodes.insert(nn.clone());
+                                inputs.push((format!("{cn}.{nn}"),format!("{cn} / {nn}")));
+                            }
+                        }
                     }
                 }
             },
