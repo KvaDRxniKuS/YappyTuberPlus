@@ -63,7 +63,7 @@ impl GuardedPicker {
     /// Resolve a popup choice directly into an isolated staged draft while the
     /// catalog and edit source still match. This is not GPU or host publication.
     pub fn stage_choice(&mut self,index:usize,epoch:&CatalogEpoch,edit:&mut crate::inspector_edit::InspectorEdit,current:&crate::project_inspect::Inspection,draft:&crate::project_properties::Draft,revision:u64,selected:Option<&str>,path:Option<&std::path::Path>)->Result<Option<crate::draft_scene_stage::StagedDraft>,String>{
-        self.check(epoch)?;let source=self.picker.choose(index)?;self.check(epoch)?;
+        self.check(epoch)?;if edit.text().composition().is_some(){return Err("inspector composition pending".into());}let source=self.picker.choose(index)?;self.check(epoch)?;
         let stage=edit.confirm_value(&source,current,draft,revision,selected,path)?;
         self.check(epoch)?;Ok(stage)
     }
@@ -136,9 +136,27 @@ impl ProjectPicker {
     pub fn arrow(&mut self,down:bool,current:&crate::project_inspect::Inspection,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch)->Result<(),String>{
         self.check(current,revision,selected,epoch)?;self.picker.arrow(down,epoch)?;Ok(())
     }
+    pub fn active(&self,current:&crate::project_inspect::Inspection,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch)->Result<usize,String>{
+        self.check(current,revision,selected,epoch)?;Ok(self.picker.active(epoch)?)
+    }
+    /// Enter in the main field chooses the highlighted item only after arrow
+    /// navigation, otherwise it validates the typed text. Blur always uses the
+    /// typed text. A pending IME composition keeps both session and popup alive.
+    pub fn stage_enter(&mut self,edit:&mut crate::inspector_edit::InspectorEdit,current:&crate::project_inspect::Inspection,draft:&crate::project_properties::Draft,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch,path:Option<&std::path::Path>)->Result<Option<crate::draft_scene_stage::StagedDraft>,String>{
+        self.check(current,revision,selected,epoch)?;
+        if edit.text().composition().is_some(){return Err("inspector composition pending".into());}
+        let text=edit.text().text().to_owned();let value=self.picker.enter(&text,epoch)?;
+        edit.confirm_value(&value,current,draft,revision,selected,path)
+    }
+    pub fn stage_blur(&mut self,edit:&mut crate::inspector_edit::InspectorEdit,current:&crate::project_inspect::Inspection,draft:&crate::project_properties::Draft,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch,path:Option<&std::path::Path>)->Result<Option<crate::draft_scene_stage::StagedDraft>,String>{
+        self.check(current,revision,selected,epoch)?;
+        if edit.text().composition().is_some(){return Err("inspector composition pending".into());}
+        self.picker.close();edit.confirm(current,draft,revision,selected,path)
+    }
     pub fn stage_choice(&mut self,index:usize,edit:&mut crate::inspector_edit::InspectorEdit,current:&crate::project_inspect::Inspection,draft:&crate::project_properties::Draft,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch,path:Option<&std::path::Path>)->Result<Option<crate::draft_scene_stage::StagedDraft>,String>{
         self.check(current,revision,selected,epoch)?;self.picker.stage_choice(index,epoch,edit,current,draft,revision,selected,path)
     }
+    pub fn close(&mut self){self.picker.close();}
 }
 
 #[cfg(test)] mod project_picker_tests {
@@ -156,4 +174,24 @@ impl ProjectPicker {
     assert!(ProjectPicker::begin(&source,4,"missing",&epoch).is_err());
     let mut duplicate=raw.clone();duplicate["objects"][1]["id"]=serde_json::json!("one");assert!(ProjectPicker::begin(&inspect(&duplicate),4,"one",&epoch).is_err());
  }
+ #[test] fn project_picker_enter_blur_and_ime_do_not_mutate_live_draft(){
+    use crate::{inspector_edit::InspectorEdit,project_properties::{BindingField,Draft}};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["base"]["x"]=0.into();sprite["script"]="y = time".into();raw["objects"]=serde_json::json!([sprite]);
+    raw["modules"]=serde_json::json!([{"type":"mouse","name":"mouse","enabled":true,"config":{}}]);
+    let source=inspect(&raw);let draft=Draft::new(&raw).unwrap();let id=raw["objects"][0]["id"].as_str().unwrap();let epoch=CatalogEpoch::new();
+    let mut picker=ProjectPicker::begin(&source,3,id,&epoch).unwrap();picker.show(&source,3,Some(id),&epoch).unwrap();
+    let mut edit=InspectorEdit::begin(3,&source,&draft,id,BindingField::X,"0").unwrap();
+    edit.text_mut().preedit("1",0,1);assert!(picker.stage_choice(0,&mut edit,&source,&draft,3,Some(id),&epoch,None).is_err());
+    assert!(!picker.choices(&source,3,Some(id),&epoch).unwrap().is_empty());
+    edit.text_mut().commit("1");let stage=picker.stage_enter(&mut edit,&source,&draft,3,Some(id),&epoch,None).unwrap().unwrap();
+    assert_eq!(stage.draft().raw()["objects"][0]["base"]["x"],1.);assert_eq!(draft.raw(),&raw);
+    let mut picker=ProjectPicker::begin(&source,3,id,&epoch).unwrap();picker.show(&source,3,Some(id),&epoch).unwrap();picker.input_changed("mouse",&source,3,Some(id),&epoch).unwrap();picker.arrow(true,&source,3,Some(id),&epoch).unwrap();
+    let mut edit=InspectorEdit::begin(3,&source,&draft,id,BindingField::X,"0").unwrap();
+    let chosen=picker.choices(&source,3,Some(id),&epoch).unwrap()[picker.active(&source,3,Some(id),&epoch).unwrap()].name.clone();
+    let stage=picker.stage_enter(&mut edit,&source,&draft,3,Some(id),&epoch,None).unwrap().unwrap();assert_eq!(stage.draft().raw()["objects"][0]["baseBindings"]["x"],chosen);assert_eq!(draft.raw(),&raw);
+    let mut picker=ProjectPicker::begin(&source,3,id,&epoch).unwrap();picker.show(&source,3,Some(id),&epoch).unwrap();picker.arrow(true,&source,3,Some(id),&epoch).unwrap();
+    let mut edit=InspectorEdit::begin(3,&source,&draft,id,BindingField::X,"0").unwrap();assert!(picker.stage_blur(&mut edit,&source,&draft,3,Some(id),&epoch,None).unwrap().is_none());assert_eq!(draft.raw(),&raw);
+ }
+
 }
