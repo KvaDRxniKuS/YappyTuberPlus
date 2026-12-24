@@ -616,6 +616,13 @@ impl ProjectPlayback {
     let id=raw["objects"][0]["id"].as_str().unwrap();let mut draft=Draft::new(&raw).unwrap();let stage=draft_scene_stage::prepare_action(91,&original,&draft,DraftAction::SetBinding{id,field:BindingField::X,source:"twitch.redeem_test"},None).unwrap().unwrap();
     let stale=live.begin_speculative_edit(91,stage.scene()).unwrap().render(&live,91,0.05,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,91).unwrap();
     let event=br#"{"payload":{"event":{"reward":{"title":"Reward"}}}}"#;live.ingest_twitch_bytes(0,event,0.1).unwrap();assert!(!stale.is_current(&live,91));drop(stale);
+    // A disconnect must invalidate the prepared input-bearing candidate and
+    // clear its hold without affecting unrelated animation or the draft.
+    let stale=live.begin_speculative_edit(91,stage.scene()).unwrap().render(&live,91,0.15,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,91).unwrap();
+    assert!((stale.frame().points[0].x-first.points[0].x-1.).abs()<1e-5);live.disconnect_twitch();assert!(!stale.is_current(&live,91));drop(stale);
+    let offline=live.begin_speculative_edit(91,stage.scene()).unwrap().render(&live,91,0.15,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,91).unwrap();
+    assert!((offline.frame().points[0].x-first.points[0].x).abs()<1e-5);assert!((offline.frame().points[0].y-first.points[0].y-0.15).abs()<1e-5);drop(offline);assert_eq!(draft.raw(),&raw);
+    live.ingest_twitch_bytes(0,event,0.16).unwrap();
     let ready=live.begin_speculative_edit(91,stage.scene()).unwrap().render(&live,91,0.2,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,91).unwrap();assert!((ready.frame().points[0].x-first.points[0].x-1.).abs()<1e-5);assert!((ready.frame().points[0].y-first.points[0].y-0.2).abs()<1e-5);
     assert!(ready.is_current(&live,91)&&stage.is_current(&draft,91));let (_gpu,_frame)=apply_cpu_for_test(ready,&mut live,91).unwrap();draft=stage.into_draft(&draft,91).unwrap();
     let source=live.inspection.clone();let undo=draft_scene_stage::prepare_action(92,&source,&draft,DraftAction::Undo,None).unwrap().unwrap();let ready=live.begin_speculative_edit(92,undo.scene()).unwrap().render(&live,92,0.5,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,92).unwrap();assert!((ready.frame().points[0].x-first.points[0].x).abs()<1e-5);
