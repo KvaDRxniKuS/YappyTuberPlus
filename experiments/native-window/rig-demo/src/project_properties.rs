@@ -30,7 +30,7 @@ impl Field {fn key(self)->&'static str {match self {Self::X=>"x",Self::Y=>"y",Se
 /// Bindable inspector fields from BASE_BINDABLE_FIELDS in the original.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)] pub enum BindingField {X,Y,Rotation,SizeX,SizeY,SkewX,SkewY,Opacity,Layer}
 impl BindingField {
-    fn key(self)->&'static str{match self{Self::X=>"x",Self::Y=>"y",Self::Rotation=>"rotation",Self::SizeX=>"sizeX",Self::SizeY=>"sizeY",Self::SkewX=>"skewX",Self::SkewY=>"skewY",Self::Opacity=>"opacity",Self::Layer=>"layer"}}
+    pub(crate) fn key(self)->&'static str{match self{Self::X=>"x",Self::Y=>"y",Self::Rotation=>"rotation",Self::SizeX=>"sizeX",Self::SizeY=>"sizeY",Self::SkewX=>"skewX",Self::SkewY=>"skewY",Self::Opacity=>"opacity",Self::Layer=>"layer"}}
     fn multiplicative(self)->bool{matches!(self,Self::SizeX|Self::SizeY|Self::Opacity)}
 }
 impl From<BindingField> for Field {

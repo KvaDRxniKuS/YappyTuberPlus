@@ -9,13 +9,21 @@ pub struct InspectorEdit {
     revision:u64,id:String,field:BindingField,checkpoint:DraftCheckpoint,text:TextField,
 }
 impl InspectorEdit {
-    /// The display string comes from the caller's selected field. It is only
-    /// presentation, never a source of project state. Exact history, project
-    /// revision and selected ID must still match at confirmation.
+    /// The caller's initial text must describe the current base value or the
+    /// exact existing binding. This prevents an incorrect display from turning
+    /// an Enter/blur without typing into an unintended edit. Exact history,
+    /// project revision and selected ID must still match at confirmation.
     pub fn begin(revision:u64,current:&Inspection,draft:&Draft,id:&str,field:BindingField,display:&str)->Result<Self,String>{
         if revision==0 || current.raw()!=draft.raw(){return Err("stale inspector source".into());}
-        if !current.raw().get("objects").and_then(|v|v.as_array()).is_some_and(|a|a.iter().any(|o|o.get("id").and_then(|v|v.as_str())==Some(id))){return Err("missing selected object".into());}
+        let object=current.raw().get("objects").and_then(|v|v.as_array()).and_then(|a|a.iter().find(|o|o.get("id").and_then(|v|v.as_str())==Some(id))).ok_or("missing selected object")?;
         if display.len()>256 || display.chars().any(|c|matches!(c,'\n'|'\r'|'\0')) {return Err("unsupported inspector display".into());}
+        let bindings=crate::project_properties::canonical_bindings(object.get("baseBindings"))?;
+        if let Some(source)=bindings.get(field.key()) {
+            if source.as_str()!=Some(display){return Err("inspector display differs from binding".into());}
+        }else{
+            let value=object.get("base").and_then(|v|v.get(field.key())).and_then(|v|v.as_f64()).filter(|v|v.is_finite()).ok_or("missing base value")?;
+            if !matches!(crate::project_properties::parse_inspector_text(display),Ok(crate::project_properties::InspectorScalar::Number(n)) if n==value){return Err("inspector display differs from base".into());}
+        }
         let mut text=TextField::new(display);text.focus();Ok(Self{revision,id:id.into(),field,checkpoint:draft.checkpoint(),text})
     }
     pub fn text(&self)->&TextField{&self.text}
@@ -44,19 +52,21 @@ impl InspectorEdit {
  }
  #[test] fn text_edit_confirm_cancel_ime_and_stale_history_are_isolated(){
     let (raw,original,draft,mut live,id)=fixture();let baseline=live.prepare(0.,Default::default()).unwrap();
-    let mut edit=InspectorEdit::begin(1,&original,&draft,&id,BindingField::X,"").unwrap();edit.text_mut().commit(" 2,5 ");assert_eq!(draft.raw(),&raw);
+    assert!(InspectorEdit::begin(1,&original,&draft,&id,BindingField::X,"2").is_err());assert!(InspectorEdit::begin(1,&original,&draft,&id,BindingField::X,"mouse.x").is_err());
+    let unchanged=InspectorEdit::begin(1,&original,&draft,&id,BindingField::X,"0").unwrap();assert!(unchanged.confirm(&original,&draft,1,Some(&id),None).unwrap().is_none());
+    let mut edit=InspectorEdit::begin(1,&original,&draft,&id,BindingField::X,"0").unwrap();edit.text_mut().backspace();edit.text_mut().commit(" 2,5 ");assert_eq!(draft.raw(),&raw);
     let stage=edit.confirm(&original,&draft,1,Some(&id),None).unwrap().unwrap();let candidate=live.begin_speculative_edit(1,stage.scene()).unwrap().render(&live,1,1.,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,1).unwrap();
     assert!((candidate.frame().points[0].x-baseline.points[0].x-2.5).abs()<1e-5);assert!((candidate.frame().points[0].y-baseline.points[0].y-1.).abs()<1e-5);drop(candidate);assert_eq!(draft.raw(),&raw);assert_eq!(original.raw(),&raw);
-    let mut edit=InspectorEdit::begin(1,&original,&draft,&id,BindingField::X,"").unwrap();edit.text_mut().commit("10");edit.cancel();assert_eq!(draft.raw(),&raw);
-    let mut edit=InspectorEdit::begin(1,&original,&draft,&id,BindingField::X,"").unwrap();edit.text_mut().preedit("2",0,1);assert!(edit.confirm(&original,&draft,1,Some(&id),None).is_err());
-    let mut edit=InspectorEdit::begin(1,&original,&draft,&id,BindingField::X,"").unwrap();edit.text_mut().commit("1 + 2");assert!(edit.confirm(&original,&draft,1,Some(&id),None).is_err());assert_eq!(draft.raw(),&raw);
-    let mut changed=draft.clone();let edit=InspectorEdit::begin(1,&original,&changed,&id,BindingField::X,"2").unwrap();changed.set(&id,crate::project_properties::Field::X,1.).unwrap();changed.undo().unwrap();assert_eq!(changed.raw(),draft.raw());assert!(edit.confirm(&original,&changed,1,Some(&id),None).is_err());
-    let edit=InspectorEdit::begin(1,&original,&draft,&id,BindingField::X,"2").unwrap();assert!(edit.confirm(&original,&draft,2,Some(&id),None).is_err());
-    let edit=InspectorEdit::begin(1,&original,&draft,&id,BindingField::X,"2").unwrap();assert!(edit.confirm(&original,&draft,1,None,None).is_err());
+    let mut edit=InspectorEdit::begin(1,&original,&draft,&id,BindingField::X,"0").unwrap();edit.text_mut().backspace();edit.text_mut().commit("10");edit.cancel();assert_eq!(draft.raw(),&raw);
+    let mut edit=InspectorEdit::begin(1,&original,&draft,&id,BindingField::X,"0").unwrap();edit.text_mut().backspace();edit.text_mut().preedit("2",0,1);assert!(edit.confirm(&original,&draft,1,Some(&id),None).is_err());
+    let mut edit=InspectorEdit::begin(1,&original,&draft,&id,BindingField::X,"0").unwrap();edit.text_mut().backspace();edit.text_mut().commit("1 + 2");assert!(edit.confirm(&original,&draft,1,Some(&id),None).is_err());assert_eq!(draft.raw(),&raw);
+    let mut changed=draft.clone();let edit=InspectorEdit::begin(1,&original,&changed,&id,BindingField::X,"0").unwrap();changed.set(&id,crate::project_properties::Field::X,1.).unwrap();changed.undo().unwrap();assert_eq!(changed.raw(),draft.raw());assert!(edit.confirm(&original,&changed,1,Some(&id),None).is_err());
+    let edit=InspectorEdit::begin(1,&original,&draft,&id,BindingField::X,"0").unwrap();assert!(edit.confirm(&original,&draft,2,Some(&id),None).is_err());
+    let edit=InspectorEdit::begin(1,&original,&draft,&id,BindingField::X,"0").unwrap();assert!(edit.confirm(&original,&draft,1,None,None).is_err());
  }
  #[test] fn source_text_stages_mouse_without_publishing(){
     let (raw,original,draft,mut live,id)=fixture();let baseline=live.prepare(0.,Default::default()).unwrap();
-    let mut edit=InspectorEdit::begin(7,&original,&draft,&id,BindingField::X,"").unwrap();edit.text_mut().commit(" mouse.x ");let stage=edit.confirm(&original,&draft,7,Some(&id),None).unwrap().unwrap();
+    let mut edit=InspectorEdit::begin(7,&original,&draft,&id,BindingField::X,"0").unwrap();edit.text_mut().backspace();edit.text_mut().commit(" mouse.x ");let stage=edit.confirm(&original,&draft,7,Some(&id),None).unwrap().unwrap();
     let input=serde_json::from_value(serde_json::json!({"values":{"mouse.x":5.}})).unwrap();let ready=live.begin_speculative_edit(7,stage.scene()).unwrap().render(&live,7,1.,input).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,7).unwrap();
     assert!((ready.frame().points[0].x-baseline.points[0].x-5.).abs()<1e-5);assert_eq!(draft.raw(),&raw);assert_eq!(original.raw(),&raw);
  }

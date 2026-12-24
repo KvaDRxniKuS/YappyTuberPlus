@@ -65,12 +65,13 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
     assert!(draft_scene_stage::prepare_action(3,&original,&source_draft,draft_scene_stage::DraftAction::SetText{id,field:BindingField::X,text:"1 + 2"},None).is_err());assert_eq!(source_draft.raw(),&raw);
     // Feed synthetic events through SDL's real queue/translation into the
     // isolated session; this never wires it to the user-facing editor.
-    let mut session=native_window_rig_demo::inspector_edit::InspectorEdit::begin(3,&original,&source_draft,id,BindingField::X,"").unwrap();
+    let mut session=native_window_rig_demo::inspector_edit::InspectorEdit::begin(3,&original,&source_draft,id,BindingField::X,&format!("{}",x)).unwrap();
+    while session.text().caret()>0 {session.text_mut().backspace();}
     let typed=std::ffi::CString::new(text_value).unwrap();assert_eq!(unsafe{host_test_text(typed.as_ptr(),0,0,0)},1);let event=next_kind(10);let end=event.text.iter().position(|&b|b==0).unwrap();session.text_mut().commit(std::str::from_utf8(&event.text[..end]).unwrap());
     assert_eq!(unsafe{test_rust_push_inspector_key(1,0)},1);let event=next_kind(25);assert_ne!(event.window_id,0);
     let staged_history=session.confirm(&original,&source_draft,3,Some(id),None).unwrap().unwrap();
-    let mut cancelled=native_window_rig_demo::inspector_edit::InspectorEdit::begin(3,&original,&source_draft,id,BindingField::X,"").unwrap();cancelled.text_mut().commit("9");assert_eq!(unsafe{test_rust_push_inspector_key(0,0)},1);let event=next_kind(26);assert_ne!(event.window_id,0);cancelled.cancel();assert_eq!(source_draft.raw(),&raw);
-    let mut composing=native_window_rig_demo::inspector_edit::InspectorEdit::begin(3,&original,&source_draft,id,BindingField::X,"").unwrap();let pre=std::ffi::CString::new("7").unwrap();assert_eq!(unsafe{host_test_text(pre.as_ptr(),1,0,1)},1);let event=next_kind(11);let end=event.text.iter().position(|&b|b==0).unwrap();composing.text_mut().preedit(std::str::from_utf8(&event.text[..end]).unwrap(),event.start,event.length);
+    let mut cancelled=native_window_rig_demo::inspector_edit::InspectorEdit::begin(3,&original,&source_draft,id,BindingField::X,&format!("{}",x)).unwrap();cancelled.text_mut().commit("9");assert_eq!(unsafe{test_rust_push_inspector_key(0,0)},1);let event=next_kind(26);assert_ne!(event.window_id,0);cancelled.cancel();assert_eq!(source_draft.raw(),&raw);
+    let mut composing=native_window_rig_demo::inspector_edit::InspectorEdit::begin(3,&original,&source_draft,id,BindingField::X,&format!("{}",x)).unwrap();let pre=std::ffi::CString::new("7").unwrap();assert_eq!(unsafe{host_test_text(pre.as_ptr(),1,0,1)},1);let event=next_kind(11);let end=event.text.iter().position(|&b|b==0).unwrap();composing.text_mut().preedit(std::str::from_utf8(&event.text[..end]).unwrap(),event.start,event.length);
     assert_eq!(unsafe{test_rust_push_inspector_key(1,0)},1);next_kind(25);assert!(composing.confirm(&original,&source_draft,3,Some(id),None).is_err());
     let mut aba=source_draft.clone();aba.set(id,Field::X,x+1.).unwrap();aba.undo().unwrap();assert_eq!(aba.raw(),source_draft.raw());
     let start=unsafe{test_rust_stage_count()};assert!(HistoryBoundEdit::begin(&staged_history,&aba,3,&epoch,&mut live).is_err());assert_eq!(unsafe{test_rust_stage_count()},start);
