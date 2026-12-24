@@ -15,7 +15,7 @@ impl InspectorEdit {
     pub fn begin(revision:u64,current:&Inspection,draft:&Draft,id:&str,field:BindingField,display:&str)->Result<Self,String>{
         if revision==0 || current.raw()!=draft.raw(){return Err("stale inspector source".into());}
         if !current.raw().get("objects").and_then(|v|v.as_array()).is_some_and(|a|a.iter().any(|o|o.get("id").and_then(|v|v.as_str())==Some(id))){return Err("missing selected object".into());}
-        if display.len()>256 || display.contains(['\n','\r','\0']) {return Err("unsupported inspector display".into());}
+        if display.len()>256 || display.chars().any(|c|matches!(c,'\n'|'\r'|'\0')) {return Err("unsupported inspector display".into());}
         let mut text=TextField::new(display);text.focus();Ok(Self{revision,id:id.into(),field,checkpoint:draft.checkpoint(),text})
     }
     pub fn text(&self)->&TextField{&self.text}
