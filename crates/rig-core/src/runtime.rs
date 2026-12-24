@@ -384,6 +384,7 @@ pub(crate) struct PreparedMouseXBinding {
     index:usize,param_key:NodeKey,param_expr:Arc<Expr>,local_key:NodeKey,local_expr:Arc<Expr>,
     pub(crate) script:String,pub(crate) watch:Vec<String>,
 }
+pub(crate) struct PreparedRemoveMouseXBinding {index:usize,param_key:NodeKey,local_key:NodeKey,watch:Vec<String>}
 impl Rig {
     pub fn new(preset: RigPreset) -> Result<Self, String> {
         let mut object_indices = HashMap::new();
@@ -1016,6 +1017,18 @@ impl Rig {
         self.expressions.try_reserve(2).map_err(|_|"binding allocation failed")?;
         self.expressions.insert(patch.param_key,patch.param_expr);self.expressions.insert(patch.local_key,patch.local_expr);
         self.preset.objects[patch.index].script=patch.script;self.preset.objects[patch.index].watch=patch.watch;Ok(())
+    }
+
+    pub(crate) fn prepare_remove_mouse_x_binding(&self,id:&str,base:&crate::BasePose,script:&str,current_watch:&[String],old_watch:&[String])->Result<PreparedRemoveMouseXBinding,String>{
+        let index=*self.object_indices.get(id).ok_or("unknown object")?;let object=&self.preset.objects[index];
+        if object.base!=*base || object.script!=script || object.watch!=current_watch{return Err("stale rig state".into());}
+        let param_key=NodeKey::Param(id.to_owned(),Param::X);let local_key=NodeKey::Local(id.to_owned(),"base_bound_x".into());
+        if !self.expressions.contains_key(&param_key)||!self.expressions.contains_key(&local_key){return Err("binding not compiled".into());}
+        Ok(PreparedRemoveMouseXBinding{index,param_key,local_key,watch:old_watch.to_vec()})
+    }
+    pub(crate) fn install_remove_mouse_x_binding(&mut self,patch:PreparedRemoveMouseXBinding){
+        self.expressions.remove(&patch.param_key);self.expressions.remove(&patch.local_key);
+        self.preset.objects[patch.index].script=String::new();self.preset.objects[patch.index].watch=patch.watch;
     }
 
     pub fn update_base(&mut self, updates: &[BaseUpdate]) {
