@@ -25,7 +25,7 @@ pub fn compile_empty_root(object:&Value)->Result<CompiledBinding,String>{
     let expression=if field=="layer"{watch.clone()}else if multiplicative{format!("(1) * (({value}) / ({base}))")}else{format!("(0) + (({value}) - ({base}))")};
     Ok(CompiledBinding{script:format!("\n{field} = {expression}\n{watch} = {source}"),watch})
 }
-/// Narrow append-only variant: X/mouse.x on a root object whose block-free
+/// Narrow append-only variant: X bound to mouse.x or mouse.y on a root object whose block-free
 /// script has no existing X or reserved watch assignment. Other authored
 /// lines are kept byte-for-byte; the live rig still validates the parsed AST.
 pub fn compile_append_mouse_x_root(object:&Value)->Result<CompiledBinding,String>{
@@ -36,7 +36,7 @@ pub fn compile_append_mouse_x_root(object:&Value)->Result<CompiledBinding,String
         if matches!(&rest[..end],"x"|"base_bound_x") && rest[end..].trim_start().starts_with('='){return Err("existing binding assignment".into());}
     }
     let bindings=object.get("baseBindings").and_then(Value::as_object).ok_or("missing base binding")?;
-    if bindings.len()!=1 || bindings.get("x").and_then(Value::as_str)!=Some("mouse.x"){return Err("only X bound to mouse.x is supported".into());}
+    if bindings.len()!=1 || !matches!(bindings.get("x").and_then(Value::as_str),Some("mouse.x"|"mouse.y")){return Err("only X bound to a mouse axis is supported".into());}
     let mut empty=object.clone();empty["script"]="".into();let mut compiled=compile_empty_root(&empty)?;
     compiled.script=format!("{source}{}",compiled.script);Ok(compiled)
 }
@@ -86,7 +86,7 @@ pub fn preview(revision:u64,current:&crate::project_inspect::Inspection,draft:&c
         (frame.objects["o"][field],frame.vars["o"][&compiled.watch])
     }
     #[test] fn matches_webview_compiler_reference_cases(){
-        let cases:Vec<Value>=serde_json::from_str(include_str!("../tests/fixtures/base_binding_reference.json")).unwrap();assert_eq!(cases.len(),12);
+        let cases:Vec<Value>=serde_json::from_str(include_str!("../tests/fixtures/base_binding_reference.json")).unwrap();assert_eq!(cases.len(),14);
         for case in cases {let object=&case["object"];let compiled=if object["script"]=="" {compile_empty_root(object)}else{compile_append_mouse_x_root(object)}.unwrap();assert_eq!(compiled.script,case["script"].as_str().unwrap());assert_eq!(serde_json::json!([compiled.watch]),case["watch"]);}
     }
     #[test] fn empty_root_fallback_matches_original_binding_formulas(){

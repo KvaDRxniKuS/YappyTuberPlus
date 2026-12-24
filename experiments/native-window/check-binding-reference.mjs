@@ -20,9 +20,9 @@ try {
   }
   const {compileBaseBindings,baseBindingWatch}=await import(pathToFileURL(path.join(temp,'baseBindings.mjs')));
   const cases=[['x',10],['y',-4],['rotation',-10],['sizeX',2],['sizeY',-2],['skewX',10],['skewY',-3],['opacity',0.5],['layer',3],
-    ['x',10,'y = time'],['x',10,'y = smooth(mouse.y, 100)\nrotation = 7'],['x',10,'// x = ignored\ny = time\n']];
-  const result=cases.map(([field,value,script=''])=>{
-    const object={id:'o',script,parentId:null,base:{x:0,y:0,rotation:0,sizeX:1,sizeY:1,skewX:0,skewY:0,opacity:1,visible:1,layer:0},baseBindings:{[field]:'mouse.x'}};
+    ['x',10,'y = time'],['x',10,'y = smooth(mouse.y, 100)\nrotation = 7'],['x',10,'// x = ignored\ny = time\n'],['x',10,'','mouse.y'],['x',-4,'y = time','mouse.y']];
+  const result=cases.map(([field,value,script='',source='mouse.x'])=>{
+    const object={id:'o',script,parentId:null,base:{x:0,y:0,rotation:0,sizeX:1,sizeY:1,skewX:0,skewY:0,opacity:1,visible:1,layer:0},baseBindings:{[field]:source}};
     object.base[field]=value;
     return {object,script:compileBaseBindings(object),watch:baseBindingWatch(object)};
   });
