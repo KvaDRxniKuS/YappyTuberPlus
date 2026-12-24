@@ -9,6 +9,21 @@ pub struct InspectorEdit {
     revision:u64,id:String,field:BindingField,checkpoint:DraftCheckpoint,text:TextField,finished:bool,
 }
 impl InspectorEdit {
+    /// Construct the field display from the inspected project rather than the
+    /// rounded read-only summary. An existing source is displayed verbatim;
+    /// otherwise Rust's shortest round-tripping decimal preserves the exact
+    /// finite base value. `begin` then applies the same binding/schema guards.
+    pub fn begin_from_project(revision:u64,current:&Inspection,draft:&Draft,id:&str,field:BindingField)->Result<Self,String>{
+        let object=current.raw().get("objects").and_then(|v|v.as_array()).and_then(|a|a.iter().find(|o|o.get("id").and_then(|v|v.as_str())==Some(id))).ok_or("missing selected object")?;
+        let bindings=crate::project_properties::canonical_bindings(object.get("baseBindings"))?;
+        let display=if let Some(source)=bindings.get(field.key()){
+            source.as_str().ok_or("invalid base binding")?.to_owned()
+        }else{
+            let value=object.get("base").and_then(|v|v.get(field.key())).and_then(|v|v.as_f64()).filter(|v|v.is_finite()).ok_or("missing base value")?;
+            value.to_string()
+        };
+        Self::begin(revision,current,draft,id,field,&display)
+    }
     /// The caller's initial text must describe the current base value or the
     /// exact existing binding. This prevents an incorrect display from turning
     /// an Enter/blur without typing into an unintended edit. Exact history,
@@ -79,4 +94,14 @@ impl InspectorEdit {
     let input=serde_json::from_value(serde_json::json!({"values":{"mouse.x":5.}})).unwrap();let ready=live.begin_speculative_edit(7,stage.scene()).unwrap().render(&live,7,1.,input).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,7).unwrap();
     assert!((ready.frame().points[0].x-baseline.points[0].x-5.).abs()<1e-5);assert_eq!(draft.raw(),&raw);assert_eq!(original.raw(),&raw);
  }
+ #[test] fn project_display_preserves_precise_base_and_existing_binding(){
+    let (mut raw,_,_,_,id)=fixture();raw["objects"][0]["base"]["x"]=serde_json::json!(1.23456789012345);
+    let inspect=|raw:&serde_json::Value|{let bytes=serde_json::to_vec(raw).unwrap();crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap()};
+    let original=inspect(&raw);let draft=Draft::new(&raw).unwrap();let mut field=InspectorEdit::begin_from_project(4,&original,&draft,&id,BindingField::X).unwrap();
+    assert_eq!(field.text().text(),"1.23456789012345");assert!(field.confirm(&original,&draft,4,Some(&id),None).unwrap().is_none());assert_eq!(draft.raw(),&raw);
+    raw["objects"][0]["baseBindings"]=serde_json::json!({"x":"mouse.x"});let original=inspect(&raw);let draft=Draft::new(&raw).unwrap();
+    let mut field=InspectorEdit::begin_from_project(4,&original,&draft,&id,BindingField::X).unwrap();assert_eq!(field.text().text(),"mouse.x");assert!(field.confirm(&original,&draft,4,Some(&id),None).unwrap().is_none());
+    assert!(InspectorEdit::begin_from_project(4,&original,&draft,"missing",BindingField::X).is_err());
+ }
+
 }
