@@ -19,6 +19,28 @@ try {
       .replaceAll('"./scripts"','"./scripts.mjs"').replaceAll('"./scriptNames"','"./scriptNames.mjs"').replaceAll('"./visibility"','"./visibility.mjs"');
     await writeFile(path.join(temp,`${name}.mjs`),js);
   }
+  // Exercise the actual WebView mouse and external mapping helpers, with the
+  // checked-in module definitions. No network or project files are used.
+  for(const name of ['tracker','external','pointer']) {
+    const source=await readFile(path.join(root,'src/modules',`${name}.ts`),'utf8');
+    const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText.replaceAll('"./tracker"','"./tracker.mjs"');
+    await writeFile(path.join(temp,`${name}.mjs`),js);
+  }
+  const {externalInputs}=await import(pathToFileURL(path.join(temp,'external.mjs')));
+  const {mouseButtons,mouseButtonLabel}=await import(pathToFileURL(path.join(temp,'pointer.mjs')));
+  const mouseDef=JSON.parse(await readFile(path.join(root,'public/modules/mouse.json'),'utf8'));
+  const twitchDef=JSON.parse(await readFile(path.join(root,'public/modules/twitch.json'),'utf8'));
+  const moduleCases=[{label:'mouse-default',modules:[{type:'mouse',name:'mouse',enabled:true,config:{}}]},
+    {label:'mouse-custom-disabled',modules:[{type:'mouse',name:'cursor',enabled:false,disabledInputs:['x'],config:{buttons:[{button:'back',name:'side'},{button:'forward',name:'next'},{button:'back',name:'ignored'},{button:'left',name:'side'}]}}]},
+    {label:'twitch-mapping',modules:[{type:'twitch',name:'twitch',enabled:true,config:{source:{transport:'twitch',mapping:[{input:'redeem_test',path:'$.payload.event.reward.title',label:'Награда'},{input:'cheer',path:'$.payload.event.bits'},{input:'cheer',path:'$.other',label:'Дубликат'}]}}}]},
+    {label:'twitch-fallback',modules:[{type:'twitch',name:'stream',enabled:false,config:{source:{transport:'twitch',mapping:[]}}}]},
+    {label:'mixed',modules:[{type:'mouse',name:'mouse',enabled:true,config:{}},{type:'twitch',name:'twitch',enabled:true,config:{source:{transport:'twitch',mapping:[{input:'reward',path:'$.event.reward'}]}}}]}];
+  const moduleText=JSON.stringify(moduleCases.map(test=>({...test,items:test.modules.flatMap(module=>{
+    const inputs=module.type==='mouse'?[...mouseDef.inputs,...mouseButtons(module).map(item=>({name:item.name,label:mouseButtonLabel(item.button)}))]:externalInputs(module,twitchDef.inputs);
+    return inputs.map(input=>({name:`${module.name}.${input.name}`,note:input.label}));
+  })})),null,2)+'\n';
+  const moduleTarget=path.join(root,'experiments/native-window/rig-demo/tests/fixtures/inspector_module_inputs_reference.json');
+  if(process.argv.includes('--check')){if((await readFile(moduleTarget,'utf8')).replaceAll('\r\n','\n')!==moduleText)throw new Error('inspector module inputs reference differs');}else await writeFile(moduleTarget,moduleText);
   const {localNames}=await import(pathToFileURL(path.join(temp,'rename.mjs')));
   const scripts=['a = 1\nb=2\na=3','x=1\nrotation=0\nsizeX=1\ntime=5\nstate=1\nlocal = 3',
     '// comment = 2\na = "{not block}"\non event {\ninside = 1\n}\nafter=2',

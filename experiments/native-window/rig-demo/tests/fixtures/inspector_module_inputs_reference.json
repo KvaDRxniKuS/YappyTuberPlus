@@ -1,0 +1,262 @@
+[
+  {
+    "label": "mouse-default",
+    "modules": [
+      {
+        "type": "mouse",
+        "name": "mouse",
+        "enabled": true,
+        "config": {}
+      }
+    ],
+    "items": [
+      {
+        "name": "mouse.x",
+        "note": "Курсор X"
+      },
+      {
+        "name": "mouse.y",
+        "note": "Курсор Y"
+      },
+      {
+        "name": "mouse.dx",
+        "note": "Смещение X"
+      },
+      {
+        "name": "mouse.dy",
+        "note": "Смещение Y"
+      },
+      {
+        "name": "mouse.left",
+        "note": "Левая кнопка"
+      },
+      {
+        "name": "mouse.right",
+        "note": "Правая кнопка"
+      },
+      {
+        "name": "mouse.middle",
+        "note": "Средняя кнопка"
+      },
+      {
+        "name": "mouse.wheel",
+        "note": "Колесо"
+      }
+    ]
+  },
+  {
+    "label": "mouse-custom-disabled",
+    "modules": [
+      {
+        "type": "mouse",
+        "name": "cursor",
+        "enabled": false,
+        "disabledInputs": [
+          "x"
+        ],
+        "config": {
+          "buttons": [
+            {
+              "button": "back",
+              "name": "side"
+            },
+            {
+              "button": "forward",
+              "name": "next"
+            },
+            {
+              "button": "back",
+              "name": "ignored"
+            },
+            {
+              "button": "left",
+              "name": "side"
+            }
+          ]
+        }
+      }
+    ],
+    "items": [
+      {
+        "name": "cursor.x",
+        "note": "Курсор X"
+      },
+      {
+        "name": "cursor.y",
+        "note": "Курсор Y"
+      },
+      {
+        "name": "cursor.dx",
+        "note": "Смещение X"
+      },
+      {
+        "name": "cursor.dy",
+        "note": "Смещение Y"
+      },
+      {
+        "name": "cursor.left",
+        "note": "Левая кнопка"
+      },
+      {
+        "name": "cursor.right",
+        "note": "Правая кнопка"
+      },
+      {
+        "name": "cursor.middle",
+        "note": "Средняя кнопка"
+      },
+      {
+        "name": "cursor.wheel",
+        "note": "Колесо"
+      },
+      {
+        "name": "cursor.side",
+        "note": "Назад (4)"
+      },
+      {
+        "name": "cursor.next",
+        "note": "Вперёд (5)"
+      }
+    ]
+  },
+  {
+    "label": "twitch-mapping",
+    "modules": [
+      {
+        "type": "twitch",
+        "name": "twitch",
+        "enabled": true,
+        "config": {
+          "source": {
+            "transport": "twitch",
+            "mapping": [
+              {
+                "input": "redeem_test",
+                "path": "$.payload.event.reward.title",
+                "label": "Награда"
+              },
+              {
+                "input": "cheer",
+                "path": "$.payload.event.bits"
+              },
+              {
+                "input": "cheer",
+                "path": "$.other",
+                "label": "Дубликат"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "items": [
+      {
+        "name": "twitch.redeem_test",
+        "note": "Награда"
+      },
+      {
+        "name": "twitch.cheer",
+        "note": "cheer"
+      }
+    ]
+  },
+  {
+    "label": "twitch-fallback",
+    "modules": [
+      {
+        "type": "twitch",
+        "name": "stream",
+        "enabled": false,
+        "config": {
+          "source": {
+            "transport": "twitch",
+            "mapping": []
+          }
+        }
+      }
+    ],
+    "items": [
+      {
+        "name": "stream.chat",
+        "note": "Сообщений"
+      },
+      {
+        "name": "stream.reward",
+        "note": "Награда, баллы"
+      },
+      {
+        "name": "stream.cheer",
+        "note": "Bits"
+      },
+      {
+        "name": "stream.follow",
+        "note": "Фоллов"
+      }
+    ]
+  },
+  {
+    "label": "mixed",
+    "modules": [
+      {
+        "type": "mouse",
+        "name": "mouse",
+        "enabled": true,
+        "config": {}
+      },
+      {
+        "type": "twitch",
+        "name": "twitch",
+        "enabled": true,
+        "config": {
+          "source": {
+            "transport": "twitch",
+            "mapping": [
+              {
+                "input": "reward",
+                "path": "$.event.reward"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "items": [
+      {
+        "name": "mouse.x",
+        "note": "Курсор X"
+      },
+      {
+        "name": "mouse.y",
+        "note": "Курсор Y"
+      },
+      {
+        "name": "mouse.dx",
+        "note": "Смещение X"
+      },
+      {
+        "name": "mouse.dy",
+        "note": "Смещение Y"
+      },
+      {
+        "name": "mouse.left",
+        "note": "Левая кнопка"
+      },
+      {
+        "name": "mouse.right",
+        "note": "Правая кнопка"
+      },
+      {
+        "name": "mouse.middle",
+        "note": "Средняя кнопка"
+      },
+      {
+        "name": "mouse.wheel",
+        "note": "Колесо"
+      },
+      {
+        "name": "twitch.reward",
+        "note": "reward"
+      }
+    ]
+  }
+]
