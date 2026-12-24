@@ -507,6 +507,20 @@ impl ProjectPlayback {
     let ready=live.begin_speculative_edit(52,undo.scene()).unwrap().render(&live,52,2.,input).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,52).unwrap();
     assert!(ready.frame().points.iter().zip(&baseline.points).all(|(a,b)|(a.x-b.x).abs()<1e-5&&(a.y-b.y).abs()<1e-5));let (_gpu,_frame)=apply_cpu_for_test(ready,&mut live,52).unwrap();draft=undo.into_draft(&draft,52).unwrap();assert_eq!(draft.raw(),&raw);assert_eq!(original.raw(),&raw);
  }
+ #[test] fn scale_binding_stages_geometry_and_undo_for_both_axes(){
+    use crate::{draft_scene_stage::{self,DraftAction},project_properties::{Draft,BindingField}};
+    for (field,name) in [(BindingField::SizeX,"sizeX"),(BindingField::SizeY,"sizeY")] {
+        let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="y = time".into();sprite["base"]["sizeX"]=1.into();sprite["base"]["sizeY"]=1.into();raw["objects"]=serde_json::json!([sprite]);
+        let bytes=serde_json::to_vec(&raw).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());
+        let mut live=ProjectPlayback::new(scene.clone(),inspect()).unwrap();let mut control=ProjectPlayback::new(scene,inspect()).unwrap();live.prepare(0.,Default::default()).unwrap();control.prepare(0.,Default::default()).unwrap();
+        let id=raw["objects"][0]["id"].as_str().unwrap();let mut draft=Draft::new(&raw).unwrap();let stage=draft_scene_stage::prepare_action(61,&original,&draft,DraftAction::SetBinding{id,field,source:"mouse.y"},None).unwrap().unwrap();
+        let mut input=InputValues::default();input.values.insert("mouse.y".into(),2.);let baseline=control.prepare(1.,input.clone()).unwrap();let ready=live.begin_speculative_edit(61,stage.scene()).unwrap().render(&live,61,1.,input.clone()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,61).unwrap();
+        assert!(ready.frame().points.iter().zip(&baseline.points).any(|(a,b)|(a.x-b.x).abs()>0.01||(a.y-b.y).abs()>0.01),"{name}");assert!(ready.is_current(&live,61)&&stage.is_current(&draft,61));
+        let (_gpu,_frame)=apply_cpu_for_test(ready,&mut live,61).unwrap();draft=stage.into_draft(&draft,61).unwrap();let source=live.inspection.clone();let undo=draft_scene_stage::prepare_action(62,&source,&draft,DraftAction::Undo,None).unwrap().unwrap();
+        let baseline=control.prepare(2.,input.clone()).unwrap();let ready=live.begin_speculative_edit(62,undo.scene()).unwrap().render(&live,62,2.,input).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,62).unwrap();
+        assert!(ready.frame().points.iter().zip(&baseline.points).all(|(a,b)|(a.x-b.x).abs()<1e-5&&(a.y-b.y).abs()<1e-5));let (_gpu,_frame)=apply_cpu_for_test(ready,&mut live,62).unwrap();draft=undo.into_draft(&draft,62).unwrap();assert_eq!(draft.raw(),&raw);assert_eq!(original.raw(),&raw);
+    }
+ }
  #[test] fn simulated_cpu_handoff_continues_clock_visibility_and_mask_cache(){
     use crate::{draft_scene_stage,project_properties::{Draft,Field}};
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();

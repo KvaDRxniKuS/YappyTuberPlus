@@ -25,7 +25,7 @@ pub fn compile_empty_root(object:&Value)->Result<CompiledBinding,String>{
     let expression=if field=="layer"{watch.clone()}else if multiplicative{format!("(1) * (({value}) / ({base}))")}else{format!("(0) + (({value}) - ({base}))")};
     Ok(CompiledBinding{script:format!("\n{field} = {expression}\n{watch} = {source}"),watch})
 }
-/// Narrow append-only variant: X/Y/rotation bound to mouse.x or mouse.y on a root
+/// Narrow append-only variant: X/Y/rotation/nonzero size bound to mouse.x or mouse.y on a root
 /// object whose block-free script has no existing target/watch assignment.
 /// Other authored lines stay byte-for-byte; the rig validates the parsed AST.
 pub fn compile_append_mouse_root(object:&Value)->Result<CompiledBinding,String>{
@@ -34,7 +34,7 @@ pub fn compile_append_mouse_root(object:&Value)->Result<CompiledBinding,String>{
     let bindings=object.get("baseBindings").and_then(Value::as_object).ok_or("missing base binding")?;
     if bindings.len()!=1{return Err("only one binding is supported".into());}
     let (field,value)=bindings.iter().next().unwrap();let value=value.as_str().ok_or("invalid binding source")?;
-    if !matches!(field.as_str(),"x"|"y"|"rotation") || !matches!(value,"mouse.x"|"mouse.y"){return Err("only X/Y/rotation bound to a mouse axis is supported".into());}
+    if !matches!(field.as_str(),"x"|"y"|"rotation"|"sizeX"|"sizeY") || !matches!(value,"mouse.x"|"mouse.y"){return Err("only supported transform bound to a mouse axis is supported".into());}
     let watch=format!("base_bound_{field}");
     for line in source.split('\n') {
         let rest=line.trim_start();let end=rest.bytes().take_while(|c|c.is_ascii_alphanumeric()||*c==b'_').count();let name=&rest[..end];
@@ -89,7 +89,7 @@ pub fn preview(revision:u64,current:&crate::project_inspect::Inspection,draft:&c
         (frame.objects["o"][field],frame.vars["o"][&compiled.watch])
     }
     #[test] fn matches_webview_compiler_reference_cases(){
-        let cases:Vec<Value>=serde_json::from_str(include_str!("../tests/fixtures/base_binding_reference.json")).unwrap();assert_eq!(cases.len(),18);
+        let cases:Vec<Value>=serde_json::from_str(include_str!("../tests/fixtures/base_binding_reference.json")).unwrap();assert_eq!(cases.len(),20);
         for case in cases {let object=&case["object"];let compiled=if object["script"]=="" {compile_empty_root(object)}else{compile_append_mouse_root(object)}.unwrap();assert_eq!(compiled.script,case["script"].as_str().unwrap());assert_eq!(serde_json::json!([compiled.watch]),case["watch"]);}
     }
     #[test] fn empty_root_fallback_matches_original_binding_formulas(){

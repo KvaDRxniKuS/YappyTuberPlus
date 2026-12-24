@@ -144,7 +144,7 @@ impl Instances {
         item.preset.objects[index].script=script;item.preset.objects[index].base=base;Ok(())
     }
     /// Experimental rig-only update, not a general binding hot reload: only an
-    /// block-free script without the target on an unparented object may bind X/Y/rotation to mouse.x or mouse.y. Call on
+    /// block-free script without the target on an unparented object may bind X/Y/rotation/nonzero size to mouse.x or mouse.y. Call on
     /// an isolated fork; the caller must guard and stage scene, GPU, history,
     /// input queues and time separately. No project data or files are changed.
     pub fn compare_and_add_mouse_binding(&mut self,id:InstanceId,object_id:&str,field:&str,before:&BasePose,old_script:&str,source:&str)->Result<(),Error>{
@@ -398,6 +398,19 @@ mod tests {
             fork.compare_and_remove_mouse_binding(id,"o","rotation",&before,"x = time",source).unwrap();let f=fork.tick(id,2.,input(0.)).unwrap().unwrap();assert_eq!(f.objects["o"]["rotation"],0.);assert_eq!(f.objects["o"]["x"],2.);
             fork.compare_and_add_mouse_binding(id,"o","rotation",&before,"x = time",source).unwrap();fork.stop(id).unwrap();fork.play(id).unwrap();let mut v=input(35.);v.values.insert("mouse.y".into(),45.);let f=fork.tick(id,3.,v).unwrap().unwrap();assert_eq!(f.objects["o"]["rotation"],expected-15.);
         }
+    }
+    #[test]
+    fn scale_bindings_use_ratio_and_reject_zero_base(){
+        for (field,base) in [("sizeX",2.),("sizeY",-2.)] {for source in ["mouse.x","mouse.y"] {
+            let mut cfg=preset();cfg.objects[0].script="x = time".into();if field=="sizeX"{cfg.objects[0].base.size_x=base;}else{cfg.objects[0].base.size_y=base;}
+            let before=cfg.objects[0].base.clone();let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();live.tick(id,0.,input(0.)).unwrap();let mut fork=live.fork(id).unwrap();
+            fork.compare_and_add_mouse_binding(id,"o",field,&before,"x = time",source).unwrap();
+            for (t,value) in [(1.,4.),(2.,0.),(3.,-3.)] {let mut v=input(if source=="mouse.x" {value}else{99.});v.values.insert("mouse.y".into(),if source=="mouse.y" {value}else{99.});let f=fork.tick(id,t,v).unwrap().unwrap();assert!((f.objects["o"][field]-value/base).abs()<1e-9);assert_eq!(f.vars["o"][&format!("base_bound_{field}")],value);assert_eq!(f.objects["o"]["x"],t);}
+            fork.compare_and_remove_mouse_binding(id,"o",field,&before,"x = time",source).unwrap();let f=fork.tick(id,4.,input(0.)).unwrap().unwrap();assert_eq!(f.objects["o"][field],1.);assert_eq!(f.objects["o"]["x"],4.);
+            fork.compare_and_add_mouse_binding(id,"o",field,&before,"x = time",source).unwrap();fork.stop(id).unwrap();fork.play(id).unwrap();let mut v=input(4.);v.values.insert("mouse.y".into(),4.);let f=fork.tick(id,5.,v).unwrap().unwrap();assert!((f.objects["o"][field]-4./base).abs()<1e-9);
+        }}
+        let mut cfg=preset();cfg.objects[0].base.size_x=0.;let before=cfg.objects[0].base.clone();let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();
+        assert!(live.compare_and_add_mouse_binding(id,"o","sizeX",&before,"","mouse.x").is_err());assert_eq!(live.items[&id].preset.objects[0].script,"");
     }
     #[test]
     fn simple_mouse_binding_rejects_unsupported_target_without_mutating_rig(){

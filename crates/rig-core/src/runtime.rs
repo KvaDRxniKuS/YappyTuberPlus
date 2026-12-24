@@ -994,7 +994,7 @@ impl Rig {
         self.preset.objects[patch.index].script=patch.script;self.preset.objects[patch.index].base=patch.base;Ok(())
     }
 
-    /// Prepare only a generated root X/Y/rotation mouse-axis binding without an existing target assignment. Recompiling
+    /// Prepare only a generated root transform mouse-axis binding without an existing target assignment. Recompiling
     /// a temporary preset validates all compilation diagnostics, but only the
     /// two new, stateless AST nodes are copied into this existing rig. Event,
     /// time, physics, old AST identity and input history are not reset.
@@ -1002,13 +1002,14 @@ impl Rig {
         let index=*self.object_indices.get(id).ok_or("unknown object")?;let object=&self.preset.objects[index];
         if object.base!=*before || object.script!=old_script || object.watch!=old_watch{return Err("stale or unsupported rig state".into());}
         if old_script.len()>1_000_000 || old_script.contains('{') || old_script.contains('}') || old_script.contains("/*") || old_script.contains("*/"){return Err("block-bearing script not supported".into());}
-        let (param,base)=match field {"x"=>(Param::X,before.x),"y"=>(Param::Y,before.y),"rotation"=>(Param::Rotation,before.rotation),_=>return Err("unsupported binding field".into())};
-        if object.parent_id.is_some() || !base.is_finite() || base.abs()>1_000_000. {return Err("unsupported binding target".into());}
+        let (param,base)=match field {"x"=>(Param::X,before.x),"y"=>(Param::Y,before.y),"rotation"=>(Param::Rotation,before.rotation),"sizeX"=>(Param::SizeX,before.size_x),"sizeY"=>(Param::SizeY,before.size_y),_=>return Err("unsupported binding field".into())};
+        if object.parent_id.is_some() || !base.is_finite() || base.abs()>1_000_000. || (matches!(field,"sizeX"|"sizeY") && base==0.) {return Err("unsupported binding target".into());}
         if !matches!(source,"mouse.x"|"mouse.y"){return Err("unsupported binding source".into());}
         if !self.compile_diagnostics.is_empty(){return Err("rig has compilation diagnostics".into());}
         let watch_name=format!("base_bound_{field}");let param_key=NodeKey::Param(id.to_owned(),param);let local_key=NodeKey::Local(id.to_owned(),watch_name.clone());
         if self.expressions.contains_key(&param_key)||self.expressions.contains_key(&local_key){return Err("binding target already compiled".into());}
-        let script=format!("{old_script}\n{field} = (0) + (({watch_name}) - ({base}))\n{watch_name} = {source}");
+        let expression=if matches!(field,"sizeX"|"sizeY") {format!("(1) * (({watch_name}) / ({base}))")}else{format!("(0) + (({watch_name}) - ({base}))")};
+        let script=format!("{old_script}\n{field} = {expression}\n{watch_name} = {source}");
         let mut watch=old_watch.to_vec();if !watch.iter().any(|v|v==&watch_name){watch.push(watch_name);}
         let mut candidate=self.preset.clone();candidate.objects[index].script=script.clone();candidate.objects[index].watch=watch.clone();
         let compiled=Rig::new(candidate)?;if !compiled.compile_diagnostics.is_empty(){return Err("binding compilation diagnostics".into());}
@@ -1025,7 +1026,7 @@ impl Rig {
     pub(crate) fn prepare_remove_mouse_binding(&self,id:&str,field:&str,base:&crate::BasePose,script:&str,current_watch:&[String],old_script:&str,old_watch:&[String])->Result<PreparedRemoveMouseBinding,String>{
         let index=*self.object_indices.get(id).ok_or("unknown object")?;let object=&self.preset.objects[index];
         if object.base!=*base || object.script!=script || object.watch!=current_watch{return Err("stale rig state".into());}
-        let param=match field {"x"=>Param::X,"y"=>Param::Y,"rotation"=>Param::Rotation,_=>return Err("unsupported binding field".into())};
+        let param=match field {"x"=>Param::X,"y"=>Param::Y,"rotation"=>Param::Rotation,"sizeX"=>Param::SizeX,"sizeY"=>Param::SizeY,_=>return Err("unsupported binding field".into())};
         let param_key=NodeKey::Param(id.to_owned(),param);let local_key=NodeKey::Local(id.to_owned(),format!("base_bound_{field}"));
         if !self.expressions.contains_key(&param_key)||!self.expressions.contains_key(&local_key){return Err("binding not compiled".into());}
         Ok(PreparedRemoveMouseBinding{index,param_key,local_key,watch:old_watch.to_vec(),old_script:old_script.to_owned()})

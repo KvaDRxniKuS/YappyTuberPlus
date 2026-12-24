@@ -1320,3 +1320,5 @@
 Проверка пользователя на NVIDIA/DX12 (`vendor=10de`, `device=2705`): `Y mouse binding CPU/GPU staging test: OK`, все остальные пять строк диагностики — `OK`, exit code 0. Батник запустил диагностику из установленной версии. Проверены синтетическая подготовка и отмена для обеих осей мыши, но не общий commit CPU/GPU/history, реальные ошибки GPU или редактирование пользовательского проекта.
 
 Пользователь запустил расширенную диагностику на NVIDIA/DX12 (`vendor=10de`, `device=2705`): все прежние строки `OK`, а также `GPU two-window transaction test: OK` и `GPU resource snapshot guard test: OK`, exit code 0. Offscreen-проверка могла выбрать другой адаптер; она не доказывает отсутствие асинхронных ошибок или совместный commit CPU/GPU/history.
+
+Пользователь подтвердил `Rotation mouse binding CPU/GPU staging test: OK` на NVIDIA/DX12 и остальные диагностические строки с кодом 0. Проверка ограничена синтетическим сценарием staging/abort; реальный общий commit и редактирование пока не подключены.

@@ -70,7 +70,7 @@ pub fn plan_literal_layer(before:&Value,after:&Value)->Result<rig_core::instance
     result.ok_or_else(||"no layer change".into())
 }
 /// One constrained binding addition. This plan is still speculative: only an
-/// block-free, unparented object with no prior bindings or target assignment may bind X/Y/rotation to mouse.x or mouse.y.
+/// block-free, unparented object with no prior bindings or target assignment may bind X/Y/rotation/nonzero size to mouse.x or mouse.y.
 #[derive(Clone,Debug,PartialEq)] pub struct MouseBindingChange {pub id:String,pub field:String,pub before:BasePose,pub old_script:String,pub source:String,pub remove:bool}
 pub fn plan_mouse_binding(before:&Value,after:&Value)->Result<MouseBindingChange,String>{
     let a=before.as_object().ok_or("invalid previous project")?;let b=after.as_object().ok_or("invalid candidate project")?;
@@ -87,10 +87,10 @@ pub fn plan_mouse_binding(before:&Value,after:&Value)->Result<MouseBindingChange
         let bindings=right.get("baseBindings").and_then(Value::as_object).ok_or("missing candidate binding")?;
         if bindings.len()!=1{return Err("only one binding is supported".into());}
         let (field,source)=bindings.iter().next().unwrap();let source=source.as_str().ok_or("missing binding source")?;
-        if !matches!(field.as_str(),"x"|"y"|"rotation") || !matches!(source,"mouse.x"|"mouse.y"){return Err("only X/Y/rotation bound to a mouse axis is supported".into());}
+        if !matches!(field.as_str(),"x"|"y"|"rotation"|"sizeX"|"sizeY") || !matches!(source,"mouse.x"|"mouse.y"){return Err("only supported transform bound to a mouse axis is supported".into());}
         crate::draft_binding_compile::compile_append_mouse_root(&Value::Object(right.clone()))?;
         let before:BasePose=serde_json::from_value(left.get("base").cloned().ok_or("missing base")?).map_err(|_|"invalid base")?;
-        let base=match field.as_str(){"x"=>before.x,"y"=>before.y,"rotation"=>before.rotation,_=>unreachable!()};if !base.is_finite()||base.abs()>1_000_000.{return Err("invalid binding base".into());}
+        let base=match field.as_str(){"x"=>before.x,"y"=>before.y,"rotation"=>before.rotation,"sizeX"=>before.size_x,"sizeY"=>before.size_y,_=>unreachable!()};if !base.is_finite()||base.abs()>1_000_000.||(matches!(field.as_str(),"sizeX"|"sizeY")&&base==0.){return Err("invalid binding base".into());}
         let old_script=left.get("script").and_then(Value::as_str).ok_or("missing script")?.to_owned();
         result=Some(MouseBindingChange{id:id.into(),field:field.clone(),before,old_script,source:source.into(),remove:false});
     }
