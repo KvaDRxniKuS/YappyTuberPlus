@@ -3,13 +3,20 @@
 //! Tokens remain memory-only, and are never included in status messages.
 use crate::{twitch_device_flow::{DeviceFlow,Reply,State},twitch_notifications::NotificationGate,twitch_plan::TwitchPlan};
 use serde_json::Value;
-use std::{sync::{atomic::{AtomicBool,Ordering},mpsc::{self,Receiver,SyncSender,TrySendError},Arc},thread,time::{Duration,Instant}};
+use std::{sync::{atomic::{AtomicBool,Ordering},mpsc::{self,Receiver,SyncSender,TrySendError},Arc,Mutex,MutexGuard},thread,time::{Duration,Instant}};
 
 /// Only `user_code` is intended for display. Never display a device or OAuth token.
 pub enum WorkerEvent {AuthorizationCode(String),Live,Notification(Vec<u8>),Error(String)}
-pub struct TwitchWorker {rx:Receiver<WorkerEvent>,cancel:Arc<AtomicBool>}
+pub struct TwitchWorker {rx:Receiver<WorkerEvent>,cancel:Arc<AtomicBool>,queue_gate:Arc<Mutex<()>>}
 impl TwitchWorker {
  pub fn try_recv(&self)->Result<WorkerEvent,mpsc::TryRecvError>{self.rx.try_recv()}
+ /// Temporarily serialize queue sends and sender shutdown with the host.
+ /// The caller must drain the queue and handle an already-disconnected worker
+ /// while holding this guard before preparing an edit; keep it until commit or
+ /// abort, then release promptly. This does not pause the Twitch server, guard
+ /// OS/network buffers, guarantee event delivery, or guard any other input.
+ /// The producer holds the lock only for a nonblocking send or sender drop.
+ pub fn freeze_queue(&self)->MutexGuard<'_,()>{self.queue_gate.lock().unwrap_or_else(|e|e.into_inner())}
  pub fn cancel(&self){self.cancel.store(true,Ordering::Release);}
 }
 impl Drop for TwitchWorker {fn drop(&mut self){self.cancel();}}
@@ -29,7 +36,10 @@ trait Service:Send+'static {
  fn subscribe(&mut self,token:&Self::Token,body:&Value)->Result<String,String>;
 }
 fn cancelled(cancel:&AtomicBool)->Result<(),String>{if cancel.load(Ordering::Acquire){Err("Twitch: вход отменён".into())}else{Ok(())}}
-fn send(tx:&SyncSender<WorkerEvent>,event:WorkerEvent)->Result<(),String>{match tx.try_send(event){Ok(())=>Ok(()),Err(TrySendError::Full(_))=>Err("Twitch: переполнена очередь событий; соединение остановлено".into()),Err(TrySendError::Disconnected(_))=>Err("Twitch: получатель закрыт".into())}}
+fn send(tx:&SyncSender<WorkerEvent>,gate:&Mutex<()>,event:WorkerEvent)->Result<(),String>{
+ let _guard=gate.lock().unwrap_or_else(|e|e.into_inner());
+ match tx.try_send(event){Ok(())=>Ok(()),Err(TrySendError::Full(_))=>Err("Twitch: переполнена очередь событий; соединение остановлено".into()),Err(TrySendError::Disconnected(_))=>Err("Twitch: получатель закрыт".into())}
+}
 fn parse_message(raw:&[u8])->Result<Value,String>{if raw.len()>1024*1024{return Err("Twitch: событие слишком велико".into());}serde_json::from_slice(raw).map_err(|_|"Twitch: некорректное сообщение EventSub".into())}
 fn welcome<S:Service>(service:&mut S,socket:&mut S::Socket,started:Instant,cancel:&AtomicBool)->Result<(String,f64),String>{
  let deadline=Instant::now()+Duration::from_secs(30);
@@ -42,9 +52,9 @@ fn welcome<S:Service>(service:&mut S,socket:&mut S::Socket,started:Instant,cance
   }}
  }
 }
-fn run<S:Service>(mut service:S,config:Config,tx:&SyncSender<WorkerEvent>,cancel:&AtomicBool)->Result<(),String>{
+fn run<S:Service>(mut service:S,config:Config,tx:&SyncSender<WorkerEvent>,queue_gate:&Mutex<()>,cancel:&AtomicBool)->Result<(),String>{
  let started=Instant::now();let now=||started.elapsed().as_secs_f64();let scopes=config.plan.scopes();
- cancelled(cancel)?;let(code,mut flow)=service.challenge(&scopes,now())?;send(tx,WorkerEvent::AuthorizationCode(code))?;
+ cancelled(cancel)?;let(code,mut flow)=service.challenge(&scopes,now())?;send(tx,queue_gate,WorkerEvent::AuthorizationCode(code))?;
  let mut token=loop {cancelled(cancel)?;let time=now();if let Some(code)=flow.poll(time).map_err(str::to_owned)? {
     let result=service.poll(code,&scopes);cancelled(cancel)?;let response=match result{Ok(r)=>r,Err(e)=>{flow.reply(now(),Reply::TransientFailure).map_err(str::to_owned)?;return Err(e)}};
     match response {Auth::Pending=>flow.reply(now(),Reply::Pending),Auth::Slow=>flow.reply(now(),Reply::SlowDown),Auth::Denied=>{flow.reply(now(),Reply::Denied).map_err(str::to_owned)?;return Err("Twitch: во входе отказано".into());},Auth::Expired=>{flow.reply(now(),Reply::Expired).map_err(str::to_owned)?;return Err("Twitch: код входа истёк".into());},Auth::Authorized(token)=>{flow.reply(now(),Reply::Authorized).map_err(str::to_owned)?;break token;}}.map_err(str::to_owned)?;
@@ -54,7 +64,7 @@ fn run<S:Service>(mut service:S,config:Config,tx:&SyncSender<WorkerEvent>,cancel
  cancelled(cancel)?;let own=service.user(&token,None)?;cancelled(cancel)?;let broadcaster=service.user(&token,Some(&config.channel))?;
  cancelled(cancel)?;let mut socket=service.open(None)?;let(session,mut keepalive)=welcome(&mut service,&mut socket,started,cancel)?;
  let mut gate=NotificationGate::default();for body in config.plan.subscriptions(&broadcaster,&own,&session)? {cancelled(cancel)?;let id=service.subscribe(&token,&body)?;let kind=body["type"].as_str().ok_or("Twitch: неверный тип подписки")?;gate.register(&id,kind).map_err(str::to_owned)?;}
- cancelled(cancel)?;send(tx,WorkerEvent::Live)?;let mut last_message=now();
+ cancelled(cancel)?;send(tx,queue_gate,WorkerEvent::Live)?;let mut last_message=now();
  loop {cancelled(cancel)?;
    if now()>=refresh_at {token=service.refresh(&token)?;refresh_at=now()+(service.expires(&token) as f64*0.8).max(1.);}
    match service.receive(&mut socket)? {
@@ -62,7 +72,7 @@ fn run<S:Service>(mut service:S,config:Config,tx:&SyncSender<WorkerEvent>,cancel
     SocketMessage::Control=>{},SocketMessage::Closed=>return Err("Twitch: EventSub отключён".into()),
     SocketMessage::Text(raw)=>{last_message=now();let msg=parse_message(&raw)?;match msg["metadata"]["message_type"].as_str(){
       Some("session_keepalive")=>{},
-      Some("notification")=>{if let Some(pending)=gate.inspect(&raw,now()).map_err(str::to_owned)?{send(tx,WorkerEvent::Notification(raw))?;gate.commit(pending);}},
+      Some("notification")=>{if let Some(pending)=gate.inspect(&raw,now()).map_err(str::to_owned)?{send(tx,queue_gate,WorkerEvent::Notification(raw))?;gate.commit(pending);}},
       Some("session_reconnect")=>{let url=msg["payload"]["session"]["reconnect_url"].as_str().ok_or("Twitch: отсутствует адрес переподключения")?;cancelled(cancel)?;let mut next=service.open(Some(url))?;let(_,timeout)=welcome(&mut service,&mut next,started,cancel)?;socket=next;keepalive=timeout;last_message=now();},
       Some("revocation")=>return Err("Twitch: подписка отозвана".into()),
       _=>return Err("Twitch: неизвестное сообщение EventSub".into()),
@@ -72,8 +82,18 @@ fn run<S:Service>(mut service:S,config:Config,tx:&SyncSender<WorkerEvent>,cancel
 }
 fn spawn<S:Service>(service:S,config:Config)->TwitchWorker{
  let(tx,rx)=mpsc::sync_channel(32);let cancel=Arc::new(AtomicBool::new(false));let worker_cancel=cancel.clone();
- thread::spawn(move||{if let Err(e)=run(service,config,&tx,&worker_cancel){let _=tx.try_send(WorkerEvent::Error(e));}});
- TwitchWorker{rx,cancel}
+ let queue_gate=Arc::new(Mutex::new(()));let worker_gate=queue_gate.clone();
+ thread::spawn(move||{
+  // A producer panic must not drop the sender outside the same gate; otherwise
+  // a frozen queue could become disconnected during a host publication.
+  let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||run(service,config,&tx,&worker_gate,&worker_cancel)));
+  let error=match result {Ok(Ok(()))=>None,Ok(Err(e))=>Some(e),Err(_)=>Some("Twitch: внутренний поток остановился".into())};
+  if let Some(e)=error {let _=send(&tx,&worker_gate,WorkerEvent::Error(e));}
+  // The receiver must not become disconnected while a host snapshot holds the
+  // gate, even if the worker exits between sending its last event and drop.
+  let _guard=worker_gate.lock().unwrap_or_else(|e|e.into_inner());drop(tx);
+ });
+ TwitchWorker{rx,cancel,queue_gate}
 }
 
 #[cfg(windows)] mod windows {
@@ -156,5 +176,12 @@ fn spawn<S:Service>(service:S,config:Config)->TwitchWorker{
   let module=serde_json::json!({"config":{"source":{"transport":"twitch","mapping":[{"event":"channel.cheer"}]}}});let plan=TwitchPlan::compile(&module).unwrap();let fake=Fake{messages:VecDeque::new()};let worker=spawn(fake,Config{plan,channel:"test".into()});
   assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::AuthorizationCode(_)));worker.cancel();assert!(matches!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap(),WorkerEvent::Error(_)));
  }
- #[test] fn queue_overflow_is_error_not_silent_drop(){let(tx,_rx)=mpsc::sync_channel(1);send(&tx,WorkerEvent::Live).unwrap();assert!(send(&tx,WorkerEvent::Live).unwrap_err().contains("очеред"));}
+ #[test] fn frozen_queue_serializes_send_and_sender_disconnect(){
+  let (tx,rx)=mpsc::sync_channel(2);let gate=Arc::new(Mutex::new(()));let held=gate.lock().unwrap();
+  let (started_tx,started_rx)=mpsc::channel();let worker_gate=gate.clone();
+  let thread=std::thread::spawn(move||{started_tx.send(()).unwrap();send(&tx,&worker_gate,WorkerEvent::Live).unwrap();let _guard=worker_gate.lock().unwrap();drop(tx);});
+  started_rx.recv_timeout(Duration::from_secs(1)).unwrap();assert!(matches!(rx.try_recv(),Err(mpsc::TryRecvError::Empty)));
+  drop(held);assert!(matches!(rx.recv_timeout(Duration::from_secs(1)),Ok(WorkerEvent::Live)));thread.join().unwrap();assert!(matches!(rx.try_recv(),Err(mpsc::TryRecvError::Disconnected)));
+ }
+ #[test] fn queue_overflow_is_error_not_silent_drop(){let(tx,_rx)=mpsc::sync_channel(1);send(&tx,&Mutex::new(()),WorkerEvent::Live).unwrap();assert!(send(&tx,&Mutex::new(()),WorkerEvent::Live).unwrap_err().contains("очеред"));}
 }
