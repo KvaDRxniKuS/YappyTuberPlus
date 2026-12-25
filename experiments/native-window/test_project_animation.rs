@@ -198,6 +198,19 @@ fn inspector_event_owner_guards_focus_ime_and_failed_publication(){
     PROJECT_REVISION.with(|revision|revision.set(41));let mut slot=Some((41,scene));
     let mut animation=ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone:None,trackers:vec![],mouse:None,twitch:None,diagnostic_sample:None,costs:Default::default(),project_revision:41,project_path:std::path::PathBuf::new(),host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,selection_history:None,published_gpu:None};
     let event=|window_id:u32,kind:i32,text:&str|{let mut e=Event::default();e.window_id=window_id;e.kind=kind;e.text[..text.len()].copy_from_slice(text.as_bytes());e};
+    // Route real SDL dummy mouse events through layout/capture into the real
+    // inspector controller. No live UI or hardware GPU is involved.
+    let layout=native_ui_core::inspector_interaction::InspectorLayout::new(rect(0.,0.,300.,180.),rect(0.,0.,800.,600.),0.,12.,None).unwrap();
+    let mut pointer=InspectorPointerBridge::new(window).unwrap();
+    let pump=|kind:i32|{assert_eq!(unsafe{host_test_mouse(kind,10,40)},1);for _ in 0..100 {let mut e=Event::default();if unsafe{host_event(&mut e,100)}!=0 && e.kind==kind{return e;}}panic!("missing SDL mouse event");};
+    assert_eq!(pointer.pointer(&pump(3),1,&layout,&mut animation,&owner,&mut slot).unwrap(),InspectorPointerResult::Pressed);
+    assert_eq!(pointer.pointer(&pump(5),2,&layout,&mut animation,&owner,&mut slot).unwrap(),InspectorPointerResult::Ignored);assert!(pointer.session.is_none());
+    assert_eq!(pointer.pointer(&pump(3),3,&layout,&mut animation,&owner,&mut slot).unwrap(),InspectorPointerResult::Pressed);
+    assert_eq!(pointer.pointer(&pump(5),3,&layout,&mut animation,&owner,&mut slot).unwrap(),InspectorPointerResult::Editing);
+    let control=&mut pointer.session.as_mut().unwrap().1;
+    control.key(&event(window,29,""),&mut animation,&owner,&mut slot).unwrap();control.key(&event(window,10,"4"),&mut animation,&owner,&mut slot).unwrap();
+    assert_eq!(control.key(&event(window,26,""),&mut animation,&owner,&mut slot).unwrap(),InspectorDispatch::Closed{published:false});
+    pointer.cancel();assert_eq!(animation.editor_draft.as_ref().unwrap().raw(),&raw);assert_eq!(unsafe{test_rust_commit_count()},0);
     // Stale selection/catalog must close even while IME composition is active.
     let mut stale=InspectorController::begin(window,&mut animation,BindingField::X).unwrap();
     stale.key(&event(window,11,"4"),&mut animation,&owner,&mut slot).unwrap();

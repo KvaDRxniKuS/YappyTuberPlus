@@ -209,6 +209,56 @@ impl InspectorController {
     }
     fn cancel(&mut self){self.session=None;}
 }
+/// Pointer bridge kept off the live event loop until focus/IME and popup
+/// search are wired together. Generation must change on any layout, selection,
+/// catalog or focus change; stale releases never open an editor or choose.
+#[cfg(surface)]
+#[allow(dead_code)]
+struct InspectorPointerBridge {
+    owner:u32,capture:native_ui_core::inspector_interaction::PointerCapture,
+    session:Option<(native_ui_core::inspector_grid::BaseField,InspectorController)>,
+    pressed_source:Option<(u64,String)>,
+}
+#[cfg(surface)]
+#[allow(dead_code)]
+#[derive(Debug,PartialEq,Eq)]
+enum InspectorPointerResult {Ignored,Pressed,Editing,Closed{published:bool},NeedsFocus(native_ui_core::inspector_interaction::Target)}
+#[cfg(surface)]
+#[allow(dead_code)]
+impl InspectorPointerBridge {
+    fn new(owner:u32)->Result<Self,&'static str>{if owner==0{return Err("invalid inspector window");}Ok(Self{owner,capture:Default::default(),session:None,pressed_source:None})}
+    fn cancel(&mut self){self.capture.cancel();self.pressed_source=None;self.session=None;}
+    fn pointer(&mut self,event:&Event,generation:u64,layout:&native_ui_core::inspector_interaction::InspectorLayout,animation:&mut ProjectAnimation,owner:&WindowView,slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>)->Result<InspectorPointerResult,String>{
+        use native_ui_core::{inspector_grid::BaseField as F,inspector_interaction::Target};
+        use native_window_rig_demo::project_properties::BindingField as B;
+        if event.window_id!=self.owner||owner.id!=self.owner{return Ok(InspectorPointerResult::Ignored);}
+        if matches!(event.kind,1|2|6|7){self.cancel();return Ok(InspectorPointerResult::Ignored);}
+        if event.kind==3 {
+            let Some(id)=animation.playback.selected_id() else {self.capture.cancel();self.pressed_source=None;return Ok(InspectorPointerResult::Ignored);};
+            self.pressed_source=Some((animation.project_revision,id.to_owned()));
+            self.capture.down(generation,layout,event.x as f32,event.y as f32);return Ok(InspectorPointerResult::Pressed);
+        }
+        if event.kind!=5{return Ok(InspectorPointerResult::Ignored);}
+        let source=self.pressed_source.take();
+        let hit=self.capture.up(generation,layout,event.x as f32,event.y as f32);
+        let current=source.as_ref().is_some_and(|(rev,id)|*rev==animation.project_revision&&animation.playback.selected_id()==Some(id.as_str()));
+        let Some(hit)=hit.filter(|_|current) else{return Ok(InspectorPointerResult::Ignored);};
+        match hit {
+            Target::Field(field)|Target::Toggle(field)=>{
+                if let Some((active,_))=&self.session {return if *active==field {Ok(InspectorPointerResult::Editing)}else{Ok(InspectorPointerResult::NeedsFocus(hit))};}
+                let field_kind=match field {F::X=>B::X,F::Y=>B::Y,F::Rotation=>B::Rotation,F::SizeX=>B::SizeX,F::SizeY=>B::SizeY,F::Layer=>B::Layer,F::SkewX=>B::SkewX,F::SkewY=>B::SkewY,F::Opacity=>B::Opacity};
+                self.session=Some((field,InspectorController::begin(self.owner,animation,field_kind)?));Ok(InspectorPointerResult::Editing)
+            },
+            Target::Choice(index)=>{
+                let Some((_,controller))=self.session.as_mut() else{return Ok(InspectorPointerResult::Ignored);};
+                let result=controller.choose(index,animation,owner,slot);
+                let closed=controller.session.is_none();if closed{self.session=None;}
+                match result? {InspectorDispatch::Closed{published}=>Ok(InspectorPointerResult::Closed{published}),InspectorDispatch::Editing=>Ok(InspectorPointerResult::Editing),InspectorDispatch::Ignored=>Ok(InspectorPointerResult::Ignored)}
+            },
+            _=>Ok(InspectorPointerResult::NeedsFocus(hit)),
+        }
+    }
+}
 #[cfg(surface)]
 impl ProjectAnimation {
     /// Translate a focused field's already-dispatched SDL key/text event into
