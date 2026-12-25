@@ -16,6 +16,7 @@ impl InspectorCoordinator {
     pub(super) fn new(owner:u32)->Result<Self,String>{Ok(Self{pointer:InspectorPointerBridge::new(owner)?,focus:Focus::Field,search:TextField::new(""),popup:false,category:0,grid_scroll:0.,popup_scroll:0,generation:1})}
     fn invalidate(&mut self)->Result<(),String>{self.generation=self.generation.checked_add(1).ok_or("inspector generation exhausted")?;Ok(())}
     pub(super) fn cancel(&mut self){self.pointer.cancel();self.search=TextField::new("");self.popup=false;self.focus=Focus::Field;self.category=0;self.popup_scroll=0;}
+    pub(super) fn geometry_changed(&mut self)->Result<(),String>{self.pointer.capture.cancel();self.pointer.pressed_source=None;self.invalidate()}
     pub(super) fn active(&self)->bool{self.pointer.session.as_ref().is_some_and(|(_,c)|c.session.is_some())}
     /// Attach caret/selection using actual font measurements. If a field is
     /// completely clipped or the font cannot measure it, draw without a caret.
@@ -48,7 +49,8 @@ impl InspectorCoordinator {
     }
     pub(super) fn event(&mut self,e:&Event,animation:&mut ProjectAnimation,owner:&WindowView,slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>,viewport:Rect,window:Rect)->Result<Outcome,String>{
         if e.window_id!=self.pointer.owner||owner.id!=self.pointer.owner{return Ok(Outcome::Ignored);}
-        if matches!(e.kind,1|2|6|7){self.cancel();self.invalidate()?;return Ok(Outcome::Consumed);}
+        if e.kind==2{self.geometry_changed()?;return Ok(Outcome::Ignored);}
+        if matches!(e.kind,1|6|7){self.cancel();self.invalidate()?;return Ok(Outcome::Consumed);}
         if matches!(e.kind,10..=15|25..=31) {
             let Some((_,controller))=self.pointer.session.as_mut() else{return Ok(Outcome::Ignored);};
             let result=if self.focus==Focus::Field{controller.key(e,animation,owner,slot)}else{controller.search_key(e,&mut self.search,animation,owner,slot)};

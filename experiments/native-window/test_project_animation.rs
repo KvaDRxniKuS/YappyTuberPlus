@@ -339,3 +339,28 @@ fn coordinator_numeric_commit_undo_and_gpu_failure_across_windows(){
     assert_eq!(animation.editor_draft.as_ref().unwrap().raw(),&raw);assert_eq!(unsafe{test_rust_commit_count()},2);assert_eq!(unsafe{test_rust_active_valid()},1);
     unsafe{host_forget_project_gpu()};drop(animation);
 }
+
+#[test]
+fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
+    assert_eq!(unsafe{test_rust_host_start()},1);let _host=Host;assert_eq!(unsafe{test_rust_panel_spans()},1);
+    let id=unsafe{test_rust_selected_id()};let old=std::env::var_os("NATIVE_INSPECTOR_EXPERIMENT");std::env::set_var("NATIVE_INSPECTOR_EXPERIMENT","1");
+    let mut w=WindowView::new(id,Rc::new(std::cell::RefCell::new(native_window_rig_demo::text::TextField::new(""))));w.view.fixture_mode=true;
+    let mut windows=vec![w];let mut workspace=Workspace::default();workspace.add_group(group(id)).unwrap();for tab in [101,102,103]{workspace.add_tab(group(id),tab).unwrap();}sync_tabs(&mut windows,&workspace);
+    if let Some(old)=old{std::env::set_var("NATIVE_INSPECTOR_EXPERIMENT",old)}else{std::env::remove_var("NATIVE_INSPECTOR_EXPERIMENT")};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut object=raw["objects"][0].clone();object.as_object_mut().unwrap().remove("artMesh");object["base"]["x"]=0.into();object["script"]="y = time".into();raw["objects"]=serde_json::json!([object]);
+    let bytes=serde_json::to_vec(&raw).unwrap();let inspection=native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&inspection).unwrap());
+    let mut playback=ProjectPlayback::new(scene.clone(),inspection).unwrap();assert!(playback.preview_visibility().select_index(0));let frame=playback.prepare(0.,Default::default()).unwrap();
+    PROJECT_REVISION.with(|r|r.set(71));PROJECT_STATIC.with(|s|*s.borrow_mut()=Some((71,scene)));PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
+    PROJECT_ANIMATION.with(|s|*s.borrow_mut()=Some(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone:None,trackers:vec![],mouse:None,twitch:None,diagnostic_sample:None,costs:Default::default(),project_revision:71,project_path:std::path::PathBuf::new(),host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,selection_history:None,published_gpu:None}));
+    assert!(windows[0].view.draw().unwrap());
+    let (panel,_)=project_list(&windows[0].view).unwrap();let full=project_panel_bounds(&windows[0].view);let viewport=inspector_surface_plan::viewport(full,panel,rect(0.,0.,800.,600.)).unwrap();
+    let mouse=|kind|{let mut e=Event::default();e.window_id=id;e.kind=kind;e.x=(viewport.x+10.) as i32;e.y=(viewport.y+20.) as i32;e};
+    assert!(dispatch(&mut windows,&mut workspace,id,&mouse(3)));assert!(dispatch(&mut windows,&mut workspace,id,&mouse(5)));
+    assert!(windows[0].view.inspector.borrow().as_ref().unwrap().active());assert!(windows[0].view.draw().unwrap());
+    let key=|kind,text:&str|{let mut e=Event::default();e.window_id=id;e.kind=kind;e.text[..text.len()].copy_from_slice(text.as_bytes());e};
+    assert!(dispatch(&mut windows,&mut workspace,id,&key(29,"")));assert!(dispatch(&mut windows,&mut workspace,id,&key(10,"6")));assert!(dispatch(&mut windows,&mut workspace,id,&key(25,"")));
+    assert!(!windows[0].view.inspector.borrow().as_ref().unwrap().active());
+    PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],6.));
+    assert_eq!(raw["objects"][0]["base"]["x"],0);assert_eq!(unsafe{test_rust_commit_count()},1);assert!(windows[0].view.draw().unwrap());
+    unsafe{host_forget_project_gpu()};PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);PROJECT_STATIC.with(|s|*s.borrow_mut()=None);PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);
+}

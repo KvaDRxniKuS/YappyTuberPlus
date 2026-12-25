@@ -52,6 +52,7 @@ unsafe extern "C" {
     fn host_test_text_pixels()->c_int; fn host_test_measure_count()->u64; fn host_test_raster_count()->u64; fn host_test_position(x:c_int,y:c_int); fn host_test_fail_window();
     #[cfg(surface)] fn host_gpu_draw(vertices:*const f32,count:u32)->c_int;
     #[cfg(surface)] fn host_gpu_scene_clip(first:u32,overlay_count:u32,x:c_int,y:c_int,w:c_int,h:c_int);
+    #[cfg(surface)] fn host_gpu_ui_overlay(count:u32);
     #[cfg(surface)] fn host_gpu_fixture_frame(points:*const f32,count:u32,revision:u64,transform:*const f32)->c_int;
     #[cfg(surface)] fn host_gpu_project(images:*const ProjectImageInput,count:u32,revision:u64,draws:*const native_window_rig_demo::static_project::Draw,draw_count:u32)->c_int;
     #[cfg(surface)] fn host_forget_project_gpu();
@@ -563,6 +564,7 @@ struct View { ratio:f32, router:Router, width:i32, height:i32, text:std::rc::Rc<
     #[cfg(surface)] list_scroll:std::cell::Cell<usize>,
     #[cfg(surface)] list_press:Option<(native_ui_core::object_list::Hit,u64)>,
     #[cfg(surface)] canvas_press:Option<(i32,i32)>,
+    #[cfg(surface)] inspector:std::cell::RefCell<Option<inspector_coordinator::InspectorCoordinator>>,
 }
 impl View {
     fn new(text:std::rc::Rc<std::cell::RefCell<native_window_rig_demo::text::TextField>>)->Self { Self{ratio:0.4,router:Router::default(),width:800,height:600,text,text_metrics:std::cell::RefCell::new(None),tabs:Vec::new(),active_tab:None,hint:None,text_dragging:false,motions:std::collections::HashMap::new(),ghosts:Vec::new(),motion_start:None,
@@ -572,7 +574,8 @@ impl View {
         #[cfg(surface)] fixture_scale:std::cell::Cell::new(None),
         #[cfg(surface)] list_scroll:std::cell::Cell::new(0),
         #[cfg(surface)] list_press:None,
-        #[cfg(surface)] canvas_press:None,} }
+        #[cfg(surface)] canvas_press:None,
+        #[cfg(surface)] inspector:std::cell::RefCell::new(None),} }
     fn refresh_size(&mut self) { unsafe { host_size(&mut self.width,&mut self.height) } }
     fn tab_position(&self,id:u64,index:usize,now:Instant)->Point {
         let target=Point{x:8.+index as f32*64.,y:48.};
@@ -735,6 +738,7 @@ impl View {
         let list=project_list(self);
         let mut panel_text=None;
         let mut inspector_text=None;
+        let mut interactive_plan=None;
         if let Some((panel,ref list))=list {
             let mut nodes=vec![node(1,None,panel,PointerBehavior::PassThrough)];
             for row in &list.rows {nodes.push(node(row.index as u64+2,Some(0),row.bounds,PointerBehavior::PassThrough));}
@@ -744,10 +748,10 @@ impl View {
             let show_properties=full.height-panel.height>=260.;
             // Explicit opt-in, read-only preview only; the legacy summary is
             // retained whenever the experimental plan cannot be built.
-            let preview=if show_properties && std::env::var("NATIVE_INSPECTOR_READONLY_PREVIEW").as_deref()==Ok("1") {
+            let preview=if show_properties && self.inspector.borrow().is_none() && std::env::var("NATIVE_INSPECTOR_READONLY_PREVIEW").as_deref()==Ok("1") {
                 PROJECT_ANIMATION.with(|slot|slot.borrow().as_ref().and_then(|a|inspector_readonly_plan(a,full,panel,layout.viewport())))
             }else{None};
-            let mut text=String::new();
+            let mut text=String::new();let mut property_lines=Vec::new();
             PROJECT_ANIMATION.with(|slot| {
                 let mut slot=slot.borrow_mut();if let Some(a)=slot.as_mut() {let visibility=a.playback.preview_visibility();
                     text.push_str(if visibility.has_tree(){"Объекты (дерево)\n"}else{"Объекты (плоский список)\n"});
@@ -755,14 +759,14 @@ impl View {
                         list_commands.push(Rectangle{node:j+1,color:if selected {[0.25,0.37,0.50,1.]}else if j%2==0 {[0.17,0.21,0.27,1.]}else{[0.14,0.18,0.24,1.]}});
                         text.push_str(if !can_toggle {"[ ] "}else if hidden {"[-] "}else{"[+] "});text.push(expand);text.push(' ');text.push_str(&label);text.push('\n');
                     }}
-                    if show_properties && preview.is_none() {
-                        for _ in list.rows.len()..list.capacity {text.push('\n');}
-                        for line in a.playback.property_lines() {text.push_str(&line);text.push('\n');}
-                    }
+                    if show_properties && preview.is_none() {property_lines=a.playback.property_lines();}
                 }
             });
             vertices.extend(rectangles(&list_layout,&list_commands).map_err(|e|format!("invalid list geometry: {e:?}"))?);
-            if let Some((boxes,spans,region))=preview {vertices.extend(boxes);inspector_text=Some((spans,region));}
+            let candidate=if show_properties {let guard=self.inspector.borrow();guard.as_ref().and_then(|coordinator|PROJECT_ANIMATION.with(|slot|slot.borrow().as_ref().and_then(|a|inspector_surface_plan::plan(coordinator,a,full,panel,layout.viewport(),&text).ok())))}else{None};
+            if let Some(plan)=candidate {vertices.extend_from_slice(&plan.base);interactive_plan=Some(plan);}
+            else if let Some((boxes,spans,region))=preview {vertices.extend(boxes);inspector_text=Some((spans,region));}
+            else if show_properties {for _ in list.rows.len()..list.capacity {text.push('\n');}for line in property_lines{text.push_str(&line);text.push('\n');}}
             panel_text=Some((full,text));
         }
         let scene_first=u32::try_from(vertices.len()).map_err(|_|"too many UI vertices")?;
@@ -839,19 +843,24 @@ impl View {
         }
         let overlay_count=u32::try_from(scene_overlay.len()).map_err(|_|"too many selection vertices")?;
         vertices.extend(scene_overlay);
+        let ui_count=if let Some(plan)=&interactive_plan {vertices.extend_from_slice(&plan.overlay);u32::try_from(plan.overlay.len()).map_err(|_|"too many popup vertices")?}else{0};
         let count=u32::try_from(vertices.len()).map_err(|_|"too many vertices")?;
-        if let Some((b,text))=panel_text {
-            let text=std::ffi::CString::new(text).map_err(|_|"invalid object label")?;
-            if unsafe{host_panel_text(text.as_ptr(),b.x as i32,b.y as i32,b.width as i32,b.height as i32,26)}==0{return Err("object list text preparation failed".into());}
-        } else {unsafe{host_panel_hide()};}
-        if let Some((spans,region))=inspector_text {inspector_host_text::upload(&spans,region,true).map_err(|e|format!("inspector preview text: {e}"))?;}
-        else {unsafe{host_popup_hide()};}
+        if let Some(plan)=&interactive_plan {
+            inspector_host_text::upload(&plan.panel_spans,plan.panel_region,false).map_err(|e|format!("inspector panel text: {e}"))?;
+            if let Some(region)=plan.popup_region {inspector_host_text::upload(&plan.popup_spans,region,true).map_err(|e|format!("inspector popup text: {e}"))?;}else{unsafe{host_popup_hide()};}
+        } else {
+            if let Some((b,text))=panel_text {let text=std::ffi::CString::new(text).map_err(|_|"invalid object label")?;
+                if unsafe{host_panel_text(text.as_ptr(),b.x as i32,b.y as i32,b.width as i32,b.height as i32,26)}==0{return Err("object list text preparation failed".into());}
+            } else {unsafe{host_panel_hide()};}
+            if let Some((spans,region))=inspector_text {inspector_host_text::upload(&spans,region,true).map_err(|e|format!("inspector preview text: {e}"))?;}else{unsafe{host_popup_hide()};}
+        }
         if let Some(b)=layout.clip(layout.len()-3) {
             let text=std::ffi::CString::new(self.text.borrow().display()).map_err(|_|"invalid text")?;
             if unsafe{host_text(text.as_ptr(),b.x as i32,b.y as i32,b.width as i32,b.height as i32)}==0{return Err("wgpu text preparation failed".into());}
         } else if unsafe{host_text(c"".as_ptr(),0,0,0,0)}==0 {return Err("wgpu text clear failed".into());}
         if let Some(c)=layout.clip(layout.len()-1) {unsafe{host_ime_rect(c.x as i32,c.y as i32,c.width.max(1.) as i32,c.height as i32)};}
-        unsafe {host_gpu_scene_clip(scene_first,overlay_count,scene_clip.0,scene_clip.1,scene_clip.2,scene_clip.3)};
+        if let Some(c)=interactive_plan.as_ref().and_then(|p|p.caret) {unsafe{host_ime_rect(c.x as i32,c.y as i32,c.width.max(1.) as i32,c.height.max(1.) as i32)};}
+        unsafe {host_gpu_ui_overlay(ui_count);host_gpu_scene_clip(scene_first,overlay_count,scene_clip.0,scene_clip.1,scene_clip.2,scene_clip.3)};
         match unsafe {host_gpu_draw(vertices.as_ptr().cast(),count)} {
             1=>Ok(true),0=>Ok(false),_=>Err("wgpu surface draw failed".into())
         }
@@ -891,12 +900,20 @@ impl WindowView {
         if unsafe{host_select(id)}!=0 {
             if let Ok(title)=std::ffi::CString::new(format!("{} | YappyTuberPlus | Window {}",BUILD_VERSION,id)) {unsafe{host_set_title(title.as_ptr())};}
         }
-        let mut view=View::new(text);view.refresh_size();Self{id,view,visible:true,minimized:false,dirty:true,stats:Default::default(),api_timings:Default::default()}
+        let mut view=View::new(text);view.refresh_size();
+        #[cfg(surface)]
+        if std::env::var("NATIVE_INSPECTOR_EXPERIMENT").as_deref()==Ok("1") {*view.inspector.borrow_mut()=inspector_coordinator::InspectorCoordinator::new(id).ok();}
+        Self{id,view,visible:true,minimized:false,dirty:true,stats:Default::default(),api_timings:Default::default()}
     }
     fn active(&self)->bool {self.visible && !self.minimized}
 }
 #[cfg(surface)]
+fn cancel_inspectors(windows:&mut [WindowView]) {
+    for w in windows {let mut inspector=w.view.inspector.borrow_mut();if let Some(c)=inspector.as_mut(){if c.active(){if unsafe{host_select(w.id)}!=0{unsafe{host_text_focus(0);host_capture(0)};}}c.cancel();}}
+}
+#[cfg(surface)]
 fn reveal_selection(windows:&mut [WindowView],origin:u32) {
+    cancel_inspectors(windows);
     // Invalidate source choices before a selection/tree change is exposed to
     // another window. A picker also compares its exact selected ID and project.
     PROJECT_ANIMATION.with(|slot|{if let Some(a)=slot.borrow_mut().as_mut(){a.catalog_epoch.invalidate();}});
@@ -1087,7 +1104,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         PROJECT_ANIMATION.with(|slot| {if let Some(a)=slot.borrow_mut().as_mut().filter(|a|a.running && !a.failed) {
             match e.kind {21=>a.playback.preview_visibility().select(e.shift!=0),22=>a.playback.preview_visibility().toggle(),23=>a.reset_preview(),_=>{}}
         }});
-        if e.kind==21 {reveal_selection(windows,e.window_id);}
+        if e.kind==21 || e.kind==23 {reveal_selection(windows,e.window_id);}
         return true;
     }
     #[cfg(surface)]
@@ -1124,6 +1141,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
             PROJECT_SOURCE.with(|source|source.borrow_mut().clear());
             PROJECT_STATIC.with(|source|*source.borrow_mut()=None);PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);PROJECT_PENDING.with(|s|*s.borrow_mut()=None);
             PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);set_project_status("Проект закрыт");
+            cancel_inspectors(windows);
             for w in windows.iter_mut() {if (w.view.list_press.is_some()||w.view.canvas_press.is_some()) && unsafe{host_select(w.id)}!=0 {unsafe{host_capture(0)};}w.view.list_press=None;w.view.canvas_press=None;w.view.fixture_mode=false;w.view.fixture_scale.set(None);*w.view.fixture_cache.borrow_mut()=None;w.dirty=true;}
             return true;
         }
@@ -1215,6 +1233,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                         std::ffi::CString::new("Показана только геометрия rest-мешей. Текстуры, позы, скрипты, состояния и модули не отображаются. Файл проекта не изменяется.").unwrap()
                     }
                 };
+                cancel_inspectors(windows);
                 for w in windows.iter_mut() {w.view.list_scroll.set(0);w.view.list_press=None;w.view.canvas_press=None;w.view.fixture_mode=true;w.view.fixture_scale.set(None);*w.view.fixture_cache.borrow_mut()=None;w.dirty=true;}
                 unsafe{host_preview_notice(0,message.as_ptr())};
             }
@@ -1262,6 +1281,47 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         }
     }
     if unsafe{host_select(e.window_id)}==0 {return true;}
+    #[cfg(surface)]
+    {
+        use inspector_coordinator::Outcome;
+        // The experimental route is opt-in and only active while the matching
+        // inspector area and selected animation are actually renderable.
+        let geometry=project_list(&windows[index].view).and_then(|(panel,_)|{
+            let full=project_panel_bounds(&windows[index].view);let window=rect(0.,0.,windows[index].view.width.max(0) as f32,windows[index].view.height.max(0) as f32);
+            if full.height-panel.height<260.{return None;}inspector_surface_plan::viewport(full,panel,window).map(|vp|(vp,window))
+        });
+        let outcome={let owner=&windows[index];let mut state=owner.view.inspector.borrow_mut();
+            if let Some(coordinator)=state.as_mut(){
+                if e.kind==2 {let _=coordinator.geometry_changed();None}
+                else if matches!(e.kind,1|6|7){coordinator.cancel();None}
+                else if let Some((viewport,window))=geometry {
+                    PROJECT_ANIMATION.with(|slot|{let mut slot=slot.borrow_mut();let Some(a)=slot.as_mut().filter(|a|a.running&&!a.failed&&a.playback.selected_id().is_some()) else{coordinator.cancel();return None;};
+                        PROJECT_STATIC.with(|project|{let mut project=project.borrow_mut();
+                            let result=coordinator.event(e,a,owner,&mut project,viewport,window).and_then(|result|if matches!(result,Outcome::NeedsFieldChange(_)) && e.kind==3 {coordinator.change_field(e,a,owner,&mut project,viewport,window)}else{Ok(result)});
+                            Some((result,coordinator.active()))})})
+                }else{coordinator.cancel();None}
+            }else{None}
+        };
+        if let Some((result,active))=outcome {
+            match result {
+                Ok(Outcome::Ignored)=>{},
+                Ok(Outcome::Outside{published})=>{unsafe{host_text_focus(0)};if published{cancel_inspectors(windows);unsafe{host_select(e.window_id)};}for w in windows.iter_mut(){w.dirty=true;}},
+                Ok(result) => {
+                    if matches!(result,Outcome::Closed{published:true}) {cancel_inspectors(windows);unsafe{host_select(e.window_id)};}
+                    if active && e.kind==5 { // acquire keyboard/IME only after a confirmed click
+                        for w in windows.iter_mut().filter(|w|w.id!=e.window_id) {let mut other=w.view.inspector.borrow_mut();if let Some(c)=other.as_mut(){if c.active(){if unsafe{host_select(w.id)}!=0{unsafe{host_text_focus(0);host_capture(0)};}c.cancel();w.dirty=true;}}}
+                        unsafe{host_select(e.window_id)};
+                        if windows[index].view.active_tab==Some(101){windows[index].view.text.borrow_mut().blur();}
+                        unsafe{host_text_focus(1)};
+                    }
+                    if e.kind==3 {unsafe{host_capture(1)};}else if e.kind==5 {unsafe{host_capture(0)};}
+                    if !active {unsafe{host_text_focus(0)};}
+                    for w in windows.iter_mut(){w.dirty=true;}return true;
+                },
+                Err(error)=>{if e.kind==5{unsafe{host_capture(0)};}if !active{unsafe{host_text_focus(0)};}set_project_status(format!("Инспектор: {error}"));eprintln!("inspector: {error}");for w in windows.iter_mut(){w.dirty=true;}return true;}
+            }
+        }
+    }
     if e.kind==1 {workspace.cancel();let w=&mut windows[index];
         #[cfg(surface)] {w.view.list_press=None;w.view.canvas_press=None;}
         w.view.router.cancel_all();if w.view.active_tab==Some(101){w.view.text.borrow_mut().blur();}unsafe{host_capture(0);host_text_focus(0);host_hide()};w.visible=false;w.dirty=false;w.stats.reset();w.api_timings.reset();sync_tabs(windows,workspace);return true;}

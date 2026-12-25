@@ -13,13 +13,16 @@ fn integer_region(bounds:Rect,window:Rect)->Option<Rect>{
     let b=bounds.intersect(window)?;let x=b.x.ceil();let y=b.y.ceil();let right=(b.x+b.width).floor();let bottom=(b.y+b.height).floor();
     if right<=x||bottom<=y||right-x>4096.||bottom-y>4096.{return None;}Some(rect(x,y,right-x,bottom-y))
 }
+pub(super) fn viewport(full:Rect,list:Rect,window:Rect)->Option<Rect>{
+    let panel=integer_region(full,window)?;let y=(list.y+list.height).ceil()+26.;
+    let area=rect(panel.x,y,panel.width,(panel.y+panel.height-y).max(0.));if area.height<=0.{None}else{Some(area)}
+}
 #[allow(dead_code)]
 pub(super) fn plan(coordinator:&InspectorCoordinator,animation:&ProjectAnimation,full:Rect,list:Rect,window:Rect,list_text:&str)->Result<SurfacePlan,String>{
     let panel_region=integer_region(full,window).ok_or("invalid inspector panel region")?;
     let panel_clip=list.intersect(panel_region).ok_or("invalid inspector list region")?;
-    let y=(list.y+list.height).ceil();let bottom=panel_region.y+panel_region.height;
-    let viewport=rect(panel_region.x,y+26.,panel_region.width,(bottom-y-26.).max(0.));
-    if viewport.height<=0.{return Err("inspector area too small".into());}
+    let y=(list.y+list.height).ceil();
+    let viewport=viewport(full,list,window).ok_or("inspector area too small")?;
     let (frame,caret)=coordinator.render_frame(animation,viewport,window)?;
     let mut spans=Vec::new();
     for (i,line) in list_text.lines().enumerate(){

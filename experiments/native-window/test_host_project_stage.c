@@ -99,7 +99,7 @@ uint32_t test_rust_selected_id(void){return selected?selected->id:0;}
 int test_rust_panel_spans(void){
     if(!selected || font || ttf_initialized || TTF_Init()!=0)return 0;ttf_initialized=1;
     const char *windir=SDL_getenv("WINDIR");char path[1024];if(!windir || SDL_snprintf(path,sizeof(path),"%s\\Fonts\\arial.ttf",windir)<0)return 0;
-    font=TTF_OpenFont(path,18);if(!font)return 0;panel_uploads=panel_fail=0;
+    font=TTF_OpenFont(path,18);if(!font)return 0;panel_uploads=panel_fail=popup_uploads=popup_fail=0;
     HostPanelSpan spans[2]={{"MMMM",5,2,12,20,255,0,0,255,0,0},{"WWWW",35,2,10,20,0,255,0,255,0,0}};
     if(!host_panel_spans(spans,2,0,0,64,24) || panel_uploads!=1 || panel_inside<=0 || panel_outside!=0)return 0;
     if(!host_panel_spans(spans,2,3,4,64,24) || panel_uploads!=1)return 0;
