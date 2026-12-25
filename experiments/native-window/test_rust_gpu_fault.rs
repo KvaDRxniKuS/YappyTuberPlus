@@ -10,6 +10,10 @@ unsafe extern "C"{
  fn host_gpu_project(images:*const ImageInput,count:u32,revision:u64,draws:*const Draw,draw_count:u32)->c_int;
  fn host_gpu_scene_clip(first:u32,overlay_count:u32,x:c_int,y:c_int,w:c_int,h:c_int);
  fn host_gpu_draw(vertices:*const f32,count:u32)->c_int;
+ fn host_gpu_project_frame(points:*const f32,count:u32,revision:u64,transform:*const f32)->c_int;
+ fn host_gpu_project_order(order:*const u32,count:u32,revision:u64)->c_int;
+ fn host_gpu_project_masks(updates:*const std::ffi::c_void,count:u32,revision:u64)->c_int;
+ fn host_gpu_fixture_textures(rgba:*const u8,len:usize,enabled:c_int)->c_int;
 }
 struct Host;
 impl Drop for Host{fn drop(&mut self){unsafe{host_close()}}}
@@ -49,9 +53,18 @@ fn run()->Result<(),String>{
  let edit=HistoryBoundEdit::begin(&next,&draft,2,&epoch,&mut playback)?;let candidate=edit.prepare(&draft,&epoch,&playback,2.,Default::default())?;
  if candidate.stage_gpu(&draft,&playback,&epoch,4,4,&mut gpu).is_ok(){return Err("faulted GPU accepted new stage".into());}
  for &w in &ids{if unsafe{host_select(w)}==0||unsafe{host_gpu_draw(ui.as_ptr(),3)}!=-1{return Err("faulted surface still accepted a draw".into());}}
+ // Observed failure must also reject the regular surface upload entrypoints;
+ // this is a boundary check, not atomicity against a later concurrent fault.
+ let images:Vec<_>=scene.images.iter().map(|v|ImageInput{rgba:v.rgba.as_ptr(),width:v.width,height:v.height}).collect();
+ let transform=[1f32,1.,0.,0.];let order=[0u32];
+ if unsafe{host_gpu_project(images.as_ptr(),images.len() as u32,99,scene.draws.as_ptr(),scene.draws.len() as u32)}!=0||
+    unsafe{host_gpu_project_frame(ui.as_ptr(),3,99,transform.as_ptr())}!=0||unsafe{host_gpu_project_order(order.as_ptr(),1,99)}!=0||
+    unsafe{host_gpu_project_masks(std::ptr::null(),0,99)}!=0||unsafe{host_gpu_fixture_textures(std::ptr::null(),0,0)}!=0 {
+    return Err("faulted GPU accepted a surface upload".into());
+ }
  if owned.published.frame.points.is_empty(){return Err("published owner unexpectedly empty".into());}
  unsafe{host_forget_project_gpu()};drop(owned);
- eprintln!("Four-window observed GPU fault stops commit, staging and draw: OK");Ok(())
+ eprintln!("Four-window observed GPU fault stops commit, staging, uploads and draw: OK");Ok(())
 }
 fn main(){
  // First run the independent offscreen fault monitor in a fresh process. The

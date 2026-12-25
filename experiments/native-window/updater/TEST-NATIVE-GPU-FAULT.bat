@@ -8,7 +8,7 @@ echo.
 set "RESULT=%ERRORLEVEL%"
 echo.
 echo Diagnostic exit code: %RESULT%
-echo Expected: Four-window observed GPU fault stops commit, staging and draw: OK
+echo Expected: Four-window observed GPU fault stops commit, staging, uploads and draw: OK
 echo Please share the full output.
 pause
 exit /b %RESULT%

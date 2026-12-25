@@ -1,6 +1,7 @@
 /* Fixture texture-array sharing, layer uploads and failure cleanup without a GPU. */
 #define PROJECT_TEST_FAILURES
 #define WGPU_SURFACE_LIBRARY
+#define NATIVE_GPU_FAULT_MONITOR
 /* Keep fake handles away from the real wgpu runtime; simulate the pinned
  * synchronous scope callbacks and forbid event pumping in staged publication. */
 #define wgpuDevicePushErrorScope fixture_push_scope
@@ -95,7 +96,18 @@ int main(void){
  candidate=surface_stage_project(contexts,2,project,2,draws,valid_order,2,project_points,6,3,4);assert(candidate);surface_abort_staged_project(candidate);
  assert(textures==2&&views==2&&groups==6&&buffers==3);
  ProjectImageInput bad={pixels,65,1};assert(!surface_project(&a,&bad,1,3,draws,2));assert(s.project_revision==2&&textures==2&&views==2);
- assert(surface_project(&a,NULL,0,0,NULL,0));assert(!a.project_enabled);
+ /* Once the process-lifetime signal is set, every public upload/draw/stage
+    boundary fails without touching the old owner or calling a fake GPU. */
+ WGPUStringView fault_msg={0};native_gpu_fault_uncaptured(NULL,WGPUErrorType_Validation,fault_msg,&monitored_fault,NULL);
+ int before_writes=vertex_writes+uniform_writes+project_writes;
+ assert(!surface_project(&a,project,2,3,draws,2));assert(!surface_project_frame(&a,project_points,6,4,transform));
+ assert(!surface_project_order(&a,valid_order,2,4));assert(!surface_project_masks(&a,&update,1,4));
+ assert(!surface_fixture_textures(&a,pixels,sizeof pixels,1));assert(!surface_fixture_frame(&a,points,100*486,4,transform));
+ assert(!surface_set_text(&a,pixels,1,1));assert(!surface_set_panel_text(&a,pixels,1,1));
+ assert(!surface_stage_project(contexts,2,project,2,draws,valid_order,2,project_points,6,3,4));
+ assert(surface_draw(&a,NULL,project_points,3)==-1);assert(before_writes==vertex_writes+uniform_writes+project_writes);
+ assert(s.project_revision==2&&s.project_images==old_images&&s.project_vertices==old_vertices&&a.project_groups==old_a&&b.project_groups==old_b);
+ surface_forget_project(&a);assert(!a.project_enabled);
  clear_project_groups(&a);clear_project_groups(&b);wgpuBindGroupRelease(a.project_transform_group);wgpuBindGroupRelease(b.project_transform_group);
  wgpuBindGroupLayoutRelease(a.project_transform_layout);wgpuBindGroupLayoutRelease(b.project_transform_layout);wgpuBufferRelease(a.project_transform);wgpuBufferRelease(b.project_transform);
  wgpuBindGroupLayoutRelease(a.project_layout);wgpuBindGroupLayoutRelease(b.project_layout);

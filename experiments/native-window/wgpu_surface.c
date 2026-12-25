@@ -368,6 +368,9 @@ static void clear_panel_text(Gpu *g) {
     g->panel_group=NULL;g->panel_view=NULL;g->panel_texture=NULL;g->panel_width=0;g->panel_height=0;
 }
 static int set_text_layer(Gpu *g,const uint8_t *rgba,uint32_t width,uint32_t height,int panel) {
+#ifdef NATIVE_GPU_FAULT_MONITOR
+    if(native_gpu_fault_read(&monitored_fault)!=NATIVE_GPU_HEALTHY)return 0;
+#endif
     if(!g)return 0;
     if(!width || !height){if(panel)clear_panel_text(g);else clear_text(g);return 1;}
     if(!rgba || width>UINT32_MAX/4)return 0;
@@ -420,6 +423,9 @@ static int create_fixture_pipeline(Gpu *g) {
     g->fixture_layout=wgpuRenderPipelineGetBindGroupLayout(g->fixture_pipeline,0);return g->fixture_layout!=NULL;
 }
 int surface_fixture_textures(void *ctx,const uint8_t *rgba,size_t len,int enabled) {
+#ifdef NATIVE_GPU_FAULT_MONITOR
+    if(native_gpu_fault_read(&monitored_fault)!=NATIVE_GPU_HEALTHY)return 0;
+#endif
     Gpu *g=ctx;if(!g)return 0;
     g->fixture_has_frame=0;
     if(!enabled){g->fixture_enabled=0;return 1;}
@@ -463,6 +469,9 @@ fail_shared:
 /* The event thread submits each draw before the next frame upload. Queue writes
  * therefore cannot change geometry used by previously submitted windows. */
 int surface_fixture_frame(void *ctx,const float *points,uint32_t count,uint64_t revision,const float *transform) {
+#ifdef NATIVE_GPU_FAULT_MONITOR
+    if(native_gpu_fault_read(&monitored_fault)!=NATIVE_GPU_HEALTHY)return 0;
+#endif
     Gpu *g=ctx;if(!g || !g->shared || !g->fixture_ready || !points || !transform || !revision || count!=FIXTURE_TEXTURES*FIXTURE_VERTICES_PER_TEXTURE)return 0;
     SharedGpu *s=g->shared;
     if(!s->fixture_vertices) {
@@ -511,6 +520,9 @@ void surface_forget_project(void *ctx){
     if(g->shared){g->shared->project_order_source=NULL;g->shared->project_order_count=0;g->shared->project_order_revision=0;}
 }
 int surface_project(void *ctx,const ProjectImageInput *images,uint32_t count,uint64_t revision,const ProjectDraw *draws,uint32_t draw_count) {
+#ifdef NATIVE_GPU_FAULT_MONITOR
+    if(native_gpu_fault_read(&monitored_fault)!=NATIVE_GPU_HEALTHY)return 0;
+#endif
     Gpu *g=ctx;if(!g)return 0;
     if(!revision){g->project_enabled=0;g->project_has_frame=0;g->project_draws=NULL;g->project_order=NULL;g->project_draw_count=0;return 1;}
     if(!g->shared || (count&&!images) || (draw_count&&!draws))return 0;
@@ -575,6 +587,9 @@ fail:
 /* Canvas-space geometry is shared by all windows of a device. Queue ordering
  * preserves earlier submissions while later frames update the same buffer. */
 int surface_project_frame(void *ctx,const float *points,uint32_t count,uint64_t revision,const float *transform) {
+#ifdef NATIVE_GPU_FAULT_MONITOR
+    if(native_gpu_fault_read(&monitored_fault)!=NATIVE_GPU_HEALTHY)return 0;
+#endif
     Gpu *g=ctx;if(!g||!g->shared||!g->project_enabled||!points||!count||!revision||!transform||count%3)return 0;
     for(int i=0;i<4;i++)if(!isfinite(transform[i]))return 0;
     for(uint32_t i=0;i<g->project_draw_count;i++){const ProjectDraw *d=&g->project_draws[i];if(d->first>count||d->count>count-d->first)return 0;}
@@ -590,6 +605,9 @@ int surface_project_frame(void *ctx,const float *points,uint32_t count,uint64_t 
 }
 /* order borrows a complete permutation until the next draw on this window. */
 int surface_project_order(void *ctx,const uint32_t *order,uint32_t count,uint64_t revision) {
+#ifdef NATIVE_GPU_FAULT_MONITOR
+    if(native_gpu_fault_read(&monitored_fault)!=NATIVE_GPU_HEALTHY)return 0;
+#endif
     Gpu *g=ctx;if(!g||!g->shared||!g->project_enabled||!revision||count!=g->project_draw_count||(count&&!order))return 0;
     SharedGpu *s=g->shared;
     if(s->project_order_revision!=revision||s->project_order_source!=order||s->project_order_count!=count){
@@ -602,6 +620,9 @@ int surface_project_order(void *ctx,const uint32_t *order,uint32_t count,uint64_
 /* Validate the complete update before writing any texture. As with all queue
  * writes, asynchronous device loss must still be handled by the caller. */
 int surface_project_masks(void *ctx,const ProjectMaskUpdate *updates,uint32_t count,uint64_t revision) {
+#ifdef NATIVE_GPU_FAULT_MONITOR
+    if(native_gpu_fault_read(&monitored_fault)!=NATIVE_GPU_HEALTHY)return 0;
+#endif
     Gpu *g=ctx;if(!g||!g->shared||!g->project_enabled||!revision||(count&&!updates))return 0;
     SharedGpu *s=g->shared;if(s->project_mask_revision==revision)return 1;
     for(uint32_t i=0;i<count;i++){
