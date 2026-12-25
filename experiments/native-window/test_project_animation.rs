@@ -47,6 +47,11 @@ fn application_editor_publication_handles_success_and_gpu_commit_failure(){
     PROJECT_REVISION.with(|revision|revision.set(11));
     let mut animation=ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone:None,trackers:vec![],mouse:None,twitch:None,diagnostic_sample:None,costs:Default::default(),project_revision:11,project_path:std::path::PathBuf::new(),host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,selection_history:None,published_gpu:None};
     let mut slot=Some((11,scene));
+    let preview=inspector_readonly_plan(&animation,rect(8.,82.,300.,500.),rect(8.,82.,300.,240.),rect(0.,0.,800.,600.)).unwrap();
+    assert!(!preview.0.is_empty());assert!(preview.1.iter().any(|s|s.text=="База — только просмотр"));
+    assert!(preview.1.iter().any(|s|s.text=="0"));inspector_host_text::upload(&preview.1,preview.2,true).unwrap();
+    assert!(inspector_readonly_plan(&animation,rect(8.,82.,300.,250.),rect(8.,82.,300.,240.),rect(0.,0.,800.,600.)).is_none());
+    assert_eq!(animation.playback.inspection().raw(),&raw);assert_eq!(unsafe{test_rust_commit_count()},0);
     // Exercise the event adapter without routing it into the temporary UI.
     // Composition keeps Enter pending; committed text only stages, never writes.
     let event=|kind:i32,text:&str|{let mut e=Event::default();e.kind=kind;e.text[..text.len()].copy_from_slice(text.as_bytes());e};

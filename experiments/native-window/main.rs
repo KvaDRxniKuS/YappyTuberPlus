@@ -22,6 +22,7 @@ unsafe extern "C" {
     #[cfg(surface)] fn host_preview_notice(failed:c_int,message:*const i8);
     #[cfg(surface)] fn host_panel_text(text:*const i8,x:c_int,y:c_int,w:c_int,h:c_int,line_height:c_int)->c_int;
     #[cfg(surface)] fn host_panel_hide();
+    #[cfg(surface)] fn host_popup_hide();
     #[cfg(surface)] fn host_confirm_twitch()->c_int;
     #[cfg(surface)] fn host_mouse_acquire()->c_int;
     #[cfg(surface)] fn host_mouse_release();
@@ -727,6 +728,7 @@ impl View {
         let mut vertices=rectangles(&layout,&commands).map_err(|e|format!("invalid UI geometry: {e:?}"))?;
         let list=project_list(self);
         let mut panel_text=None;
+        let mut inspector_text=None;
         if let Some((panel,ref list))=list {
             let mut nodes=vec![node(1,None,panel,PointerBehavior::PassThrough)];
             for row in &list.rows {nodes.push(node(row.index as u64+2,Some(0),row.bounds,PointerBehavior::PassThrough));}
@@ -734,6 +736,11 @@ impl View {
             let mut list_commands=vec![Rectangle{node:0,color:[0.13,0.17,0.22,1.]}];
             let full=project_panel_bounds(self);
             let show_properties=full.height-panel.height>=260.;
+            // Explicit opt-in, read-only preview only; the legacy summary is
+            // retained whenever the experimental plan cannot be built.
+            let preview=if show_properties && std::env::var("NATIVE_INSPECTOR_READONLY_PREVIEW").as_deref()==Ok("1") {
+                PROJECT_ANIMATION.with(|slot|slot.borrow().as_ref().and_then(|a|inspector_readonly_plan(a,full,panel,layout.viewport())))
+            }else{None};
             let mut text=String::new();
             PROJECT_ANIMATION.with(|slot| {
                 let mut slot=slot.borrow_mut();if let Some(a)=slot.as_mut() {let visibility=a.playback.preview_visibility();
@@ -742,13 +749,14 @@ impl View {
                         list_commands.push(Rectangle{node:j+1,color:if selected {[0.25,0.37,0.50,1.]}else if j%2==0 {[0.17,0.21,0.27,1.]}else{[0.14,0.18,0.24,1.]}});
                         text.push_str(if !can_toggle {"[ ] "}else if hidden {"[-] "}else{"[+] "});text.push(expand);text.push(' ');text.push_str(&label);text.push('\n');
                     }}
-                    if show_properties {
+                    if show_properties && preview.is_none() {
                         for _ in list.rows.len()..list.capacity {text.push('\n');}
                         for line in a.playback.property_lines() {text.push_str(&line);text.push('\n');}
                     }
                 }
             });
             vertices.extend(rectangles(&list_layout,&list_commands).map_err(|e|format!("invalid list geometry: {e:?}"))?);
+            if let Some((boxes,spans,region))=preview {vertices.extend(boxes);inspector_text=Some((spans,region));}
             panel_text=Some((full,text));
         }
         let scene_first=u32::try_from(vertices.len()).map_err(|_|"too many UI vertices")?;
@@ -830,6 +838,8 @@ impl View {
             let text=std::ffi::CString::new(text).map_err(|_|"invalid object label")?;
             if unsafe{host_panel_text(text.as_ptr(),b.x as i32,b.y as i32,b.width as i32,b.height as i32,26)}==0{return Err("object list text preparation failed".into());}
         } else {unsafe{host_panel_hide()};}
+        if let Some((spans,region))=inspector_text {inspector_host_text::upload(&spans,region,true).map_err(|e|format!("inspector preview text: {e}"))?;}
+        else {unsafe{host_popup_hide()};}
         if let Some(b)=layout.clip(layout.len()-3) {
             let text=std::ffi::CString::new(self.text.borrow().display()).map_err(|_|"invalid text")?;
             if unsafe{host_text(text.as_ptr(),b.x as i32,b.y as i32,b.width as i32,b.height as i32)}==0{return Err("wgpu text preparation failed".into());}
@@ -840,6 +850,18 @@ impl View {
             1=>Ok(true),0=>Ok(false),_=>Err("wgpu surface draw failed".into())
         }
     }
+}
+/// Opt-in read-only preview. It never opens an editor, captures input, changes
+/// project data or claims that the popup is available in the live window.
+#[cfg(surface)]
+fn inspector_readonly_plan(animation:&ProjectAnimation,full:Rect,list:Rect,window:Rect)->Option<(Vec<native_ui_core::paint::Vertex>,Vec<native_ui_core::inspector_paint::Span>,Rect)> {
+    let x=full.x.ceil();let y=(list.y+list.height).ceil();let right=(full.x+full.width).floor();let bottom=(full.y+full.height).floor();
+    let region=rect(x,y,right-x,bottom-y);if region.width<=0.||region.height<=30. {return None;}
+    let grid=rect(x,y+26.,region.width,region.height-26.);
+    let frame=inspector_view_frame(animation,grid,window,0.,0,None,false,0,"").ok()?;
+    let mut spans=frame.paint.base_text;
+    spans.push(native_ui_core::inspector_paint::Span{text:"База — только просмотр".into(),origin:[x+4.,y+4.],clip:rect(x,y,region.width,26.),color:[235,235,235,255]});
+    Some((frame.paint.base,spans,region))
 }
 #[cfg(surface)]
 fn project_panel_bounds(view:&View)->Rect {
