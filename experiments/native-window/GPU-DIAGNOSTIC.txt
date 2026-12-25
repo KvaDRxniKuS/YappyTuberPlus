@@ -38,3 +38,13 @@ commit and new staging after the callback is observed. Expected success:
 "Observed GPU fault blocks diagnostic transaction: OK" and exit code 0.
 This cannot prove atomicity if a fault arrives after the check, GPU completion,
 rollback, spontaneous device loss, recovery, or production behavior.
+
+Optional validation error-scope diagnostic (run separately):
+
+  test-gpu-error-scope.exe
+
+Or require DX12 in Command Prompt: set NATIVE_WGPU_BACKEND=dx12 before running.
+It intentionally creates invalid buffers in and outside a validation error
+scope. Success reports healthy scope, captured scoped error and uncaptured
+callback, followed by exit code 0. This doesn't test production rendering,
+GPU work completion, out-of-memory/internal scopes, device loss or recovery.
