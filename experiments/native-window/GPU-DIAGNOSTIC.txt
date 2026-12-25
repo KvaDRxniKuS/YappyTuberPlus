@@ -89,8 +89,9 @@ it does not prove that all mouse events are captured, test an interactive
 inspector, or demonstrate recovery from asynchronous device errors.
 
 A second application transaction starts with a synthetic child already bound
-in its project data. It removes that binding by entering the existing numeric
-base, then undoes and redoes the removal across four GPU windows. Expected:
+in its project data. It replaces the binding with a different numeric base,
+then undoes and redoes the edit across four GPU windows, checking geometry.
+Expected:
 
   Loaded child mouse binding removal and undo/redo on four GPU windows: OK
 
@@ -100,3 +101,7 @@ It also changes the synthetic bound child's unrelated Y base, undoes and
 redoes that edit, then removes the X binding. Expected output includes:
 
   Loaded child binding survives unrelated base edit and undo/redo on four GPU windows: OK
+
+The bound-to-new-number scenario also reports:
+
+  Loaded child binding replaced by new numeric base and undo/redo on four GPU windows: OK

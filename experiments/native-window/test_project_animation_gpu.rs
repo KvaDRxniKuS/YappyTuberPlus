@@ -93,12 +93,16 @@ fn loaded_child_binding_removal_undo_redo_on_four_real_gpu_windows(){
     let redo=animation.stage_history(false).unwrap().unwrap();animation.publish_history(&redo,&owner,&mut session.slot).unwrap();
     assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][1]["base"]["y"].as_f64(),Some(changed_y));draw(&ids);
     eprintln!("Loaded child binding survives unrelated base edit and undo/redo on four GPU windows: OK");
+    let bound_x=animation.frame.points[0].x;
     let mut edit=animation.begin_inspector(BindingField::X).unwrap();edit.edit.text_mut().select_all();edit.edit.text_mut().commit("3");
     let stage=animation.stage_inspector_enter(&mut edit).unwrap().unwrap();animation.publish_staged(&stage,&owner,&mut session.slot).unwrap();
+    let numeric_x=animation.frame.points[0].x;assert!((1.99..=4.01).contains(&(numeric_x-bound_x)),"bound-to-numeric geometry mismatch");
     let d=animation.editor_draft.as_ref().unwrap().raw();assert!(d["objects"][1].get("baseBindings").is_none());assert_eq!(d["objects"][1]["base"]["x"].as_f64(),Some(3.));draw(&ids);
     let undo=animation.stage_history(true).unwrap().unwrap();animation.publish_history(&undo,&owner,&mut session.slot).unwrap();
+    assert!((-4.01..=-1.99).contains(&(animation.frame.points[0].x-numeric_x)),"undo geometry mismatch");
     let d=animation.editor_draft.as_ref().unwrap().raw();assert_eq!(d["objects"][1]["baseBindings"]["x"],"cursor.x");assert_eq!(d["objects"][1]["base"]["x"].as_f64(),Some(0.));draw(&ids);
     let redo=animation.stage_history(false).unwrap().unwrap();animation.publish_history(&redo,&owner,&mut session.slot).unwrap();
+    assert!((animation.frame.points[0].x-numeric_x).abs()<1e-4,"redo geometry mismatch");
     let d=animation.editor_draft.as_ref().unwrap().raw();assert!(d["objects"][1].get("baseBindings").is_none());assert_eq!(d["objects"][1]["base"]["x"].as_f64(),Some(3.));assert_eq!(animation.playback.selected_id(),Some("child"));draw(&ids);
     eprintln!("Loaded child binding replaced by new numeric base and undo/redo on four GPU windows: OK");
     assert_eq!(raw["objects"][1]["baseBindings"]["x"],"cursor.x");assert_eq!(raw["objects"][1]["script"],"x = -0.5");
