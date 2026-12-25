@@ -87,3 +87,12 @@ connect Twitch. Expected output includes:
 This checks a sampled value and synchronous transactions on the selected GPU;
 it does not prove that all mouse events are captured, test an interactive
 inspector, or demonstrate recovery from asynchronous device errors.
+
+A second application transaction starts with a synthetic child already bound
+in its project data. It removes that binding by entering the existing numeric
+base, then undoes and redoes the removal across four GPU windows. Expected:
+
+  Loaded child mouse binding removal and undo/redo on four GPU windows: OK
+
+No user project is opened or saved. This exercises transaction methods, not
+real inspector UI events, arbitrary replacement of bindings or live Twitch.

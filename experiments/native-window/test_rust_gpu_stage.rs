@@ -307,6 +307,13 @@ fn run_application_gpu_test()->Result<(),String>{
     print!("{stdout}");eprint!("{stderr}");
     if !output.status.success() || !stdout.contains("1 passed; 0 failed") || (!stderr.contains("Application edit and undo/redo on four GPU windows: OK") || !stderr.contains("Application child literal mouse binding and undo/redo on four GPU windows: OK")) {
         return Err(format!("application GPU diagnostic missing or failed: {}",output.status));
+    }
+    let output=std::process::Command::new(dir.join("test-project-animation-gpu.exe"))
+        .arg("--exact").arg("test_project_animation_gpu::loaded_child_binding_removal_undo_redo_on_four_real_gpu_windows")
+        .arg("--nocapture").arg("--test-threads=1").current_dir(dir).output().map_err(|e|format!("loaded binding GPU diagnostic could not start: {e}"))?;
+    let stdout=String::from_utf8_lossy(&output.stdout);let stderr=String::from_utf8_lossy(&output.stderr);print!("{stdout}");eprint!("{stderr}");
+    if !output.status.success() || !stdout.contains("1 passed; 0 failed") || !stderr.contains("Loaded child mouse binding removal and undo/redo on four GPU windows: OK") {
+        return Err(format!("loaded binding GPU diagnostic missing or failed: {}",output.status));
     }Ok(())
 }
 fn main(){if let Err(e)=run().and_then(|()|run_offscreen_guard_test()).and_then(|()|run_application_gpu_test()){eprintln!("Native GPU diagnostic FAILED: {e}");std::process::exit(1);}}
