@@ -3,11 +3,25 @@
 #define WGPU_SURFACE_LIBRARY
 #include "wgpu_surface.c"
 #include <assert.h>
-#ifdef NATIVE_GPU_FAULT_DIAGNOSTIC
+#if defined(NATIVE_GPU_FAULT_DIAGNOSTIC) || defined(NATIVE_GPU_SCOPE_DIAGNOSTIC)
 #include "gpu_fault_signal.h"
 /* Diagnostic-only gate; it observes a sticky callback signal, but cannot make
  * the check atomic with a callback arriving later or undo a prior commit. */
 static NativeGpuFaultSignal observed_fault;
+#ifdef NATIVE_GPU_SCOPE_DIAGNOSTIC
+typedef struct {SDL_atomic_t done,status,type;} DiagnosticScopeResult;
+/* Each future gets its own process-lifetime state, including on timeout. */
+static DiagnosticScopeResult scope_results[2];
+static void diagnostic_scope_callback(WGPUPopErrorScopeStatus status,WGPUErrorType type,WGPUStringView msg,void *out,void *unused){
+ (void)msg;(void)unused;DiagnosticScopeResult *r=out;SDL_AtomicSet(&r->status,(int)status);SDL_AtomicSet(&r->type,(int)type);SDL_AtomicSet(&r->done,1);
+}
+static int diagnostic_scope_pop(WGPUInstance instance,WGPUDevice device,DiagnosticScopeResult *r,WGPUErrorType expected){
+ WGPUPopErrorScopeCallbackInfo info=WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;info.mode=WGPUCallbackMode_AllowProcessEvents;info.callback=diagnostic_scope_callback;info.userdata1=r;wgpuDevicePopErrorScope(device,info);
+ for(int i=0;i<200&&!SDL_AtomicGet(&r->done);i++){wgpuDevicePoll(device,0,NULL);wgpuInstanceProcessEvents(instance);SDL_Delay(10);}
+ return SDL_AtomicGet(&r->done)&&SDL_AtomicGet(&r->status)==WGPUPopErrorScopeStatus_Success&&SDL_AtomicGet(&r->type)==(int)expected;
+}
+#endif
+#ifdef NATIVE_GPU_FAULT_DIAGNOSTIC
 static void *diagnostic_stage(void *const *contexts,uint32_t n,const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const float *points,uint32_t point_count,uint64_t revision,uint64_t frame_revision) {
  if(native_gpu_fault_read(&observed_fault)!=NATIVE_GPU_HEALTHY)return NULL;
  return surface_stage_project(contexts,n,images,image_count,draws,order,draw_count,points,point_count,revision,frame_revision);
@@ -17,16 +31,27 @@ static int diagnostic_commit(void *candidate) {
  return surface_commit_staged_project(candidate);
 }
 #endif
+#endif
 static void test_adapter_cb(WGPURequestAdapterStatus s,WGPUAdapter a,WGPUStringView m,void *p,void *u){(void)m;(void)u;assert(s==WGPURequestAdapterStatus_Success);*(WGPUAdapter*)p=a;}
 static void test_device_cb(WGPURequestDeviceStatus s,WGPUDevice d,WGPUStringView m,void *p,void *u){(void)m;(void)u;assert(s==WGPURequestDeviceStatus_Success);*(WGPUDevice*)p=d;}
 static void map_cb(WGPUMapAsyncStatus s,WGPUStringView m,void *p,void *u){(void)m;(void)u;assert(s==WGPUMapAsyncStatus_Success);*(int*)p=1;}
 int main(int argc,char **argv){
  (void)argv;int inverted=argc>1 && argv[1][0]=='i';int animated=argc>2;int reverse=argc>3 && argv[3][0]=='r';int half=argc>3 && argv[3][0]=='h';
  WGPUInstance instance=wgpuCreateInstance(NULL);WGPUAdapter adapter=NULL;WGPUDevice dev=NULL;
+#ifdef NATIVE_GPU_SCOPE_DIAGNOSTIC
+ NativeBackend requested=native_backend_parse(SDL_getenv("NATIVE_WGPU_BACKEND"));assert(requested!=NATIVE_BACKEND_INVALID);
+ WGPURequestAdapterOptions options=WGPU_REQUEST_ADAPTER_OPTIONS_INIT;if(requested==NATIVE_BACKEND_DX12)options.backendType=WGPUBackendType_D3D12;
+ wgpuInstanceRequestAdapter(instance,&options,(WGPURequestAdapterCallbackInfo){.callback=test_adapter_cb,.userdata1=&adapter});assert(adapter);
+#else
  wgpuInstanceRequestAdapter(instance,NULL,(WGPURequestAdapterCallbackInfo){.callback=test_adapter_cb,.userdata1=&adapter});assert(adapter);
-#ifdef NATIVE_GPU_FAULT_DIAGNOSTIC
+#endif
+#if defined(NATIVE_GPU_FAULT_DIAGNOSTIC) || defined(NATIVE_GPU_SCOPE_DIAGNOSTIC)
  WGPUAdapterInfo info=WGPU_ADAPTER_INFO_INIT;
- if(wgpuAdapterGetInfo(adapter,&info)==WGPUStatus_Success){fprintf(stderr,"adapter backend=%d type=%d vendor=%04x device=%04x\n",(int)info.backendType,(int)info.adapterType,info.vendorID,info.deviceID);wgpuAdapterInfoFreeMembers(info);}
+ int has_info=wgpuAdapterGetInfo(adapter,&info)==WGPUStatus_Success;
+#ifdef NATIVE_GPU_SCOPE_DIAGNOSTIC
+ assert(requested!=NATIVE_BACKEND_DX12||(has_info&&info.backendType==WGPUBackendType_D3D12));
+#endif
+ if(has_info){fprintf(stderr,"adapter backend=%d type=%d vendor=%04x device=%04x\n",(int)info.backendType,(int)info.adapterType,info.vendorID,info.deviceID);wgpuAdapterInfoFreeMembers(info);}
  WGPUDeviceDescriptor descriptor=WGPU_DEVICE_DESCRIPTOR_INIT;
  descriptor.deviceLostCallbackInfo.mode=WGPUCallbackMode_AllowSpontaneous;descriptor.deviceLostCallbackInfo.callback=native_gpu_fault_device_lost;descriptor.deviceLostCallbackInfo.userdata1=&observed_fault;
  descriptor.uncapturedErrorCallbackInfo.callback=native_gpu_fault_uncaptured;descriptor.uncapturedErrorCallbackInfo.userdata1=&observed_fault;
@@ -115,6 +140,26 @@ int main(int argc,char **argv){
    wgpuCommandBufferRelease(finished);wgpuCommandEncoderRelease(pass);
   }
   fprintf(stderr,"GPU two-window transaction test: OK\n");
+#ifdef NATIVE_GPU_SCOPE_DIAGNOSTIC
+  /* The scope covers only validation from resource staging on this thread.
+   * It is not a GPU completion fence or protection against later device loss. */
+  assert(native_gpu_fault_read(&observed_fault)==NATIVE_GPU_HEALTHY);
+  wgpuDevicePushErrorScope(dev,WGPUErrorFilter_Validation);
+  candidate=surface_stage_project(surfaces,2,inputs,3,draws,order,2,all+3*8,6,3,3);assert(candidate);
+  assert(diagnostic_scope_pop(instance,dev,&scope_results[0],WGPUErrorType_NoError));
+  assert(native_gpu_fault_read(&observed_fault)==NATIVE_GPU_HEALTHY);assert(surface_commit_staged_project(candidate));
+  assert(shared.project_revision==3&&g.project_revision==3&&g2.project_revision==3);
+  ProjectImage *scope_images=shared.project_images;WGPUBindGroup *scope_g=g.project_groups,*scope_g2=g2.project_groups;
+  wgpuDevicePushErrorScope(dev,WGPUErrorFilter_Validation);
+  candidate=surface_stage_project(surfaces,2,inputs,3,draws,order,2,all+3*8,6,4,4);assert(candidate);
+  fprintf(stderr,"Injecting expected scoped validation error during diagnostic staging...\n");
+  WGPUBufferDescriptor bad_scope=WGPU_BUFFER_DESCRIPTOR_INIT;bad_scope.size=4;bad_scope.usage=0;WGPUBuffer invalid_scope=wgpuDeviceCreateBuffer(dev,&bad_scope);
+  assert(diagnostic_scope_pop(instance,dev,&scope_results[1],WGPUErrorType_Validation));
+  assert(native_gpu_fault_read(&observed_fault)==NATIVE_GPU_HEALTHY);
+  surface_abort_staged_project(candidate);if(invalid_scope)wgpuBufferRelease(invalid_scope);
+  assert(shared.project_images==scope_images&&g.project_groups==scope_g&&g2.project_groups==scope_g2&&shared.project_revision==3);
+  fprintf(stderr,"Scoped two-view GPU staging validation: OK\n");
+#endif
 #ifdef NATIVE_GPU_FAULT_DIAGNOSTIC
   /* Stage against two real GPU views, then trigger a real validation callback
    * and observe it BEFORE attempting the diagnostic-only commit. */

@@ -48,3 +48,10 @@ It intentionally creates invalid buffers in and outside a validation error
 scope. Success reports healthy scope, captured scoped error and uncaptured
 callback, followed by exit code 0. This doesn't test production rendering,
 GPU work completion, out-of-memory/internal scopes, device loss or recovery.
+
+Optional two-view scoped staging test: test-gpu-scope-transaction.exe
+With NATIVE_WGPU_BACKEND=dx12 it requires and verifies DX12. It injects one
+expected scoped validation error on an isolated device. Expected: "Scoped
+two-view GPU staging validation: OK" and exit 0. It tests only validation on
+the staging thread, not GPU completion, later device loss, out-of-memory,
+internal error scopes, production publication or recovery.
