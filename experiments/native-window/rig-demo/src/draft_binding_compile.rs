@@ -25,8 +25,8 @@ pub fn compile_empty_root(object:&Value)->Result<CompiledBinding,String>{
     let expression=if field=="layer"{watch.clone()}else if multiplicative{format!("(1) * (({value}) / ({base}))")}else{format!("(0) + (({value}) - ({base}))")};
     Ok(CompiledBinding{script:format!("\n{field} = {expression}\n{watch} = {source}"),watch})
 }
-/// Narrow append-only variant: a supported transform bound to a single input on a root
-/// object, including a child with `inherit`, whose block-free script has no existing target/watch assignment.
+/// Narrow append-only variant: a supported transform bound to a single input on
+/// a root or child object whose block-free script has no target/watch assignment.
 /// Other authored lines stay byte-for-byte; the rig validates the parsed AST.
 pub fn compile_append_input(object:&Value)->Result<CompiledBinding,String>{
     let source=object.get("script").and_then(Value::as_str).ok_or("missing script")?;
