@@ -159,12 +159,7 @@ jobs:
           Copy-Item experiments/native-window/updater/START-LOCAL-DX12.bat out/package/START-NATIVE-DX12.bat
           $gpuTestOutput=& cl.exe /nologo /utf-8 /std:c11 /O2 "/I$($sdl.DirectoryName)" "/I$($wgpu.DirectoryName)" experiments/native-window/test_text_layers_gpu.c /Fe:out/test-text-layers-gpu.exe /Fo:out/test_text_layers_gpu.obj /link "$($sdlLib.FullName)" "$($wgpuLib.FullName)" 2>&1 | Out-String
           if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Text GPU test compilation::'+$gpuTestOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'));throw 'text layers GPU test compilation failed'}
-          $projectGpuTestOutput=& cl.exe /nologo /utf-8 /std:c11 /O2 "/I$($sdl.DirectoryName)" "/I$($wgpu.DirectoryName)" experiments/native-window/test_static_project_gpu.c /Fe:out/test-static-project-gpu.exe /Fo:out/test_static_project_gpu.obj /link "$($sdlLib.FullName)" "$($wgpuLib.FullName)" 2>&1 | Out-String
-          if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Project GPU test compilation::'+$projectGpuTestOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'));throw 'project GPU test compilation failed'}
-          $faultStageOutput=& cl.exe /nologo /utf-8 /std:c11 /O2 /DNATIVE_GPU_FAULT_DIAGNOSTIC "/I$($sdl.DirectoryName)" "/I$($wgpu.DirectoryName)" experiments/native-window/test_static_project_gpu.c /Fe:out/test-gpu-fault-transaction.exe /Fo:out/test_gpu_fault_transaction.obj /link "$($sdlLib.FullName)" "$($wgpuLib.FullName)" 2>&1 | Out-String
-          if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=GPU fault transaction diagnostic compilation::'+$faultStageOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'));throw 'GPU fault transaction diagnostic compilation failed'}
-          $faultGpuTestOutput=& cl.exe /nologo /utf-8 /std:c11 /O2 "/I$($sdl.DirectoryName)" "/I$($wgpu.DirectoryName)" experiments/native-window/test_gpu_fault_real.c /Fe:out/test-gpu-fault-real.exe /Fo:out/test_gpu_fault_real.obj /link "$($sdlLib.FullName)" "$($wgpuLib.FullName)" 2>&1 | Out-String
-          if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=GPU fault diagnostic compilation::'+$faultGpuTestOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'));throw 'GPU fault diagnostic compilation failed'}
+          & experiments/native-window/build_gpu_diagnostics.ps1
           # This offscreen test requires an available adapter and is not run on the hosted runner.
           & cl.exe /nologo /std:c11 /O2 experiments/native-window/test_host_stage_slot.c /Fe:out/test-host-stage-slot.exe /Fo:out/test_host_stage_slot.obj
           if ($LASTEXITCODE -ne 0) {throw 'stage token test compilation failed'}
