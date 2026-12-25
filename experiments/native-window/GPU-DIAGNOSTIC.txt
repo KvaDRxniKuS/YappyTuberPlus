@@ -16,3 +16,14 @@ is an offscreen test, not a test of actual window lifetime, OBS, device loss or
 asynchronous GPU errors; it may select any available backend/adapter. The DLLs
 and license files must remain alongside the test executable. This unsigned test
 is not a malware-safety verdict; do not bypass Windows security warnings.
+
+Optional separate callback diagnostic (not run by the test above):
+
+  test-gpu-fault-real.exe
+
+It intentionally creates an invalid buffer on a disposable test GPU device.
+Expected success includes "GPU uncaptured validation callback signal: OK"
+and exit code 0. The expected validation error is not a project error; no
+project or installation is read or modified. This checks one uncaptured
+validation callback, not spontaneous device loss, recovery, rollback, GPU
+completion or the production rendering path. It may select any adapter.
