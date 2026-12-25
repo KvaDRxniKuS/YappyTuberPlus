@@ -308,7 +308,7 @@ jobs:
           # the legacy ZIP until they have installed a protocol-4 manager.
           Copy-Item out/package out/full-package -Recurse
           Copy-Item out/test-static-project-gpu.exe,out/test-gpu-fault-real.exe,out/test-gpu-fault-offscreen.exe,out/test-gpu-fault-transaction.exe,out/test-gpu-error-scope.exe,out/test-gpu-scope-transaction.exe out/full-package/
-          Copy-Item out/test-rust-gpu-stage.exe out/full-package/
+          Copy-Item out/test-rust-gpu-stage.exe,out/test-project-animation-gpu.exe out/full-package/
           Copy-Item experiments/native-window/updater/TEST-NATIVE-GPU.bat out/full-package/
           Copy-Item experiments/native-window/updater/TEST-NATIVE-GPU-SCOPE.bat,experiments/native-window/updater/TEST-NATIVE-GPU-FAULT.bat out/full-package/
           [IO.File]::WriteAllText("$pwd/out/full-package/updater-protocol-4.txt",'4',[Text.Encoding]::ASCII)

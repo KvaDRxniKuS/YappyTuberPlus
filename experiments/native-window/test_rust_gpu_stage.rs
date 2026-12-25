@@ -297,4 +297,11 @@ fn run_offscreen_guard_test()->Result<(),String>{
     if !status.success(){return Err(format!("offscreen diagnostic failed: {status}"));}
     eprintln!("GPU resource snapshot guard test: OK");Ok(())
 }
-fn main(){if let Err(e)=run().and_then(|()|run_offscreen_guard_test()){eprintln!("Native GPU diagnostic FAILED: {e}");std::process::exit(1);}}
+fn run_application_gpu_test()->Result<(),String>{
+    let exe=std::env::current_exe().map_err(|e|format!("diagnostic path: {e}"))?;
+    let dir=exe.parent().ok_or("diagnostic directory missing")?;
+    let status=std::process::Command::new(dir.join("test-project-animation-gpu.exe"))
+        .arg("--nocapture").arg("--test-threads=1").current_dir(dir).status().map_err(|e|format!("application GPU diagnostic could not start: {e}"))?;
+    if !status.success(){return Err(format!("application GPU diagnostic failed: {status}"));}Ok(())
+}
+fn main(){if let Err(e)=run().and_then(|()|run_offscreen_guard_test()).and_then(|()|run_application_gpu_test()){eprintln!("Native GPU diagnostic FAILED: {e}");std::process::exit(1);}}
