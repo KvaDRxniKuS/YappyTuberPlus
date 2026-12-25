@@ -56,6 +56,26 @@ try {
   const scrollText=scrollCases.map(row=>{const [inside,top,bottom,style1,t1,b1,style2,t2,b2]=row;const ancestor2={style:style2,top:t2,bottom:b2,parentElement:null};const ancestor1={style:style1,top:t1,bottom:b1,parentElement:ancestor2};for(const a of [ancestor1,ancestor2])a.getBoundingClientRect=()=>a;let result='ignore';runScroll({current:{contains:()=>!!inside}},{current:{parentElement:ancestor1,getBoundingClientRect:()=>({top,bottom})}},a=>({overflowY:a.style}),()=>{result='close';},()=>{result='place';},{target:{}});return [...row,result].join('\t');}).join('\n')+'\n';
   const scrollTarget=path.join(root,'crates/native-ui-core/tests/fixtures/inspector_popup_scroll_reference.tsv');
   if(process.argv.includes('--check')){if((await readFile(scrollTarget,'utf8')).replaceAll('\r\n','\n')!==scrollText)throw new Error('ParamPicker scroll reference differs');}else{await writeFile(scrollTarget,scrollText);}
+  // Compare native descendant transforms with the actual structure.ts
+  // implementation. Extract only the two pure functions they require; the
+  // synthetic fixtures below contain no user project data.
+  const structureSource=await readFile(path.join(root,'src/engine/structure.ts'),'utf8');
+  const structureAst=ts.createSourceFile('structure.ts',structureSource,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);
+  const functions=new Map();
+  for(const node of structureAst.statements)if(ts.isFunctionDeclaration(node)&&node.name&&['subtreeBlock','propagateBase'].includes(node.name.text))functions.set(node.name.text,node.getText(structureAst).replace(/^export\s+/,''));
+  if(functions.size!==2)throw new Error('structure propagation functions missing');
+  const structureJs=ts.transpileModule([...functions.values()].join('\n')+'\nreturn propagateBase;', {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  const propagateBase=new Function(structureJs)();
+  const base=(x,y,rotation=0,sizeX=1,sizeY=1)=>({x,y,rotation,sizeX,sizeY,skewX:0,skewY:0,opacity:1,visible:1,layer:0});
+  const objects=[{id:'group',parentId:null,base:base(10,-5,15,2,-1)},
+    {id:'child',parentId:'group',base:base(15,3,40,3,4)},
+    {id:'grandchild',parentId:'child',base:base(-4,8,-30,0.5,-2)},
+    {id:'other',parentId:null,base:base(7,9)}];
+  const propagationCases=[['x',20],['y',-20],['rotation',105],['rotation',-25],['sizeX',-3],['sizeY',2],['sizeX',0]];
+  const propagation=propagationCases.map(([field,value])=>{const before=objects[0].base;const after={...before,[field]:value};const expected=propagateBase(objects,'group',before,after);return {field,value,objects,expected};});
+  const propagationText=JSON.stringify(propagation,null,2)+'\n';
+  const propagationTarget=path.join(root,'experiments/native-window/rig-demo/tests/fixtures/inspector_propagation_reference.json');
+  if(process.argv.includes('--check')){if((await readFile(propagationTarget,'utf8')).replaceAll('\r\n','\n')!==propagationText)throw new Error('inspector propagation reference differs');}else await writeFile(propagationTarget,propagationText);
   // History uses the actual WebView implementation and retained-size code.
   // assetIdOf is irrelevant here: none of these snapshots contains assets or
   // calls assetIds, so its import is replaced with an inert local stub.

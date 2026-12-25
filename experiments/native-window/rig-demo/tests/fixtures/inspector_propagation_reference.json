@@ -1,0 +1,954 @@
+[
+  {
+    "field": "x",
+    "value": 20,
+    "objects": [
+      {
+        "id": "group",
+        "parentId": null,
+        "base": {
+          "x": 10,
+          "y": -5,
+          "rotation": 15,
+          "sizeX": 2,
+          "sizeY": -1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "child",
+        "parentId": "group",
+        "base": {
+          "x": 15,
+          "y": 3,
+          "rotation": 40,
+          "sizeX": 3,
+          "sizeY": 4,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "grandchild",
+        "parentId": "child",
+        "base": {
+          "x": -4,
+          "y": 8,
+          "rotation": -30,
+          "sizeX": 0.5,
+          "sizeY": -2,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "other",
+        "parentId": null,
+        "base": {
+          "x": 7,
+          "y": 9,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      }
+    ],
+    "expected": [
+      {
+        "id": "group",
+        "parentId": null,
+        "base": {
+          "x": 10,
+          "y": -5,
+          "rotation": 15,
+          "sizeX": 2,
+          "sizeY": -1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "child",
+        "parentId": "group",
+        "base": {
+          "x": 25,
+          "y": 3,
+          "rotation": 40,
+          "sizeX": 3,
+          "sizeY": 4,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "grandchild",
+        "parentId": "child",
+        "base": {
+          "x": 6,
+          "y": 8,
+          "rotation": -30,
+          "sizeX": 0.5,
+          "sizeY": -2,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "other",
+        "parentId": null,
+        "base": {
+          "x": 7,
+          "y": 9,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      }
+    ]
+  },
+  {
+    "field": "y",
+    "value": -20,
+    "objects": [
+      {
+        "id": "group",
+        "parentId": null,
+        "base": {
+          "x": 10,
+          "y": -5,
+          "rotation": 15,
+          "sizeX": 2,
+          "sizeY": -1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "child",
+        "parentId": "group",
+        "base": {
+          "x": 15,
+          "y": 3,
+          "rotation": 40,
+          "sizeX": 3,
+          "sizeY": 4,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "grandchild",
+        "parentId": "child",
+        "base": {
+          "x": -4,
+          "y": 8,
+          "rotation": -30,
+          "sizeX": 0.5,
+          "sizeY": -2,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "other",
+        "parentId": null,
+        "base": {
+          "x": 7,
+          "y": 9,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      }
+    ],
+    "expected": [
+      {
+        "id": "group",
+        "parentId": null,
+        "base": {
+          "x": 10,
+          "y": -5,
+          "rotation": 15,
+          "sizeX": 2,
+          "sizeY": -1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "child",
+        "parentId": "group",
+        "base": {
+          "x": 15,
+          "y": -12,
+          "rotation": 40,
+          "sizeX": 3,
+          "sizeY": 4,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "grandchild",
+        "parentId": "child",
+        "base": {
+          "x": -4,
+          "y": -7,
+          "rotation": -30,
+          "sizeX": 0.5,
+          "sizeY": -2,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "other",
+        "parentId": null,
+        "base": {
+          "x": 7,
+          "y": 9,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      }
+    ]
+  },
+  {
+    "field": "rotation",
+    "value": 105,
+    "objects": [
+      {
+        "id": "group",
+        "parentId": null,
+        "base": {
+          "x": 10,
+          "y": -5,
+          "rotation": 15,
+          "sizeX": 2,
+          "sizeY": -1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "child",
+        "parentId": "group",
+        "base": {
+          "x": 15,
+          "y": 3,
+          "rotation": 40,
+          "sizeX": 3,
+          "sizeY": 4,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "grandchild",
+        "parentId": "child",
+        "base": {
+          "x": -4,
+          "y": 8,
+          "rotation": -30,
+          "sizeX": 0.5,
+          "sizeY": -2,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "other",
+        "parentId": null,
+        "base": {
+          "x": 7,
+          "y": 9,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      }
+    ],
+    "expected": [
+      {
+        "id": "group",
+        "parentId": null,
+        "base": {
+          "x": 10,
+          "y": -5,
+          "rotation": 15,
+          "sizeX": 2,
+          "sizeY": -1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "child",
+        "parentId": "group",
+        "base": {
+          "x": 2,
+          "y": 4.898587196589413e-16,
+          "rotation": 130,
+          "sizeX": 3,
+          "sizeY": 4,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "grandchild",
+        "parentId": "child",
+        "base": {
+          "x": -3,
+          "y": -19,
+          "rotation": 60,
+          "sizeX": 0.5,
+          "sizeY": -2,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "other",
+        "parentId": null,
+        "base": {
+          "x": 7,
+          "y": 9,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      }
+    ]
+  },
+  {
+    "field": "rotation",
+    "value": -25,
+    "objects": [
+      {
+        "id": "group",
+        "parentId": null,
+        "base": {
+          "x": 10,
+          "y": -5,
+          "rotation": 15,
+          "sizeX": 2,
+          "sizeY": -1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "child",
+        "parentId": "group",
+        "base": {
+          "x": 15,
+          "y": 3,
+          "rotation": 40,
+          "sizeX": 3,
+          "sizeY": 4,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "grandchild",
+        "parentId": "child",
+        "base": {
+          "x": -4,
+          "y": 8,
+          "rotation": -30,
+          "sizeX": 0.5,
+          "sizeY": -2,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "other",
+        "parentId": null,
+        "base": {
+          "x": 7,
+          "y": 9,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      }
+    ],
+    "expected": [
+      {
+        "id": "group",
+        "parentId": null,
+        "base": {
+          "x": 10,
+          "y": -5,
+          "rotation": 15,
+          "sizeX": 2,
+          "sizeY": -1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "child",
+        "parentId": "group",
+        "base": {
+          "x": 18.972523093087204,
+          "y": -2.0855825034808726,
+          "rotation": 0,
+          "sizeX": 3,
+          "sizeY": 4,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "grandchild",
+        "parentId": "child",
+        "base": {
+          "x": 7.631616722259318,
+          "y": 13.957604296158262,
+          "rotation": -70,
+          "sizeX": 0.5,
+          "sizeY": -2,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "other",
+        "parentId": null,
+        "base": {
+          "x": 7,
+          "y": 9,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      }
+    ]
+  },
+  {
+    "field": "sizeX",
+    "value": -3,
+    "objects": [
+      {
+        "id": "group",
+        "parentId": null,
+        "base": {
+          "x": 10,
+          "y": -5,
+          "rotation": 15,
+          "sizeX": 2,
+          "sizeY": -1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "child",
+        "parentId": "group",
+        "base": {
+          "x": 15,
+          "y": 3,
+          "rotation": 40,
+          "sizeX": 3,
+          "sizeY": 4,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "grandchild",
+        "parentId": "child",
+        "base": {
+          "x": -4,
+          "y": 8,
+          "rotation": -30,
+          "sizeX": 0.5,
+          "sizeY": -2,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "other",
+        "parentId": null,
+        "base": {
+          "x": 7,
+          "y": 9,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      }
+    ],
+    "expected": [
+      {
+        "id": "group",
+        "parentId": null,
+        "base": {
+          "x": 10,
+          "y": -5,
+          "rotation": 15,
+          "sizeX": 2,
+          "sizeY": -1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "child",
+        "parentId": "group",
+        "base": {
+          "x": 2.5,
+          "y": 3,
+          "rotation": 40,
+          "sizeX": -4.5,
+          "sizeY": 4,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "grandchild",
+        "parentId": "child",
+        "base": {
+          "x": 31,
+          "y": 8,
+          "rotation": -30,
+          "sizeX": -0.75,
+          "sizeY": -2,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "other",
+        "parentId": null,
+        "base": {
+          "x": 7,
+          "y": 9,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      }
+    ]
+  },
+  {
+    "field": "sizeY",
+    "value": 2,
+    "objects": [
+      {
+        "id": "group",
+        "parentId": null,
+        "base": {
+          "x": 10,
+          "y": -5,
+          "rotation": 15,
+          "sizeX": 2,
+          "sizeY": -1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "child",
+        "parentId": "group",
+        "base": {
+          "x": 15,
+          "y": 3,
+          "rotation": 40,
+          "sizeX": 3,
+          "sizeY": 4,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "grandchild",
+        "parentId": "child",
+        "base": {
+          "x": -4,
+          "y": 8,
+          "rotation": -30,
+          "sizeX": 0.5,
+          "sizeY": -2,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "other",
+        "parentId": null,
+        "base": {
+          "x": 7,
+          "y": 9,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      }
+    ],
+    "expected": [
+      {
+        "id": "group",
+        "parentId": null,
+        "base": {
+          "x": 10,
+          "y": -5,
+          "rotation": 15,
+          "sizeX": 2,
+          "sizeY": -1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "child",
+        "parentId": "group",
+        "base": {
+          "x": 15,
+          "y": -21,
+          "rotation": 40,
+          "sizeX": 3,
+          "sizeY": -8,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "grandchild",
+        "parentId": "child",
+        "base": {
+          "x": -4,
+          "y": -31,
+          "rotation": -30,
+          "sizeX": 0.5,
+          "sizeY": 4,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "other",
+        "parentId": null,
+        "base": {
+          "x": 7,
+          "y": 9,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      }
+    ]
+  },
+  {
+    "field": "sizeX",
+    "value": 0,
+    "objects": [
+      {
+        "id": "group",
+        "parentId": null,
+        "base": {
+          "x": 10,
+          "y": -5,
+          "rotation": 15,
+          "sizeX": 2,
+          "sizeY": -1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "child",
+        "parentId": "group",
+        "base": {
+          "x": 15,
+          "y": 3,
+          "rotation": 40,
+          "sizeX": 3,
+          "sizeY": 4,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "grandchild",
+        "parentId": "child",
+        "base": {
+          "x": -4,
+          "y": 8,
+          "rotation": -30,
+          "sizeX": 0.5,
+          "sizeY": -2,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "other",
+        "parentId": null,
+        "base": {
+          "x": 7,
+          "y": 9,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      }
+    ],
+    "expected": [
+      {
+        "id": "group",
+        "parentId": null,
+        "base": {
+          "x": 10,
+          "y": -5,
+          "rotation": 15,
+          "sizeX": 2,
+          "sizeY": -1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "child",
+        "parentId": "group",
+        "base": {
+          "x": 10,
+          "y": 3,
+          "rotation": 40,
+          "sizeX": 0,
+          "sizeY": 4,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "grandchild",
+        "parentId": "child",
+        "base": {
+          "x": 10,
+          "y": 8,
+          "rotation": -30,
+          "sizeX": 0,
+          "sizeY": -2,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      },
+      {
+        "id": "other",
+        "parentId": null,
+        "base": {
+          "x": 7,
+          "y": 9,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        }
+      }
+    ]
+  }
+]

@@ -289,6 +289,22 @@ impl Draft {
  }
  #[test] fn base_properties_are_explicit_sanitized_and_read_only(){let p=serde_json::json!({"objects":[{"id":"a","name":"A\nB","kind":"sprite","base":{"x":1,"y":2,"rotation":3},"future":{"x":99}}]});let copy=p.clone();let summary=lines(&p,Some("a"));assert_eq!(summary[1],"Имя: AB");assert!(summary[3].contains("1"));assert!(summary[5].contains('—'));assert_eq!(p,copy);assert_eq!(lines(&p,Some("missing"))[1],"Нет выбранного объекта");}
  #[test] fn draft_undo_redo_isolated_and_rejects_invalid_input(){let p=serde_json::json!({"objects":[{"id":"a","base":{"x":1,"y":2,"rotation":3},"future":{"x":99}}],"unknown":[1,2]});let mut d=Draft::new(&p).unwrap();assert!(d.set("a",Field::X,4.).unwrap());assert_eq!(d.raw()["objects"][0]["base"]["x"],4.);assert_eq!(p["objects"][0]["base"]["x"],1);assert!(d.set("a",Field::Y,f64::NAN).is_err());assert!(d.set("bad",Field::X,2.).is_err());assert!(d.undo().unwrap());assert_eq!(d.raw(),&p);assert!(d.redo().unwrap());assert_eq!(d.raw()["unknown"],p["unknown"]);assert!(d.undo().unwrap());assert!(d.set("a",Field::Rotation,5.).unwrap());assert!(!d.redo().unwrap());assert!(!d.set("a",Field::Rotation,5.).unwrap());}
+ #[test] fn descendant_transforms_match_webview_propagate_base_reference(){
+    let cases:Vec<Value>=serde_json::from_str(include_str!("../tests/fixtures/inspector_propagation_reference.json")).unwrap();
+    for case in cases {
+        let field=match case["field"].as_str().unwrap(){"x"=>Field::X,"y"=>Field::Y,"rotation"=>Field::Rotation,"sizeX"=>Field::SizeX,"sizeY"=>Field::SizeY,_=>panic!("unsupported fixture")};
+        let original=serde_json::json!({"objects":case["objects"],"future":"retained"});let mut draft=Draft::new(&original).unwrap();
+        assert!(draft.set("group",field,case["value"].as_f64().unwrap()).unwrap());
+        for (actual,expected) in draft.raw()["objects"].as_array().unwrap().iter().zip(case["expected"].as_array().unwrap()) {
+            assert_eq!(actual["id"],expected["id"]);assert_eq!(actual["parentId"],expected["parentId"]);
+            for key in ["x","y","rotation","sizeX","sizeY","skewX","skewY","opacity","visible","layer"] {
+                let a=actual["base"][key].as_f64().unwrap();let b=expected["base"][key].as_f64().unwrap();
+                assert!((a-b).abs()<1e-10,"{} {} {}: {a} != {b}",case["field"],actual["id"],key);
+            }
+        }
+        assert_eq!(draft.raw()["future"],"retained");let edited=draft.raw().clone();assert!(draft.undo().unwrap());assert_eq!(draft.raw(),&original);assert!(draft.redo().unwrap());assert_eq!(draft.raw(),&edited);
+    }
+ }
  #[test] fn history_budget_evicts_oldest_and_keeps_one_step(){
     let root=serde_json::json!({"objects":[{"id":"a","base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"extra":"some retained data"},"script":""}]});let mut d=Draft::new(&root).unwrap();
     d.set("a",Field::X,1.).unwrap();d.set("a",Field::X,2.).unwrap();d.set("a",Field::Y,3.).unwrap();assert_eq!(d.history_depths(),(3,0));d.trim_history(0);assert_eq!(d.history_depths(),(1,0));assert!(d.undo().unwrap());assert_eq!(d.raw()["objects"][0]["base"]["x"],2.);assert_eq!(d.raw()["objects"][0]["base"]["y"],0);assert!(!d.undo().unwrap());
