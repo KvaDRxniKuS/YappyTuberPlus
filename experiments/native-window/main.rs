@@ -88,6 +88,8 @@ thread_local! {static PROJECT_SOURCE:std::cell::RefCell<native_window_rig_demo::
 #[cfg(surface)]
 #[path="inspector_text_edit.rs"] mod inspector_text_edit;
 #[cfg(surface)]
+#[path="inspector_surface_plan.rs"] mod inspector_surface_plan;
+#[cfg(surface)]
 struct Microphone;
 #[cfg(surface)]
 impl Microphone {

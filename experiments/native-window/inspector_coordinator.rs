@@ -15,7 +15,24 @@ pub(super) struct InspectorCoordinator {
 impl InspectorCoordinator {
     pub(super) fn new(owner:u32)->Result<Self,String>{Ok(Self{pointer:InspectorPointerBridge::new(owner)?,focus:Focus::Field,search:TextField::new(""),popup:false,category:0,grid_scroll:0.,popup_scroll:0,generation:1})}
     fn invalidate(&mut self)->Result<(),String>{self.generation=self.generation.checked_add(1).ok_or("inspector generation exhausted")?;Ok(())}
-    fn cancel(&mut self){self.pointer.cancel();self.search.blur();self.popup=false;self.focus=Focus::Field;}
+    pub(super) fn cancel(&mut self){self.pointer.cancel();self.search=TextField::new("");self.popup=false;self.focus=Focus::Field;self.category=0;self.popup_scroll=0;}
+    pub(super) fn active(&self)->bool{self.pointer.session.as_ref().is_some_and(|(_,c)|c.session.is_some())}
+    /// Attach caret/selection using actual font measurements. If a field is
+    /// completely clipped or the font cannot measure it, draw without a caret.
+    pub(super) fn render_frame(&self,animation:&ProjectAnimation,viewport:Rect,window:Rect)->Result<(InspectorViewFrame,Option<Rect>),String>{
+        let mut frame=self.frame(animation,viewport,window)?;let mut caret=None;
+        if let Some((field,controller))=&self.pointer.session {if let Some(session)=&controller.session {
+            let (target,text)=if self.focus==Focus::Search {(inspector_text_edit::TextTarget::Search,&self.search)}else{(inspector_text_edit::TextTarget::Field(*field),session.edit.text())};
+            caret=inspector_text_edit::decorate(&mut frame,window,target,text,|s|{
+                let text=std::ffi::CString::new(s).map_err(|_|"invalid inspector text".to_string())?;
+                let width=unsafe{host_text_measure(text.as_ptr())};if width<0{Err("font measurement failed".into())}else{Ok(width as f32)}
+            }).ok().flatten();
+        }}
+        Ok((frame,caret))
+    }
+    pub(super) fn change_field(&mut self,e:&Event,animation:&mut ProjectAnimation,owner:&WindowView,slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>,viewport:Rect,window:Rect)->Result<Outcome,String>{
+        match self.blur_outside(animation,owner,slot)? {Outcome::Outside{..}=>self.event(e,animation,owner,slot,viewport,window),other=>Ok(other)}
+    }
     pub(super) fn frame(&self,animation:&ProjectAnimation,viewport:Rect,window:Rect)->Result<InspectorViewFrame,String>{
         let active=self.pointer.session.as_ref().and_then(|(field,controller)|controller.session.as_ref().map(|session|(*field,session)));
         inspector_view_frame(animation,viewport,window,self.grid_scroll,self.popup_scroll,active,self.popup,self.category,&self.search.display())
@@ -76,6 +93,7 @@ impl InspectorCoordinator {
         if e.kind==3 {if let (Some((active,_)),Target::Field(field)|Target::Toggle(field))=(&self.pointer.session,target){
             if *active!=field{return Ok(Outcome::NeedsFieldChange(target));}
         }}
+        let was_active=self.active();
         let result=self.pointer.pointer(e,self.generation,&frame.layout,animation,owner,slot);
         let result=match result {Ok(value)=>value,Err(error)=>{if self.pointer.session.is_none(){self.popup=false;self.search.blur();self.focus=Focus::Field;}self.invalidate()?;return Err(error);}};
         match result {
@@ -84,9 +102,10 @@ impl InspectorCoordinator {
             InspectorPointerResult::Editing=>{
                 if self.focus==Focus::Search && self.search.composition().is_some(){return Err("inspector composition pending".into());}
                 self.search.blur();self.focus=Focus::Field;
+                if !was_active{self.category=0;self.popup_scroll=0;self.search=TextField::new("");}
                 if matches!(target,Target::Toggle(_)) && self.popup {self.popup=false;if let Some((_,c))=&mut self.pointer.session {if let Some(s)=&mut c.session{s.picker.close();}}}
                 else {
-                    if !self.popup {if let Some((_,c))=&mut self.pointer.session {if let Some(s)=&mut c.session {
+                    if !self.popup {self.search=TextField::new("");if let Some((_,c))=&mut self.pointer.session {if let Some(s)=&mut c.session {
                         s.picker.show(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch)?;
                     }}}
                     self.popup=true;

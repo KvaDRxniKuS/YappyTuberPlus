@@ -52,6 +52,18 @@ fn application_editor_publication_handles_success_and_gpu_commit_failure(){
     assert!(preview.1.iter().any(|s|s.text=="0"));inspector_host_text::upload(&preview.1,preview.2,true).unwrap();
     assert!(inspector_readonly_plan(&animation,rect(8.,82.,300.,250.),rect(8.,82.,300.,240.),rect(0.,0.,800.,600.)).is_none());
     assert_eq!(animation.playback.inspection().raw(),&raw);assert_eq!(unsafe{test_rust_commit_count()},0);
+    let full=rect(8.,82.,300.,500.);let list=rect(8.,82.,300.,240.);let win=rect(0.,0.,800.,600.);let viewport=rect(8.,348.,300.,234.);
+    let mut ui=inspector_coordinator::InspectorCoordinator::new(window).unwrap();
+    let click=|kind|{let mut e=Event::default();e.window_id=window;e.kind=kind;e.x=18;e.y=370;e};
+    ui.event(&click(3),&mut animation,&owner,&mut slot,viewport,win).unwrap();ui.event(&click(5),&mut animation,&owner,&mut slot,viewport,win).unwrap();
+    let surface=inspector_surface_plan::plan(&ui,&animation,full,list,win,"Объекты\n[+] group\n").unwrap();
+    assert!(!surface.base.is_empty()&&!surface.overlay.is_empty()&&surface.caret.is_some());
+    assert!(surface.panel_spans.iter().any(|s|s.text.contains("несохранённый")));assert!(surface.popup_region.is_some());
+    inspector_host_text::upload(&surface.panel_spans,surface.panel_region,false).unwrap();
+    inspector_host_text::upload(&surface.popup_spans,surface.popup_region.unwrap(),true).unwrap();
+    let mut esc=Event::default();esc.window_id=window;esc.kind=26;
+    assert_eq!(ui.event(&esc,&mut animation,&owner,&mut slot,viewport,win).unwrap(),inspector_coordinator::Outcome::Closed{published:false});
+    assert_eq!(animation.playback.inspection().raw(),&raw);assert_eq!(unsafe{test_rust_commit_count()},0);
     // Exercise the event adapter without routing it into the temporary UI.
     // Composition keeps Enter pending; committed text only stages, never writes.
     let event=|kind:i32,text:&str|{let mut e=Event::default();e.kind=kind;e.text[..text.len()].copy_from_slice(text.as_bytes());e};
