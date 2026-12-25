@@ -171,6 +171,22 @@ impl ProjectAnimation {
         let now_ms=u64::try_from(self.started.elapsed().as_millis()).map_err(|_|"history clock exhausted")?;
         session.picker.stage_guarded_enter_at(&mut session.edit,self.playback.inspection(),draft,self.project_revision,self.playback.selected_id(),&self.catalog_epoch,Some(&self.project_path),now_ms)
     }
+    /// Resolve a popup click using the same guarded session and history clock
+    /// as Enter. This does not dispatch events or publish the candidate.
+    #[allow(dead_code)]
+    fn stage_inspector_choice(&mut self,session:&mut ProjectInspectorSession,index:usize)->Result<Option<native_window_rig_demo::parameter_picker::GuardedInspectorStage>,String>{
+        let draft=self.editor_draft.as_ref().ok_or("missing editor draft")?;
+        let now_ms=u64::try_from(self.started.elapsed().as_millis()).map_err(|_|"history clock exhausted")?;
+        session.picker.stage_guarded_choice_at(index,&mut session.edit,self.playback.inspection(),draft,self.project_revision,self.playback.selected_id(),&self.catalog_epoch,Some(&self.project_path),now_ms)
+    }
+    /// The host must determine focus ownership from actual UI events. Unknown
+    /// destinations fail closed; internal transitions retain the session.
+    #[allow(dead_code)]
+    fn stage_inspector_blur(&mut self,session:&mut ProjectInspectorSession,origin:native_window_rig_demo::parameter_picker::PickerBlur,destination:native_window_rig_demo::parameter_picker::PickerFocus)->Result<Option<native_window_rig_demo::parameter_picker::GuardedInspectorStage>,String>{
+        let draft=self.editor_draft.as_ref().ok_or("missing editor draft")?;
+        let now_ms=u64::try_from(self.started.elapsed().as_millis()).map_err(|_|"history clock exhausted")?;
+        session.picker.stage_guarded_focus_blur_at(origin,destination,&mut session.edit,self.playback.inspection(),draft,self.project_revision,self.playback.selected_id(),&self.catalog_epoch,Some(&self.project_path),now_ms)
+    }
     /// Prepare undo or redo from the current draft. WebView's history also
     /// uses shared-snapshot memory accounting and supports multi-selection;
     /// native accounting is conservative and selection is single-object only,

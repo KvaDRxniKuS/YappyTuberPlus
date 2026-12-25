@@ -85,5 +85,25 @@ fn application_editor_publication_handles_success_and_gpu_commit_failure(){
     assert!(animation.publish_staged(&named,&owner,&mut slot).is_err());
     assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],5.);
     assert_eq!(unsafe{test_rust_commit_count()},3);assert_eq!(unsafe{test_rust_active_valid()},1);
+    // Exercise the application wrappers for internal focus, IME, blur and
+    // popup choice without pretending that SDL has dispatched real UI events.
+    use native_window_rig_demo::parameter_picker::{PickerBlur,PickerFocus};
+    let mut blur=animation.begin_inspector(BindingField::X).unwrap();
+    blur.edit.text_mut().select_all();blur.edit.text_mut().commit("8");
+    assert!(animation.stage_inspector_blur(&mut blur,PickerBlur::Field,PickerFocus::Popup).unwrap().is_none());
+    assert!(animation.stage_inspector_blur(&mut blur,PickerBlur::Field,PickerFocus::Unknown).is_err());
+    blur.edit.text_mut().preedit("9",0,1);
+    assert!(animation.stage_inspector_blur(&mut blur,PickerBlur::Search,PickerFocus::Outside).is_err());
+    blur.edit.text_mut().commit("");
+    let stage=animation.stage_inspector_blur(&mut blur,PickerBlur::Search,PickerFocus::Outside).unwrap().unwrap();
+    animation.publish_staged(&stage,&owner,&mut slot).unwrap();
+    assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],8.);
+    assert_eq!(unsafe{test_rust_commit_count()},4);assert_eq!(unsafe{test_rust_active_valid()},1);
+    let mut choice=animation.begin_inspector(BindingField::X).unwrap();
+    let index=choice.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).unwrap().iter().position(|item|item.name=="cursor.x").unwrap();
+    let candidate=animation.stage_inspector_choice(&mut choice,index).unwrap().unwrap();
+    assert!(animation.publish_staged(&candidate,&owner,&mut slot).is_err()); // no OS hook
+    assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],8.);
+    assert_eq!(unsafe{test_rust_commit_count()},4);assert_eq!(raw["objects"][0]["base"]["x"],0);
     unsafe{host_forget_project_gpu()};assert_eq!(unsafe{test_rust_active_count()},0);drop(animation);
 }
