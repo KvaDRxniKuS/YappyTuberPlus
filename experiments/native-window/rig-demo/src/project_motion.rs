@@ -12,6 +12,35 @@ impl ProjectMotion {
     pub fn with_physics(inspection:&Inspection)->Result<Self,String> {Self::build(inspection,true)}
     fn build(inspection:&Inspection,physics:bool)->Result<Self,String> {
         let mut preset:RigPreset=serde_json::from_value(inspection.raw().clone()).map_err(|e|format!("rig preset: {e}"))?;
+        // Load only the same narrow input-binding subset supported by staged
+        // edits. Compile into this private rig preset; inspection/project JSON
+        // and the authored script remain unchanged. Unknown forms fail closed.
+        let raw=inspection.raw();let objects=raw.get("objects").and_then(|v|v.as_array()).ok_or("missing objects")?;
+        let ids:std::collections::HashSet<&str>=objects.iter().filter_map(|o|o.get("id").and_then(|v|v.as_str())).collect();
+        let mut providers:std::collections::HashMap<&str,Vec<&serde_json::Value>>=std::collections::HashMap::new();
+        for module in raw.get("modules").and_then(|v|v.as_array()).into_iter().flatten(){
+            if module.get("enabled").and_then(|v|v.as_bool())==Some(true){if let Some(name)=module.get("name").and_then(|v|v.as_str()){providers.entry(name).or_default().push(module);}}
+        }
+        let mut mouse=None;
+        for (object,rig_object) in objects.iter().zip(preset.objects.iter_mut()) {
+            let bindings=crate::project_properties::canonical_bindings(object.get("baseBindings")).map_err(|e|format!("animation: {e}"))?;
+            if bindings.is_empty(){continue;}if bindings.len()!=1{return Err("animation: multiple base bindings on one object not supported".into());}
+            let (_,value)=bindings.iter().next().unwrap();let source=value.as_str().ok_or("animation: invalid base binding")?;
+            let (name,_)=source.split_once('.').ok_or("animation: invalid base binding source")?;
+            if ids.contains(name){return Err("animation: binding source conflicts with object".into());}
+            let candidates=providers.get(name).ok_or("animation: binding provider unavailable")?;
+            if candidates.len()!=1{return Err("animation: ambiguous binding provider".into());}
+            match candidates[0].get("type").and_then(|v|v.as_str()){
+                Some("mouse")=>{
+                    if mouse.is_none(){mouse=Some(crate::mouse_input::MouseInputs::compile(raw)?);}
+                    if !mouse.as_ref().unwrap().provides_axis(source){return Err("animation: mouse axis unavailable".into());}
+                },
+                Some("twitch")=>if !crate::twitch_events::TwitchEvents::compile(candidates[0])?.provides_numeric_input(source){return Err("animation: Twitch input unavailable".into());},
+                _=>return Err("animation: unsupported binding provider".into()),
+            }
+            let compiled=crate::draft_binding_compile::compile_append_input(object)?;
+            rig_object.script=compiled.script;if !rig_object.watch.contains(&compiled.watch){rig_object.watch.push(compiled.watch);}
+        }
         if physics {
             preset.physics=crate::module_physics::extract(inspection.raw())?;preset.pulses=crate::module_pulse::extract(inspection.raw())?;
             preset.constants=crate::manual_input::ManualInputs::compile(inspection.raw())?.constants().clone();
@@ -69,6 +98,29 @@ impl ProjectMotion {
 }
 #[cfg(test)] mod tests {
     use super::*;
+    #[test] fn loads_one_existing_binding_per_object_without_rewriting_inspection(){
+        let base=serde_json::json!({"x":10,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"visible":1,"layer":0});
+        let raw=serde_json::json!({"version":9,"objects":[{"id":"parent","script":"y = time","base":base},
+          {"id":"child","parentId":"parent","script":"x = -0.5","base":base,"baseBindings":{"x":"cursor.x"}},
+          {"id":"other","script":"","base":base,"baseBindings":{"y":"cursor.y"}}],"modules":[{"type":"mouse","name":"cursor","enabled":true,"config":{}}]});
+        let bytes=serde_json::to_vec(&raw).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();
+        let mut motion=ProjectMotion::from_inspection(&data).unwrap();let mut input=InputValues::default();input.values.insert("cursor.x".into(),13.);input.values.insert("cursor.y".into(),4.);
+        let frame=motion.tick(0.,input).unwrap();assert!(frame.diagnostics.is_empty(),"{:?}",frame.diagnostics);
+        assert_eq!(frame.objects["child"]["x"],2.5);assert_eq!(frame.objects["other"]["y"],4.);assert_eq!(frame.vars["child"]["base_bound_x"],13.);assert_eq!(data.raw(),&raw);
+    }
+    #[test] fn loaded_bindings_reject_ambiguous_missing_or_unsupported_sources(){
+        let raw=serde_json::json!({"version":9,"objects":[{"id":"o","script":"","base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1},"baseBindings":{"x":"cursor.x"}}],"modules":[{"type":"mouse","name":"cursor","enabled":true,"config":{}}]});
+        let accepts=|value:&serde_json::Value|{let bytes=serde_json::to_vec(value).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();ProjectMotion::from_inspection(&data).is_ok()};
+        assert!(accepts(&raw));let mut bad=raw.clone();bad["modules"][0]["enabled"]=false.into();assert!(!accepts(&bad));
+        let mut bad=raw.clone();bad["modules"][0]["disabledInputs"]=serde_json::json!(["x"]);assert!(!accepts(&bad));
+        let mut bad=raw.clone();bad["modules"].as_array_mut().unwrap().push(raw["modules"][0].clone());assert!(!accepts(&bad));
+        let mut bad=raw.clone();bad["objects"][0]["id"]="cursor".into();assert!(!accepts(&bad));
+        let mut bad=raw.clone();bad["objects"][0]["baseBindings"]["y"]="cursor.y".into();assert!(!accepts(&bad));
+        let mut bad=raw.clone();bad["objects"][0]["baseBindings"]=serde_json::json!(["cursor.x"]);assert!(!accepts(&bad));
+        let mut bad=raw.clone();bad["objects"][0]["baseBindings"]["x"]="cursor.left".into();assert!(!accepts(&bad));
+        let mut bad=raw.clone();bad["objects"][0]["script"]="x = time".into();assert!(!accepts(&bad));
+        let mut bad=raw.clone();bad["objects"][0]["baseBindings"]=serde_json::json!({"sizeX":"cursor.x"});bad["objects"][0]["base"]["sizeX"]=0.into();assert!(!accepts(&bad));
+    }
     #[test] fn real_fixture_scripts_and_state_weights_evaluate_once_per_tick() {
         let data=crate::project_inspect::inspect_reader(&include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")[..]).unwrap();
         let mut motion=ProjectMotion::from_inspection(&data).unwrap();
