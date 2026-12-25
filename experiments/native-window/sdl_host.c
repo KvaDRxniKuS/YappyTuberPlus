@@ -102,7 +102,9 @@ int host_panel_text(const char *text,int x,int y,int w,int h,int line_height) {
  * Coordinates are relative to the canvas; callers retain strings only for the
  * duration of this call. Unlike a hash, the full serialized key is compared.
  * This remains an experimental raster primitive, not an inspector or popup. */
-typedef struct {const char *text;int x,y,w,h;uint8_t r,g,b,a;} HostPanelSpan;
+/* dx/dy locate the glyph origin relative to the clip, so a partially
+ * scrolled label is clipped rather than moved into view. */
+typedef struct {const char *text;int x,y,w,h;uint8_t r,g,b,a;int dx,dy;} HostPanelSpan;
 static int host_spans_layer(const HostPanelSpan *spans,uint32_t count,int x,int y,int w,int h,int popup) {
     if(!selected || !selected->surface || !font || count>256 || (count&&!spans) || w<0 || h<0 || w>4096 || h>4096)return 0;
     if(!w || !h){if(popup)surface_popup_position(selected->surface,0,0,0,0);else surface_panel_position(selected->surface,0,0,0,0);return 1;}
@@ -110,14 +112,14 @@ static int host_spans_layer(const HostPanelSpan *spans,uint32_t count,int x,int 
     size_t *old_len=popup?&selected->popup_spans_key_len:&selected->panel_spans_key_len;
     size_t lengths[256],key_size=sizeof(int)*2;
     for(uint32_t i=0;i<count;i++) {
-        const HostPanelSpan *s=&spans[i];if(!s->text || s->x < -4096 || s->x > 4096 || s->y < -4096 || s->y > 4096 || s->w<0 || s->h<0 || s->w>8192 || s->h>8192)return 0;
+        const HostPanelSpan *s=&spans[i];if(!s->text || s->x < -4096 || s->x > 4096 || s->y < -4096 || s->y > 4096 || s->w<0 || s->h<0 || s->w>8192 || s->h>8192 || s->dx < -8192 || s->dx > 8192 || s->dy < -8192 || s->dy > 8192)return 0;
         size_t len=0;while(len<=4096 && s->text[len])len++;if(len>4096)return 0;lengths[i]=len;
-        if(key_size>65536-(sizeof(int)*5+4+len))return 0;key_size+=sizeof(int)*5+4+len;
+        if(key_size>65536-(sizeof(int)*7+4+len))return 0;key_size+=sizeof(int)*7+4+len;
     }
     unsigned char *key=SDL_malloc(key_size);if(!key)return 0;unsigned char *cursor=key;
     SDL_memcpy(cursor,&w,sizeof(w));cursor+=sizeof(w);SDL_memcpy(cursor,&h,sizeof(h));cursor+=sizeof(h);
     for(uint32_t i=0;i<count;i++) {
-        const HostPanelSpan *s=&spans[i];int values[5]={s->x,s->y,s->w,s->h,(int)lengths[i]};
+        const HostPanelSpan *s=&spans[i];int values[7]={s->x,s->y,s->w,s->h,(int)lengths[i],s->dx,s->dy};
         SDL_memcpy(cursor,values,sizeof(values));cursor+=sizeof(values);*cursor++=s->r;*cursor++=s->g;*cursor++=s->b;*cursor++=s->a;
         SDL_memcpy(cursor,s->text,lengths[i]);cursor+=lengths[i];
     }
@@ -130,7 +132,7 @@ static int host_spans_layer(const HostPanelSpan *spans,uint32_t count,int x,int 
         const HostPanelSpan *s=&spans[i];if(!lengths[i]||!s->w||!s->h)continue;
         SDL_Rect clip={s->x,s->y,s->w,s->h};if(!SDL_SetClipRect(canvas,&clip))continue;
         raster_count++;SDL_Surface *glyph=TTF_RenderUTF8_Blended(font,s->text,(SDL_Color){s->r,s->g,s->b,s->a});if(!glyph){ok=0;break;}
-        SDL_SetSurfaceBlendMode(glyph,SDL_BLENDMODE_NONE);SDL_Rect dest={s->x,s->y,0,0};if(SDL_BlitSurface(glyph,NULL,canvas,&dest)!=0)ok=0;
+        SDL_SetSurfaceBlendMode(glyph,SDL_BLENDMODE_NONE);SDL_Rect dest={s->x+s->dx,s->y+s->dy,0,0};if(SDL_BlitSurface(glyph,NULL,canvas,&dest)!=0)ok=0;
         SDL_FreeSurface(glyph);if(!ok)break;
     }
     if(!ok || canvas->pitch!=w*4 || !(popup?surface_set_popup_text(selected->surface,canvas->pixels,(uint32_t)w,(uint32_t)h):surface_set_panel_text(selected->surface,canvas->pixels,(uint32_t)w,(uint32_t)h))){SDL_FreeSurface(canvas);SDL_free(key);return 0;}

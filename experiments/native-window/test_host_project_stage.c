@@ -99,7 +99,7 @@ int test_rust_panel_spans(void){
     if(!selected || font || ttf_initialized || TTF_Init()!=0)return 0;ttf_initialized=1;
     const char *windir=SDL_getenv("WINDIR");char path[1024];if(!windir || SDL_snprintf(path,sizeof(path),"%s\\Fonts\\arial.ttf",windir)<0)return 0;
     font=TTF_OpenFont(path,18);if(!font)return 0;panel_uploads=panel_fail=0;
-    HostPanelSpan spans[2]={{"MMMM",5,2,12,20,255,0,0,255},{"WWWW",35,2,10,20,0,255,0,255}};
+    HostPanelSpan spans[2]={{"MMMM",5,2,12,20,255,0,0,255,0,0},{"WWWW",35,2,10,20,0,255,0,255,0,0}};
     if(!host_panel_spans(spans,2,0,0,64,24) || panel_uploads!=1 || panel_inside<=0 || panel_outside!=0)return 0;
     if(!host_panel_spans(spans,2,3,4,64,24) || panel_uploads!=1)return 0;
     spans[0].x=6;panel_fail=1;if(host_panel_spans(spans,2,0,0,64,24) || panel_uploads!=2)return 0;
@@ -114,6 +114,11 @@ int test_rust_panel_spans(void){
     popup_fail=0;spans[0].x=6;if(!host_popup_spans(spans,2,0,0,64,24)||popup_uploads!=2)return 0;
     if(!host_panel_spans(spans,2,0,0,64,24)||panel_uploads!=5)return 0;
     host_popup_hide();if(!host_popup_spans(spans,2,0,0,64,24)||popup_uploads!=2)return 0;
+    /* Origin offsets participate in the full cache key independently of the
+     * clipping rectangle; reject pathological coordinates before upload. */
+    spans[0].dx=-4;spans[0].dy=-3;if(!host_popup_spans(spans,2,0,0,64,24)||popup_uploads!=3)return 0;
+    if(!host_popup_spans(spans,2,0,0,64,24)||popup_uploads!=3)return 0;
+    spans[0].dx=-8193;if(host_popup_spans(spans,2,0,0,64,24)||popup_uploads!=3)return 0;
     return 1;
 }
 int test_rust_push_inspector_key(int enter,int repeat){SDL_Event e;SDL_zero(e);e.type=SDL_KEYDOWN;e.key.windowID=selected->id;e.key.keysym.sym=enter?SDLK_RETURN:SDLK_ESCAPE;e.key.repeat=(Uint8)repeat;return SDL_PushEvent(&e)==1;}

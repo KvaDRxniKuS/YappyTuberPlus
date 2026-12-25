@@ -81,6 +81,8 @@ thread_local! {static PROJECT_SOURCE:std::cell::RefCell<native_window_rig_demo::
 #[cfg(surface)]
 #[path="gpu_host_stager.rs"] mod gpu_host_stager;
 #[cfg(surface)]
+#[path="inspector_host_text.rs"] mod inspector_host_text;
+#[cfg(surface)]
 struct Microphone;
 #[cfg(surface)]
 impl Microphone {

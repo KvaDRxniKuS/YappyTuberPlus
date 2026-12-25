@@ -11,7 +11,7 @@ pub struct ChoiceRow {pub index:usize,pub bounds:Rect,pub visible:Option<Rect>}
 #[derive(Clone,Debug)]
 pub struct Popup {
     pub bounds:Rect,pub search:Rect,pub tabs:[Rect;4],pub list:Rect,
-    pub rows:Vec<ChoiceRow>,pub scroll:usize,pub max_scroll:usize,
+    pub rows:Vec<ChoiceRow>,pub count:usize,pub scroll:usize,pub max_scroll:usize,
 }
 #[derive(Clone,Debug)]
 pub struct InspectorLayout {pub grid:Grid,pub popup:Option<Popup>}
@@ -40,7 +40,7 @@ impl InspectorLayout {
                 let max_scroll=count.saturating_sub(full.max(1));let scroll=requested_scroll.min(max_scroll);
                 let end=scroll.saturating_add(capacity).min(count);
                 let rows=(scroll..end).map(|index|{let bounds=Rect{x:list.x,y:list.y+(index-scroll) as f32*26.,width:list.width,height:26.};ChoiceRow{index,bounds,visible:list.intersect(bounds)}}).collect();
-                Some(Popup{bounds,search,tabs,list,rows,scroll,max_scroll})
+                Some(Popup{bounds,search,tabs,list,rows,count,scroll,max_scroll})
             }
         }else{None};
         Some(Self{grid,popup})

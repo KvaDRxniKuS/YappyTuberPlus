@@ -14,6 +14,7 @@ pub mod object_list;
 pub mod inspector_popup;
 pub mod inspector_grid;
 pub mod inspector_interaction;
+pub mod inspector_paint;
 
 use std::collections::HashSet;
 
