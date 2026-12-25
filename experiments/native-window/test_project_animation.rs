@@ -21,7 +21,10 @@ fn application_editor_publication_handles_success_and_gpu_commit_failure(){
     let owner=WindowView::new(window,Rc::new(std::cell::RefCell::new(native_window_rig_demo::text::TextField::new(""))));
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
     let mut object=raw["objects"][0].clone();object.as_object_mut().unwrap().remove("artMesh");
-    object["base"]["x"]=0.into();object["script"]="y = time".into();raw["objects"]=serde_json::json!([object]);raw["modules"]=serde_json::json!([{"type":"mouse","name":"cursor","enabled":true,"config":{}}]);
+    object["base"]["x"]=0.into();object["script"]="y = time".into();
+    let mut child=object.clone();child["id"]="test_child".into();child["parentId"]=object["id"].clone();child["base"]["x"]=10.into();child["script"]="".into();
+    let mut grandchild=child.clone();grandchild["id"]="test_grandchild".into();grandchild["parentId"]="test_child".into();grandchild["base"]["x"]=20.into();
+    object["kind"]="group".into();raw["objects"]=serde_json::json!([object,child,grandchild]);raw["modules"]=serde_json::json!([{"type":"mouse","name":"cursor","enabled":true,"config":{}}]);
     let bytes=serde_json::to_vec(&raw).unwrap();
     let inspection=native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).unwrap();
     let scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&inspection).unwrap());
@@ -38,6 +41,9 @@ fn application_editor_publication_handles_success_and_gpu_commit_failure(){
     animation.publish_staged(&stage,&owner,&mut slot).unwrap();
     assert_eq!(animation.project_revision,12);assert_eq!(animation.playback.selected_id(),Some(id.as_str()));
     assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],5.);
+    assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][1]["base"]["x"],15.);
+    assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][2]["base"]["x"],25.);
+    assert_eq!(animation.playback.inspection().raw(),animation.editor_draft.as_ref().unwrap().raw());
     assert_eq!(unsafe{test_rust_commit_count()},1);assert!(unsafe{test_rust_active_count()}>0);assert_eq!(unsafe{test_rust_active_valid()},1);
     assert_eq!(raw["objects"][0]["base"]["x"],0);
     let mut edit=animation.begin_inspector(BindingField::X).unwrap();
@@ -54,10 +60,14 @@ fn application_editor_publication_handles_success_and_gpu_commit_failure(){
     let undo=animation.stage_history(true).unwrap().unwrap();
     animation.publish_history(&undo,&owner,&mut slot).unwrap();
     assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],0.);
+    assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][1]["base"]["x"],10.);
+    assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][2]["base"]["x"],20.);
     assert_eq!(animation.playback.selected_id(),Some(id.as_str()));
     let redo=animation.stage_history(false).unwrap().unwrap();
     animation.publish_history(&redo,&owner,&mut slot).unwrap();
     assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],5.);
+    assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][1]["base"]["x"],15.);
+    assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][2]["base"]["x"],25.);
     assert_eq!(animation.playback.selected_id(),Some(id.as_str()));
     assert_eq!(unsafe{test_rust_commit_count()},3);assert_eq!(unsafe{test_rust_active_valid()},1);
     // Selection/catalog changes invalidate an open session even if the same
@@ -98,6 +108,8 @@ fn application_editor_publication_handles_success_and_gpu_commit_failure(){
     let stage=animation.stage_inspector_blur(&mut blur,PickerBlur::Search,PickerFocus::Outside).unwrap().unwrap();
     animation.publish_staged(&stage,&owner,&mut slot).unwrap();
     assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],8.);
+    assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][1]["base"]["x"],18.);
+    assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][2]["base"]["x"],28.);
     assert_eq!(unsafe{test_rust_commit_count()},4);assert_eq!(unsafe{test_rust_active_valid()},1);
     let mut choice=animation.begin_inspector(BindingField::X).unwrap();
     let index=choice.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).unwrap().iter().position(|item|item.name=="cursor.x").unwrap();
