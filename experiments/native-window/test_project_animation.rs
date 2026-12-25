@@ -29,8 +29,9 @@ fn application_editor_publication_handles_success_and_gpu_commit_failure(){
     let inspection=native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).unwrap();
     let scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&inspection).unwrap());
     let mut playback=ProjectPlayback::new(scene.clone(),inspection).unwrap();
-    assert!(playback.preview_visibility().select_index(0));
-    let id=playback.selected_id().unwrap().to_owned();
+    let group_id=raw["objects"][0]["id"].as_str().unwrap();
+    playback.preview_visibility().restore_selection(&scene,Some(group_id)).unwrap();
+    let id=playback.selected_id().unwrap().to_owned();assert_eq!(id,group_id);
     let frame=playback.prepare(0.,Default::default()).unwrap();
     PROJECT_REVISION.with(|revision|revision.set(11));
     let mut animation=ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone:None,trackers:vec![],mouse:None,twitch:None,diagnostic_sample:None,costs:Default::default(),project_revision:11,project_path:std::path::PathBuf::new(),host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,selection_history:None,published_gpu:None};
