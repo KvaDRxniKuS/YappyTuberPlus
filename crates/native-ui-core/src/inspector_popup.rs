@@ -39,3 +39,50 @@ pub fn place(anchor:Rect,viewport_width:f32,viewport_height:f32)->Option<PopupPl
         let p=place(anchor,17.,17.).unwrap();assert_eq!(p.width,1.);assert_eq!(p.max_height,1.);
     }
 }
+
+/// Vertical bounds supplied by the host for each ancestor whose computed
+/// overflow is `auto`, `scroll` or `hidden`. This intentionally mirrors the
+/// WebView's vertical-only test rather than asserting full 2D visibility.
+#[derive(Clone,Copy,Debug)]
+pub struct VerticalClip {pub top:f32,pub bottom:f32}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum ScrollAction {Ignore,Close,Reposition}
+
+/// A popup's own scrolling does not move it. External scrolling closes it once
+/// the field is fully outside any clipping ancestor; otherwise it repositions.
+/// The host must provide fresh window-local logical bounds on each event. Invalid
+/// bounds close rather than leave an interactive popup at stale coordinates.
+pub fn on_scroll(inside_popup:bool,field:Option<VerticalClip>,ancestors:&[VerticalClip])->ScrollAction {
+    if inside_popup{return ScrollAction::Ignore;}
+    let Some(field)=field else{return ScrollAction::Ignore;}; // WebView ref absent
+    let valid=|r:VerticalClip|r.top.is_finite()&&r.bottom.is_finite()&&r.bottom>=r.top;
+    if !valid(field){return ScrollAction::Close;}
+    for &clip in ancestors {
+        if !valid(clip)||field.bottom<=clip.top||field.top>=clip.bottom{return ScrollAction::Close;}
+    }
+    ScrollAction::Reposition
+}
+
+#[cfg(test)] mod scroll_tests {
+    use super::*;
+    #[test] fn matches_webview_scroll_callback(){
+        for line in include_str!("../tests/fixtures/inspector_popup_scroll_reference.tsv").lines(){
+            let v:Vec<&str>=line.split('\t').collect();assert_eq!(v.len(),10);
+            let number=|i:usize|v[i].parse::<f32>().unwrap();
+            let mut clips=Vec::new();
+            for (style,top,bottom) in [(v[3],4,5),(v[6],7,8)] {
+                if style.contains("auto")||style.contains("scroll")||style.contains("hidden") {clips.push(VerticalClip{top:number(top),bottom:number(bottom)});}
+            }
+            let expected=match v[9]{"close"=>ScrollAction::Close,"place"=>ScrollAction::Reposition,"ignore"=>ScrollAction::Ignore,_=>panic!("invalid fixture")};
+            assert_eq!(on_scroll(v[0]=="1",Some(VerticalClip{top:number(1),bottom:number(2)}),&clips),expected,"{line}");
+        }
+    }
+    #[test] fn missing_or_invalid_bounds_are_safe(){
+        let valid=VerticalClip{top:1.,bottom:2.};let invalid=VerticalClip{top:f32::NAN,bottom:2.};
+        assert_eq!(on_scroll(false,None,&[]),ScrollAction::Ignore);
+        assert_eq!(on_scroll(true,Some(invalid),&[invalid]),ScrollAction::Ignore);
+        assert_eq!(on_scroll(false,Some(invalid),&[]),ScrollAction::Close);
+        assert_eq!(on_scroll(false,Some(valid),&[invalid]),ScrollAction::Close);
+        assert_eq!(on_scroll(false,Some(valid),&[VerticalClip{top:3.,bottom:2.}]),ScrollAction::Close);
+    }
+}

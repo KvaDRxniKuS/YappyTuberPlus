@@ -40,6 +40,22 @@ try {
   const popupText=popupCases.map(test=>{const r={...test.anchor,bottom:test.anchor.top+test.anchor.height};let placed=null;place({current:{getBoundingClientRect:()=>r}},...test.viewport,v=>{placed=v;});if(!placed)throw new Error('placement missing');return [...test.viewport,r.left,r.top,r.width,r.height,placed.left,placed.top,placed.width].join('\t');}).join('\n')+'\n';
   const popupTarget=path.join(root,'crates/native-ui-core/tests/fixtures/inspector_popup_reference.tsv');
   if(process.argv.includes('--check')){if((await readFile(popupTarget,'utf8')).replaceAll('\r\n','\n')!==popupText)throw new Error('ParamPicker popup reference differs');}else{await mkdir(path.dirname(popupTarget),{recursive:true});await writeFile(popupTarget,popupText);}
+  // Execute the actual scroll callback with synthetic ancestors; do not load
+  // React or any project. Each ancestor uses computed overflowY and bounds.
+  let scrollExpression;function findScroll(node){if(ts.isVariableDeclaration(node)&&node.name.getText(pickerAst)==='scroll'&&node.initializer&&ts.isArrowFunction(node.initializer))scrollExpression=node.initializer.getText(pickerAst);ts.forEachChild(node,findScroll);}findScroll(pickerAst);
+  if(!scrollExpression)throw new Error('ParamPicker scroll callback not found');
+  const scrollJs=ts.transpileModule(`const callback=${scrollExpression};`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  const runScroll=new Function('popup','input','getComputedStyle','setOpen','place','event',`${scrollJs} callback(event);`);
+  const scrollCases=[
+    [0,10,20,'auto',0,50,'visible',0,100], [0,0,10,'hidden',10,40,'visible',0,100],
+    [0,40,50,'scroll',10,40,'visible',0,100], [0,9,11,'auto',10,40,'hidden',0,50],
+    [0,20,30,'visible',100,200,'auto',0,20], [0,20,30,'clip',100,200,'visible',0,10],
+    [1,0,10,'hidden',10,40,'hidden',50,60], [0,20,30,'overlay',100,200,'visible',0,10],
+    [0,20,30,'visible',100,200,'hidden',29,40], [0,20,30,'scroll',0,100,'hidden',30,80],
+  ];
+  const scrollText=scrollCases.map(row=>{const [inside,top,bottom,style1,t1,b1,style2,t2,b2]=row;const ancestor2={style:style2,top:t2,bottom:b2,parentElement:null};const ancestor1={style:style1,top:t1,bottom:b1,parentElement:ancestor2};for(const a of [ancestor1,ancestor2])a.getBoundingClientRect=()=>a;let result='ignore';runScroll({current:{contains:()=>!!inside}},{current:{parentElement:ancestor1,getBoundingClientRect:()=>({top,bottom})}},a=>({overflowY:a.style}),()=>{result='close';},()=>{result='place';},{target:{}});return [...row,result].join('\t');}).join('\n')+'\n';
+  const scrollTarget=path.join(root,'crates/native-ui-core/tests/fixtures/inspector_popup_scroll_reference.tsv');
+  if(process.argv.includes('--check')){if((await readFile(scrollTarget,'utf8')).replaceAll('\r\n','\n')!==scrollText)throw new Error('ParamPicker scroll reference differs');}else{await writeFile(scrollTarget,scrollText);}
   // History uses the actual WebView implementation and retained-size code.
   // assetIdOf is irrelevant here: none of these snapshots contains assets or
   // calls assetIds, so its import is replaced with an inert local stub.

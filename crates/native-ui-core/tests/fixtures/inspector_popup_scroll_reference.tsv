@@ -1,0 +1,10 @@
+0	10	20	auto	0	50	visible	0	100	place
+0	0	10	hidden	10	40	visible	0	100	close
+0	40	50	scroll	10	40	visible	0	100	close
+0	9	11	auto	10	40	hidden	0	50	place
+0	20	30	visible	100	200	auto	0	20	close
+0	20	30	clip	100	200	visible	0	10	place
+1	0	10	hidden	10	40	hidden	50	60	ignore
+0	20	30	overlay	100	200	visible	0	10	place
+0	20	30	visible	100	200	hidden	29	40	place
+0	20	30	scroll	0	100	hidden	30	80	close
