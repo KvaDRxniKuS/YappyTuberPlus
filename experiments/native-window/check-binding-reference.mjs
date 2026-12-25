@@ -170,7 +170,7 @@ try {
   if(process.argv.includes('--check')){if((await readFile(scalarTarget,'utf8')).replaceAll('\r\n','\n')!==scalarText)throw new Error('scalar reference differs');}else await writeFile(scalarTarget,scalarText);
   const {compileBaseBindings,baseBindingWatch}=await import(pathToFileURL(path.join(temp,'baseBindings.mjs')));
   const cases=[['x',10],['y',-4],['rotation',-10],['sizeX',2],['sizeY',-2],['skewX',10],['skewY',-3],['opacity',0.5],['layer',3],
-    ['x',10,'y = time'],['x',10,'y = smooth(mouse.y, 100)\nrotation = 7'],['x',10,'// x = ignored\ny = time\n'],['x',10,'// @states {metadata}\ny = time // {note}'],['x',10,'','mouse.y'],['x',-4,'y = time','mouse.y'],['y',3,'x = time','mouse.x'],['y',-3,'x = time','mouse.y'],['rotation',-15,'x = time','mouse.x'],['rotation',20,'y = time','mouse.y'],['sizeX',2,'y = time','mouse.x'],['sizeY',-2,'x = time','mouse.y'],['x',0,'y = time','twitch.redeem_test']];
+    ['x',10,'y = time'],['x',10,'y = smooth(mouse.y, 100)\nrotation = 7'],['x',10,'// x = ignored\ny = time\n'],['x',10,'// @states {metadata}\ny = time // {note}'],['x',10,'event speak() { mic.talking > 0.5 in 300 }\non speak {\n y = 7\n}'],['x',10,'','mouse.y'],['x',-4,'y = time','mouse.y'],['y',3,'x = time','mouse.x'],['y',-3,'x = time','mouse.y'],['rotation',-15,'x = time','mouse.x'],['rotation',20,'y = time','mouse.y'],['sizeX',2,'y = time','mouse.x'],['sizeY',-2,'x = time','mouse.y'],['x',0,'y = time','twitch.redeem_test']];
   const result=cases.map(([field,value,script='',source='mouse.x'])=>{
     const object={id:'o',script,parentId:null,base:{x:0,y:0,rotation:0,sizeX:1,sizeY:1,skewX:0,skewY:0,opacity:1,visible:1,layer:0},baseBindings:{[field]:source}};
     object.base[field]=value;

@@ -1,7 +1,7 @@
 //! Isolated first slice of original compileBaseBindings semantics.
 //! Never changes an inspection, live rig, playback, GPU, or project file.
-//! Intentionally limited to one binding, an empty script and a root object;
-//! arbitrary authored scripts and live hot-reload are not supported here.
+//! The append-only path supports one guarded input; the restarted preview
+//! remains limited to an empty root script. This is not general hot-reload.
 use serde_json::Value;
 
 pub struct CompiledBinding {pub script:String,pub watch:String}
@@ -26,11 +26,10 @@ pub fn compile_empty_root(object:&Value)->Result<CompiledBinding,String>{
     Ok(CompiledBinding{script:format!("\n{field} = {expression}\n{watch} = {source}"),watch})
 }
 /// Narrow append-only variant: a supported transform bound to a single input on
-/// a root or child object whose block-free script has no target/watch assignment.
+/// a root or child object whose script has no target/watch assignment.
 /// Other authored lines stay byte-for-byte; the rig validates the parsed AST.
 pub fn compile_append_input(object:&Value)->Result<CompiledBinding,String>{
     let source=object.get("script").and_then(Value::as_str).ok_or("missing script")?;
-    rig_core::instances::validate_binding_script_shape(source).map_err(str::to_owned)?;
     let bindings=object.get("baseBindings").and_then(Value::as_object).ok_or("missing base binding")?;
     if bindings.len()!=1{return Err("only one binding is supported".into());}
     let (field,value)=bindings.iter().next().unwrap();let value=value.as_str().ok_or("invalid binding source")?;
@@ -39,6 +38,7 @@ pub fn compile_append_input(object:&Value)->Result<CompiledBinding,String>{
         value.len()<=256 && ident(provider) && ident(input) && (provider!="mouse" || matches!(input,"x"|"y"))
     }else{false};
     if !matches!(field.as_str(),"x"|"y"|"rotation"|"sizeX"|"sizeY") || !valid_source{return Err("unsupported transform input binding".into());}
+    rig_core::instances::validate_binding_script_shape(source,field).map_err(str::to_owned)?;
     let watch=format!("base_bound_{field}");
     for line in source.split('\n') {
         let rest=line.trim_start();let end=rest.bytes().take_while(|c|c.is_ascii_alphanumeric()||*c==b'_').count();let name=&rest[..end];
@@ -98,7 +98,7 @@ pub fn preview(revision:u64,current:&crate::project_inspect::Inspection,draft:&c
         (frame.objects["o"][field],frame.vars["o"][&compiled.watch])
     }
     #[test] fn matches_webview_compiler_reference_cases(){
-        let cases:Vec<Value>=serde_json::from_str(include_str!("../tests/fixtures/base_binding_reference.json")).unwrap();assert_eq!(cases.len(),27);
+        let cases:Vec<Value>=serde_json::from_str(include_str!("../tests/fixtures/base_binding_reference.json")).unwrap();assert_eq!(cases.len(),28);
         for case in cases {let object=&case["object"];let compiled=if object["script"]=="" && object["parentId"].is_null(){compile_empty_root(object)}else{compile_append_input(object)}.unwrap();assert_eq!(compiled.script,case["script"].as_str().unwrap());assert_eq!(serde_json::json!([compiled.watch]),case["watch"]);}
     }
     #[test] fn empty_root_fallback_matches_original_binding_formulas(){
@@ -111,7 +111,7 @@ pub fn preview(revision:u64,current:&crate::project_inspect::Inspection,draft:&c
         }
     }
     #[test] fn append_rejects_existing_assignments_and_block_syntax(){
-        for script in ["x = time","  x  = 7","base_bound_x = 4","on start { y = 1 }","y = 1 /* block */"] {
+        for script in ["x = time","  x  = 7","base_bound_x = 4","on start { x = 1 }","y = 1 /* block */"] {
             let mut obj=object("x",2.,"mouse.x");obj["script"]=script.into();assert!(compile_append_input(&obj).is_err(),"{script}");
         }
         for script in ["y = 4","base_bound_y = time"] {let mut obj=object("y",2.,"mouse.y");obj["script"]=script.into();assert!(compile_append_input(&obj).is_err());}

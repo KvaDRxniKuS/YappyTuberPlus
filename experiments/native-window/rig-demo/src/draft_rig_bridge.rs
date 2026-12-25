@@ -70,7 +70,7 @@ pub fn plan_literal_layer(before:&Value,after:&Value)->Result<rig_core::instance
     result.ok_or_else(||"no layer change".into())
 }
 /// One constrained binding addition. This plan is still speculative: only an
-/// block-free object with no prior bindings or target assignment may bind a supported transform to a mouse axis or a configured Twitch input.
+/// object with no prior bindings or conflicting target assignment may bind a supported transform to a mouse axis or a configured Twitch input.
 #[derive(Clone,Debug,PartialEq)] pub struct InputBindingChange {pub id:String,pub field:String,pub before:BasePose,pub old_script:String,pub source:String,pub remove:bool}
 pub fn plan_input_binding(before:&Value,after:&Value)->Result<InputBindingChange,String>{
     let a=before.as_object().ok_or("invalid previous project")?;let b=after.as_object().ok_or("invalid candidate project")?;

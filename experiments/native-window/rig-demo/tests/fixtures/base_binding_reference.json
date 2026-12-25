@@ -340,6 +340,32 @@
   {
     "object": {
       "id": "o",
+      "script": "event speak() { mic.talking > 0.5 in 300 }\non speak {\n y = 7\n}",
+      "parentId": null,
+      "base": {
+        "x": 10,
+        "y": 0,
+        "rotation": 0,
+        "sizeX": 1,
+        "sizeY": 1,
+        "skewX": 0,
+        "skewY": 0,
+        "opacity": 1,
+        "visible": 1,
+        "layer": 0
+      },
+      "baseBindings": {
+        "x": "mouse.x"
+      }
+    },
+    "script": "event speak() { mic.talking > 0.5 in 300 }\non speak {\n y = 7\n}\nx = (0) + ((base_bound_x) - (10))\nbase_bound_x = mouse.x",
+    "watch": [
+      "base_bound_x"
+    ]
+  },
+  {
+    "object": {
+      "id": "o",
       "script": "",
       "parentId": null,
       "base": {

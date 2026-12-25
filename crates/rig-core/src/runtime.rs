@@ -1001,7 +1001,7 @@ impl Rig {
     pub(crate) fn prepare_input_binding(&self,id:&str,field:&str,before:&crate::BasePose,old_script:&str,source:&str,old_watch:&[String])->Result<PreparedInputBinding,String>{
         let index=*self.object_indices.get(id).ok_or("unknown object")?;let object=&self.preset.objects[index];
         if object.base!=*before || object.script!=old_script || object.watch!=old_watch{return Err("stale or unsupported rig state".into());}
-        crate::instances::validate_binding_script_shape(old_script)?;
+        crate::instances::validate_binding_script_shape(old_script,field)?;
         let (param,base)=match field {"x"=>(Param::X,before.x),"y"=>(Param::Y,before.y),"rotation"=>(Param::Rotation,before.rotation),"sizeX"=>(Param::SizeX,before.size_x),"sizeY"=>(Param::SizeY,before.size_y),_=>return Err("unsupported binding field".into())};
         if !base.is_finite() || base.abs()>1_000_000. || (matches!(field,"sizeX"|"sizeY") && base==0.) {return Err("unsupported binding target".into());}
         // Only a single dotted numeric input, never an arbitrary expression.

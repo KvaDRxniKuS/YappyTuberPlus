@@ -56,16 +56,22 @@ pub fn validate_literal_layer_scripts(before:&str,after:&str,value:f64)->Result<
     crate::literal_layer::prepare(before,after,value).map(|_|()).map_err(|e|Error::InvalidBaseUpdate(e.into()))
 }
 
-/// Reject blocks in the narrow binding patch path while allowing metadata in
-/// line comments. This deliberately follows parse_script's per-line `//`
-/// splitting, even inside quoted text, and remains conservative about braces
-/// in code or strings. Full parsing still occurs before any rig mutation.
-pub fn validate_binding_script_shape(script:&str)->Result<(), &'static str>{
+/// Validate the authored script before an append-only input binding. Existing
+/// event definitions and actions remain untouched in the live rig. We reject
+/// assignments to the target/watch in any block (including foreign writes),
+/// as well as block comments and malformed or overlong scripts. The caller
+/// still verifies the compiled target and the entire candidate rig.
+pub fn validate_binding_script_shape(script:&str,field:&str)->Result<(), &'static str>{
+    use crate::parser::{parse_script,AssignTarget,Statement};
     if script.len()>1_000_000{return Err("binding script too long");}
-    for line in script.lines(){
-        let code=line.split("//").next().unwrap_or("");
-        if code.contains('{')||code.contains('}')||code.contains("/*")||code.contains("*/"){return Err("block-bearing script not supported");}
-    }
+    if !matches!(field,"x"|"y"|"rotation"|"sizeX"|"sizeY"){return Err("unsupported binding field");}
+    for line in script.lines(){let code=line.split("//").next().unwrap_or("");
+        if code.contains("/*")||code.contains("*/"){return Err("block comments not supported");}}
+    let parsed=parse_script(script).map_err(|_|"invalid binding script")?;
+    let watch=format!("base_bound_{field}");
+    let conflicts=|target:&AssignTarget|match target {AssignTarget::Local(name)=>name==field||name==&watch,AssignTarget::Foreign{param,..}=>param==field||param==&watch};
+    if parsed.assignments.iter().any(|(target,_)|conflicts(target)) {return Err("existing binding assignment");}
+    if parsed.events.iter().any(|event|event.body.iter().any(|statement|matches!(statement,Statement::Assign(target,_) if conflicts(target)))) {return Err("binding target assigned in event");}
     Ok(())
 }
 
@@ -157,7 +163,8 @@ impl Instances {
         item.preset.objects[index].script=script;item.preset.objects[index].base=base;Ok(())
     }
     /// Experimental rig-only update, not a general binding hot reload: only an
-    /// block-free script without the target on an unparented object may bind a supported transform to a validated single input source. The caller
+    /// script without conflicting target writes may bind a supported transform
+    /// to one validated input source, including on a child object. The caller
     /// must verify that the named live adapter actually provides this source. Call on
     /// an isolated fork; the caller must guard and stage scene, GPU, history,
     /// input queues and time separately. No project data or files are changed.
@@ -427,15 +434,27 @@ mod tests {
         assert!(live.compare_and_add_input_binding(id,"o","sizeX",&before,"","mouse.x").is_err());assert_eq!(live.items[&id].preset.objects[0].script,"");
     }
     #[test]
-    fn binding_allows_line_comment_metadata_but_rejects_real_blocks(){
-        for text in ["// @states {metadata}\ny = time // {ignored}","y = time // /* marker */\n// }",""] {assert!(validate_binding_script_shape(text).is_ok(),"{text}");}
-        for text in ["on start { y = 1 }", "y = 1 /* block */", "y = 1\n }", "text = \"{\"", "y = 1 */"] {assert!(validate_binding_script_shape(text).is_err(),"{text}");}
+    fn binding_allows_line_comments_and_rejects_invalid_scripts(){
+        for text in ["// @states {metadata}\ny = time // {ignored}","y = time // /* marker */\n// }",""] {assert!(validate_binding_script_shape(text,"x").is_ok(),"{text}");}
+        for text in ["on start { x = 1 }", "y = 1 /* block */", "y = 1\n }", "y = 1 */"] {assert!(validate_binding_script_shape(text,"x").is_err(),"{text}");}
         let script="// @states {metadata}\ny = time // { comment }";
         let mut cfg=preset();cfg.objects[0].script=script.into();cfg.objects[0].base.x=10.;let base=cfg.objects[0].base.clone();
         let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();live.tick(id,0.,input(0.)).unwrap();
         let mut fork=live.fork(id).unwrap();fork.compare_and_add_input_binding(id,"o","x",&base,script,"mouse.x").unwrap();
         let frame=fork.tick(id,0.1,input(13.)).unwrap().unwrap();assert!(frame.diagnostics.is_empty(),"{:?}",frame.diagnostics);assert_eq!(frame.objects["o"]["x"],3.);assert_eq!(frame.objects["o"]["y"],0.1);
         fork.compare_and_remove_input_binding(id,"o","x",&base,script,"mouse.x").unwrap();assert_eq!(fork.items[&id].preset.objects[0].script,script);
+    }
+    #[test]
+    fn input_binding_preserves_timed_event_in_same_object(){
+        let script="event speak() { mic.talking > 0.5 in 300 }\non speak {\n y = 7\n}";
+        let mut cfg=preset();cfg.objects[0].script=script.into();cfg.objects[0].base.x=10.;let base=cfg.objects[0].base.clone();
+        let values=||{let mut v=input(13.);v.values.insert("mic.talking".into(),1.);v};
+        let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();live.tick(id,0.,values()).unwrap();live.tick(id,0.2,values()).unwrap();
+        let mut fork=live.fork(id).unwrap();fork.compare_and_add_input_binding(id,"o","x",&base,script,"mouse.x").unwrap();
+        let changed=fork.tick(id,0.4,values()).unwrap().unwrap();let original=live.tick(id,0.4,values()).unwrap().unwrap();
+        assert!(changed.diagnostics.is_empty(),"{:?}",changed.diagnostics);assert_eq!(changed.time,original.time);assert_eq!(changed.seq,original.seq);assert_eq!(changed.objects["o"]["y"],7.);assert_eq!(changed.objects["o"]["y"],original.objects["o"]["y"]);assert_eq!(changed.objects["o"]["x"],3.);
+        fork.compare_and_remove_input_binding(id,"o","x",&base,script,"mouse.x").unwrap();let restored=fork.tick(id,0.5,values()).unwrap().unwrap();let original=live.tick(id,0.5,values()).unwrap().unwrap();assert_eq!(restored.objects,original.objects);
+        for bad in ["on start { x = 1 }","on start { base_bound_x = 2 }","on start { other.x = 1 }"] {assert!(validate_binding_script_shape(bad,"x").is_err());}
     }
     #[test]
     fn child_mouse_bindings_match_fresh_compilation_and_restore_default_inheritance(){
