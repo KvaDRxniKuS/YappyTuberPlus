@@ -26,6 +26,10 @@ pub fn plan(before:&Value,after:&Value)->Result<Vec<BaseChange>,String>{
         if !same_except(left,right,"base"){return Err(format!("object {id}: non-base data changed"));}
         let prev=left.get("base").and_then(Value::as_object).ok_or("missing old base")?;
         let next=right.get("base").and_then(Value::as_object).ok_or("missing new base")?;
+        // A binding's compiled expression and reversible origin capture the
+        // complete base. Editing it without rebasing both makes later removal
+        // stale (and changing the bound field also changes its formula).
+        if prev!=next && !crate::project_properties::canonical_bindings(left.get("baseBindings")).map_err(str::to_owned)?.is_empty(){return Err(format!("object {id}: bound base update requires rebase"));}
         if prev.len()!=next.len() || prev.keys().any(|k|!next.contains_key(k)){return Err(format!("object {id}: base fields changed"));}
         for (key,value) in prev {
             let new_value=&next[key];if value==new_value {continue;}
@@ -53,6 +57,7 @@ pub fn plan_literal_layer(before:&Value,after:&Value)->Result<rig_core::instance
         let a=a.as_object().ok_or("invalid object")?;let b=b.as_object().ok_or("invalid object")?;
         let id=a.get("id").and_then(Value::as_str).filter(|v|!v.is_empty()).ok_or("invalid object id")?;
         if !ids.insert(id){return Err("duplicate object id".into());}if a==b{continue;}
+        if !crate::project_properties::canonical_bindings(a.get("baseBindings")).map_err(str::to_owned)?.is_empty(){return Err("bound layer update requires rebase".into());}
         if result.is_some(){return Err("multiple objects changed".into());}
         if a.iter().filter(|(k,_)|!matches!(k.as_str(),"base"|"script")).any(|(k,v)|b.get(k)!=Some(v)) ||
            b.iter().filter(|(k,_)|!matches!(k.as_str(),"base"|"script")).any(|(k,v)|a.get(k)!=Some(v)){return Err("non-layer object data changed".into());}
@@ -138,6 +143,14 @@ pub fn plan_remove_input_binding(before:&Value,after:&Value)->Result<InputBindin
     let mut bad=draft.raw().clone();bad["objects"][0]["base"]["opacity"]=0.into();assert!(plan(&original,&bad).is_err());
     let mut bad=draft.raw().clone();bad["future"]="changed".into();assert!(plan(&original,&bad).is_err());
     let mut bad=draft.raw().clone();bad["objects"].as_array_mut().unwrap().swap(0,1);assert!(plan(&original,&bad).is_err());
+ }
+ #[test] fn bound_bases_cannot_be_changed_without_rebasing_binding_origin(){
+    let p=serde_json::json!({"objects":[{"id":"g","base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"layer":0},"script":""},
+      {"id":"c","parentId":"g","base":{"x":2,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"layer":0},"script":"layer = 0","baseBindings":{"x":"mouse.x"}}]});
+    let mut d=Draft::new(&p).unwrap();d.set("c",Field::Y,2.).unwrap();assert!(plan(&p,d.raw()).is_err());
+    let mut d=Draft::new(&p).unwrap();d.set("g",Field::X,1.).unwrap();assert!(plan(&p,d.raw()).is_err());
+    let mut d=Draft::new(&p).unwrap();d.set("c",Field::Layer,2.).unwrap();assert!(plan_literal_layer(&p,d.raw()).is_err());
+    let mut d=Draft::new(&p).unwrap();d.set("g",Field::Y,0.).unwrap();assert_eq!(d.raw(),&p);
  }
  #[test] fn literal_layer_plan_rejects_extra_edits_and_ambiguous_scripts(){
     let p=serde_json::json!({"objects":[{"id":"a","base":{"x":1,"y":2,"rotation":0,"sizeX":1,"sizeY":1,"layer":0},"script":"x = time\nlayer = 0"},
