@@ -994,14 +994,14 @@ impl Rig {
         self.preset.objects[patch.index].script=patch.script;self.preset.objects[patch.index].base=patch.base;Ok(())
     }
 
-    /// Prepare only a generated root transform mouse-axis binding without an existing target assignment. Recompiling
+    /// Prepare one generated transform input binding without an existing target assignment. Recompiling
     /// a temporary preset validates all compilation diagnostics, but only the
     /// two new, stateless AST nodes are copied into this existing rig. Event,
     /// time, physics, old AST identity and input history are not reset.
     pub(crate) fn prepare_input_binding(&self,id:&str,field:&str,before:&crate::BasePose,old_script:&str,source:&str,old_watch:&[String])->Result<PreparedInputBinding,String>{
         let index=*self.object_indices.get(id).ok_or("unknown object")?;let object=&self.preset.objects[index];
         if object.base!=*before || object.script!=old_script || object.watch!=old_watch{return Err("stale or unsupported rig state".into());}
-        if old_script.len()>1_000_000 || old_script.contains('{') || old_script.contains('}') || old_script.contains("/*") || old_script.contains("*/"){return Err("block-bearing script not supported".into());}
+        crate::instances::validate_binding_script_shape(old_script)?;
         let (param,base)=match field {"x"=>(Param::X,before.x),"y"=>(Param::Y,before.y),"rotation"=>(Param::Rotation,before.rotation),"sizeX"=>(Param::SizeX,before.size_x),"sizeY"=>(Param::SizeY,before.size_y),_=>return Err("unsupported binding field".into())};
         if !base.is_finite() || base.abs()>1_000_000. || (matches!(field,"sizeX"|"sizeY") && base==0.) {return Err("unsupported binding target".into());}
         // Only a single dotted numeric input, never an arbitrary expression.

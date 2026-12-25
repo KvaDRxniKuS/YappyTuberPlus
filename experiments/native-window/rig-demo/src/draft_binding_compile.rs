@@ -30,7 +30,7 @@ pub fn compile_empty_root(object:&Value)->Result<CompiledBinding,String>{
 /// Other authored lines stay byte-for-byte; the rig validates the parsed AST.
 pub fn compile_append_input(object:&Value)->Result<CompiledBinding,String>{
     let source=object.get("script").and_then(Value::as_str).ok_or("missing script")?;
-    if source.len()>1_000_000 || source.contains('{') || source.contains('}') || source.contains("/*") || source.contains("*/"){return Err("block-bearing script not supported".into());}
+    rig_core::instances::validate_binding_script_shape(source).map_err(str::to_owned)?;
     let bindings=object.get("baseBindings").and_then(Value::as_object).ok_or("missing base binding")?;
     if bindings.len()!=1{return Err("only one binding is supported".into());}
     let (field,value)=bindings.iter().next().unwrap();let value=value.as_str().ok_or("invalid binding source")?;
@@ -98,7 +98,7 @@ pub fn preview(revision:u64,current:&crate::project_inspect::Inspection,draft:&c
         (frame.objects["o"][field],frame.vars["o"][&compiled.watch])
     }
     #[test] fn matches_webview_compiler_reference_cases(){
-        let cases:Vec<Value>=serde_json::from_str(include_str!("../tests/fixtures/base_binding_reference.json")).unwrap();assert_eq!(cases.len(),26);
+        let cases:Vec<Value>=serde_json::from_str(include_str!("../tests/fixtures/base_binding_reference.json")).unwrap();assert_eq!(cases.len(),27);
         for case in cases {let object=&case["object"];let compiled=if object["script"]=="" && object["parentId"].is_null(){compile_empty_root(object)}else{compile_append_input(object)}.unwrap();assert_eq!(compiled.script,case["script"].as_str().unwrap());assert_eq!(serde_json::json!([compiled.watch]),case["watch"]);}
     }
     #[test] fn empty_root_fallback_matches_original_binding_formulas(){

@@ -56,6 +56,19 @@ pub fn validate_literal_layer_scripts(before:&str,after:&str,value:f64)->Result<
     crate::literal_layer::prepare(before,after,value).map(|_|()).map_err(|e|Error::InvalidBaseUpdate(e.into()))
 }
 
+/// Reject blocks in the narrow binding patch path while allowing metadata in
+/// line comments. This deliberately follows parse_script's per-line `//`
+/// splitting, even inside quoted text, and remains conservative about braces
+/// in code or strings. Full parsing still occurs before any rig mutation.
+pub fn validate_binding_script_shape(script:&str)->Result<(), &'static str>{
+    if script.len()>1_000_000{return Err("binding script too long");}
+    for line in script.lines(){
+        let code=line.split("//").next().unwrap_or("");
+        if code.contains('{')||code.contains('}')||code.contains("/*")||code.contains("*/"){return Err("block-bearing script not supported");}
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub struct Instances {
     next_id: u64,
@@ -412,6 +425,17 @@ mod tests {
         }}
         let mut cfg=preset();cfg.objects[0].script="".into();cfg.objects[0].base.size_x=0.;let before=cfg.objects[0].base.clone();let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();
         assert!(live.compare_and_add_input_binding(id,"o","sizeX",&before,"","mouse.x").is_err());assert_eq!(live.items[&id].preset.objects[0].script,"");
+    }
+    #[test]
+    fn binding_allows_line_comment_metadata_but_rejects_real_blocks(){
+        for text in ["// @states {metadata}\ny = time // {ignored}","y = time // /* marker */\n// }",""] {assert!(validate_binding_script_shape(text).is_ok(),"{text}");}
+        for text in ["on start { y = 1 }", "y = 1 /* block */", "y = 1\n }", "text = \"{\"", "y = 1 */"] {assert!(validate_binding_script_shape(text).is_err(),"{text}");}
+        let script="// @states {metadata}\ny = time // { comment }";
+        let mut cfg=preset();cfg.objects[0].script=script.into();cfg.objects[0].base.x=10.;let base=cfg.objects[0].base.clone();
+        let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();live.tick(id,0.,input(0.)).unwrap();
+        let mut fork=live.fork(id).unwrap();fork.compare_and_add_input_binding(id,"o","x",&base,script,"mouse.x").unwrap();
+        let frame=fork.tick(id,0.1,input(13.)).unwrap().unwrap();assert!(frame.diagnostics.is_empty(),"{:?}",frame.diagnostics);assert_eq!(frame.objects["o"]["x"],3.);assert_eq!(frame.objects["o"]["y"],0.1);
+        fork.compare_and_remove_input_binding(id,"o","x",&base,script,"mouse.x").unwrap();assert_eq!(fork.items[&id].preset.objects[0].script,script);
     }
     #[test]
     fn child_mouse_bindings_match_fresh_compilation_and_restore_default_inheritance(){
