@@ -39,7 +39,7 @@ impl Grid {
     #[test] fn original_order_labels_and_css_grid(){
         let g=Grid::new(r(10.,20.,318.,150.),0.,12.).unwrap();
         let native:String=g.cells.iter().map(|c|format!("{}\t{}\n",c.field.key(),c.field.label())).collect();
-        assert_eq!(native,include_str!("../tests/fixtures/inspector_grid_reference.tsv"));
+        assert_eq!(native,include_str!("../tests/fixtures/inspector_grid_reference.tsv").replace("\r\n","\n"));
         assert_eq!(g.cells[0].input,r(10.,36.,100.,26.));assert_eq!(g.cells[1].input,r(119.,36.,100.,26.));assert_eq!(g.cells[3].input,r(10.,85.,100.,26.));
         assert_eq!(g.content_height,140.);assert_eq!(g.hit_input(10.,36.),Some(BaseField::X));assert_eq!(g.hit_input(110.,36.),None);assert_eq!(g.hit_input(119.,35.),None);
     }

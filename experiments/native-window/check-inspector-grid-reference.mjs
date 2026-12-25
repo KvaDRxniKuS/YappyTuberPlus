@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 const inspector=readFileSync('src/components/Inspector.tsx','utf8');
 const css=readFileSync('src/styles.css','utf8');
-const grid=readFileSync('crates/native-ui-core/tests/fixtures/inspector_grid_reference.tsv','utf8');
+const grid=readFileSync('crates/native-ui-core/tests/fixtures/inspector_grid_reference.tsv','utf8').replace(/\r\n/g,'\n');
 const section=inspector.match(/id="Базовая поза"[\s\S]*?<\/Fold>/)?.[0];
 assert.ok(section,'single-object base pose section missing');
 const fields=[...section.matchAll(/\['([^']+)','([^']+)'\]/g)].map(m=>`${m[1]}\t${m[2]}\n`).join('');
