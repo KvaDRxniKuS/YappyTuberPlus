@@ -382,9 +382,9 @@ pub(crate) struct PreparedLiteralLayer {
 /// Other scripts and AST nodes stay shared with the original rig snapshot.
 pub(crate) struct PreparedInputBinding {
     index:usize,param_key:NodeKey,param_expr:Arc<Expr>,local_key:NodeKey,local_expr:Arc<Expr>,
-    pub(crate) script:String,pub(crate) watch:Vec<String>,
+    pub(crate) script:String,pub(crate) watch:Vec<String>,pub(crate) old_param_expr:Option<Arc<Expr>>,
 }
-pub(crate) struct PreparedRemoveInputBinding {index:usize,param_key:NodeKey,local_key:NodeKey,watch:Vec<String>,old_script:String}
+pub(crate) struct PreparedRemoveInputBinding {index:usize,param_key:NodeKey,local_key:NodeKey,watch:Vec<String>,old_script:String,old_param_expr:Option<Arc<Expr>>}
 impl Rig {
     pub fn new(preset: RigPreset) -> Result<Self, String> {
         let mut object_indices = HashMap::new();
@@ -994,14 +994,13 @@ impl Rig {
         self.preset.objects[patch.index].script=patch.script;self.preset.objects[patch.index].base=patch.base;Ok(())
     }
 
-    /// Prepare one generated transform input binding without an existing target assignment. Recompiling
-    /// a temporary preset validates all compilation diagnostics, but only the
-    /// two new, stateless AST nodes are copied into this existing rig. Event,
+    /// Prepare one transform input binding, optionally decorating a stateless
+    /// literal target. A temporary preset validates compilation; only target
+    /// and watch AST nodes are copied into the existing rig. Event,
     /// time, physics, old AST identity and input history are not reset.
     pub(crate) fn prepare_input_binding(&self,id:&str,field:&str,before:&crate::BasePose,old_script:&str,source:&str,old_watch:&[String])->Result<PreparedInputBinding,String>{
         let index=*self.object_indices.get(id).ok_or("unknown object")?;let object=&self.preset.objects[index];
         if object.base!=*before || object.script!=old_script || object.watch!=old_watch{return Err("stale or unsupported rig state".into());}
-        crate::instances::validate_binding_script_shape(old_script,field)?;
         let (param,base)=match field {"x"=>(Param::X,before.x),"y"=>(Param::Y,before.y),"rotation"=>(Param::Rotation,before.rotation),"sizeX"=>(Param::SizeX,before.size_x),"sizeY"=>(Param::SizeY,before.size_y),_=>return Err("unsupported binding field".into())};
         if !base.is_finite() || base.abs()>1_000_000. || (matches!(field,"sizeX"|"sizeY") && base==0.) {return Err("unsupported binding target".into());}
         // Only a single dotted numeric input, never an arbitrary expression.
@@ -1011,16 +1010,16 @@ impl Rig {
         if source.len()>256 || !ident(provider) || !ident(input) || (provider=="mouse" && !matches!(input,"x"|"y")){return Err("unsupported binding source".into());}
         if !self.compile_diagnostics.is_empty(){return Err("rig has compilation diagnostics".into());}
         let watch_name=format!("base_bound_{field}");let param_key=NodeKey::Param(id.to_owned(),param);let local_key=NodeKey::Local(id.to_owned(),watch_name.clone());
-        if self.expressions.contains_key(&param_key)||self.expressions.contains_key(&local_key){return Err("binding target already compiled".into());}
-        let fallback=if object.parent_id.is_some(){"inherit"}else if matches!(field,"sizeX"|"sizeY"){"1"}else{"0"};
-        let expression=if matches!(field,"sizeX"|"sizeY") {format!("({fallback}) * (({watch_name}) / ({base}))")}else{format!("({fallback}) + (({watch_name}) - ({base}))")};
-        let script=format!("{old_script}\n{field} = {expression}\n{watch_name} = {source}");
+        if self.expressions.contains_key(&local_key){return Err("binding watch already compiled".into());}
+        let (script,expected_literal)=crate::instances::compile_binding_script(old_script,field,source,base,object.parent_id.is_some())?;
+        let old_param_expr=self.expressions.get(&param_key).cloned();
+        if old_param_expr.as_deref().map(crate::literal_layer::literal)!=expected_literal.map(Some){return Err("compiled binding target differs from script".into());}
         let mut watch=old_watch.to_vec();if !watch.iter().any(|v|v==&watch_name){watch.push(watch_name);}
         let mut candidate=self.preset.clone();candidate.objects[index].script=script.clone();candidate.objects[index].watch=watch.clone();
         let compiled=Rig::new(candidate)?;if !compiled.compile_diagnostics.is_empty(){return Err("binding compilation diagnostics".into());}
         let param_expr=compiled.expressions.get(&param_key).cloned().ok_or("missing compiled binding parameter")?;
         let local_expr=compiled.expressions.get(&local_key).cloned().ok_or("missing compiled binding source")?;
-        Ok(PreparedInputBinding{index,param_key,param_expr,local_key,local_expr,script,watch})
+        Ok(PreparedInputBinding{index,param_key,param_expr,local_key,local_expr,script,watch,old_param_expr})
     }
     pub(crate) fn install_input_binding(&mut self,patch:PreparedInputBinding)->Result<(),String>{
         self.expressions.try_reserve(2).map_err(|_|"binding allocation failed")?;
@@ -1028,16 +1027,17 @@ impl Rig {
         self.preset.objects[patch.index].script=patch.script;self.preset.objects[patch.index].watch=patch.watch;Ok(())
     }
 
-    pub(crate) fn prepare_remove_input_binding(&self,id:&str,field:&str,base:&crate::BasePose,script:&str,current_watch:&[String],old_script:&str,old_watch:&[String])->Result<PreparedRemoveInputBinding,String>{
+    pub(crate) fn prepare_remove_input_binding(&self,id:&str,field:&str,base:&crate::BasePose,script:&str,current_watch:&[String],old_script:&str,old_watch:&[String],old_param_expr:Option<Arc<Expr>>)->Result<PreparedRemoveInputBinding,String>{
         let index=*self.object_indices.get(id).ok_or("unknown object")?;let object=&self.preset.objects[index];
         if object.base!=*base || object.script!=script || object.watch!=current_watch{return Err("stale rig state".into());}
         let param=match field {"x"=>Param::X,"y"=>Param::Y,"rotation"=>Param::Rotation,"sizeX"=>Param::SizeX,"sizeY"=>Param::SizeY,_=>return Err("unsupported binding field".into())};
         let param_key=NodeKey::Param(id.to_owned(),param);let local_key=NodeKey::Local(id.to_owned(),format!("base_bound_{field}"));
         if !self.expressions.contains_key(&param_key)||!self.expressions.contains_key(&local_key){return Err("binding not compiled".into());}
-        Ok(PreparedRemoveInputBinding{index,param_key,local_key,watch:old_watch.to_vec(),old_script:old_script.to_owned()})
+        Ok(PreparedRemoveInputBinding{index,param_key,local_key,watch:old_watch.to_vec(),old_script:old_script.to_owned(),old_param_expr})
     }
     pub(crate) fn install_remove_input_binding(&mut self,patch:PreparedRemoveInputBinding){
-        self.expressions.remove(&patch.param_key);self.expressions.remove(&patch.local_key);
+        if let Some(old)=patch.old_param_expr {*self.expressions.get_mut(&patch.param_key).expect("prechecked binding target")=old;}else{self.expressions.remove(&patch.param_key);}
+        self.expressions.remove(&patch.local_key);
         self.preset.objects[patch.index].script=patch.old_script;self.preset.objects[patch.index].watch=patch.watch;
     }
 

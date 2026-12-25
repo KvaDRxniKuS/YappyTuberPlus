@@ -38,7 +38,7 @@ struct Instance {
     rebase: bool,
 }
 
-#[derive(Clone)] struct InputBindingOrigin {field:String,source:String,base:BasePose,old_script:String,old_watch:Vec<String>,new_watch:Vec<String>,script:String}
+#[derive(Clone)] struct InputBindingOrigin {field:String,source:String,base:BasePose,old_script:String,old_watch:Vec<String>,new_watch:Vec<String>,script:String,old_param_expr:Option<std::sync::Arc<crate::parser::Expr>>}
 
 /// Expected and desired bases for a compare-and-apply operation.
 #[derive(Clone,Debug,PartialEq)] pub struct BaseChange {pub id:String,pub before:BasePose,pub after:BasePose}
@@ -56,23 +56,52 @@ pub fn validate_literal_layer_scripts(before:&str,after:&str,value:f64)->Result<
     crate::literal_layer::prepare(before,after,value).map(|_|()).map_err(|e|Error::InvalidBaseUpdate(e.into()))
 }
 
-/// Validate the authored script before an append-only input binding. Existing
-/// event definitions and actions remain untouched in the live rig. We reject
-/// assignments to the target/watch in any block (including foreign writes),
-/// as well as block comments and malformed or overlong scripts. The caller
-/// still verifies the compiled target and the entire candidate rig.
-pub fn validate_binding_script_shape(script:&str,field:&str)->Result<(), &'static str>{
+/// Validate one binding target. An existing top-level literal is safe to
+/// decorate: it has no retained call state. Nonliteral targets, conflicting
+/// event writes, watch assignments and block comments remain unsupported.
+fn binding_target_literal(script:&str,field:&str)->Result<Option<f64>, &'static str>{
     use crate::parser::{parse_script,AssignTarget,Statement};
     if script.len()>1_000_000{return Err("binding script too long");}
     if !matches!(field,"x"|"y"|"rotation"|"sizeX"|"sizeY"){return Err("unsupported binding field");}
     for line in script.lines(){let code=line.split("//").next().unwrap_or("");
         if code.contains("/*")||code.contains("*/"){return Err("block comments not supported");}}
     let parsed=parse_script(script).map_err(|_|"invalid binding script")?;
-    let watch=format!("base_bound_{field}");
+    let watch=format!("base_bound_{field}");let mut literal=None;
+    for (target,expr) in &parsed.assignments {match target {
+        AssignTarget::Local(name) if name==field=>{if literal.is_some(){return Err("multiple target assignments");}literal=Some(crate::literal_layer::literal(expr).ok_or("nonliteral binding target")?);},
+        AssignTarget::Local(name) if name==&watch=>return Err("existing binding watch"),
+        AssignTarget::Foreign{param,..} if param==field||param==&watch=>return Err("foreign binding assignment"),
+        _=>{}
+    }}
     let conflicts=|target:&AssignTarget|match target {AssignTarget::Local(name)=>name==field||name==&watch,AssignTarget::Foreign{param,..}=>param==field||param==&watch};
-    if parsed.assignments.iter().any(|(target,_)|conflicts(target)) {return Err("existing binding assignment");}
     if parsed.events.iter().any(|event|event.body.iter().any(|statement|matches!(statement,Statement::Assign(target,_) if conflicts(target)))) {return Err("binding target assigned in event");}
-    Ok(())
+    Ok(literal)
+}
+pub fn validate_binding_script_shape(script:&str,field:&str)->Result<(), &'static str>{binding_target_literal(script,field).map(|_|())}
+
+/// Generate the same narrow formula as WebView, retaining all other script
+/// lines. The caller must separately validate source availability and compile
+/// the candidate rig; this function does not publish or modify project data.
+pub fn compile_binding_script(script:&str,field:&str,source:&str,base:f64,parent:bool)->Result<(String,Option<f64>), &'static str>{
+    let old=binding_target_literal(script,field)?;
+    if !base.is_finite()||base.abs()>1_000_000.||((field=="sizeX"||field=="sizeY")&&base==0.){return Err("invalid binding base");}
+    let watch=format!("base_bound_{field}");let multiply=field=="sizeX"||field=="sizeY";
+    let fallback=if parent{"inherit"}else if multiply{"1"}else{"0"};
+    let expression=|rhs:&str|if multiply{format!("({rhs}) * (({watch}) / ({base}))")}else{format!("({rhs}) + (({watch}) - ({base}))")};
+    if old.is_none(){return Ok((format!("{script}\n{field} = {}\n{watch} = {source}",expression(fallback)),None));}
+    let mut replaced=false;let mut lines=Vec::new();
+    for line in script.split('\n') {
+        let rest=line.trim_start();let end=rest.bytes().take_while(|c|c.is_ascii_alphanumeric()||*c==b'_').count();
+        if &rest[..end]==field && rest[end..].trim_start().starts_with('=') {
+            if replaced{return Err("ambiguous binding line");}
+            let after=rest[end..].trim_start().strip_prefix('=').ok_or("invalid binding line")?;
+            let (rhs,comment)=match after.split_once("//"){Some((rhs,c))=>(rhs.trim(),Some(c)),None=>(after.trim(),None)};
+            if rhs.is_empty(){return Err("invalid binding line");}let indent=&line[..line.len()-rest.len()];
+            let suffix=comment.map(|c|format!(" //{c}")).unwrap_or_default();
+            lines.push(format!("{indent}{field} = {}{suffix}",expression(rhs)));replaced=true;
+        }else{lines.push(line.to_owned());}
+    }
+    if !replaced{return Err("missing binding line");}lines.push(format!("{watch} = {source}"));Ok((lines.join("\n"),old))
 }
 
 #[derive(Default)]
@@ -174,7 +203,7 @@ impl Instances {
         let object=&item.preset.objects[index];if object.base!=*before || object.script!=old_script || item.input_binding_origins.contains_key(object_id){return Err(Error::StaleBaseUpdate(object_id.into()));}
         let prepared=item.rig.prepare_input_binding(object_id,field,before,old_script,source,&object.watch).map_err(Error::InvalidBaseUpdate)?;
         // Make all preset/origin copies and reserve the map before installing.
-        let origin=InputBindingOrigin{field:field.to_owned(),source:source.to_owned(),base:before.clone(),old_script:old_script.to_owned(),old_watch:object.watch.clone(),new_watch:prepared.watch.clone(),script:prepared.script.clone()};
+        let origin=InputBindingOrigin{field:field.to_owned(),source:source.to_owned(),base:before.clone(),old_script:old_script.to_owned(),old_watch:object.watch.clone(),new_watch:prepared.watch.clone(),script:prepared.script.clone(),old_param_expr:prepared.old_param_expr.clone()};
         let script=prepared.script.clone();let watch=prepared.watch.clone();let key=object_id.to_owned();
         item.input_binding_origins.try_reserve(1).map_err(|_|Error::InvalidBaseUpdate("binding allocation failed".into()))?;
         item.rig.install_input_binding(prepared).map_err(Error::InvalidBaseUpdate)?;
@@ -188,7 +217,7 @@ impl Instances {
         let item=self.items.get_mut(&id).ok_or(Error::MissingInstance)?;let index=item.preset.objects.iter().position(|o|o.id==object_id).ok_or_else(||Error::InvalidBaseUpdate("unknown object".into()))?;
         let origin=item.input_binding_origins.get(object_id).cloned().ok_or_else(||Error::InvalidBaseUpdate("binding origin unavailable".into()))?;
         let object=&item.preset.objects[index];if field!=origin.field || source!=origin.source || old_script!=origin.old_script || *before!=origin.base || object.base!=origin.base || object.script!=origin.script || object.watch!=origin.new_watch{return Err(Error::StaleBaseUpdate(object_id.into()));}
-        let patch=item.rig.prepare_remove_input_binding(object_id,field,&origin.base,&origin.script,&origin.new_watch,&origin.old_script,&origin.old_watch).map_err(Error::InvalidBaseUpdate)?;
+        let patch=item.rig.prepare_remove_input_binding(object_id,field,&origin.base,&origin.script,&origin.new_watch,&origin.old_script,&origin.old_watch,origin.old_param_expr.clone()).map_err(Error::InvalidBaseUpdate)?;
         let watch=origin.old_watch.clone();let old_script=origin.old_script.clone();item.rig.install_remove_input_binding(patch);
         item.preset.objects[index].script=old_script;item.preset.objects[index].watch=watch;item.input_binding_origins.remove(object_id);Ok(())
     }
@@ -443,6 +472,25 @@ mod tests {
         let mut fork=live.fork(id).unwrap();fork.compare_and_add_input_binding(id,"o","x",&base,script,"mouse.x").unwrap();
         let frame=fork.tick(id,0.1,input(13.)).unwrap().unwrap();assert!(frame.diagnostics.is_empty(),"{:?}",frame.diagnostics);assert_eq!(frame.objects["o"]["x"],3.);assert_eq!(frame.objects["o"]["y"],0.1);
         fork.compare_and_remove_input_binding(id,"o","x",&base,script,"mouse.x").unwrap();assert_eq!(fork.items[&id].preset.objects[0].script,script);
+    }
+    #[test]
+    fn literal_target_binding_keeps_expression_and_restores_it_after_stop(){
+        for field in ["x","y","rotation","sizeX","sizeY"] {
+            let script=format!("  {field} = -2 // retained\non start {{ y = 7 }}");
+            // The event must not assign the field being bound.
+            let script=if field=="y"{script.replace("y = 7","rotation = 7")}else{script};
+            let mut cfg=preset();cfg.objects[0].script=script.clone();cfg.objects[0].base.x=10.;let base=cfg.objects[0].base.clone();
+            let value=match field {"x"=>base.x,"y"=>base.y,"rotation"=>base.rotation,"sizeX"=>base.size_x,"sizeY"=>base.size_y,_=>unreachable!()};
+            let (compiled,old)=compile_binding_script(&script,field,"mouse.x",value,false).unwrap();assert_eq!(old,Some(-2.));
+            let mut fresh_cfg=cfg.clone();fresh_cfg.objects[0].script=compiled;fresh_cfg.objects[0].watch.push(format!("base_bound_{field}"));
+            let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();live.tick(id,0.,input(13.)).unwrap();
+            let mut fresh=Instances::new();let fid=fresh.create(fresh_cfg).unwrap();fresh.play(fid).unwrap();fresh.tick(fid,0.,input(13.)).unwrap();
+            let mut fork=live.fork(id).unwrap();fork.compare_and_add_input_binding(id,"o",field,&base,&script,"mouse.x").unwrap();
+            let actual=fork.tick(id,1.,input(13.)).unwrap().unwrap();let expected=fresh.tick(fid,1.,input(13.)).unwrap().unwrap();assert!(actual.diagnostics.is_empty(),"{field}: {:?}",actual.diagnostics);assert_eq!(actual.objects,expected.objects,"{field}");
+            fork.stop(id).unwrap();fork.play(id).unwrap();fork.tick(id,2.,input(13.)).unwrap();
+            fork.compare_and_remove_input_binding(id,"o",field,&base,&script,"mouse.x").unwrap();let restored=fork.tick(id,3.,input(13.)).unwrap().unwrap();assert_eq!(restored.objects["o"][field],-2.);assert_eq!(fork.items[&id].preset.objects[0].script,script);
+        }
+        assert!(compile_binding_script("x = time","x","mouse.x",1.,false).is_err());assert!(compile_binding_script("x = smooth(mouse.x, 100)","x","mouse.x",1.,false).is_err());
     }
     #[test]
     fn input_binding_preserves_timed_event_in_same_object(){

@@ -25,9 +25,8 @@ pub fn compile_empty_root(object:&Value)->Result<CompiledBinding,String>{
     let expression=if field=="layer"{watch.clone()}else if multiplicative{format!("(1) * (({value}) / ({base}))")}else{format!("(0) + (({value}) - ({base}))")};
     Ok(CompiledBinding{script:format!("\n{field} = {expression}\n{watch} = {source}"),watch})
 }
-/// Narrow append-only variant: a supported transform bound to a single input on
-/// a root or child object whose script has no target/watch assignment.
-/// Other authored lines stay byte-for-byte; the rig validates the parsed AST.
+/// A single input on a root or child; a pre-existing target may only be a
+/// literal. Other script lines stay intact and the rig validates the AST.
 pub fn compile_append_input(object:&Value)->Result<CompiledBinding,String>{
     let source=object.get("script").and_then(Value::as_str).ok_or("missing script")?;
     let bindings=object.get("baseBindings").and_then(Value::as_object).ok_or("missing base binding")?;
@@ -38,19 +37,11 @@ pub fn compile_append_input(object:&Value)->Result<CompiledBinding,String>{
         value.len()<=256 && ident(provider) && ident(input) && (provider!="mouse" || matches!(input,"x"|"y"))
     }else{false};
     if !matches!(field.as_str(),"x"|"y"|"rotation"|"sizeX"|"sizeY") || !valid_source{return Err("unsupported transform input binding".into());}
-    rig_core::instances::validate_binding_script_shape(source,field).map_err(str::to_owned)?;
     let watch=format!("base_bound_{field}");
-    for line in source.split('\n') {
-        let rest=line.trim_start();let end=rest.bytes().take_while(|c|c.is_ascii_alphanumeric()||*c==b'_').count();let name=&rest[..end];
-        if (name==field || name==watch) && rest[end..].trim_start().starts_with('='){return Err("existing binding assignment".into());}
-    }
     let parent=match object.get("parentId") {None|Some(Value::Null)=>false,Some(Value::String(id)) if !id.is_empty()=>true,_=>return Err("invalid parent id".into())};
     let base=object.get("base").and_then(Value::as_object).and_then(|b|b.get(field)).and_then(Value::as_f64).filter(|v|v.is_finite()).ok_or("invalid bound base")?;
-    let multiplicative=matches!(field.as_str(),"sizeX"|"sizeY");
-    if multiplicative && base==0. {return Err("zero multiplicative base requires normalization".into());}
-    let fallback=if parent {"inherit"} else if multiplicative {"1"} else {"0"};
-    let expression=if multiplicative {format!("({fallback}) * (({watch}) / ({base}))")} else {format!("({fallback}) + (({watch}) - ({base}))")};
-    Ok(CompiledBinding{script:format!("{source}\n{field} = {expression}\n{watch} = {value}"),watch})
+    let (script,_)=rig_core::instances::compile_binding_script(source,field,value,base,parent).map_err(str::to_owned)?;
+    Ok(CompiledBinding{script,watch})
 }
 /// A restarted synthetic CPU preview, never a replacement for live playback.
 /// Its generated script exists only in `scene`/`frame` preparation, not in
@@ -98,7 +89,7 @@ pub fn preview(revision:u64,current:&crate::project_inspect::Inspection,draft:&c
         (frame.objects["o"][field],frame.vars["o"][&compiled.watch])
     }
     #[test] fn matches_webview_compiler_reference_cases(){
-        let cases:Vec<Value>=serde_json::from_str(include_str!("../tests/fixtures/base_binding_reference.json")).unwrap();assert_eq!(cases.len(),28);
+        let cases:Vec<Value>=serde_json::from_str(include_str!("../tests/fixtures/base_binding_reference.json")).unwrap();assert_eq!(cases.len(),33);
         for case in cases {let object=&case["object"];let compiled=if object["script"]=="" && object["parentId"].is_null(){compile_empty_root(object)}else{compile_append_input(object)}.unwrap();assert_eq!(compiled.script,case["script"].as_str().unwrap());assert_eq!(serde_json::json!([compiled.watch]),case["watch"]);}
     }
     #[test] fn empty_root_fallback_matches_original_binding_formulas(){
@@ -111,10 +102,10 @@ pub fn preview(revision:u64,current:&crate::project_inspect::Inspection,draft:&c
         }
     }
     #[test] fn append_rejects_existing_assignments_and_block_syntax(){
-        for script in ["x = time","  x  = 7","base_bound_x = 4","on start { x = 1 }","y = 1 /* block */"] {
+        for script in ["x = time","  x  = 7 + time","base_bound_x = 4","on start { x = 1 }","y = 1 /* block */"] {
             let mut obj=object("x",2.,"mouse.x");obj["script"]=script.into();assert!(compile_append_input(&obj).is_err(),"{script}");
         }
-        for script in ["y = 4","base_bound_y = time"] {let mut obj=object("y",2.,"mouse.y");obj["script"]=script.into();assert!(compile_append_input(&obj).is_err());}
+        for script in ["y = time","base_bound_y = time"] {let mut obj=object("y",2.,"mouse.y");obj["script"]=script.into();assert!(compile_append_input(&obj).is_err());}
         let mut obj=object("x",2.,"mouse.x");obj["script"]="// x = ignored\ny = time".into();let compiled=compile_append_input(&obj).unwrap();assert!(compiled.script.starts_with("// x = ignored\ny = time\n"));
     }
     #[test] fn restarted_binding_preview_stays_isolated_and_checks_draft_history(){

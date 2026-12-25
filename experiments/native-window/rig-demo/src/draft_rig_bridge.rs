@@ -153,6 +153,7 @@ pub fn plan_remove_input_binding(before:&Value,after:&Value)->Result<InputBindin
     let mut bad=d.raw().clone();bad["objects"][0]["baseBindings"]["y"]="mouse.y".into();assert!(plan_input_binding(&p,&bad).is_err());
     let mut bad=d.raw().clone();bad["future"]="changed".into();assert!(plan_input_binding(&p,&bad).is_err());
     let mut prior=p.clone();prior["objects"][0]["parentId"]="b".into();let mut d=Draft::new(&prior).unwrap();d.set_binding("a",BindingField::X,"mouse.x").unwrap();assert!(plan_input_binding(&prior,d.raw()).is_ok());
+    let mut literal=p.clone();literal["objects"][0]["script"]="  x = -2 // keep".into();let mut d=Draft::new(&literal).unwrap();d.set_binding("a",BindingField::X,"mouse.x").unwrap();assert!(plan_input_binding(&literal,d.raw()).is_ok());assert_eq!(d.raw()["objects"][0]["script"],literal["objects"][0]["script"]);
     let mut prior=p.clone();prior["objects"][0]["baseBindings"]=serde_json::json!({"x":"mouse.y"});let mut d=Draft::new(&prior).unwrap();d.set_binding("a",BindingField::X,"mouse.x").unwrap();assert!(plan_input_binding(&prior,d.raw()).is_err());
  }
  #[test] fn named_mouse_source_requires_enabled_unambiguous_axis(){

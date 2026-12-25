@@ -176,6 +176,10 @@ try {
     object.base[field]=value;
     return {object,script:compileBaseBindings(object),watch:baseBindingWatch(object)};
   });
+  for(const [field,script] of [['x','  x = -3 // keep'],['y','y = 4'],['rotation','rotation = -12.5'],['sizeX','sizeX = 2'],['sizeY','sizeY = -1']]){
+    const object={id:'o',script,parentId:'parent',base:{x:10,y:-4,rotation:-10,sizeX:2,sizeY:-2,skewX:0,skewY:0,opacity:1,visible:1,layer:0},baseBindings:{[field]:'mouse.x'}};
+    result.push({object,script:compileBaseBindings(object),watch:baseBindingWatch(object)});
+  }
   for(const [field,value] of [['x',10],['y',-4],['rotation',-10],['sizeX',2],['sizeY',-2]]){
     const object={id:'o',script:'y = time',parentId:'parent',base:{x:10,y:-4,rotation:-10,sizeX:2,sizeY:-2,skewX:0,skewY:0,opacity:1,visible:1,layer:0},baseBindings:{[field]:'mouse.x'}};
     // y must have no existing assignment for the narrow append-only path.
