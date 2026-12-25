@@ -161,6 +161,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Text GPU test compilation::'+$gpuTestOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'));throw 'text layers GPU test compilation failed'}
           $projectGpuTestOutput=& cl.exe /nologo /utf-8 /std:c11 /O2 "/I$($sdl.DirectoryName)" "/I$($wgpu.DirectoryName)" experiments/native-window/test_static_project_gpu.c /Fe:out/test-static-project-gpu.exe /Fo:out/test_static_project_gpu.obj /link "$($sdlLib.FullName)" "$($wgpuLib.FullName)" 2>&1 | Out-String
           if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Project GPU test compilation::'+$projectGpuTestOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'));throw 'project GPU test compilation failed'}
+          $faultStageOutput=& cl.exe /nologo /utf-8 /std:c11 /O2 /DNATIVE_GPU_FAULT_DIAGNOSTIC "/I$($sdl.DirectoryName)" "/I$($wgpu.DirectoryName)" experiments/native-window/test_static_project_gpu.c /Fe:out/test-gpu-fault-transaction.exe /Fo:out/test_gpu_fault_transaction.obj /link "$($sdlLib.FullName)" "$($wgpuLib.FullName)" 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=GPU fault transaction diagnostic compilation::'+$faultStageOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'));throw 'GPU fault transaction diagnostic compilation failed'}
           $faultGpuTestOutput=& cl.exe /nologo /utf-8 /std:c11 /O2 "/I$($sdl.DirectoryName)" "/I$($wgpu.DirectoryName)" experiments/native-window/test_gpu_fault_real.c /Fe:out/test-gpu-fault-real.exe /Fo:out/test_gpu_fault_real.obj /link "$($sdlLib.FullName)" "$($wgpuLib.FullName)" 2>&1 | Out-String
           if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=GPU fault diagnostic compilation::'+$faultGpuTestOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'));throw 'GPU fault diagnostic compilation failed'}
           # This offscreen test requires an available adapter and is not run on the hosted runner.
@@ -282,7 +284,7 @@ jobs:
           # Separate optional diagnostic: never add its executable to the
           # updater archive, whose installed allowlist cannot accept it.
           New-Item -ItemType Directory -Force out/gpu-diagnostic | Out-Null
-          Copy-Item out/test-static-project-gpu.exe,out/test-gpu-fault-real.exe out/gpu-diagnostic/
+          Copy-Item out/test-static-project-gpu.exe,out/test-gpu-fault-real.exe,out/test-gpu-fault-transaction.exe out/gpu-diagnostic/
           Copy-Item out/package/SDL2.dll,out/package/wgpu_native.dll out/gpu-diagnostic/
           Copy-Item out/package/licenses out/gpu-diagnostic/ -Recurse
           Copy-Item experiments/native-window/GPU-DIAGNOSTIC.txt out/gpu-diagnostic/README.txt
@@ -303,7 +305,7 @@ jobs:
           # Full package is a separate channel: old updaters continue to get
           # the legacy ZIP until they have installed a protocol-4 manager.
           Copy-Item out/package out/full-package -Recurse
-          Copy-Item out/test-static-project-gpu.exe,out/test-gpu-fault-real.exe out/full-package/
+          Copy-Item out/test-static-project-gpu.exe,out/test-gpu-fault-real.exe,out/test-gpu-fault-transaction.exe out/full-package/
           Copy-Item out/test-rust-gpu-stage.exe out/full-package/
           Copy-Item experiments/native-window/updater/TEST-NATIVE-GPU.bat out/full-package/
           [IO.File]::WriteAllText("$pwd/out/full-package/updater-protocol-4.txt",'4',[Text.Encoding]::ASCII)

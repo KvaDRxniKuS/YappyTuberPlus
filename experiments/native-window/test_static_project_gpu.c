@@ -3,6 +3,20 @@
 #define WGPU_SURFACE_LIBRARY
 #include "wgpu_surface.c"
 #include <assert.h>
+#ifdef NATIVE_GPU_FAULT_DIAGNOSTIC
+#include "gpu_fault_signal.h"
+/* Diagnostic-only gate; it observes a sticky callback signal, but cannot make
+ * the check atomic with a callback arriving later or undo a prior commit. */
+static NativeGpuFaultSignal observed_fault;
+static void *diagnostic_stage(void *const *contexts,uint32_t n,const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const float *points,uint32_t point_count,uint64_t revision,uint64_t frame_revision) {
+ if(native_gpu_fault_read(&observed_fault)!=NATIVE_GPU_HEALTHY)return NULL;
+ return surface_stage_project(contexts,n,images,image_count,draws,order,draw_count,points,point_count,revision,frame_revision);
+}
+static int diagnostic_commit(void *candidate) {
+ if(native_gpu_fault_read(&observed_fault)!=NATIVE_GPU_HEALTHY)return 0;
+ return surface_commit_staged_project(candidate);
+}
+#endif
 static void test_adapter_cb(WGPURequestAdapterStatus s,WGPUAdapter a,WGPUStringView m,void *p,void *u){(void)m;(void)u;assert(s==WGPURequestAdapterStatus_Success);*(WGPUAdapter*)p=a;}
 static void test_device_cb(WGPURequestDeviceStatus s,WGPUDevice d,WGPUStringView m,void *p,void *u){(void)m;(void)u;assert(s==WGPURequestDeviceStatus_Success);*(WGPUDevice*)p=d;}
 static void map_cb(WGPUMapAsyncStatus s,WGPUStringView m,void *p,void *u){(void)m;(void)u;assert(s==WGPUMapAsyncStatus_Success);*(int*)p=1;}
@@ -10,7 +24,16 @@ int main(int argc,char **argv){
  (void)argv;int inverted=argc>1 && argv[1][0]=='i';int animated=argc>2;int reverse=argc>3 && argv[3][0]=='r';int half=argc>3 && argv[3][0]=='h';
  WGPUInstance instance=wgpuCreateInstance(NULL);WGPUAdapter adapter=NULL;WGPUDevice dev=NULL;
  wgpuInstanceRequestAdapter(instance,NULL,(WGPURequestAdapterCallbackInfo){.callback=test_adapter_cb,.userdata1=&adapter});assert(adapter);
+#ifdef NATIVE_GPU_FAULT_DIAGNOSTIC
+ WGPUAdapterInfo info=WGPU_ADAPTER_INFO_INIT;
+ if(wgpuAdapterGetInfo(adapter,&info)==WGPUStatus_Success){fprintf(stderr,"adapter backend=%d type=%d vendor=%04x device=%04x\n",(int)info.backendType,(int)info.adapterType,info.vendorID,info.deviceID);wgpuAdapterInfoFreeMembers(info);}
+ WGPUDeviceDescriptor descriptor=WGPU_DEVICE_DESCRIPTOR_INIT;
+ descriptor.deviceLostCallbackInfo.mode=WGPUCallbackMode_AllowSpontaneous;descriptor.deviceLostCallbackInfo.callback=native_gpu_fault_device_lost;descriptor.deviceLostCallbackInfo.userdata1=&observed_fault;
+ descriptor.uncapturedErrorCallbackInfo.callback=native_gpu_fault_uncaptured;descriptor.uncapturedErrorCallbackInfo.userdata1=&observed_fault;
+ wgpuAdapterRequestDevice(adapter,&descriptor,(WGPURequestDeviceCallbackInfo){.callback=test_device_cb,.userdata1=&dev});assert(dev);
+#else
  wgpuAdapterRequestDevice(adapter,NULL,(WGPURequestDeviceCallbackInfo){.callback=test_device_cb,.userdata1=&dev});assert(dev);
+#endif
  SharedGpu shared={0};Gpu g={0};g.shared=&shared;g.device=dev;g.queue=wgpuDeviceGetQueue(dev);g.format=WGPUTextureFormat_RGBA8Unorm;
  assert(make_pipeline(&g));g.width=64;g.height=1;g.scene_clip_enabled=1;g.scene_first=3;g.scene_x=0;g.scene_y=0;g.scene_w=48;g.scene_h=1;
  float ui[3*8]={0};assert(upload(&g,ui,3));
@@ -92,6 +115,23 @@ int main(int argc,char **argv){
    wgpuCommandBufferRelease(finished);wgpuCommandEncoderRelease(pass);
   }
   fprintf(stderr,"GPU two-window transaction test: OK\n");
+#ifdef NATIVE_GPU_FAULT_DIAGNOSTIC
+  /* Stage against two real GPU views, then trigger a real validation callback
+   * and observe it BEFORE attempting the diagnostic-only commit. */
+  assert(native_gpu_fault_read(&observed_fault)==NATIVE_GPU_HEALTHY);
+  ProjectImage *live_images=shared.project_images;WGPUBindGroup *live_g=g.project_groups,*live_g2=g2.project_groups;
+  candidate=diagnostic_stage(surfaces,2,inputs,3,draws,order,2,all+3*8,6,3,3);assert(candidate);
+  assert(native_gpu_fault_read(&observed_fault)==NATIVE_GPU_HEALTHY);
+  fprintf(stderr,"Injecting expected GPU validation error before diagnostic commit...\n");
+  WGPUBufferDescriptor bad=WGPU_BUFFER_DESCRIPTOR_INIT;bad.size=4;bad.usage=0;WGPUBuffer invalid=wgpuDeviceCreateBuffer(dev,&bad);
+  for(int i=0;i<200 && native_gpu_fault_read(&observed_fault)==NATIVE_GPU_HEALTHY;i++){wgpuDevicePoll(dev,0,NULL);wgpuInstanceProcessEvents(instance);SDL_Delay(10);}
+  assert(native_gpu_fault_read(&observed_fault)==NATIVE_GPU_UNCAPTURED_ERROR);
+  assert(!diagnostic_commit(candidate));assert(shared.project_images==live_images&&g.project_groups==live_g&&g2.project_groups==live_g2);
+  surface_abort_staged_project(candidate);
+  assert(!diagnostic_stage(surfaces,2,inputs,3,draws,order,2,all+3*8,6,3,3));
+  if(invalid)wgpuBufferRelease(invalid);
+  fprintf(stderr,"Observed GPU fault blocks diagnostic transaction: OK\n");
+#endif
  }
  return 0;
 }

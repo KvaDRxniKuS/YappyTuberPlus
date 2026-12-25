@@ -27,3 +27,14 @@ and exit code 0. The expected validation error is not a project error; no
 project or installation is read or modified. This checks one uncaptured
 validation callback, not spontaneous device loss, recovery, rollback, GPU
 completion or the production rendering path. It may select any adapter.
+
+Optional transaction callback diagnostic (run separately):
+
+  test-gpu-fault-transaction.exe
+
+It runs the two-view offscreen transaction test, deliberately generates a GPU
+validation error after staging, then checks that a diagnostic-only gate rejects
+commit and new staging after the callback is observed. Expected success:
+"Observed GPU fault blocks diagnostic transaction: OK" and exit code 0.
+This cannot prove atomicity if a fault arrives after the check, GPU completion,
+rollback, spontaneous device loss, recovery, or production behavior.
