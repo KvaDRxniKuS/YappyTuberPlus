@@ -449,11 +449,11 @@ mod tests {
         let script="event speak() { mic.talking > 0.5 in 300 }\non speak {\n y = 7\n}";
         let mut cfg=preset();cfg.objects[0].script=script.into();cfg.objects[0].base.x=10.;let base=cfg.objects[0].base.clone();
         let values=||{let mut v=input(13.);v.values.insert("mic.talking".into(),1.);v};
-        let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();live.tick(id,0.,values()).unwrap();live.tick(id,0.2,values()).unwrap();
+        let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();live.tick(id,0.,values()).unwrap();live.tick(id,200.,values()).unwrap();
         let mut fork=live.fork(id).unwrap();fork.compare_and_add_input_binding(id,"o","x",&base,script,"mouse.x").unwrap();
-        let changed=fork.tick(id,0.4,values()).unwrap().unwrap();let original=live.tick(id,0.4,values()).unwrap().unwrap();
+        let changed=fork.tick(id,400.,values()).unwrap().unwrap();let original=live.tick(id,400.,values()).unwrap().unwrap();
         assert!(changed.diagnostics.is_empty(),"{:?}",changed.diagnostics);assert_eq!(changed.time,original.time);assert_eq!(changed.seq,original.seq);assert_eq!(changed.objects["o"]["y"],7.);assert_eq!(changed.objects["o"]["y"],original.objects["o"]["y"]);assert_eq!(changed.objects["o"]["x"],3.);
-        fork.compare_and_remove_input_binding(id,"o","x",&base,script,"mouse.x").unwrap();let restored=fork.tick(id,0.5,values()).unwrap().unwrap();let original=live.tick(id,0.5,values()).unwrap().unwrap();assert_eq!(restored.objects,original.objects);
+        fork.compare_and_remove_input_binding(id,"o","x",&base,script,"mouse.x").unwrap();let restored=fork.tick(id,500.,values()).unwrap().unwrap();let original=live.tick(id,500.,values()).unwrap().unwrap();assert_eq!(restored.objects,original.objects);
         for bad in ["on start { x = 1 }","on start { base_bound_x = 2 }","on start { other.x = 1 }"] {assert!(validate_binding_script_shape(bad,"x").is_err());}
     }
     #[test]
