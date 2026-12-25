@@ -6,6 +6,8 @@
  * Do not reset or reuse it for a later device; a delayed callback could then
  * poison or be mistaken for the newer device's state. This deliberately
  * chooses a sticky fail-closed signal rather than unsafe automatic recovery.
+ * Intentional destruction and callback cancellation also poison the signal:
+ * neither is a reliable proof that a device remains usable.
  *
  * A read is only an observation: faults can arrive immediately after it. It
  * does not make GPU submit/commit atomic, roll back a published CPU draft,
@@ -25,9 +27,13 @@ static void native_gpu_fault_set(NativeGpuFaultSignal *signal,int reason) {
 /* Only atomics in callbacks: no I/O, borrowed message, WebGPU, window, Rust,
  * allocation, locks, or potentially dead callback userdata. */
 static void native_gpu_fault_device_lost(WGPUDevice const *device,WGPUDeviceLostReason reason,WGPUStringView message,void *userdata1,void *userdata2) {
-    (void)device;(void)message;(void)userdata2;
-    if(reason!=WGPUDeviceLostReason_Destroyed && reason!=WGPUDeviceLostReason_CallbackCancelled)
-        native_gpu_fault_set((NativeGpuFaultSignal*)userdata1,NATIVE_GPU_DEVICE_LOST);
+    /* In pinned wgpu-native 29, ErrorSinkRaw::handle_error reports an actual
+     * DeviceLost as Destroyed too. CallbackCancelled is also ambiguous without
+     * a proven teardown protocol. Conservatively poison for every reason,
+     * including callbacks caused by intentional destruction. Do not reuse this
+     * signal to reopen a device in the same process. */
+    (void)device;(void)reason;(void)message;(void)userdata2;
+    native_gpu_fault_set((NativeGpuFaultSignal*)userdata1,NATIVE_GPU_DEVICE_LOST);
 }
 static void native_gpu_fault_uncaptured(WGPUDevice const *device,WGPUErrorType type,WGPUStringView message,void *userdata1,void *userdata2) {
     (void)device;(void)type;(void)message;(void)userdata2;

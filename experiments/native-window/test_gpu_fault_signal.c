@@ -5,7 +5,7 @@
 #include <stdio.h>
 /* Separate process-lifetime objects let tests start healthy without ever
  * resetting an object that a callback could still reference. */
-static NativeGpuFaultSignal normal_end,failed_creation,uncaptured,concurrent;
+static NativeGpuFaultSignal destroyed,cancelled,failed_creation,uncaptured,concurrent;
 static int thread_error(void *arg) {
     NativeGpuFaultSignal *s=arg;WGPUStringView message={0};
     for(int i=0;i<10000;i++)native_gpu_fault_uncaptured(NULL,WGPUErrorType_Validation,message,s,NULL);
@@ -18,10 +18,13 @@ static int thread_lost(void *arg) {
 }
 int main(void) {
     WGPUStringView message={0};assert(SDL_Init(0)==0);
-    assert(native_gpu_fault_read(&normal_end)==NATIVE_GPU_HEALTHY);
-    native_gpu_fault_device_lost(NULL,WGPUDeviceLostReason_Destroyed,message,&normal_end,NULL);
-    native_gpu_fault_device_lost(NULL,WGPUDeviceLostReason_CallbackCancelled,message,&normal_end,NULL);
-    assert(native_gpu_fault_read(&normal_end)==NATIVE_GPU_HEALTHY);
+    assert(native_gpu_fault_read(&destroyed)==NATIVE_GPU_HEALTHY);
+    /* wgpu-native 29 uses Destroyed for errors too; never ignore it. */
+    WGPUDevice live_device=(WGPUDevice)(uintptr_t)1;
+    native_gpu_fault_device_lost(&live_device,WGPUDeviceLostReason_Destroyed,message,&destroyed,NULL);
+    assert(native_gpu_fault_read(&destroyed)==NATIVE_GPU_DEVICE_LOST);
+    native_gpu_fault_device_lost(NULL,WGPUDeviceLostReason_CallbackCancelled,message,&cancelled,NULL);
+    assert(native_gpu_fault_read(&cancelled)==NATIVE_GPU_DEVICE_LOST);
     native_gpu_fault_device_lost(NULL,WGPUDeviceLostReason_FailedCreation,message,&failed_creation,NULL);
     assert(native_gpu_fault_read(&failed_creation)==NATIVE_GPU_DEVICE_LOST);
     native_gpu_fault_uncaptured(NULL,WGPUErrorType_Validation,message,&failed_creation,NULL);
