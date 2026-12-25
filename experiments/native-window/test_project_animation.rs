@@ -54,7 +54,9 @@ fn application_editor_publication_handles_success_and_gpu_commit_failure(){
     let mut down=None;for _ in 0..100 {let mut e=Event::default();if unsafe{host_event(&mut e,100)}!=0 && e.kind==31 {down=Some(e);break;}}
     assert!(matches!(animation.inspector_key(&mut keyboard,&down.expect("SDL Down event")),Ok(InspectorKeyResult::Updated)));
     assert!(matches!(animation.inspector_key(&mut keyboard,&event(26,"")),Ok(InspectorKeyResult::Cancel)));
-    let mut stale=animation.begin_inspector(BindingField::X).unwrap();animation.catalog_epoch.invalidate();
+    let mut stale=animation.begin_inspector(BindingField::X).unwrap();animation.reset_preview();
+    animation.playback.preview_visibility().restore_selection(slot.as_ref().unwrap().1.as_ref(),Some(&id)).unwrap();
+    assert_eq!(animation.playback.selected_id(),Some(id.as_str()));
     assert!(animation.inspector_key(&mut stale,&event(10,"7")).is_err());assert_eq!(stale.edit.text().text(),"0");
     let mut edit=animation.begin_inspector(BindingField::X).unwrap();
     edit.edit.text_mut().select_all();edit.edit.text_mut().commit("5");

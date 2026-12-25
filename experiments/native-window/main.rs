@@ -186,6 +186,9 @@ impl ProjectAnimation {
     /// The host must still route lifecycle/IME, show incomplete-catalog warnings,
     /// and coordinate CPU/GPU/history before any edit is published.
     #[allow(dead_code)]
+    /// Reset clears selection as well as visibility. Invalidate outstanding
+    /// picker snapshots even if the user later selects the same object again.
+    fn reset_preview(&mut self){self.catalog_epoch.invalidate();self.playback.preview_visibility().reset();}
     fn begin_inspector(&mut self,field:native_window_rig_demo::project_properties::BindingField)->Result<ProjectInspectorSession,String>{
         use native_window_rig_demo::{inspector_edit::InspectorEdit,parameter_picker::ProjectPicker,project_properties::Draft};
         if !self.running||self.failed{return Err("project animation is not available".into());}
@@ -851,8 +854,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
     if (21..=23).contains(&e.kind) {
         if !windows.iter().any(|w|w.id==e.window_id && w.visible && w.view.fixture_mode) {return true;}
         PROJECT_ANIMATION.with(|slot| {if let Some(a)=slot.borrow_mut().as_mut().filter(|a|a.running && !a.failed) {
-            let visibility=a.playback.preview_visibility();
-            match e.kind {21=>visibility.select(e.shift!=0),22=>visibility.toggle(),23=>visibility.reset(),_=>{}}
+            match e.kind {21=>a.playback.preview_visibility().select(e.shift!=0),22=>a.playback.preview_visibility().toggle(),23=>a.reset_preview(),_=>{}}
         }});
         if e.kind==21 {reveal_selection(windows,e.window_id);}
         return true;
