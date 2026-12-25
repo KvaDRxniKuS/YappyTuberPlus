@@ -300,8 +300,13 @@ fn run_offscreen_guard_test()->Result<(),String>{
 fn run_application_gpu_test()->Result<(),String>{
     let exe=std::env::current_exe().map_err(|e|format!("diagnostic path: {e}"))?;
     let dir=exe.parent().ok_or("diagnostic directory missing")?;
-    let status=std::process::Command::new(dir.join("test-project-animation-gpu.exe"))
-        .arg("--nocapture").arg("--test-threads=1").current_dir(dir).status().map_err(|e|format!("application GPU diagnostic could not start: {e}"))?;
-    if !status.success(){return Err(format!("application GPU diagnostic failed: {status}"));}Ok(())
+    let output=std::process::Command::new(dir.join("test-project-animation-gpu.exe"))
+        .arg("--exact").arg("test_project_animation_gpu::actual_application_edit_undo_redo_on_four_real_gpu_windows")
+        .arg("--nocapture").arg("--test-threads=1").current_dir(dir).output().map_err(|e|format!("application GPU diagnostic could not start: {e}"))?;
+    let stdout=String::from_utf8_lossy(&output.stdout);let stderr=String::from_utf8_lossy(&output.stderr);
+    print!("{stdout}");eprint!("{stderr}");
+    if !output.status.success() || !stdout.contains("1 passed; 0 failed") || !stderr.contains("Application edit and undo/redo on four GPU windows: OK") {
+        return Err(format!("application GPU diagnostic missing or failed: {}",output.status));
+    }Ok(())
 }
 fn main(){if let Err(e)=run().and_then(|()|run_offscreen_guard_test()).and_then(|()|run_application_gpu_test()){eprintln!("Native GPU diagnostic FAILED: {e}");std::process::exit(1);}}
