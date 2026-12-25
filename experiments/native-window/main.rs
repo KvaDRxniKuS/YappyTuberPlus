@@ -168,7 +168,13 @@ impl InspectorController {
         if event.window_id!=self.owner || owner.id!=self.owner{return Ok(InspectorDispatch::Ignored);}
         let Some(session)=self.session.as_mut() else{return Ok(InspectorDispatch::Ignored);};
         let result=animation.inspector_key(session,event);
-        let result=match result {Ok(value)=>value,Err(error)=>{if session.edit.text().composition().is_none(){self.session=None;}return Err(error);}};
+        let result=match result {Ok(value)=>value,Err(error)=>{
+            // IME pending is retryable only while the source snapshot is still
+            // valid. A stale picker must never survive merely because the user
+            // happened to be composing when the selection or catalog changed.
+            let current=session.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).is_ok();
+            if !current || session.edit.text().composition().is_none(){self.session=None;}return Err(error);
+        }};
         match result {
             InspectorKeyResult::Ignored=>Ok(InspectorDispatch::Ignored),InspectorKeyResult::Updated=>Ok(InspectorDispatch::Editing),
             InspectorKeyResult::Cancel=>{self.session=None;Ok(InspectorDispatch::Closed{published:false})},
@@ -183,6 +189,19 @@ impl InspectorController {
         if destination==PickerFocus::Outside && session.edit.text().composition().is_some(){return Err("inspector composition pending".into());}
         let stage=match animation.stage_inspector_blur(session,origin,destination){Ok(stage)=>stage,Err(error)=>{self.session=None;return Err(error);}};
         if destination!=PickerFocus::Outside{return Ok(InspectorDispatch::Editing);}
+        self.session=None;if let Some(stage)=stage {animation.publish_staged(&stage,owner,slot)?;Ok(InspectorDispatch::Closed{published:true})}else{Ok(InspectorDispatch::Closed{published:false})}
+    }
+    /// Resolve a confirmed pointer choice; caller must first verify capture,
+    /// current geometry and the window-local choice index. Stale catalog and
+    /// selection are checked again while staging and immediately at publish.
+    fn choose(&mut self,index:usize,animation:&mut ProjectAnimation,owner:&WindowView,slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>)->Result<InspectorDispatch,String>{
+        if owner.id!=self.owner{return Ok(InspectorDispatch::Ignored);}
+        let Some(session)=self.session.as_mut() else{return Ok(InspectorDispatch::Ignored);};
+        let result=animation.stage_inspector_choice(session,index);
+        let stage=match result {Ok(stage)=>stage,Err(error)=>{
+            let current=session.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).is_ok();
+            if !current || session.edit.text().composition().is_none(){self.session=None;}return Err(error);
+        }};
         self.session=None;if let Some(stage)=stage {animation.publish_staged(&stage,owner,slot)?;Ok(InspectorDispatch::Closed{published:true})}else{Ok(InspectorDispatch::Closed{published:false})}
     }
     fn cancel(&mut self){self.session=None;}

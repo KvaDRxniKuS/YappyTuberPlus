@@ -135,6 +135,17 @@ fn application_editor_publication_handles_success_and_gpu_commit_failure(){
     assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][1]["base"]["x"],18.);
     assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][2]["base"]["x"],28.);
     assert_eq!(unsafe{test_rust_commit_count()},4);assert_eq!(unsafe{test_rust_active_valid()},1);
+    // Controller choice uses the same guarded publication; a pending IME is
+    // retryable, while a later stale catalog invalidates the session entirely.
+    let mut controller=InspectorController::begin(window,&mut animation,BindingField::X).unwrap();
+    let index=controller.session.as_ref().unwrap().picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).unwrap().iter().position(|item|item.name=="cursor.x").unwrap();
+    controller.session.as_mut().unwrap().edit.text_mut().preedit("9",0,1);
+    assert!(controller.choose(index,&mut animation,&owner,&mut slot).is_err());assert!(controller.session.is_some());
+    animation.catalog_epoch.invalidate();assert!(controller.choose(index,&mut animation,&owner,&mut slot).is_err());assert!(controller.session.is_none());
+    let mut controller=InspectorController::begin(window,&mut animation,BindingField::X).unwrap();
+    let index=controller.session.as_ref().unwrap().picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).unwrap().iter().position(|item|item.name=="cursor.x").unwrap();
+    assert!(controller.choose(index,&mut animation,&owner,&mut slot).is_err());assert!(controller.session.is_none()); // no OS hook
+    assert_eq!(unsafe{test_rust_commit_count()},4);
     let mut choice=animation.begin_inspector(BindingField::X).unwrap();
     let index=choice.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).unwrap().iter().position(|item|item.name=="cursor.x").unwrap();
     let candidate=animation.stage_inspector_choice(&mut choice,index).unwrap().unwrap();
@@ -178,6 +189,10 @@ fn inspector_event_owner_guards_focus_ime_and_failed_publication(){
     PROJECT_REVISION.with(|revision|revision.set(41));let mut slot=Some((41,scene));
     let mut animation=ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone:None,trackers:vec![],mouse:None,twitch:None,diagnostic_sample:None,costs:Default::default(),project_revision:41,project_path:std::path::PathBuf::new(),host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,selection_history:None,published_gpu:None};
     let event=|window_id:u32,kind:i32,text:&str|{let mut e=Event::default();e.window_id=window_id;e.kind=kind;e.text[..text.len()].copy_from_slice(text.as_bytes());e};
+    // Stale selection/catalog must close even while IME composition is active.
+    let mut stale=InspectorController::begin(window,&mut animation,BindingField::X).unwrap();
+    stale.key(&event(window,11,"4"),&mut animation,&owner,&mut slot).unwrap();
+    animation.catalog_epoch.invalidate();assert!(stale.key(&event(window,25,""),&mut animation,&owner,&mut slot).is_err());assert!(stale.session.is_none());
     let mut ctrl=InspectorController::begin(window,&mut animation,BindingField::X).unwrap();
     assert_eq!(ctrl.key(&event(other,10,"8"),&mut animation,&owner,&mut slot).unwrap(),InspectorDispatch::Ignored);
     assert_eq!(ctrl.key(&event(window,29,""),&mut animation,&owner,&mut slot).unwrap(),InspectorDispatch::Editing);
