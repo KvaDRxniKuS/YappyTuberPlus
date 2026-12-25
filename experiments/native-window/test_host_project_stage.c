@@ -3,7 +3,7 @@
 #define HOST_WGPU
 #include "sdl_host.c"
 #include <assert.h>
-static int surfaces,stages,commits,aborts,stage_fail,commit_fail,last_count,forgotten;
+static int surfaces,stages,commits,aborts,stage_fail,commit_fail,last_count,forgotten,checking_close;
 #ifdef HOST_STAGE_RUST_TEST
 #include "gpu_fault_signal.h"
 /* Fake-device policy only. Never reset: a real callback could arrive late. */
@@ -23,6 +23,7 @@ static int active_valid(void){
 typedef struct {const ProjectDraw *draws;const uint32_t *order;uint32_t draw_count;} FakeCandidate;
 void *surface_create(SDL_Window *w){(void)w;surfaces++;return malloc(1);}
 void surface_destroy(void *p){assert(p);
+    if(checking_close)assert(forgotten==5 && aborts==5);
 #ifdef HOST_STAGE_RUST_TEST
     assert(active_valid());
 #endif
@@ -64,7 +65,7 @@ void surface_abort_staged_project(void *p){assert(p);FakeCandidate *c=p;
     if(c->draw_count){assert(c->draws&&c->order);for(uint32_t i=0;i<c->draw_count;i++)assert(c->order[i]<c->draw_count&&c->draws[i].count>0);}
     aborts++;free(p);
 }
-void surface_forget_project(void *c){assert(c);forgotten++;
+void surface_forget_project(void *c){assert(c);if(checking_close)assert(aborts==5);forgotten++;
 #ifdef HOST_STAGE_RUST_TEST
     assert(active_valid());active_draws=NULL;active_order=NULL;active_count=0;
 #endif
@@ -104,7 +105,7 @@ int main(void){
     uint64_t z=stage();assert(z>y&&host_commit_project_gpu(z));assert(commits==1&&!host_abort_project_gpu(z));
     stage_fail=1;assert(!stage());stage_fail=0;uint64_t k=stage();assert(k>z);host_forget_project_gpu();assert(forgotten==3&&aborts==3&&!host_commit_project_gpu(k));
     k=stage();assert(k>z);host_destroy_window(b);assert(aborts==4&&surfaces==2&&!host_commit_project_gpu(k));
-    k=stage();assert(k&&last_count==2);host_close();assert(aborts==5&&surfaces==0&&!host_commit_project_gpu(k));return 0;
+    k=stage();assert(k&&last_count==2);checking_close=1;host_close();assert(forgotten==5&&aborts==5&&surfaces==0&&!host_commit_project_gpu(k));return 0;
 }
 
 #endif

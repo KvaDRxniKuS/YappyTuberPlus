@@ -347,6 +347,12 @@ int host_select(uint32_t id) {WindowSlot *p=find_window(id);if(!p)return 0;selec
 void host_hide(void) {SDL_HideWindow(selected->window);}
 void host_show(void) {SDL_ShowWindow(selected->window);SDL_RaiseWindow(selected->window);}
 void host_close(void) {
+#ifdef HOST_WGPU
+    /* Also cover early Rust errors: cancel staged GPU work and remove borrowed
+       project pointers from every surface before any window is destroyed.
+       The caller must still keep payload owners alive until host_close returns. */
+    host_forget_project_gpu();
+#endif
     while(audio_users)host_audio_release();
 #if defined(HOST_WGPU) && defined(_WIN32)
     while(mouse_users)host_mouse_release();

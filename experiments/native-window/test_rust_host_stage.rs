@@ -272,6 +272,9 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
         assert!(candidate.stage_gpu(&draft,&playback,&epoch,301,301,&mut gpu).is_err());assert_eq!(draft.raw(),&raw);
         unsafe{host_forget_project_gpu()};assert_eq!(unsafe{test_rust_active_count()},0);
     }
+    // Even an early-return close clears all window-side project references.
+    let forgot_before=unsafe{test_rust_forgotten()};
     host.close();assert_eq!(unsafe{test_rust_surface_count()},0);
+    assert_eq!(unsafe{test_rust_forgotten()},forgot_before+4);
 
 }
