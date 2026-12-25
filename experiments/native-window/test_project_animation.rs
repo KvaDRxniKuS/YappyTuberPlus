@@ -64,6 +64,21 @@ fn application_editor_publication_handles_success_and_gpu_commit_failure(){
     let mut down=None;for _ in 0..100 {let mut e=Event::default();if unsafe{host_event(&mut e,100)}!=0 && e.kind==31 {down=Some(e);break;}}
     assert!(matches!(animation.inspector_key(&mut keyboard,&down.expect("SDL Down event")),Ok(InspectorKeyResult::Updated)));
     assert!(matches!(animation.inspector_key(&mut keyboard,&event(26,"")),Ok(InspectorKeyResult::Cancel)));
+    // Search owns a separate IME buffer; Enter with no matches is a no-op,
+    // and selecting a real source goes through the guarded publication gate.
+    let mut search_session=animation.begin_inspector(BindingField::X).unwrap();
+    let mut search=native_window_rig_demo::text::TextField::new("");search.focus();
+    assert!(matches!(animation.inspector_search_key(&mut search_session,&mut search,&event(11,"x")),Ok(InspectorSearchResult::Updated)));
+    assert!(animation.inspector_search_key(&mut search_session,&mut search,&event(25,"")).is_err());
+    animation.inspector_search_key(&mut search_session,&mut search,&event(11,"")).unwrap();
+    animation.inspector_search_key(&mut search_session,&mut search,&event(10,"no-such-source")).unwrap();
+    assert!(matches!(animation.inspector_search_key(&mut search_session,&mut search,&event(25,"")),Ok(InspectorSearchResult::Updated)));
+    assert_eq!(search_session.edit.text().text(),"0");
+    animation.inspector_search_key(&mut search_session,&mut search,&event(29,"")).unwrap();
+    animation.inspector_search_key(&mut search_session,&mut search,&event(10,"cursor.x")).unwrap();
+    let proposed=animation.inspector_search_key(&mut search_session,&mut search,&event(25,"")).unwrap();
+    let InspectorSearchResult::Confirmed(Some(stage))=proposed else{panic!("search did not stage the source")};
+    assert!(animation.publish_staged(&stage,&owner,&mut slot).is_err());assert_eq!(unsafe{test_rust_commit_count()},0);assert_eq!(animation.editor_draft.as_ref().unwrap().raw(),&raw);
     let mut stale=animation.begin_inspector(BindingField::X).unwrap();animation.reset_preview();
     animation.playback.preview_visibility().restore_selection(slot.as_ref().unwrap().1.as_ref(),Some(&id)).unwrap();
     assert_eq!(animation.playback.selected_id(),Some(id.as_str()));

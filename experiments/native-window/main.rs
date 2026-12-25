@@ -149,6 +149,9 @@ enum InspectorKeyResult {
     Ignored, Updated, Cancel,
     Confirmed(Option<native_window_rig_demo::parameter_picker::GuardedInspectorStage>),
 }
+#[cfg(surface)]
+#[allow(dead_code)]
+enum InspectorSearchResult {Ignored,Updated,ClosePopup,Confirmed(Option<native_window_rig_demo::parameter_picker::GuardedInspectorStage>)}
 /// Event-thread owner for one experimental inspector field. Rendering and
 /// window hit testing remain separate; a host must classify popup focus before
 /// calling blur. An unclassified transition never silently commits.
@@ -290,6 +293,36 @@ impl ProjectAnimation {
                 session.picker.input_changed(session.edit.text().text(),self.playback.inspection(),self.project_revision,self.playback.selected_id(),&self.catalog_epoch)?;
             },
             27=>session.edit.text_mut().home(e.shift!=0),28=>session.edit.text_mut().end(e.shift!=0),29=>session.edit.text_mut().select_all(),_=>{}
+        }
+        Ok(Updated)
+    }
+    /// Search focus has its own IME buffer. Search edits never change the
+    /// scalar field; invalid/oversized queries restore the prior buffer.
+    /// The caller owns popup focus and must stop SDL text input when it closes.
+    #[allow(dead_code)]
+    fn inspector_search_key(&mut self,session:&mut ProjectInspectorSession,search:&mut native_window_rig_demo::text::TextField,e:&Event)->Result<InspectorSearchResult,String>{
+        use InspectorSearchResult::*;
+        if !matches!(e.kind,10..=15|25..=31){return Ok(Ignored);}
+        session.picker.choices(self.playback.inspection(),self.project_revision,self.playback.selected_id(),&self.catalog_epoch)?;
+        if !search.focused(){return Err("inspector search is not focused".into());}
+        if e.kind==26 {if search.composition().is_some(){return Err("inspector composition pending".into());}return Ok(ClosePopup);}
+        if e.kind==25 {
+            if search.composition().is_some(){return Err("inspector composition pending".into());}
+            if session.picker.choices(self.playback.inspection(),self.project_revision,self.playback.selected_id(),&self.catalog_epoch)?.is_empty(){return Ok(Updated);}
+            let draft=self.editor_draft.as_ref().ok_or("missing editor draft")?;
+            let stage=session.picker.stage_search_enter(&mut session.edit,self.playback.inspection(),draft,self.project_revision,self.playback.selected_id(),&self.catalog_epoch,Some(&self.project_path))?;
+            return Ok(Confirmed(stage));
+        }
+        if matches!(e.kind,30|31) {if search.composition().is_none(){session.picker.search_arrow(e.kind==31,self.playback.inspection(),self.project_revision,self.playback.selected_id(),&self.catalog_epoch)?;}return Ok(Updated);}
+        let before=search.clone();
+        match e.kind {
+            10|11=>{let end=e.text.iter().position(|&b|b==0).unwrap_or(e.text.len());let value=std::str::from_utf8(&e.text[..end]).map_err(|_|"invalid SDL text")?;
+                if e.kind==10{search.commit(value);}else{search.preedit(value,e.start,e.length);}},
+            12=>search.left(e.shift!=0),13=>search.right(e.shift!=0),14=>search.backspace(),15=>search.delete(),
+            27=>search.home(e.shift!=0),28=>search.end(e.shift!=0),29=>search.select_all(),_=>{}
+        }
+        if matches!(e.kind,10|14|15) {
+            if let Err(error)=session.picker.search_changed(search.text(),self.playback.inspection(),self.project_revision,self.playback.selected_id(),&self.catalog_epoch){*search=before;return Err(error);}
         }
         Ok(Updated)
     }
