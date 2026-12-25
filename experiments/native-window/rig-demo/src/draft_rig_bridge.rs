@@ -199,6 +199,21 @@ pub fn plan_numeric_binding_transition(before:&Value,after:&Value)->Result<(Vec<
     let mut bad=d.raw().clone();bad["objects"][0]["script"]="x = time\nlayer = 2\nlayer = 2".into();assert!(plan_literal_layer(&p,&bad).is_err());
     let mut bad=d.raw().clone();bad["future"]="changed".into();assert!(plan_literal_layer(&p,&bad).is_err());
  }
+ #[test] fn compound_binding_numeric_propagation_matches_webview_reference(){
+    let cases:Vec<Value>=serde_json::from_str(include_str!("../tests/fixtures/inspector_propagation_reference.json")).unwrap();assert_eq!(cases.len(),5);
+    for case in cases {
+        let name=case["field"].as_str().unwrap();let field=match name{"x"=>Field::X,"y"=>Field::Y,"rotation"=>Field::Rotation,"sizeX"=>Field::SizeX,"sizeY"=>Field::SizeY,_=>panic!("invalid field")};
+        let mut p=serde_json::json!({"objects":case["objects"],"future":"retained"});for obj in p["objects"].as_array_mut().unwrap(){obj["script"]="".into();}
+        p["objects"][0]["baseBindings"]=serde_json::json!({});p["objects"][0]["baseBindings"][name]="mouse.x".into();let mut draft=Draft::new(&p).unwrap();draft.set("group",field,case["value"].as_f64().unwrap()).unwrap();
+        let (changes,remove)=plan_numeric_binding_transition(&p,draft.raw()).unwrap();assert!(remove.remove,"{name}");
+        for (actual,expected) in draft.raw()["objects"].as_array().unwrap().iter().zip(case["expected"].as_array().unwrap()){
+            for key in ["x","y","rotation","sizeX","sizeY"] {let a=actual["base"][key].as_f64().unwrap();let b=expected["base"][key].as_f64().unwrap();assert!((a-b).abs()<1e-8,"{name} {key}: {a} != {b}");}
+        }
+        let (reverse,add)=plan_numeric_binding_transition(draft.raw(),&p).unwrap();assert!(!add.remove);assert_eq!(changes.len(),reverse.len());
+        for (a,b) in changes.iter().zip(reverse.iter()){assert_eq!(a.id,b.id);assert_eq!(a.before,b.after);assert_eq!(a.after,b.before);}
+        assert!(draft.undo().unwrap());assert_eq!(draft.raw(),&p);
+    }
+ }
  #[test] fn compound_binding_numeric_change_is_exact_and_reversible(){
     let p=serde_json::json!({"objects":[{"id":"g","base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1},"script":"y = time","baseBindings":{"x":"cursor.x"}},
       {"id":"c","parentId":"g","base":{"x":10,"y":0,"rotation":0,"sizeX":1,"sizeY":1},"script":""}],"modules":[{"type":"mouse","name":"cursor","enabled":true,"config":{}}],"extra":"keep"});
