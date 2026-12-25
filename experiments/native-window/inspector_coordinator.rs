@@ -20,6 +20,15 @@ impl InspectorCoordinator {
         let active=self.pointer.session.as_ref().and_then(|(field,controller)|controller.session.as_ref().map(|session|(*field,session)));
         inspector_view_frame(animation,viewport,window,self.grid_scroll,self.popup_scroll,active,self.popup,self.category,&self.search.display())
     }
+    fn blur_outside(&mut self,animation:&mut ProjectAnimation,owner:&WindowView,slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>)->Result<Outcome,String>{
+        let Some((_,controller))=self.pointer.session.as_mut() else{return Ok(Outcome::Ignored);};
+        if self.focus==Focus::Search && self.search.composition().is_some(){return Err("inspector composition pending".into());}
+        let origin=if self.focus==Focus::Search{PickerBlur::Search}else{PickerBlur::Field};
+        let result=controller.blur(origin,PickerFocus::Outside,animation,owner,slot);
+        let closed=controller.session.is_none();if closed{self.pointer.session=None;self.popup=false;self.search.blur();self.focus=Focus::Field;}
+        self.pointer.capture.cancel();self.pointer.pressed_source=None;self.invalidate()?;
+        match result? {InspectorDispatch::Closed{published}=>Ok(Outcome::Outside{published}),_=>Ok(Outcome::Consumed)}
+    }
     pub(super) fn event(&mut self,e:&Event,animation:&mut ProjectAnimation,owner:&WindowView,slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>,viewport:Rect,window:Rect)->Result<Outcome,String>{
         if e.window_id!=self.pointer.owner||owner.id!=self.pointer.owner{return Ok(Outcome::Ignored);}
         if matches!(e.kind,1|2|6|7){self.cancel();self.invalidate()?;return Ok(Outcome::Consumed);}
@@ -61,7 +70,12 @@ impl InspectorCoordinator {
         if !matches!(e.kind,3|5){return Ok(Outcome::Ignored);}
         let frame=match self.frame(animation,viewport,window){Ok(frame)=>frame,Err(error)=>{self.cancel();self.invalidate()?;return Err(error);}};
         let target=frame.layout.hit(e.x as f32,e.y as f32);
-        if e.kind==3 && target==Target::Outside && self.pointer.session.is_none(){return Ok(Outcome::Ignored);}
+        // Blur on pointer-down, before the host routes that same down to the
+        // underlying widget. Replaying only an up would lose normal clicks.
+        if e.kind==3 && target==Target::Outside{return self.blur_outside(animation,owner,slot);}
+        if e.kind==3 {if let (Some((active,_)),Target::Field(field)|Target::Toggle(field))=(&self.pointer.session,target){
+            if *active!=field{return Ok(Outcome::NeedsFieldChange(target));}
+        }}
         let result=self.pointer.pointer(e,self.generation,&frame.layout,animation,owner,slot);
         let result=match result {Ok(value)=>value,Err(error)=>{if self.pointer.session.is_none(){self.popup=false;self.search.blur();self.focus=Focus::Field;}self.invalidate()?;return Err(error);}};
         match result {
@@ -85,15 +99,7 @@ impl InspectorCoordinator {
                     let Some((_,controller))=self.pointer.session.as_mut() else{return Ok(Outcome::Ignored);};
                     controller.category(index,&self.search,animation,owner)?;self.category=index;self.popup_scroll=0;self.invalidate()?;Ok(Outcome::Consumed)
                 },
-                Target::Outside=>{
-                    let Some((_,controller))=self.pointer.session.as_mut() else{return Ok(Outcome::Ignored);};
-                    if self.focus==Focus::Search && self.search.composition().is_some(){return Err("inspector composition pending".into());}
-                    let origin=if self.focus==Focus::Search{PickerBlur::Search}else{PickerBlur::Field};
-                    let result=controller.blur(origin,PickerFocus::Outside,animation,owner,slot);
-                    let closed=controller.session.is_none();if closed{self.pointer.session=None;self.popup=false;self.search.blur();self.focus=Focus::Field;}
-                    let result=result?;self.invalidate()?;
-                    match result {InspectorDispatch::Closed{published}=>Ok(Outcome::Outside{published}),_=>Ok(Outcome::Consumed)}
-                },
+                Target::Outside=>self.blur_outside(animation,owner,slot),
                 Target::Field(_)|Target::Toggle(_)=>Ok(Outcome::NeedsFieldChange(target)),
                 _=>Ok(Outcome::Consumed),
             }

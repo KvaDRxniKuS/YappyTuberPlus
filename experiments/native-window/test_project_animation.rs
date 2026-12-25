@@ -315,7 +315,10 @@ fn coordinator_numeric_commit_undo_and_gpu_failure_across_windows(){
     assert_eq!(ui.event(&e(other,3,""),&mut animation,&owner,&mut slot,vp,win).unwrap(),Outcome::Ignored);
     ui.event(&e(window,3,""),&mut animation,&owner,&mut slot,vp,win).unwrap();ui.event(&e(window,5,""),&mut animation,&owner,&mut slot,vp,win).unwrap();
     ui.event(&e(window,29,""),&mut animation,&owner,&mut slot,vp,win).unwrap();ui.event(&e(window,10,"9"),&mut animation,&owner,&mut slot,vp,win).unwrap();
-    assert_eq!(ui.event(&e(window,25,""),&mut animation,&owner,&mut slot,vp,win).unwrap(),Outcome::Closed{published:true});
+    let mut other_field=e(window,3,"");other_field.x=120;
+    assert_eq!(ui.event(&other_field,&mut animation,&owner,&mut slot,vp,win).unwrap(),Outcome::NeedsFieldChange(native_ui_core::inspector_interaction::Target::Field(native_ui_core::inspector_grid::BaseField::Y)));
+    let mut outside=e(window,3,"");outside.x=500;outside.y=400;
+    assert_eq!(ui.event(&outside,&mut animation,&owner,&mut slot,vp,win).unwrap(),Outcome::Outside{published:true});
     assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],9.);assert_eq!(unsafe{test_rust_commit_count()},1);
     let undo=animation.stage_history(true).unwrap().unwrap();animation.publish_history(&undo,&owner,&mut slot).unwrap();assert_eq!(animation.editor_draft.as_ref().unwrap().raw(),&raw);
     ui.event(&e(window,3,""),&mut animation,&owner,&mut slot,vp,win).unwrap();ui.event(&e(window,5,""),&mut animation,&owner,&mut slot,vp,win).unwrap();
