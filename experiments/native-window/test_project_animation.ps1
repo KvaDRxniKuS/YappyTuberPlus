@@ -8,3 +8,8 @@ if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Application editor test::
 # Build only: real windows/GPU are exercised manually, never on hosted CI.
 $output=& rustc --edition=2021 --target x86_64-pc-windows-msvc --test --cfg surface --cfg project_animation_real_gpu_test -A dead_code experiments/native-window/main.rs --extern "native_ui_core=$pwd/out/libnative_ui_core.rlib" --extern "native_window_rig_demo=$($rigLib.FullName)" --extern "serde_json=$serde" @dependencyDirs -L "native=$pwd/out" -l static=native_host -l comdlg32 -l user32 -C "link-arg=$($sdlLib.FullName)" -C "link-arg=$($ttfLib.FullName)" -C "link-arg=$($wgpuLib.FullName)" -o out/test-project-animation-gpu.exe 2>&1 | Out-String
 if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Application GPU diagnostic compile::'+$output.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'));throw 'application GPU diagnostic compile failed'}
+# Test harness listing does not execute tests or initialize a GPU. Ensure the
+# wrapper's exact filter cannot silently select zero tests after a rename.
+$testName='test_project_animation_gpu::actual_application_edit_undo_redo_on_four_real_gpu_windows'
+$list=& out/test-project-animation-gpu.exe --exact $testName --list 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0 -or $list -notmatch ([regex]::Escape("${testName}: test"))) {throw 'application GPU diagnostic exact test missing'}
