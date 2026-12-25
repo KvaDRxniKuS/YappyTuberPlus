@@ -105,6 +105,10 @@ impl<'a> SpeculativeFrame<'a> {
 struct AdvancedAdapters {blink:BlinkInputs,vtube:Vec<VtubeInput>,twitch:Vec<TwitchEvents>}
 
 pub struct ProjectPlayback {speculation:Option<Rc<()>>,scene:Rc<StaticProject>,inspection:Inspection,visibility:crate::preview_visibility::PreviewVisibility,meshes:AnimatedMeshes,motion:ProjectMotion,masks:AnimatedMasks,order:AnimatedOrder,blink:BlinkInputs,manual:ManualInputs,loudness:LoudnessInputs,viseme:VisemeInputs,vtube:Vec<VtubeInput>,twitch:Vec<TwitchEvents>,mouse:MouseInputs,mouse_values:InputValues,last_time:Option<f64>}
+fn unambiguous_mouse_provider(raw:&serde_json::Value,name:&str)->bool{
+    if raw.get("objects").and_then(|v|v.as_array()).into_iter().flatten().any(|o|o.get("id").and_then(|v|v.as_str())==Some(name)){return false;}
+    raw.get("modules").and_then(|v|v.as_array()).into_iter().flatten().filter(|m|m.get("name").and_then(|v|v.as_str())==Some(name) && m.get("enabled").and_then(|v|v.as_bool())==Some(true)).count()==1
+}
 impl ProjectPlayback {
     pub fn new(scene:Rc<StaticProject>,inspection:Inspection)->Result<Self,String> {
         Self::build(scene,inspection,false)
@@ -200,6 +204,14 @@ impl ProjectPlayback {
     /// preserve recent marks and chat history as in the existing source host.
     pub fn disconnect_twitch(&mut self){self.invalidate_speculation();for twitch in &mut self.twitch {twitch.disconnect();}}
     pub fn needs_mouse(&self)->bool{self.mouse.needs_input()}
+    /// Guard the narrow live binding path against missing, disabled or
+    /// ambiguous providers and object namespace collisions. The host must
+    /// separately check that its OS mouse hook is active.
+    pub fn provides_mouse_axis(&self,source:&str)->bool{
+        let Some((name,_))=source.split_once('.') else{return false;};
+        if !self.mouse.provides_axis(source){return false;}
+        unambiguous_mouse_provider(self.inspection.raw(),name)
+    }
     pub fn sample_mouse(&mut self,sample:&MouseSample,screen:&Screen<'_>){self.invalidate_speculation();let mut values=InputValues::default();self.mouse.apply(Some(sample),Some(screen),&mut values);self.mouse_values=values;}
     pub fn needs_microphone(&self)->bool{self.loudness.needs_capture()||self.viseme.needs_capture()}
     pub fn sample_microphone(&mut self,samples:&[f32],now:f64,sample_rate:f64)->Result<(),String>{
@@ -736,10 +748,17 @@ impl ProjectPlayback {
     let bytes=serde_json::to_vec(&p).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&data).unwrap());let mut playback=ProjectPlayback::new(scene,data).unwrap();assert_eq!(playback.vtube_endpoints().len(),1);
     let a=playback.prepare(0.,Default::default()).unwrap();playback.ingest_vtube(0,br#"{"Rotation":{"x":20}}"#,0.1).unwrap();let b=playback.prepare(0.1,Default::default()).unwrap();assert!((b.points[0].x-a.points[0].x-20.).abs()<1e-5);let c=playback.prepare(3.2,Default::default()).unwrap();assert!((c.points[0].x-a.points[0].x).abs()<1e-5);
  }
+ #[test] fn mouse_binding_namespace_guard_rejects_collisions(){
+    let mut p=serde_json::json!({"objects":[{"id":"a"}],"modules":[{"type":"mouse","name":"mouse","enabled":true,"config":{}}]});
+    assert!(unambiguous_mouse_provider(&p,"mouse"));assert!(!unambiguous_mouse_provider(&p,"missing"));
+    p["modules"].as_array_mut().unwrap().push(serde_json::json!({"type":"manual","name":"mouse","enabled":true}));assert!(!unambiguous_mouse_provider(&p,"mouse"));
+    p["modules"][1]["enabled"]=false.into();assert!(unambiguous_mouse_provider(&p,"mouse"));
+    p["objects"][0]["id"]="mouse".into();assert!(!unambiguous_mouse_provider(&p,"mouse"));
+ }
  #[test] fn shared_mouse_snapshot_drives_project_frame(){
     use crate::mouse_input::{Rect,Screen,MouseSample};
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["script"]="x = cursor.x * 10 + cursor.wheel".into();p["objects"]=serde_json::json!([a]);p["modules"]=serde_json::json!([{"type":"mouse","name":"cursor","enabled":true,"config":{"space":"monitor","monitor":"0","offsetX":0,"offsetY":0,"buttons":[]}}]);
-    let bytes=serde_json::to_vec(&p).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&data).unwrap());let mut playback=ProjectPlayback::new(scene,data).unwrap();assert!(playback.needs_mouse());
+    let bytes=serde_json::to_vec(&p).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&data).unwrap());let mut playback=ProjectPlayback::new(scene,data).unwrap();assert!(playback.needs_mouse());assert!(playback.provides_mouse_axis("cursor.x"));assert!(!playback.provides_mouse_axis("mouse.x"));
     let a=playback.prepare(0.,Default::default()).unwrap();let rect=Rect{x:0.,y:0.,width:100.,height:100.};let monitors=[(0,true,rect)];let screen=Screen{window:rect,scene:None,monitors:&monitors};let sample=MouseSample{x:100.,y:50.,wheel:1.,..Default::default()};playback.sample_mouse(&sample,&screen);let b=playback.prepare(0.1,Default::default()).unwrap();assert!((b.points[0].x-a.points[0].x-11.).abs()<1e-5);
  }
  #[test] fn speculative_edit_uses_sampled_mouse_and_rejects_later_sample(){

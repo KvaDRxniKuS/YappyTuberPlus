@@ -36,6 +36,12 @@ impl MouseInputs {
     }Ok(Self{modules})
  }
  pub fn needs_input(&self)->bool{!self.modules.is_empty()}
+ /// A configured, enabled numeric axis; this says nothing about whether the
+ /// OS input device/hook is currently open or reporting valid coordinates.
+ pub fn provides_axis(&self,source:&str)->bool {
+    let Some((provider,axis))=source.split_once('.') else{return false;};
+    matches!(axis,"x"|"y") && self.modules.iter().any(|m|m.name==provider && !m.disabled.contains(axis))
+ }
  /// Writes one input snapshot. Only explicitly enabled channels are emitted.
  pub fn apply(&self,sample:Option<&MouseSample>,screen:Option<&Screen<'_>>,inputs:&mut InputValues) {
     for m in &self.modules {
@@ -51,6 +57,12 @@ impl MouseInputs {
 }
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn availability_requires_enabled_axis_and_matching_provider(){
+    let mut p=serde_json::json!({"modules":[{"type":"mouse","name":"mouse","enabled":true,"config":{}}]});
+    let m=MouseInputs::compile(&p).unwrap();assert!(m.provides_axis("mouse.x"));assert!(m.provides_axis("mouse.y"));assert!(!m.provides_axis("mouse.left"));assert!(!m.provides_axis("other.x"));
+    p["modules"][0]["disabledInputs"]=serde_json::json!(["x"]);let m=MouseInputs::compile(&p).unwrap();assert!(!m.provides_axis("mouse.x"));assert!(m.provides_axis("mouse.y"));
+    p["modules"][0]["enabled"]=false.into();let m=MouseInputs::compile(&p).unwrap();assert!(!m.provides_axis("mouse.y"));
+ }
  #[test] fn shifted_origin_inverted_y_and_monitor_fallback(){
     let p=serde_json::json!({"modules":[{"type":"mouse","name":"cursor","enabled":true,"config":{"space":"monitor","monitor":"7","offsetX":0.5,"invertY":true,"buttons":[]},"disabledInputs":["wheel"]}]});
     let m=MouseInputs::compile(&p).unwrap();let monitor=Rect{x:100.,y:0.,width:200.,height:100.};let monitors=[(0,true,monitor)];let screen=Screen{window:monitor,scene:None,monitors:&monitors};

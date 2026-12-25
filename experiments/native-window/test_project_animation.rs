@@ -68,5 +68,13 @@ fn application_editor_publication_handles_success_and_gpu_commit_failure(){
     assert!(animation.stage_inspector_enter(&mut stale).is_err());
     assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],5.);
     assert_eq!(unsafe{test_rust_commit_count()},3);
+    // A manually typed mouse binding must not be published when the project
+    // has no configured mouse source, even if CPU-only staging accepts it.
+    let mut unavailable=animation.begin_inspector(BindingField::X).unwrap();
+    unavailable.edit.text_mut().select_all();unavailable.edit.text_mut().commit("mouse.x");
+    let unavailable=animation.stage_inspector_enter(&mut unavailable).unwrap().unwrap();
+    assert!(animation.publish_staged(&unavailable,&owner,&mut slot).is_err());
+    assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],5.);
+    assert_eq!(unsafe{test_rust_commit_count()},3);assert_eq!(unsafe{test_rust_active_valid()},1);
     unsafe{host_forget_project_gpu()};assert_eq!(unsafe{test_rust_active_count()},0);drop(animation);
 }

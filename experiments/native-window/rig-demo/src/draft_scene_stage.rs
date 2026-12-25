@@ -24,6 +24,12 @@ pub struct StagedFrame {
     pub selection:Option<(String,[[f32;2];4])>,
 }
 impl StagedScene {
+    /// Source for a newly added mouse-axis binding, if this transaction needs
+    /// one. Removal/undo needs no live provider; host checks source availability
+    /// and OS input separately before any future publication.
+    pub fn added_mouse_axis(&self)->Option<&str>{
+        self.input_binding.as_ref().filter(|b|!b.remove && matches!(b.source.as_str(),"mouse.x"|"mouse.y")).map(|b|b.source.as_str())
+    }
     /// Assemble geometry, ordering, masks and selection against one explicit
     /// speculative frame. The caller must supply a frame produced by a fork
     /// with these base changes, and separately guard all live input/state epochs.
