@@ -187,6 +187,7 @@ impl InspectorController {
         use native_window_rig_demo::parameter_picker::PickerFocus;
         if owner.id!=self.owner{return Ok(InspectorDispatch::Ignored);}
         let Some(session)=self.session.as_mut() else{return Ok(InspectorDispatch::Ignored);};
+        if let Err(error)=session.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch) {self.session=None;return Err(error);}
         if destination==PickerFocus::Unknown{return Err("unknown inspector focus destination".into());}
         if destination==PickerFocus::Outside && session.edit.text().composition().is_some(){return Err("inspector composition pending".into());}
         let stage=match animation.stage_inspector_blur(session,origin,destination){Ok(stage)=>stage,Err(error)=>{self.session=None;return Err(error);}};

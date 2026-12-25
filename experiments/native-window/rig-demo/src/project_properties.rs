@@ -36,6 +36,23 @@ pub fn lines(root:&Value,id:Option<&str>)->Vec<String>{
     out.push(format!("Родитель: {}",text(&o["parentId"])));out
 }
 
+/// Exact, single-selection display snapshot in the inspector grid order. A
+/// missing/non-finite value is None, never a fabricated zero. Invalid binding
+/// maps or duplicate IDs fail the whole snapshot rather than presenting a
+/// potentially editable value for an ambiguous object. This is read-only.
+pub fn inspector_base_snapshot(root:&Value,id:&str)->Result<[Option<String>;9],&'static str>{
+    let objects=root.get("objects").and_then(Value::as_array).ok_or("invalid project objects")?;
+    let mut found=objects.iter().filter(|o|o.get("id").and_then(Value::as_str)==Some(id));
+    let obj=found.next().ok_or("missing selected object")?;if found.next().is_some(){return Err("ambiguous selected object");}
+    let bindings=canonical_bindings(obj.get("baseBindings"))?;
+    let keys=["x","y","rotation","sizeX","sizeY","layer","skewX","skewY","opacity"];
+    Ok(std::array::from_fn(|i|{
+        let text=if let Some(value)=bindings.get(keys[i]) {value.as_str().map(str::to_owned)}
+        else {obj.get("base").and_then(|base|base.get(keys[i])).and_then(Value::as_f64).filter(|n|n.is_finite()).map(|n|n.to_string())};
+        text.filter(|s|s.len()<=256 && !s.chars().any(|c|matches!(c,'\0'|'\r'|'\n')))
+    }))
+}
+
 /// Deliberately small allowlist: this isolated model is not wired to the UI,
 /// animation or saving. Unknown project data is preserved verbatim in memory.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)] pub enum Field {X,Y,Rotation,SizeX,SizeY,SkewX,SkewY,Opacity,Layer}
@@ -410,4 +427,15 @@ impl Draft {
     assert!(d.undo().unwrap());assert_eq!(d.raw(),&p);assert!(d.redo().unwrap());assert!(d.set("a",Field::Rotation,3.).unwrap());assert!(d.raw()["objects"][0].get("baseBindings").is_none());assert!(d.undo().unwrap());assert!(d.undo().unwrap());assert_eq!(d.raw(),&p);
  }
  #[test] fn rejects_duplicate_or_missing_ids(){assert!(Draft::new(&serde_json::json!({"objects":[{"id":"a"},{"id":"a"}]})).is_err());assert!(Draft::new(&serde_json::json!({"objects":[{}]})).is_err());}
+}
+
+#[cfg(test)] mod inspector_snapshot_tests {
+    use super::*;
+    #[test] fn exact_values_bindings_missing_and_ambiguous_selection(){
+        let root=serde_json::json!({"objects":[{"id":"one","base":{"x":1.234567890123,"y":0,"rotation":12,"sizeX":1,"sizeY":2,"layer":3,"skewX":4,"skewY":5},"baseBindings":{"x":"cursor.x"}}]});
+        let values=inspector_base_snapshot(&root,"one").unwrap();assert_eq!(values[0].as_deref(),Some("cursor.x"));assert_eq!(values[5].as_deref(),Some("3"));assert_eq!(values[8],None);
+        let mut invalid=root.clone();invalid["objects"][0]["baseBindings"]=serde_json::json!({"x":"bad text"});assert!(inspector_base_snapshot(&invalid,"one").is_err());
+        let mut dup=root.clone();dup["objects"].as_array_mut().unwrap().push(root["objects"][0].clone());assert!(inspector_base_snapshot(&dup,"one").is_err());
+        assert!(inspector_base_snapshot(&root,"missing").is_err());
+    }
 }

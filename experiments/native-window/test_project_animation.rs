@@ -18,6 +18,15 @@ unsafe extern "C" {
 fn application_editor_publication_handles_success_and_gpu_commit_failure(){
     assert_eq!(unsafe{test_rust_host_start()},1);
     let _host=Host;assert_eq!(unsafe{test_rust_panel_spans()},1);
+    // Exercise the real layout -> paint -> Rust FFI -> SDL raster path with
+    // fake GPU uploads; this does not imply live window event routing.
+    let window_rect=rect(0.,0.,400.,300.);
+    let layout=native_ui_core::inspector_interaction::InspectorLayout::new(rect(0.,0.,300.,140.),window_rect,5.,12.,Some((native_ui_core::inspector_grid::BaseField::X,2,0))).unwrap();
+    let frame=native_ui_core::inspector_paint::frame(window_rect,&layout,["1";9],Some(native_ui_core::inspector_grid::BaseField::X),&["cursor.x","cursor.y"],Some(0),0,"").unwrap();
+    assert!(!frame.base.is_empty()&&!frame.overlay.is_empty());
+    inspector_host_text::upload(&frame.base_text,window_rect,false).unwrap();
+    inspector_host_text::upload(&frame.popup_text,window_rect,true).unwrap();
+    inspector_host_text::upload(&frame.popup_text,window_rect,true).unwrap();
     assert_ne!(unsafe{test_rust_host_add()},0);assert_ne!(unsafe{test_rust_host_add()},0);
     let window=unsafe{test_rust_selected_id()};assert_ne!(window,0);
     let owner=WindowView::new(window,Rc::new(std::cell::RefCell::new(native_window_rig_demo::text::TextField::new(""))));
@@ -193,6 +202,9 @@ fn inspector_event_owner_guards_focus_ime_and_failed_publication(){
     let mut stale=InspectorController::begin(window,&mut animation,BindingField::X).unwrap();
     stale.key(&event(window,11,"4"),&mut animation,&owner,&mut slot).unwrap();
     animation.catalog_epoch.invalidate();assert!(stale.key(&event(window,25,""),&mut animation,&owner,&mut slot).is_err());assert!(stale.session.is_none());
+    let mut stale=InspectorController::begin(window,&mut animation,BindingField::X).unwrap();
+    stale.key(&event(window,11,"4"),&mut animation,&owner,&mut slot).unwrap();animation.catalog_epoch.invalidate();
+    assert!(stale.blur(PickerBlur::Field,PickerFocus::Unknown,&mut animation,&owner,&mut slot).is_err());assert!(stale.session.is_none());
     let mut ctrl=InspectorController::begin(window,&mut animation,BindingField::X).unwrap();
     assert_eq!(ctrl.key(&event(other,10,"8"),&mut animation,&owner,&mut slot).unwrap(),InspectorDispatch::Ignored);
     assert_eq!(ctrl.key(&event(window,29,""),&mut animation,&owner,&mut slot).unwrap(),InspectorDispatch::Editing);
