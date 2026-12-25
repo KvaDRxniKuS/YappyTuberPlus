@@ -197,6 +197,31 @@ impl InspectorController {
         if destination!=PickerFocus::Outside{return Ok(InspectorDispatch::Editing);}
         self.session=None;if let Some(stage)=stage {animation.publish_staged(&stage,owner,slot)?;Ok(InspectorDispatch::Closed{published:true})}else{Ok(InspectorDispatch::Closed{published:false})}
     }
+    /// Dispatch a key to the popup search, never to the main scalar field.
+    /// Search and field are closed only after a guarded choice is resolved.
+    fn search_key(&mut self,event:&Event,search:&mut native_window_rig_demo::text::TextField,animation:&mut ProjectAnimation,owner:&WindowView,slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>)->Result<InspectorDispatch,String>{
+        if event.window_id!=self.owner||owner.id!=self.owner{return Ok(InspectorDispatch::Ignored);}
+        let Some(session)=self.session.as_mut() else{return Ok(InspectorDispatch::Ignored);};
+        let result=animation.inspector_search_key(session,search,event);
+        let result=match result {Ok(value)=>value,Err(error)=>{
+            let current=session.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).is_ok();
+            if !current {self.session=None;}return Err(error);
+        }};
+        match result {
+            InspectorSearchResult::Ignored=>Ok(InspectorDispatch::Ignored),InspectorSearchResult::Updated=>Ok(InspectorDispatch::Editing),
+            InspectorSearchResult::ClosePopup=>{session.picker.close();search.blur();Ok(InspectorDispatch::Editing)},
+            InspectorSearchResult::Confirmed(stage)=>{self.session=None;search.blur();if let Some(stage)=stage {animation.publish_staged(&stage,owner,slot)?;Ok(InspectorDispatch::Closed{published:true})}else{Ok(InspectorDispatch::Closed{published:false})}},
+        }
+    }
+    fn category(&mut self,index:usize,search:&native_window_rig_demo::text::TextField,animation:&mut ProjectAnimation,owner:&WindowView)->Result<InspectorDispatch,String>{
+        use native_window_rig_demo::parameter_search::Category;
+        if owner.id!=self.owner{return Ok(InspectorDispatch::Ignored);}
+        let category=match index {0=>None,1=>Some(Category::Modules),2=>Some(Category::Locals),3=>Some(Category::Globals),_=>return Err("invalid inspector category".into())};
+        let Some(session)=self.session.as_mut() else{return Ok(InspectorDispatch::Ignored);};
+        if search.composition().is_some(){return Err("inspector composition pending".into());}
+        let result=session.picker.set_category(category,animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch);
+        if let Err(error)=result {self.session=None;return Err(error);}Ok(InspectorDispatch::Editing)
+    }
     /// Resolve a confirmed pointer choice; caller must first verify capture,
     /// current geometry and the window-local choice index. Stale catalog and
     /// selection are checked again while staging and immediately at publish.

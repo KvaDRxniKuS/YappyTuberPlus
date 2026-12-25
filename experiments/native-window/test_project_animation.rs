@@ -226,6 +226,15 @@ fn inspector_event_owner_guards_focus_ime_and_failed_publication(){
     control.key(&event(window,29,""),&mut animation,&owner,&mut slot).unwrap();control.key(&event(window,10,"4"),&mut animation,&owner,&mut slot).unwrap();
     assert_eq!(control.key(&event(window,26,""),&mut animation,&owner,&mut slot).unwrap(),InspectorDispatch::Closed{published:false});
     pointer.cancel();assert_eq!(animation.editor_draft.as_ref().unwrap().raw(),&raw);assert_eq!(unsafe{test_rust_commit_count()},0);
+    let mut search_owner=InspectorController::begin(window,&mut animation,BindingField::X).unwrap();
+    let mut search=native_window_rig_demo::text::TextField::new("");search.focus();
+    assert_eq!(search_owner.search_key(&event(other,10,"x"),&mut search,&mut animation,&owner,&mut slot).unwrap(),InspectorDispatch::Ignored);assert_eq!(search.text(),"");
+    assert_eq!(search_owner.search_key(&event(window,11,"я"),&mut search,&mut animation,&owner,&mut slot).unwrap(),InspectorDispatch::Editing);
+    assert!(search_owner.category(1,&search,&mut animation,&owner).is_err());assert!(search_owner.search_key(&event(window,25,""),&mut search,&mut animation,&owner,&mut slot).is_err());
+    search_owner.search_key(&event(window,11,""),&mut search,&mut animation,&owner,&mut slot).unwrap();
+    assert_eq!(search_owner.category(1,&search,&mut animation,&owner).unwrap(),InspectorDispatch::Editing);
+    assert!(search_owner.category(4,&search,&mut animation,&owner).is_err());assert!(search_owner.session.is_some());
+    animation.catalog_epoch.invalidate();assert!(search_owner.search_key(&event(window,10,"x"),&mut search,&mut animation,&owner,&mut slot).is_err());assert!(search_owner.session.is_none());
     // Stale selection/catalog must close even while IME composition is active.
     let mut stale=InspectorController::begin(window,&mut animation,BindingField::X).unwrap();
     stale.key(&event(window,11,"4"),&mut animation,&owner,&mut slot).unwrap();
