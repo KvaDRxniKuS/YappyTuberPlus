@@ -17,6 +17,11 @@ asynchronous GPU errors; it may select any available backend/adapter. The DLLs
 and license files must remain alongside the test executable. This unsigned test
 is not a malware-safety verdict; do not bypass Windows security warnings.
 
+For a combined DX12 inspector-layer check, run TEST-INSPECTOR-GPU-LAYERS.bat
+from the extracted archive. It runs the text test and the scoped transaction
+test; the latter deliberately injects one scoped validation error. No project
+is read or modified.
+
 Optional offscreen text and popup layer diagnostic (run separately):
 
   test-text-layers-gpu.exe
