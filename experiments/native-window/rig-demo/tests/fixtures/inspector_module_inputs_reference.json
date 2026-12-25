@@ -227,6 +227,51 @@
     ]
   },
   {
+    "label": "external-labels",
+    "modules": [
+      {
+        "type": "external",
+        "name": "bridge",
+        "config": {
+          "source": {
+            "transport": "ws",
+            "mapping": [
+              {
+                "input": "long_label",
+                "path": "$.a",
+                "label": "  Очень длинная подпись награды для канала  "
+              },
+              {
+                "input": "astral",
+                "path": "$.b",
+                "label": "1234567890123456789012😀x"
+              },
+              {
+                "input": "fallback",
+                "path": "$.c",
+                "label": "  "
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "items": [
+      {
+        "name": "bridge.long_label",
+        "note": "Очень длинная подпись на"
+      },
+      {
+        "name": "bridge.astral",
+        "note": "1234567890123456789012😀"
+      },
+      {
+        "name": "bridge.fallback",
+        "note": "fallback"
+      }
+    ]
+  },
+  {
     "label": "twitch-fallback",
     "modules": [
       {

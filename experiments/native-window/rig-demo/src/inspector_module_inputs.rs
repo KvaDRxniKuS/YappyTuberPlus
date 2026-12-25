@@ -29,6 +29,18 @@ fn external_input_name(raw:&str)->Result<String,String>{
     let prefixed=if name.as_bytes()[0].is_ascii_digit(){format!("v_{name}")}else{name.to_owned()};
     Ok(prefixed.chars().take(24).collect())
 }
+// JavaScript slice uses UTF-16 code units. Rust strings cannot represent an
+// unpaired surrogate; fail closed when a 24-unit boundary cuts a pair.
+fn external_label(raw:&str)->Result<&str,String>{
+    let raw=trim(raw);let mut units=0;
+    for (index,ch) in raw.char_indices(){
+        if units==24{return Ok(&raw[..index]);}
+        let next=units+ch.len_utf16();
+        if next>24{return Err("Twitch label truncation splits surrogate pair".into());}
+        units=next;
+    }
+    Ok(raw)
+}
 fn physics_identifier(s:&str)->bool{let mut b=s.bytes();b.next().is_some_and(|c|c.is_ascii_alphabetic()||c==b'_')&&b.all(|c|c.is_ascii_alphanumeric()||c==b'_')}
 fn definitions(raw:&str)->Result<Vec<(String,String)>,String>{
     let v:Value=serde_json::from_str(raw).map_err(|_|"module definition JSON")?;
@@ -68,7 +80,7 @@ pub fn enumerate(modules:&[Value])->Result<ModuleInputs,String>{
                 for row in mapping {let input=external_input_name(row.get("input").and_then(Value::as_str).ok_or("unsupported Twitch input")?)?;
                     let path=trim(row.get("path").and_then(Value::as_str).ok_or("unsupported Twitch path")?);if input.is_empty()||path.is_empty(){continue;}
                     if !names.insert(input.clone()){continue;}
-                    let label=match row.get("label").and_then(Value::as_str).map(trim).filter(|s|!s.is_empty()){Some(s) if s.encode_utf16().count()<=24=>s,Some(_)=>return Err("Twitch label requires truncation".into()),None=>input.as_str()};
+                    let label=match row.get("label").and_then(Value::as_str).map(trim).filter(|s|!s.is_empty()){Some(s)=>external_label(s)?,None=>input.as_str()};
                     inputs.push((input.clone(),label.into()));
                 }
                 if inputs.is_empty(){inputs.extend(external_def(kind)?);}
@@ -123,6 +135,11 @@ pub fn enumerate(modules:&[Value])->Result<ModuleInputs,String>{
  #[test] fn limited_inputs_match_actual_webview(){
     let fixture:Vec<Value>=serde_json::from_str(include_str!("../tests/fixtures/inspector_module_inputs_reference.json")).unwrap();
     for case in fixture {let modules=case["modules"].as_array().unwrap();let actual=enumerate(modules).unwrap();assert!(actual.unsupported.is_empty());let values:Vec<_>=actual.items.iter().map(|item|serde_json::json!({"name":item.name,"note":item.note})).collect();assert_eq!(Value::Array(values),case["items"],"{}",case["label"]);}
+ }
+ #[test] fn external_labels_use_utf16_and_reject_split_surrogates(){
+    assert_eq!(external_label("  123456789012345678901234more ").unwrap(),"123456789012345678901234");
+    assert_eq!(external_label("1234567890123456789012😀x").unwrap(),"1234567890123456789012😀");
+    assert!(external_label("12345678901234567890123😀x").is_err());
  }
  #[test] fn incomplete_and_unnormalized_inputs_are_explicit(){
     let mut project=vec![serde_json::json!({"type":"mouse","name":"mouse","enabled":false,"disabledInputs":["x"],"config":{}}),serde_json::json!({"type":"unknown","name":"manual","config":{}})];let got=enumerate(&project).unwrap();assert_eq!(got.unsupported,["manual (unknown)"]);assert!(got.items.iter().any(|i|i.name=="mouse.x"));
