@@ -41,6 +41,7 @@ impl InspectorEdit {
         }
         let mut text=TextField::new(display);text.focus();Ok(Self{revision,id:id.into(),field,checkpoint:draft.checkpoint(),text,finished:false})
     }
+    pub fn field(&self)->BindingField{self.field}
     pub fn text(&self)->&TextField{&self.text}
     /// TextField is an editing buffer only; even a committed IME text event is
     /// not an inspector confirmation and cannot alter the draft.

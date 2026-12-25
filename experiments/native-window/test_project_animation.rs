@@ -51,6 +51,10 @@ fn application_editor_publication_handles_success_and_gpu_commit_failure(){
     // Composition keeps Enter pending; committed text only stages, never writes.
     let event=|kind:i32,text:&str|{let mut e=Event::default();e.kind=kind;e.text[..text.len()].copy_from_slice(text.as_bytes());e};
     let mut keyboard=animation.begin_inspector(BindingField::X).unwrap();
+    let frame=inspector_view_frame(&animation,rect(0.,0.,300.,180.),rect(0.,0.,800.,600.),0.,0,Some((native_ui_core::inspector_grid::BaseField::X,&keyboard)),true,0,"").unwrap();
+    assert!(frame.layout.popup.is_some()&&!frame.paint.base.is_empty()&&!frame.paint.overlay.is_empty());
+    assert!(frame.paint.base_text.iter().any(|s|s.text=="0"));assert!(frame.paint.popup_text.iter().any(|s|s.text=="cursor.x"));assert!(frame.omitted_modules.is_empty());
+    assert!(inspector_view_frame(&animation,rect(0.,0.,300.,180.),rect(0.,0.,800.,600.),0.,0,Some((native_ui_core::inspector_grid::BaseField::Y,&keyboard)),true,0,"").is_err());
     assert!(matches!(animation.inspector_key(&mut keyboard,&event(29,"")),Ok(InspectorKeyResult::Updated)));
     assert!(matches!(animation.inspector_key(&mut keyboard,&event(11,"2")),Ok(InspectorKeyResult::Updated)));
     assert!(animation.inspector_key(&mut keyboard,&event(25,"")).is_err());
@@ -235,6 +239,8 @@ fn inspector_event_owner_guards_focus_ime_and_failed_publication(){
     assert_eq!(search_owner.category(1,&search,&mut animation,&owner).unwrap(),InspectorDispatch::Editing);
     assert!(search_owner.category(4,&search,&mut animation,&owner).is_err());assert!(search_owner.session.is_some());
     animation.catalog_epoch.invalidate();assert!(search_owner.search_key(&event(window,10,"x"),&mut search,&mut animation,&owner,&mut slot).is_err());assert!(search_owner.session.is_none());
+    let mut search_owner=InspectorController::begin(window,&mut animation,BindingField::X).unwrap();search.preedit("я",0,1);animation.catalog_epoch.invalidate();
+    assert!(search_owner.category(1,&search,&mut animation,&owner).is_err());assert!(search_owner.session.is_none());search.preedit("",0,0);
     // Stale selection/catalog must close even while IME composition is active.
     let mut stale=InspectorController::begin(window,&mut animation,BindingField::X).unwrap();
     stale.key(&event(window,11,"4"),&mut animation,&owner,&mut slot).unwrap();

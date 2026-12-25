@@ -218,6 +218,7 @@ impl InspectorController {
         if owner.id!=self.owner{return Ok(InspectorDispatch::Ignored);}
         let category=match index {0=>None,1=>Some(Category::Modules),2=>Some(Category::Locals),3=>Some(Category::Globals),_=>return Err("invalid inspector category".into())};
         let Some(session)=self.session.as_mut() else{return Ok(InspectorDispatch::Ignored);};
+        if let Err(error)=session.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch){self.session=None;return Err(error);}
         if search.composition().is_some(){return Err("inspector composition pending".into());}
         let result=session.picker.set_category(category,animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch);
         if let Err(error)=result {self.session=None;return Err(error);}Ok(InspectorDispatch::Editing)
@@ -236,6 +237,38 @@ impl InspectorController {
         self.session=None;if let Some(stage)=stage {animation.publish_staged(&stage,owner,slot)?;Ok(InspectorDispatch::Closed{published:true})}else{Ok(InspectorDispatch::Closed{published:false})}
     }
     fn cancel(&mut self){self.session=None;}
+}
+/// Build a consistent paint/hit-test snapshot from the currently selected
+/// project's exact values and the guarded picker. This does not draw or route
+/// events; the caller must keep geometry and generation paired for a frame.
+#[cfg(surface)]
+#[allow(dead_code)]
+struct InspectorViewFrame {layout:native_ui_core::inspector_interaction::InspectorLayout,paint:native_ui_core::inspector_paint::Frame,omitted_modules:Vec<String>}
+#[cfg(surface)]
+#[allow(dead_code)]
+fn inspector_view_frame(animation:&ProjectAnimation,viewport:Rect,window:Rect,grid_scroll:f32,popup_scroll:usize,active:Option<(native_ui_core::inspector_grid::BaseField,&ProjectInspectorSession)>,popup:bool,category:usize,search:&str)->Result<InspectorViewFrame,String>{
+    use native_ui_core::inspector_grid::BaseField as F;
+    use native_window_rig_demo::project_properties::BindingField as B;
+    let selected=animation.playback.selected_id().ok_or("no selected object")?;
+    let mut values=native_window_rig_demo::project_properties::inspector_base_snapshot(animation.playback.inspection().raw(),selected)?;
+    let mut choices=Vec::new();let mut selected_choice=None;let mut omitted_modules=Vec::new();
+    if let Some((field,session))=active {
+        let binding=match field {F::X=>B::X,F::Y=>B::Y,F::Rotation=>B::Rotation,F::SizeX=>B::SizeX,F::SizeY=>B::SizeY,F::Layer=>B::Layer,F::SkewX=>B::SkewX,F::SkewY=>B::SkewY,F::Opacity=>B::Opacity};
+        if binding!=session.edit.field(){return Err("inspector frame field mismatch".into());}
+        let index=F::ALL.iter().position(|f|*f==field).ok_or("unknown inspector field")?;
+        values[index]=Some(session.edit.text().display());
+        let found=session.picker.choices(animation.playback.inspection(),animation.project_revision,Some(selected),&animation.catalog_epoch)?;
+        choices=found.into_iter().map(|item|item.name.clone()).collect();
+        if !choices.is_empty(){selected_choice=Some(session.picker.active(animation.playback.inspection(),animation.project_revision,Some(selected),&animation.catalog_epoch)?);}
+        omitted_modules=session.picker.omitted_modules().to_vec();
+    } else if popup {return Err("popup without inspector session".into());}
+    let popup_input=if popup {active.map(|(field,_)|(field,choices.len(),popup_scroll))}else{None};
+    let layout=native_ui_core::inspector_interaction::InspectorLayout::new(viewport,window,grid_scroll,12.,popup_input).ok_or("invalid inspector layout")?;
+    let display:Vec<&str>=values.iter().map(|v|v.as_deref().unwrap_or("—")).collect();
+    let values:[&str;9]=display.try_into().map_err(|_|"invalid inspector values")?;
+    let names:Vec<&str>=choices.iter().map(String::as_str).collect();
+    let paint=native_ui_core::inspector_paint::frame(window,&layout,values,active.map(|(field,_)|field),&names,selected_choice,category,search).map_err(|e|format!("inspector paint: {e:?}"))?;
+    Ok(InspectorViewFrame{layout,paint,omitted_modules})
 }
 /// Pointer bridge kept off the live event loop until focus/IME and popup
 /// search are wired together. Generation must change on any layout, selection,
