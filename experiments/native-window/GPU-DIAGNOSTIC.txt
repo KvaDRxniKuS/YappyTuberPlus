@@ -60,3 +60,7 @@ publication or recovery.
 Pinned wgpu-native 29 does NOT support WGPUErrorFilter_Internal, even though
 the header declares it. That filter must not be used: it aborts the process.
 Only Validation and OutOfMemory scopes are used by this diagnostic.
+
+The scoped staging diagnostic also injects an error inside the diagnostic
+staging wrapper. Success includes "Injected GPU staging validation is rejected: OK". This is still not enabled
+in the application and does not handle GPU completion or later device loss.

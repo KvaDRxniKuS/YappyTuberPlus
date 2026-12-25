@@ -65,6 +65,10 @@ static StagedProjectGpu *stage_project_gpu(Gpu *const *windows,uint32_t window_c
     p->vertices=wgpuDeviceCreateBuffer(g->device,&bd);if(!p->vertices)goto fail;wgpuQueueWriteBuffer(g->queue,p->vertices,0,points,(size_t)point_count*32);
 #ifdef PROJECT_TEST_FAILURES
     if(project_test_fail_stage==3)goto fail;
+#ifdef NATIVE_GPU_SCOPED_STAGE
+    /* A real validation error created inside the scoped staging operation. */
+    if(project_test_fail_stage==5){WGPUBufferDescriptor bad=WGPU_BUFFER_DESCRIPTOR_INIT;bad.size=4;bad.usage=0;WGPUBuffer invalid=wgpuDeviceCreateBuffer(g->device,&bad);if(invalid)wgpuBufferRelease(invalid);}
+#endif
 #endif
     for(uint32_t i=0;i<window_count;i++){
         Gpu *w=windows[i];StagedProjectWindow *slot=&p->windows[i];slot->gpu=w;slot->revision=w->project_revision;slot->before_groups=w->project_groups;slot->before_draws=w->project_draws;slot->before_order=w->project_order;

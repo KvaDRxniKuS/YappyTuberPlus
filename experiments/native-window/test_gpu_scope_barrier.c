@@ -32,7 +32,7 @@ int main(void){
     reset_fake(0,1);assert(native_scope_begin(&reusable,d));assert(native_scope_finish(&reusable,i,d,10)==NATIVE_SCOPE_CLEAN);
     reset_fake(2,1);assert(native_scope_begin(&failed,d));assert(native_scope_finish(&failed,i,d,10)==NATIVE_SCOPE_FAILED);assert(!native_scope_begin(&failed,d));
     reset_fake(3,1);assert(native_scope_begin(&unexpected,d));assert(native_scope_finish(&unexpected,i,d,10)==NATIVE_SCOPE_FAILED);assert(!native_scope_begin(&unexpected,d));
-    reset_fake(0,0);assert(native_scope_begin(&timeout,d));assert(native_scope_finish(&timeout,i,d,0)==NATIVE_SCOPE_TIMEOUT);assert(!native_scope_begin(&timeout,d));
+    reset_fake(0,0);assert(native_scope_begin(&timeout,d));assert(native_scope_finish(&timeout,i,d,1)==NATIVE_SCOPE_TIMEOUT);assert(!native_scope_begin(&timeout,d));
     deliver=1;fake_process_events(i);assert(!native_scope_begin(&timeout,d)); /* late callbacks cannot resurrect it */
     assert(native_scope_finish(&timeout,i,d,0)==NATIVE_SCOPE_BUSY);
     SDL_Quit();puts("GPU scope barrier fake callback test: OK");return 0;

@@ -50,7 +50,7 @@ int main(int argc,char **argv){
 #else
  wgpuAdapterRequestDevice(adapter,NULL,(WGPURequestDeviceCallbackInfo){.callback=test_device_cb,.userdata1=&dev});assert(dev);
 #endif
- SharedGpu shared={0};Gpu g={0};g.shared=&shared;g.device=dev;g.queue=wgpuDeviceGetQueue(dev);g.format=WGPUTextureFormat_RGBA8Unorm;
+ SharedGpu shared={0};Gpu g={0};g.shared=&shared;g.instance=instance;g.device=dev;g.queue=wgpuDeviceGetQueue(dev);g.format=WGPUTextureFormat_RGBA8Unorm;
  assert(make_pipeline(&g));g.width=64;g.height=1;g.scene_clip_enabled=1;g.scene_first=3;g.scene_x=0;g.scene_y=0;g.scene_w=48;g.scene_h=1;
  float ui[3*8]={0};assert(upload(&g,ui,3));
  uint8_t red[4]={255,0,0,255},green[4]={0,255,0,128},mask[8]={255,255,255,255,0,0,0,0},empty_mask[8]={0};ProjectImageInput inputs[3]={{red,1,1},{green,1,1},{animated?empty_mask:mask,2,1}};ProjectDraw draws[2]={{0,3,0,0},{3,3,1,2}};
@@ -95,7 +95,7 @@ int main(int argc,char **argv){
  if(argc==1){
   /* Two independent per-window bind group sets on one real GPU device.
    * Exercise abort, stale frame rejection, successful publish and readback. */
-  Gpu g2={0};g2.shared=&shared;g2.device=dev;g2.queue=g.queue;g2.format=g.format;
+  Gpu g2={0};g2.shared=&shared;g2.instance=instance;g2.device=dev;g2.queue=g.queue;g2.format=g.format;
   assert(make_pipeline(&g2));g2.width=64;g2.height=1;g2.scene_clip_enabled=1;g2.scene_first=3;g2.scene_x=0;g2.scene_y=0;g2.scene_w=48;g2.scene_h=1;
   assert(upload(&g2,ui,3));assert(surface_project(&g2,inputs,3,1,draws,2));
   void *surfaces[2]={&g,&g2};uint32_t order[2]={0,1};
@@ -151,6 +151,18 @@ int main(int argc,char **argv){
   assert(shared.project_images==scope_images&&g.project_groups==scope_g&&g2.project_groups==scope_g2&&shared.project_revision==3);
   assert(native_scope_begin(&diagnostic_barrier,dev));assert(native_scope_finish(&diagnostic_barrier,instance,dev,2000)==NATIVE_SCOPE_CLEAN);
   fprintf(stderr,"Two-scope two-view GPU staging barrier: OK\n");
+#ifdef NATIVE_GPU_SCOPED_STAGE
+  /* Unlike the external-scope test above, inject inside the actual diagnostic
+   * stage operation. Its wrapper must discard the candidate on scope error. */
+  scope_images=shared.project_images;scope_g=g.project_groups;scope_g2=g2.project_groups;
+  project_test_fail_stage=5;
+  assert(!surface_stage_project(surfaces,2,inputs,3,draws,order,2,all+3*8,6,5,5));
+  project_test_fail_stage=0;
+  assert(native_gpu_fault_read(&observed_fault)==NATIVE_GPU_HEALTHY);
+  assert(shared.project_images==scope_images&&g.project_groups==scope_g&&g2.project_groups==scope_g2&&shared.project_revision==3);
+  candidate=surface_stage_project(surfaces,2,inputs,3,draws,order,2,all+3*8,6,5,5);assert(candidate);surface_abort_staged_project(candidate);
+  fprintf(stderr,"Injected GPU staging validation is rejected: OK\n");
+#endif
 #endif
 #ifdef NATIVE_GPU_FAULT_DIAGNOSTIC
   /* Stage against two real GPU views, then trigger a real validation callback

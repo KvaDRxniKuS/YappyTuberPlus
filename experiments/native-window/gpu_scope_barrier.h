@@ -41,12 +41,13 @@ static NativeScopeOutcome native_scope_finish(NativeScopeBarrier *b,WGPUInstance
         info.mode=WGPUCallbackMode_AllowProcessEvents;info.callback=native_scope_result;info.userdata1=&b->slots[i];
         (void)wgpuDevicePopErrorScope(device,info);
     }
-    Uint64 start=SDL_GetTicks64();int done=0;
-    do {
+    Uint64 start=SDL_GetTicks64();
+    int done=SDL_AtomicGet(&b->slots[0].done)&&SDL_AtomicGet(&b->slots[1].done);
+    while(!done && SDL_GetTicks64()-start<timeout_ms) {
         wgpuDevicePoll(device,0,NULL);wgpuInstanceProcessEvents(instance);
         done=SDL_AtomicGet(&b->slots[0].done)&&SDL_AtomicGet(&b->slots[1].done);
-        if(done)break;SDL_Delay(1);
-    } while(SDL_GetTicks64()-start<timeout_ms);
+        if(!done)SDL_Delay(1);
+    }
     if(!done){b->poisoned=1;b->active=0;return NATIVE_SCOPE_TIMEOUT;}
     int captured=0;
     for(int i=0;i<2;i++){

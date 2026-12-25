@@ -605,11 +605,26 @@ int surface_project_masks(void *ctx,const ProjectMaskUpdate *updates,uint32_t co
     s->project_mask_revision=revision;return 1;
 }
 #include "project_gpu_stage.h"
+#ifdef NATIVE_GPU_SCOPED_STAGE
+/* Diagnostic only: process-lifetime callback state. Scope completion is not a
+ * GPU completion fence and does not rule out later faults or device loss. */
+#include "gpu_scope_barrier.h"
+static NativeScopeBarrier diagnostic_stage_barrier;
+#endif
 /* Host adapter. The host owns window and borrowed array lifetimes; staging
  * must be aborted before any participating surface is destroyed. */
 void *surface_stage_project(void *const *contexts,uint32_t n,const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const float *points,uint32_t point_count,uint64_t revision,uint64_t frame_revision) {
     if(!contexts||!n||n>64)return NULL;Gpu *surfaces[64];for(uint32_t i=0;i<n;i++)surfaces[i]=(Gpu*)contexts[i];
+#ifdef NATIVE_GPU_SCOPED_STAGE
+    Gpu *first=surfaces[0];if(!first||!first->device||!first->instance)return NULL;
+    if(!native_scope_begin(&diagnostic_stage_barrier,first->device))return NULL;
+    StagedProjectGpu *candidate=stage_project_gpu(surfaces,n,images,image_count,draws,order,draw_count,points,point_count,revision,frame_revision);
+    NativeScopeOutcome outcome=native_scope_finish(&diagnostic_stage_barrier,first->instance,first->device,2000);
+    if(outcome!=NATIVE_SCOPE_CLEAN){discard_staged_project(candidate);return NULL;}
+    return candidate;
+#else
     return stage_project_gpu(surfaces,n,images,image_count,draws,order,draw_count,points,point_count,revision,frame_revision);
+#endif
 }
 int surface_commit_staged_project(void *candidate){return commit_staged_project((StagedProjectGpu*)candidate);}
 void surface_abort_staged_project(void *candidate){discard_staged_project((StagedProjectGpu*)candidate);}
