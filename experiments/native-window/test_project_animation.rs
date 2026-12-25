@@ -290,3 +290,37 @@ fn inspector_event_owner_guards_focus_ime_and_failed_publication(){
     let undo=animation.stage_history(true).unwrap().unwrap();animation.publish_history(&undo,&owner,&mut slot).unwrap();assert_eq!(animation.editor_draft.as_ref().unwrap().raw(),&raw);
     unsafe{host_forget_project_gpu()};drop(animation);
 }
+
+#[test]
+fn coordinator_numeric_commit_undo_and_gpu_failure_across_windows(){
+    use inspector_coordinator::{InspectorCoordinator,Outcome};
+    assert_eq!(unsafe{test_rust_host_start()},1);let _host=Host;let window=unsafe{test_rust_selected_id()};let other=unsafe{test_rust_host_add()};
+    let owner=WindowView::new(window,Rc::new(std::cell::RefCell::new(native_window_rig_demo::text::TextField::new(""))));
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut object=raw["objects"][0].clone();object.as_object_mut().unwrap().remove("artMesh");object["base"]["x"]=0.into();object["script"]="y = time".into();raw["objects"]=serde_json::json!([object]);
+    let bytes=serde_json::to_vec(&raw).unwrap();let inspection=native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&inspection).unwrap());
+    let mut playback=ProjectPlayback::new(scene.clone(),inspection).unwrap();assert!(playback.preview_visibility().select_index(0));let frame=playback.prepare(0.,Default::default()).unwrap();
+    PROJECT_REVISION.with(|revision|revision.set(61));let mut slot=Some((61,scene));
+    let mut animation=ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone:None,trackers:vec![],mouse:None,twitch:None,diagnostic_sample:None,costs:Default::default(),project_revision:61,project_path:std::path::PathBuf::new(),host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,selection_history:None,published_gpu:None};
+    let vp=rect(0.,0.,300.,180.);let win=rect(0.,0.,800.,600.);let mut ui=InspectorCoordinator::new(window).unwrap();
+    let e=|window_id:u32,kind:i32,text:&str|{let mut e=Event::default();e.window_id=window_id;e.kind=kind;e.x=10;e.y=40;e.text[..text.len()].copy_from_slice(text.as_bytes());e};
+    let small=rect(0.,0.,300.,60.);
+    ui.event(&e(window,3,""),&mut animation,&owner,&mut slot,small,win).unwrap();ui.event(&e(window,5,""),&mut animation,&owner,&mut slot,small,win).unwrap();
+    assert!(ui.frame(&animation,small,win).unwrap().layout.popup.is_some());
+    let mut wheel=e(window,24,"");wheel.x=1;wheel.y=50;wheel.start=-10;
+    assert_eq!(ui.event(&wheel,&mut animation,&owner,&mut slot,small,win).unwrap(),Outcome::Consumed);
+    assert!(ui.frame(&animation,small,win).unwrap().layout.popup.is_none());
+    assert_eq!(ui.event(&e(window,26,""),&mut animation,&owner,&mut slot,small,win).unwrap(),Outcome::Closed{published:false});
+    let mut ui=InspectorCoordinator::new(window).unwrap();
+    assert_eq!(ui.event(&e(other,3,""),&mut animation,&owner,&mut slot,vp,win).unwrap(),Outcome::Ignored);
+    ui.event(&e(window,3,""),&mut animation,&owner,&mut slot,vp,win).unwrap();ui.event(&e(window,5,""),&mut animation,&owner,&mut slot,vp,win).unwrap();
+    ui.event(&e(window,29,""),&mut animation,&owner,&mut slot,vp,win).unwrap();ui.event(&e(window,10,"9"),&mut animation,&owner,&mut slot,vp,win).unwrap();
+    assert_eq!(ui.event(&e(window,25,""),&mut animation,&owner,&mut slot,vp,win).unwrap(),Outcome::Closed{published:true});
+    assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],9.);assert_eq!(unsafe{test_rust_commit_count()},1);
+    let undo=animation.stage_history(true).unwrap().unwrap();animation.publish_history(&undo,&owner,&mut slot).unwrap();assert_eq!(animation.editor_draft.as_ref().unwrap().raw(),&raw);
+    ui.event(&e(window,3,""),&mut animation,&owner,&mut slot,vp,win).unwrap();ui.event(&e(window,5,""),&mut animation,&owner,&mut slot,vp,win).unwrap();
+    ui.event(&e(window,29,""),&mut animation,&owner,&mut slot,vp,win).unwrap();ui.event(&e(window,10,"8"),&mut animation,&owner,&mut slot,vp,win).unwrap();
+    unsafe{test_rust_commit_fail(1)};assert!(ui.event(&e(window,25,""),&mut animation,&owner,&mut slot,vp,win).is_err());unsafe{test_rust_commit_fail(0)};
+    assert_eq!(animation.editor_draft.as_ref().unwrap().raw(),&raw);assert_eq!(unsafe{test_rust_commit_count()},2);assert_eq!(unsafe{test_rust_active_valid()},1);
+    unsafe{host_forget_project_gpu()};drop(animation);
+}

@@ -39,6 +39,25 @@ impl InspectorCoordinator {
                 }
             }
         }
+        if e.kind==24 {
+            let frame=match self.frame(animation,viewport,window){Ok(frame)=>frame,Err(error)=>{self.cancel();self.invalidate()?;return Err(error);}};
+            let x=e.x as f32;let y=e.y as f32;
+            if let Some(p)=&frame.layout.popup {if p.list.contains(x,y){
+                let delta=(e.start as i64).saturating_mul(3);self.popup_scroll=(self.popup_scroll as i64).saturating_sub(delta).clamp(0,p.max_scroll.min(i64::MAX as usize) as i64) as usize;
+                self.pointer.capture.cancel();self.pointer.pressed_source=None;self.invalidate()?;return Ok(Outcome::Consumed);
+            }}
+            if viewport.contains(x,y){
+                if self.search.composition().is_some(){return Err("inspector composition pending".into());}
+                self.grid_scroll=(self.grid_scroll-(e.start as f32)*30.).clamp(0.,frame.layout.grid.max_scroll);
+                self.pointer.capture.cancel();self.pointer.pressed_source=None;
+                if self.popup && self.frame(animation,viewport,window)?.layout.popup.is_none(){
+                    self.popup=false;self.search.blur();self.focus=Focus::Field;
+                    if let Some((_,controller))=&mut self.pointer.session {if let Some(session)=&mut controller.session{session.picker.close();}}
+                }
+                self.invalidate()?;return Ok(Outcome::Consumed);
+            }
+            return Ok(Outcome::Ignored);
+        }
         if !matches!(e.kind,3|5){return Ok(Outcome::Ignored);}
         let frame=match self.frame(animation,viewport,window){Ok(frame)=>frame,Err(error)=>{self.cancel();self.invalidate()?;return Err(error);}};
         let target=frame.layout.hit(e.x as f32,e.y as f32);
