@@ -7,6 +7,7 @@ on:
       - 'experiments/native-window/**'
       - 'src/engine/baseBindings.ts'
       - 'src/engine/scalarValue.ts'
+      - 'src/components/ParamPicker.tsx'
       - 'src/engine/history.ts'
       - 'src/engine/retainedSize.ts'
       - 'src/engine/scripts.ts'

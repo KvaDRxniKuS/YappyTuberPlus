@@ -19,6 +19,27 @@ try {
       .replaceAll('"./scripts"','"./scripts.mjs"').replaceAll('"./scriptNames"','"./scriptNames.mjs"').replaceAll('"./visibility"','"./visibility.mjs"');
     await writeFile(path.join(temp,`${name}.mjs`),js);
   }
+  // Extract ParamPicker's actual local placement function from the TSX AST.
+  // The synthetic input implements only getBoundingClientRect; no DOM, user
+  // project or app code is evaluated. Geometry remains in CSS logical pixels.
+  const pickerSource=await readFile(path.join(root,'src/components/ParamPicker.tsx'),'utf8');
+  const pickerAst=ts.createSourceFile('ParamPicker.tsx',pickerSource,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+  let placeExpression;function findPlace(node){if(ts.isVariableDeclaration(node)&&node.name.getText(pickerAst)==='place'&&node.initializer&&ts.isArrowFunction(node.initializer))placeExpression=node.initializer.getText(pickerAst);ts.forEachChild(node,findPlace);}findPlace(pickerAst);
+  if(!placeExpression)throw new Error('ParamPicker placement function not found');
+  const place=new Function('input','innerWidth','innerHeight','setRect',`return (${placeExpression})();`);
+  const popupCases=[
+    {viewport:[800,600],anchor:{left:100,top:100,width:120,height:26}},
+    {viewport:[800,600],anchor:{left:700,top:500,width:120,height:26}},
+    {viewport:[800,600],anchor:{left:200,top:244,width:400,height:26}},
+    {viewport:[800,600],anchor:{left:200,top:243,width:400,height:26}},
+    {viewport:[400,240],anchor:{left:350,top:100,width:150,height:26}},
+    {viewport:[100,120],anchor:{left:-50,top:80,width:60,height:26}},
+    {viewport:[1200,800],anchor:{left:30,top:200,width:2000,height:26}},
+    {viewport:[17,40],anchor:{left:1,top:5,width:2,height:26}},
+  ];
+  const popupText=popupCases.map(test=>{const r={...test.anchor,bottom:test.anchor.top+test.anchor.height};let placed=null;place({current:{getBoundingClientRect:()=>r}},...test.viewport,v=>{placed=v;});if(!placed)throw new Error('placement missing');return [...test.viewport,r.left,r.top,r.width,r.height,placed.left,placed.top,placed.width].join('\t');}).join('\n')+'\n';
+  const popupTarget=path.join(root,'crates/native-ui-core/tests/fixtures/inspector_popup_reference.tsv');
+  if(process.argv.includes('--check')){if((await readFile(popupTarget,'utf8')).replaceAll('\r\n','\n')!==popupText)throw new Error('ParamPicker popup reference differs');}else{await mkdir(path.dirname(popupTarget),{recursive:true});await writeFile(popupTarget,popupText);}
   // History uses the actual WebView implementation and retained-size code.
   // assetIdOf is irrelevant here: none of these snapshots contains assets or
   // calls assetIds, so its import is replaced with an inert local stub.
