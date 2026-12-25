@@ -24,6 +24,23 @@ impl Picker {
         if !self.open{self.show();return Ok(());}let len=self.choices()?.len();self.navigating=true;
         self.active=if down{self.active.saturating_add(1).min(len.saturating_sub(1))}else{self.active.saturating_sub(1)};Ok(())
     }
+    /// The separate search input does not set the main input's navigating
+    /// flag. Its arrows operate only while the popup is open.
+    pub fn search_arrow(&mut self,down:bool)->Result<(),&'static str>{
+        if !self.open{return Err("source picker is closed");}let len=self.choices()?.len();
+        self.active=if down{self.active.saturating_add(1).min(len.saturating_sub(1))}else{self.active.saturating_sub(1)};Ok(())
+    }
+    /// Hover highlights but does not mark the main input as keyboard-navigated.
+    pub fn hover(&mut self,index:usize)->Result<(),&'static str>{
+        if index>=self.choices()?.len(){return Err("parameter choice no longer available");}self.active=index;Ok(())
+    }
+    /// Search Enter chooses even without prior navigation; with no result it
+    /// leaves the popup and draft unchanged, just like the search input.
+    pub fn search_enter(&mut self)->Result<Option<String>,&'static str>{
+        if !self.open{return Err("source picker is closed");}
+        let picked=self.choices()?.get(self.active).map(|i|i.name.clone());
+        if picked.is_some(){self.open=false;}Ok(picked)
+    }
     /// Enter in the main field picks the active choice only after navigation;
     /// otherwise it confirms the field's trimmed text. Empty/unsupported text
     /// must subsequently be validated by the scalar/draft staging path.
@@ -55,6 +72,9 @@ impl GuardedPicker {
     pub fn search_changed(&mut self,text:&str,epoch:&CatalogEpoch)->Result<(),&'static str>{self.check(epoch)?;self.picker.search_changed(text)}
     pub fn set_category(&mut self,category:Option<Category>,epoch:&CatalogEpoch)->Result<(),&'static str>{self.check(epoch)?;self.picker.set_category(category);Ok(())}
     pub fn arrow(&mut self,down:bool,epoch:&CatalogEpoch)->Result<(),&'static str>{self.check(epoch)?;self.picker.arrow(down)}
+    pub fn search_arrow(&mut self,down:bool,epoch:&CatalogEpoch)->Result<(),&'static str>{self.check(epoch)?;self.picker.search_arrow(down)}
+    pub fn hover(&mut self,index:usize,epoch:&CatalogEpoch)->Result<(),&'static str>{self.check(epoch)?;self.picker.hover(index)}
+    pub fn search_enter(&mut self,epoch:&CatalogEpoch)->Result<Option<String>,&'static str>{self.check(epoch)?;self.picker.search_enter()}
     pub fn choices(&self,epoch:&CatalogEpoch)->Result<Vec<&Item>,&'static str>{self.check(epoch)?;self.picker.choices()}
     pub fn active(&self,epoch:&CatalogEpoch)->Result<usize,&'static str>{self.check(epoch)?;Ok(self.picker.active())}
     pub fn enter(&mut self,text:&str,epoch:&CatalogEpoch)->Result<String,&'static str>{self.check(epoch)?;self.picker.enter(text)}
@@ -79,6 +99,18 @@ impl GuardedPicker {
     p.show();p.set_category(Some(Category::Locals));assert_eq!(p.choices().unwrap()[0].name,"local_var");assert!(p.choose(1).is_err());assert!(p.is_open());assert_eq!(p.choose(0).unwrap(),"local_var");
     p.show();p.input_changed("none").unwrap();assert!(p.choices().unwrap().is_empty());p.arrow(true).unwrap();assert_eq!(p.active(),0);assert_eq!(p.enter(" 7 ").unwrap(),"7");
     p.show();let before=p.choices().unwrap().len();assert!(p.input_changed(&"a".repeat(513)).is_err());assert_eq!(p.choices().unwrap().len(),before);p.close();assert!(!p.is_open());
+ }
+ #[test] fn search_and_hover_do_not_change_main_enter_navigation(){
+    let mut p=Picker::new(groups()).unwrap();assert!(p.search_arrow(true).is_err());assert!(p.search_enter().is_err());
+    p.show();p.hover(1).unwrap();assert_eq!(p.enter(" 4 ").unwrap(),"4");
+    p.show();p.search_arrow(true).unwrap();assert_eq!(p.active(),1);assert_eq!(p.enter(" 6 ").unwrap(),"6");
+    p.show();p.search_arrow(true).unwrap();assert_eq!(p.search_enter().unwrap().as_deref(),Some("mouse.y"));assert!(!p.is_open());
+    p.show();p.search_changed("not-found").unwrap();assert!(p.hover(0).is_err());p.search_arrow(true).unwrap();assert_eq!(p.active(),0);assert_eq!(p.search_enter().unwrap(),None);assert!(p.is_open());
+    p.search_changed("mouse").unwrap();p.hover(1).unwrap();assert_eq!(p.search_enter().unwrap().as_deref(),Some("mouse.y"));
+ }
+ #[test] fn search_and_hover_reject_stale_catalog(){
+    let mut epoch=CatalogEpoch::new();let mut p=GuardedPicker::new(groups(),&epoch).unwrap();p.show(&epoch).unwrap();p.hover(1,&epoch).unwrap();epoch.invalidate();
+    assert!(p.search_arrow(true,&epoch).is_err());assert!(p.hover(0,&epoch).is_err());assert!(p.search_enter(&epoch).is_err());
  }
  #[test] fn stale_or_distinct_catalog_never_returns_an_old_choice(){
     let mut epoch=CatalogEpoch::new();let other=CatalogEpoch::new();let mut picker=GuardedPicker::new(groups(),&epoch).unwrap();
@@ -148,6 +180,21 @@ impl ProjectPicker {
     }
     pub fn arrow(&mut self,down:bool,current:&crate::project_inspect::Inspection,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch)->Result<(),String>{
         self.check(current,revision,selected,epoch)?;self.picker.arrow(down,epoch)?;Ok(())
+    }
+    pub fn search_arrow(&mut self,down:bool,current:&crate::project_inspect::Inspection,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch)->Result<(),String>{
+        self.check(current,revision,selected,epoch)?;self.picker.search_arrow(down,epoch)?;Ok(())
+    }
+    pub fn hover(&mut self,index:usize,current:&crate::project_inspect::Inspection,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch)->Result<(),String>{
+        self.check(current,revision,selected,epoch)?;self.picker.hover(index,epoch)?;Ok(())
+    }
+    /// Search Enter with no results is a no-op. Pending IME and stale state
+    /// are rejected before consuming the selected item; this only stages.
+    pub fn stage_search_enter(&mut self,edit:&mut crate::inspector_edit::InspectorEdit,current:&crate::project_inspect::Inspection,draft:&crate::project_properties::Draft,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch,path:Option<&std::path::Path>)->Result<Option<GuardedInspectorStage>,String>{
+        self.check(current,revision,selected,epoch)?;
+        if edit.text().composition().is_some(){return Err("inspector composition pending".into());}
+        let Some(value)=self.picker.search_enter(epoch)? else{return Ok(None);};
+        let stage=edit.confirm_value(&value,current,draft,revision,selected,path)?;
+        Ok(stage.map(|stage|GuardedInspectorStage{stage,selected:self.selected.clone(),token:epoch.0.clone()}))
     }
     pub fn active(&self,current:&crate::project_inspect::Inspection,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch)->Result<usize,String>{
         self.check(current,revision,selected,epoch)?;Ok(self.picker.active(epoch)?)
@@ -221,6 +268,23 @@ impl ProjectPicker {
     epoch.invalidate();assert!(picker.choices(&source,4,Some("one"),&epoch).is_err());
     assert!(ProjectPicker::begin(&source,4,"missing",&epoch).is_err());
     let mut duplicate=raw.clone();duplicate["objects"][1]["id"]=serde_json::json!("one");assert!(ProjectPicker::begin(&inspect(&duplicate),4,"one",&epoch).is_err());
+ }
+ #[test] fn search_enter_stages_only_current_selection_and_keeps_ime_pending(){
+    use crate::{inspector_edit::InspectorEdit,project_properties::{BindingField,Draft}};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["base"]["x"]=0.into();sprite["script"]="y = time".into();raw["objects"]=serde_json::json!([sprite]);
+    raw["modules"]=serde_json::json!([{"type":"mouse","name":"mouse","enabled":true,"config":{}}]);
+    let source=inspect(&raw);let draft=Draft::new(&raw).unwrap();let id=raw["objects"][0]["id"].as_str().unwrap();let mut epoch=CatalogEpoch::new();
+    let mut picker=ProjectPicker::begin(&source,3,id,&epoch).unwrap();picker.show(&source,3,Some(id),&epoch).unwrap();
+    picker.search_changed("not-found",&source,3,Some(id),&epoch).unwrap();let mut edit=InspectorEdit::begin(3,&source,&draft,id,BindingField::X,"0").unwrap();
+    assert!(picker.stage_search_enter(&mut edit,&source,&draft,3,Some(id),&epoch,None).unwrap().is_none());
+    picker.search_changed("mouse.x",&source,3,Some(id),&epoch).unwrap();let index=picker.choices(&source,3,Some(id),&epoch).unwrap().iter().position(|i|i.name=="mouse.x").unwrap();
+    picker.hover(index,&source,3,Some(id),&epoch).unwrap();edit.text_mut().preedit("1",0,1);
+    assert!(picker.stage_search_enter(&mut edit,&source,&draft,3,Some(id),&epoch,None).is_err());
+    assert_eq!(picker.active(&source,3,Some(id),&epoch).unwrap(),index);edit.text_mut().commit("1");
+    let stage=picker.stage_search_enter(&mut edit,&source,&draft,3,Some(id),&epoch,None).unwrap().unwrap();
+    assert_eq!(stage.checked(&draft,3,Some(id),&epoch).unwrap().draft().raw()["objects"][0]["baseBindings"]["x"],"mouse.x");
+    epoch.invalidate();assert!(stage.checked(&draft,3,Some(id),&epoch).is_err());assert_eq!(draft.raw(),&raw);
  }
  #[test] fn timed_enter_blur_and_choice_keep_guard_and_history_semantics(){
     use crate::{draft_scene_stage::HistoryOperation,inspector_edit::InspectorEdit,project_properties::{BindingField,Draft}};
