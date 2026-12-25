@@ -1514,3 +1514,8 @@ fn multi_smoke(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32
     if windows.len()!=4 || windows[3].id==child_id {return Err("additional child not created".into());}
     println!("SDL dummy multiwindow: split drag, tab transfer/return, detach/rollback, hide/reopen and additional view passed; not a real multi-monitor test");Ok(())
 }
+
+// Runs only in the separately linked fake-GPU CI test binary. This exercises
+// the actual application transaction methods, not a second implementation.
+#[cfg(all(test,surface,project_animation_test))]
+#[path="test_project_animation.rs"] mod test_project_animation;

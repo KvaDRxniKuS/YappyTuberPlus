@@ -115,6 +115,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'native UI tests failed' }
           rustc --target x86_64-pc-windows-msvc --edition=2021 --crate-name native_ui_core --crate-type rlib -C opt-level=3 crates/native-ui-core/src/lib.rs -o out/libnative_ui_core.rlib
           if ($LASTEXITCODE -ne 0) { throw 'UI core failed' }
+          . experiments/native-window/test_project_animation.ps1
           $search = @()
           Get-ChildItem "$env:CARGO_TARGET_DIR" -Recurse -Directory -Filter out | Where-Object { $_.FullName -match '[\\/]release[\\/]' } | ForEach-Object { $search += '-L'; $search += "dependency=$($_.FullName)" }
           rustc --target x86_64-pc-windows-msvc --edition=2021 --cfg surface -A dead_code -C opt-level=3 experiments/native-window/main.rs --extern "native_ui_core=$pwd/out/libnative_ui_core.rlib" --extern "native_window_rig_demo=$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/libnative_window_rig_demo.rlib" -L "dependency=$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/deps" -L "dependency=$env:CARGO_TARGET_DIR/release/deps" @search -L "native=$pwd/out" -l static=native_host -l comdlg32 -l user32 -C "link-arg=$($sdlLib.FullName)" -C "link-arg=$($ttfLib.FullName)" -C "link-arg=$($wgpuLib.FullName)" -o out/ui-surface.exe 2>&1 | Out-File -FilePath out/link-errors.txt -Encoding utf8

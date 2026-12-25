@@ -1,0 +1,53 @@
+//! Real ProjectAnimation staging/publication with SDL dummy windows and fake
+//! GPU. No user project, hardware GPU, device input, or UI event dispatch.
+use super::*;
+use native_window_rig_demo::{project_properties::BindingField,project_playback::ProjectPlayback};
+use std::rc::Rc;
+unsafe extern "C" {
+    fn test_rust_host_start()->i32;
+    fn test_rust_host_add()->u32;
+    fn test_rust_selected_id()->u32;
+    fn test_rust_commit_fail(fail:i32);
+    fn test_rust_commit_count()->i32;
+    fn test_rust_active_count()->i32;
+    fn test_rust_active_valid()->i32;
+}
+#[test]
+fn application_editor_publication_handles_success_and_gpu_commit_failure(){
+    assert_eq!(unsafe{test_rust_host_start()},1);
+    let _host=Host;
+    assert_ne!(unsafe{test_rust_host_add()},0);assert_ne!(unsafe{test_rust_host_add()},0);
+    let window=unsafe{test_rust_selected_id()};assert_ne!(window,0);
+    let owner=WindowView::new(window,Rc::new(std::cell::RefCell::new(native_window_rig_demo::text::TextField::new(""))));
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut object=raw["objects"][0].clone();object.as_object_mut().unwrap().remove("artMesh");
+    object["base"]["x"]=0.into();object["script"]="y = time".into();raw["objects"]=serde_json::json!([object]);raw["modules"]=serde_json::json!([]);
+    let bytes=serde_json::to_vec(&raw).unwrap();
+    let inspection=native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).unwrap();
+    let scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&inspection).unwrap());
+    let mut playback=ProjectPlayback::new(scene.clone(),inspection).unwrap();
+    assert!(playback.preview_visibility().select_index(0));
+    let id=playback.selected_id().unwrap().to_owned();
+    let frame=playback.prepare(0.,Default::default()).unwrap();
+    PROJECT_REVISION.with(|revision|revision.set(11));
+    let mut animation=ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone:None,trackers:vec![],mouse:None,twitch:None,diagnostic_sample:None,costs:Default::default(),project_revision:11,project_path:std::path::PathBuf::new(),host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,selection_history:None,published_gpu:None};
+    let mut slot=Some((11,scene));
+    let mut edit=animation.begin_inspector(BindingField::X).unwrap();
+    edit.edit.text_mut().select_all();edit.edit.text_mut().commit("5");
+    let stage=animation.stage_inspector_enter(&mut edit).unwrap().unwrap();
+    animation.publish_staged(&stage,&owner,&mut slot).unwrap();
+    assert_eq!(animation.project_revision,12);assert_eq!(animation.playback.selected_id(),Some(id.as_str()));
+    assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],5.);
+    assert_eq!(unsafe{test_rust_commit_count()},1);assert!(unsafe{test_rust_active_count()}>0);assert_eq!(unsafe{test_rust_active_valid()},1);
+    assert_eq!(raw["objects"][0]["base"]["x"],0);
+    let mut edit=animation.begin_inspector(BindingField::X).unwrap();
+    edit.edit.text_mut().select_all();edit.edit.text_mut().commit("7");
+    let stage=animation.stage_inspector_enter(&mut edit).unwrap().unwrap();
+    unsafe{test_rust_commit_fail(1)};
+    assert!(animation.publish_staged(&stage,&owner,&mut slot).is_err());
+    unsafe{test_rust_commit_fail(0)};
+    assert_eq!(animation.project_revision,12);assert_eq!(slot.as_ref().unwrap().0,12);
+    assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],5.);
+    assert_eq!(unsafe{test_rust_commit_count()},1);assert_eq!(unsafe{test_rust_active_valid()},1);
+    unsafe{host_forget_project_gpu()};assert_eq!(unsafe{test_rust_active_count()},0);drop(animation);
+}
