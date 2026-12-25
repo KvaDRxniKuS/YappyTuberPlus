@@ -93,9 +93,18 @@ pub fn plan_input_binding(before:&Value,after:&Value)->Result<InputBindingChange
             let (name,_)=source.split_once('.').ok_or("invalid input source")?;
             if old.iter().any(|v|v.get("id").and_then(Value::as_str)==Some(name)){return Err("input source conflicts with object".into());}
             let matching:Vec<_>=a.get("modules").and_then(Value::as_array).into_iter().flatten().filter(|m|m.get("enabled").and_then(Value::as_bool)==Some(true)&&m.get("name").and_then(Value::as_str)==Some(name)).collect();
-            if matching.len()!=1 || matching[0].get("type").and_then(Value::as_str)!=Some("twitch") {return Err("unavailable or ambiguous input provider".into());}
-            let twitch=crate::twitch_events::TwitchEvents::compile(matching[0])?;
-            if !twitch.provides_numeric_input(source){return Err("Twitch input is disabled or unavailable".into());}
+            if matching.len()!=1{return Err("unavailable or ambiguous input provider".into());}
+            match matching[0].get("type").and_then(Value::as_str){
+                Some("mouse")=>{
+                    let mouse=crate::mouse_input::MouseInputs::compile(before)?;
+                    if !mouse.provides_axis(source){return Err("mouse axis is disabled or unavailable".into());}
+                },
+                Some("twitch")=>{
+                    let twitch=crate::twitch_events::TwitchEvents::compile(matching[0])?;
+                    if !twitch.provides_numeric_input(source){return Err("Twitch input is disabled or unavailable".into());}
+                },
+                _=>return Err("unsupported input provider".into()),
+            }
         }
         let before:BasePose=serde_json::from_value(left.get("base").cloned().ok_or("missing base")?).map_err(|_|"invalid base")?;
         let base=match field.as_str(){"x"=>before.x,"y"=>before.y,"rotation"=>before.rotation,"sizeX"=>before.size_x,"sizeY"=>before.size_y,_=>unreachable!()};if !base.is_finite()||base.abs()>1_000_000.||(matches!(field.as_str(),"sizeX"|"sizeY")&&base==0.){return Err("invalid binding base".into());}
@@ -145,6 +154,16 @@ pub fn plan_remove_input_binding(before:&Value,after:&Value)->Result<InputBindin
     let mut bad=d.raw().clone();bad["future"]="changed".into();assert!(plan_input_binding(&p,&bad).is_err());
     let mut prior=p.clone();prior["objects"][0]["parentId"]="b".into();let mut d=Draft::new(&prior).unwrap();d.set_binding("a",BindingField::X,"mouse.x").unwrap();assert!(plan_input_binding(&prior,d.raw()).is_err());
     let mut prior=p.clone();prior["objects"][0]["baseBindings"]=serde_json::json!({"x":"mouse.y"});let mut d=Draft::new(&prior).unwrap();d.set_binding("a",BindingField::X,"mouse.x").unwrap();assert!(plan_input_binding(&prior,d.raw()).is_err());
+ }
+ #[test] fn named_mouse_source_requires_enabled_unambiguous_axis(){
+    use crate::project_properties::BindingField;
+    let p=serde_json::json!({"objects":[{"id":"a","parentId":null,"script":"y = time","base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1}}],"modules":[{"type":"mouse","name":"cursor","enabled":true,"config":{}}]});
+    let stage=|p:&Value,source:&str|{let mut d=Draft::new(p).unwrap();d.set_binding("a",BindingField::X,source).unwrap();plan_input_binding(p,d.raw())};
+    assert!(stage(&p,"cursor.x").is_ok());assert!(stage(&p,"cursor.y").is_ok());assert!(stage(&p,"cursor.left").is_err());assert!(stage(&p,"missing.x").is_err());
+    let mut bad=p.clone();bad["modules"][0]["enabled"]=false.into();assert!(stage(&bad,"cursor.x").is_err());
+    let mut bad=p.clone();bad["modules"][0]["disabledInputs"]=serde_json::json!(["x"]);assert!(stage(&bad,"cursor.x").is_err());assert!(stage(&bad,"cursor.y").is_ok());
+    let mut bad=p.clone();bad["modules"].as_array_mut().unwrap().push(serde_json::json!({"type":"twitch","name":"cursor","enabled":true,"config":{}}));assert!(stage(&bad,"cursor.x").is_err());
+    let mut bad=p.clone();bad["objects"].as_array_mut().unwrap().push(serde_json::json!({"id":"cursor","script":"","base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1}}));assert!(stage(&bad,"cursor.x").is_err());
  }
  #[test] fn twitch_source_requires_one_enabled_unambiguous_numeric_mapping(){
     use crate::project_properties::BindingField;

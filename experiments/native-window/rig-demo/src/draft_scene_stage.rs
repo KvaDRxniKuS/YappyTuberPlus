@@ -28,7 +28,12 @@ impl StagedScene {
     /// one. Removal/undo needs no live provider; host checks source availability
     /// and OS input separately before any future publication.
     pub fn added_mouse_axis(&self)->Option<&str>{
-        self.input_binding.as_ref().filter(|b|!b.remove && matches!(b.source.as_str(),"mouse.x"|"mouse.y")).map(|b|b.source.as_str())
+        let binding=self.input_binding.as_ref().filter(|b|!b.remove)?;
+        if matches!(binding.source.as_str(),"mouse.x"|"mouse.y"){return Some(&binding.source);}
+        let (name,axis)=binding.source.split_once('.')?;if !matches!(axis,"x"|"y"){return None;}
+        self.inspection.raw().get("modules").and_then(|v|v.as_array()).into_iter().flatten()
+            .any(|m|m.get("type").and_then(|v|v.as_str())==Some("mouse") && m.get("name").and_then(|v|v.as_str())==Some(name) && m.get("enabled").and_then(|v|v.as_bool())==Some(true))
+            .then_some(binding.source.as_str())
     }
     /// Assemble geometry, ordering, masks and selection against one explicit
     /// speculative frame. The caller must supply a frame produced by a fork

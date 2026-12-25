@@ -21,7 +21,7 @@ fn application_editor_publication_handles_success_and_gpu_commit_failure(){
     let owner=WindowView::new(window,Rc::new(std::cell::RefCell::new(native_window_rig_demo::text::TextField::new(""))));
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
     let mut object=raw["objects"][0].clone();object.as_object_mut().unwrap().remove("artMesh");
-    object["base"]["x"]=0.into();object["script"]="y = time".into();raw["objects"]=serde_json::json!([object]);raw["modules"]=serde_json::json!([]);
+    object["base"]["x"]=0.into();object["script"]="y = time".into();raw["objects"]=serde_json::json!([object]);raw["modules"]=serde_json::json!([{"type":"mouse","name":"cursor","enabled":true,"config":{}}]);
     let bytes=serde_json::to_vec(&raw).unwrap();
     let inspection=native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).unwrap();
     let scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&inspection).unwrap());
@@ -74,6 +74,15 @@ fn application_editor_publication_handles_success_and_gpu_commit_failure(){
     unavailable.edit.text_mut().select_all();unavailable.edit.text_mut().commit("mouse.x");
     let unavailable=animation.stage_inspector_enter(&mut unavailable).unwrap().unwrap();
     assert!(animation.publish_staged(&unavailable,&owner,&mut slot).is_err());
+    assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],5.);
+    assert_eq!(unsafe{test_rust_commit_count()},3);assert_eq!(unsafe{test_rust_active_valid()},1);
+    // A renamed, configured mouse is recognized during staging, but the real
+    // host publication must still reject it when the OS hook isn't open.
+    let mut named=animation.begin_inspector(BindingField::X).unwrap();
+    named.edit.text_mut().select_all();named.edit.text_mut().commit("cursor.x");
+    let named=animation.stage_inspector_enter(&mut named).unwrap().unwrap();
+    assert!(animation.playback.provides_mouse_axis("cursor.x"));
+    assert!(animation.publish_staged(&named,&owner,&mut slot).is_err());
     assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],5.);
     assert_eq!(unsafe{test_rust_commit_count()},3);assert_eq!(unsafe{test_rust_active_valid()},1);
     unsafe{host_forget_project_gpu()};assert_eq!(unsafe{test_rust_active_count()},0);drop(animation);
