@@ -188,27 +188,41 @@ impl ProjectAnimation {
     /// all windows dirty after success. Async GPU errors/device loss remain
     /// unhandled and this function must not be exposed as production-ready.
     #[allow(dead_code)]
-    fn publish_staged(&mut self,guarded:&native_window_rig_demo::parameter_picker::GuardedInspectorStage,static_slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>)->Result<(),String>{
+    fn publish_staged(&mut self,guarded:&native_window_rig_demo::parameter_picker::GuardedInspectorStage,owner:&WindowView,static_slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>)->Result<(),String>{
         let stage=guarded.checked(self.editor_draft.as_ref().ok_or("missing editor draft")?,self.project_revision,self.playback.selected_id(),&self.catalog_epoch)?;
-        self.publish_prechecked(stage,static_slot)
+        self.publish_prechecked(stage,owner,static_slot)
     }
     /// Only history transitions may enter this path without the inspector's
     /// selection/catalog guard. It remains an experimental event-thread API.
     #[allow(dead_code)]
-    fn publish_history(&mut self,stage:&native_window_rig_demo::draft_scene_stage::StagedDraft,static_slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>)->Result<(),String>{
+    fn publish_history(&mut self,stage:&native_window_rig_demo::draft_scene_stage::StagedDraft,owner:&WindowView,static_slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>)->Result<(),String>{
         if !matches!(stage.operation(),native_window_rig_demo::draft_scene_stage::HistoryOperation::Undo|native_window_rig_demo::draft_scene_stage::HistoryOperation::Redo){return Err("expected undo or redo".into());}
-        self.publish_prechecked(stage,static_slot)
+        self.publish_prechecked(stage,owner,static_slot)
     }
-    fn publish_prechecked(&mut self,stage:&native_window_rig_demo::draft_scene_stage::StagedDraft,static_slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>)->Result<(),String>{
+    /// Shared input sampling for ordinary and speculative frames. Consuming
+    /// wheel/UDP input is irreversible; callers must never call this twice for
+    /// one frame or claim failed staging restored the external input streams.
+    fn sample_frame_inputs(&mut self,owner:Option<&WindowView>,elapsed:f64)->Result<(),String>{
+        if let Some(mouse)=&mut self.mouse {mouse.update(owner.ok_or("Главное окно отсутствует")?,&mut self.playback)?;}
+        if let Some(microphone)=&self.microphone {let samples=microphone.snapshot()?;let sample_rate=unsafe{host_audio_rate()};if sample_rate<=0{return Err("Микрофон: неверная частота дискретизации".into());}self.playback.sample_microphone(&samples,elapsed,sample_rate as f64)?;}
+        for (index,tracker) in self.trackers.iter_mut().enumerate() {tracker.poll(elapsed,|packet|self.playback.ingest_vtube(index,packet,elapsed).is_ok())?;}
+        Ok(())
+    }
+    fn publish_prechecked(&mut self,stage:&native_window_rig_demo::draft_scene_stage::StagedDraft,owner:&WindowView,static_slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>)->Result<(),String>{
         use native_window_rig_demo::{draft_gpu_transaction::HistoryBoundEdit,twitch_worker::WorkerEvent};
         use std::sync::mpsc::TryRecvError;
         if !self.running||self.failed{return Err("project animation is not available".into());}
         let (revision,scene)=static_slot.as_ref().ok_or("project scene is unavailable")?;
         if *revision!=self.project_revision || !std::rc::Rc::ptr_eq(scene,self.playback.scene_owner()){return Err("stale host project scene".into());}
         let now=self.started.elapsed().as_secs_f64();
+        // Poll exactly as for an ordinary frame, before taking the host epoch
+        // snapshot. These live inputs may advance even if later staging fails;
+        // this is not a rollback of OS/network input. The caller supplies the
+        // same main window used by the normal tick, on the event thread.
+        self.host_epoch.invalidate();
+        self.sample_frame_inputs(Some(owner),now)?;
         // Serialize worker notifications and shutdown. Drain all events already
-        // queued before the snapshot; producer waits until commit/abort. Mouse,
-        // microphone and VTube are sampled on this same event thread.
+        // queued before the snapshot; producer waits until commit/abort.
         let frozen=self.twitch.as_ref().map(|worker|worker.freeze_queue());
         let mut disconnected=None;
         if let Some(worker)=self.twitch.as_ref(){loop {match worker.try_recv(){
@@ -1102,9 +1116,7 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
             if project_active && !a.failed && now>=*next_tick {
                 let elapsed=now.saturating_duration_since(a.started).as_secs_f64();
                 let cost_started=Instant::now();let result=(|| {
-                    if let Some(mouse)=&mut a.mouse {let owner=windows.first().ok_or("Главное окно отсутствует")?;mouse.update(owner,&mut a.playback)?;}
-                    if let Some(microphone)=&a.microphone {let samples=microphone.snapshot()?;let sample_rate=unsafe{host_audio_rate()};if sample_rate<=0{return Err("Микрофон: неверная частота дискретизации".into());}a.playback.sample_microphone(&samples,elapsed,sample_rate as f64)?;}
-                    for (index,tracker) in a.trackers.iter_mut().enumerate() {tracker.poll(elapsed,|packet|a.playback.ingest_vtube(index,packet,elapsed).is_ok())?;}
+                    a.sample_frame_inputs(windows.first(),elapsed)?;
                     a.playback.prepare(elapsed,Default::default())
                 })();
                 match result {
