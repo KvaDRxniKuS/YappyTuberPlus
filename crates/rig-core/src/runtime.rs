@@ -1003,7 +1003,7 @@ impl Rig {
         if object.base!=*before || object.script!=old_script || object.watch!=old_watch{return Err("stale or unsupported rig state".into());}
         if old_script.len()>1_000_000 || old_script.contains('{') || old_script.contains('}') || old_script.contains("/*") || old_script.contains("*/"){return Err("block-bearing script not supported".into());}
         let (param,base)=match field {"x"=>(Param::X,before.x),"y"=>(Param::Y,before.y),"rotation"=>(Param::Rotation,before.rotation),"sizeX"=>(Param::SizeX,before.size_x),"sizeY"=>(Param::SizeY,before.size_y),_=>return Err("unsupported binding field".into())};
-        if object.parent_id.is_some() || !base.is_finite() || base.abs()>1_000_000. || (matches!(field,"sizeX"|"sizeY") && base==0.) {return Err("unsupported binding target".into());}
+        if !base.is_finite() || base.abs()>1_000_000. || (matches!(field,"sizeX"|"sizeY") && base==0.) {return Err("unsupported binding target".into());}
         // Only a single dotted numeric input, never an arbitrary expression.
         // The caller must separately prove that its adapter provides the name.
         let (provider,input)=source.split_once('.').ok_or("unsupported binding source")?;
@@ -1012,7 +1012,8 @@ impl Rig {
         if !self.compile_diagnostics.is_empty(){return Err("rig has compilation diagnostics".into());}
         let watch_name=format!("base_bound_{field}");let param_key=NodeKey::Param(id.to_owned(),param);let local_key=NodeKey::Local(id.to_owned(),watch_name.clone());
         if self.expressions.contains_key(&param_key)||self.expressions.contains_key(&local_key){return Err("binding target already compiled".into());}
-        let expression=if matches!(field,"sizeX"|"sizeY") {format!("(1) * (({watch_name}) / ({base}))")}else{format!("(0) + (({watch_name}) - ({base}))")};
+        let fallback=if object.parent_id.is_some(){"inherit"}else if matches!(field,"sizeX"|"sizeY"){"1"}else{"0"};
+        let expression=if matches!(field,"sizeX"|"sizeY") {format!("({fallback}) * (({watch_name}) / ({base}))")}else{format!("({fallback}) + (({watch_name}) - ({base}))")};
         let script=format!("{old_script}\n{field} = {expression}\n{watch_name} = {source}");
         let mut watch=old_watch.to_vec();if !watch.iter().any(|v|v==&watch_name){watch.push(watch_name);}
         let mut candidate=self.preset.clone();candidate.objects[index].script=script.clone();candidate.objects[index].watch=watch.clone();

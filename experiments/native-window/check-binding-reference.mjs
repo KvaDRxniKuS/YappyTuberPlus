@@ -176,6 +176,12 @@ try {
     object.base[field]=value;
     return {object,script:compileBaseBindings(object),watch:baseBindingWatch(object)};
   });
+  for(const [field,value] of [['x',10],['y',-4],['rotation',-10],['sizeX',2],['sizeY',-2]]){
+    const object={id:'o',script:'y = time',parentId:'parent',base:{x:10,y:-4,rotation:-10,sizeX:2,sizeY:-2,skewX:0,skewY:0,opacity:1,visible:1,layer:0},baseBindings:{[field]:'mouse.x'}};
+    // y must have no existing assignment for the narrow append-only path.
+    if(field==='y')object.script='x = time';object.base[field]=value;
+    result.push({object,script:compileBaseBindings(object),watch:baseBindingWatch(object)});
+  }
   const text=JSON.stringify(result,null,2)+'\n';
   if(process.argv.includes('--check')){
     if((await readFile(target,'utf8')).replaceAll('\r\n','\n')!==text)throw new Error('binding reference differs; inspect original and native compiler before regenerating');

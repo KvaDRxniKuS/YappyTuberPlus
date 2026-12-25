@@ -70,7 +70,7 @@ pub fn plan_literal_layer(before:&Value,after:&Value)->Result<rig_core::instance
     result.ok_or_else(||"no layer change".into())
 }
 /// One constrained binding addition. This plan is still speculative: only an
-/// block-free, unparented object with no prior bindings or target assignment may bind a supported transform to a mouse axis or a configured Twitch input.
+/// block-free object with no prior bindings or target assignment may bind a supported transform to a mouse axis or a configured Twitch input.
 #[derive(Clone,Debug,PartialEq)] pub struct InputBindingChange {pub id:String,pub field:String,pub before:BasePose,pub old_script:String,pub source:String,pub remove:bool}
 pub fn plan_input_binding(before:&Value,after:&Value)->Result<InputBindingChange,String>{
     let a=before.as_object().ok_or("invalid previous project")?;let b=after.as_object().ok_or("invalid candidate project")?;
@@ -88,7 +88,7 @@ pub fn plan_input_binding(before:&Value,after:&Value)->Result<InputBindingChange
         if bindings.len()!=1{return Err("only one binding is supported".into());}
         let (field,source)=bindings.iter().next().unwrap();let source=source.as_str().ok_or("missing binding source")?;
         if !matches!(field.as_str(),"x"|"y"|"rotation"|"sizeX"|"sizeY"){return Err("unsupported transform input binding".into());}
-        crate::draft_binding_compile::compile_append_input_root(&Value::Object(right.clone()))?;
+        crate::draft_binding_compile::compile_append_input(&Value::Object(right.clone()))?;
         if !matches!(source,"mouse.x"|"mouse.y") {
             let (name,_)=source.split_once('.').ok_or("invalid input source")?;
             if old.iter().any(|v|v.get("id").and_then(Value::as_str)==Some(name)){return Err("input source conflicts with object".into());}
@@ -152,7 +152,7 @@ pub fn plan_remove_input_binding(before:&Value,after:&Value)->Result<InputBindin
     let mut bad=d.raw().clone();bad["objects"][0]["baseBindings"]["x"]="mouse.left".into();assert!(plan_input_binding(&p,&bad).is_err());
     let mut bad=d.raw().clone();bad["objects"][0]["baseBindings"]["y"]="mouse.y".into();assert!(plan_input_binding(&p,&bad).is_err());
     let mut bad=d.raw().clone();bad["future"]="changed".into();assert!(plan_input_binding(&p,&bad).is_err());
-    let mut prior=p.clone();prior["objects"][0]["parentId"]="b".into();let mut d=Draft::new(&prior).unwrap();d.set_binding("a",BindingField::X,"mouse.x").unwrap();assert!(plan_input_binding(&prior,d.raw()).is_err());
+    let mut prior=p.clone();prior["objects"][0]["parentId"]="b".into();let mut d=Draft::new(&prior).unwrap();d.set_binding("a",BindingField::X,"mouse.x").unwrap();assert!(plan_input_binding(&prior,d.raw()).is_ok());
     let mut prior=p.clone();prior["objects"][0]["baseBindings"]=serde_json::json!({"x":"mouse.y"});let mut d=Draft::new(&prior).unwrap();d.set_binding("a",BindingField::X,"mouse.x").unwrap();assert!(plan_input_binding(&prior,d.raw()).is_err());
  }
  #[test] fn named_mouse_source_requires_enabled_unambiguous_axis(){

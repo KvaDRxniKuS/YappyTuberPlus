@@ -414,8 +414,26 @@ mod tests {
         assert!(live.compare_and_add_input_binding(id,"o","sizeX",&before,"","mouse.x").is_err());assert_eq!(live.items[&id].preset.objects[0].script,"");
     }
     #[test]
+    fn child_mouse_bindings_match_fresh_compilation_and_restore_default_inheritance(){
+        for field in ["x","y","rotation","sizeX","sizeY"] {
+            let mut cfg=preset();cfg.objects[0].parent_id=Some("parent".into());cfg.objects[0].script="".into();
+            cfg.objects[0].base.x=10.;cfg.objects[0].base.y=-4.;cfg.objects[0].base.rotation=-10.;cfg.objects[0].base.size_x=2.;cfg.objects[0].base.size_y=-2.;
+            let mut parent=cfg.objects[0].clone();parent.id="parent".into();parent.parent_id=None;parent.script="x = time\ny = time * 2\nrotation = 30\nsizeX = 1.5\nsizeY = 0.5".into();cfg.objects.push(parent);
+            let base=cfg.objects[0].base.clone();let value=match field {"x"=>base.x,"y"=>base.y,"rotation"=>base.rotation,"sizeX"=>base.size_x,"sizeY"=>base.size_y,_=>unreachable!()};
+            let expr=if field=="sizeX"||field=="sizeY" {format!("(inherit) * ((base_bound_{field}) / ({value}))")}else{format!("(inherit) + ((base_bound_{field}) - ({value}))")};
+            let mut reference=cfg.clone();reference.objects[0].script=format!("\n{field} = {expr}\nbase_bound_{field} = mouse.x");reference.objects[0].watch=vec![format!("base_bound_{field}")];
+            let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();live.tick(id,0.,input(5.)).unwrap();
+            let mut fresh=Instances::new();let fresh_id=fresh.create(reference).unwrap();fresh.play(fresh_id).unwrap();fresh.tick(fresh_id,0.,input(5.)).unwrap();
+            let mut fork=live.fork(id).unwrap();fork.compare_and_add_input_binding(id,"o",field,&base,"","mouse.x").unwrap();
+            let changed=fork.tick(id,200.,input(12.)).unwrap().unwrap();let expected=fresh.tick(fresh_id,200.,input(12.)).unwrap().unwrap();
+            assert!(changed.diagnostics.is_empty(),"{field}: {:?}",changed.diagnostics);assert_eq!(changed.objects,expected.objects,"{field}");assert_eq!(changed.vars["o"][&format!("base_bound_{field}")],12.);
+            fork.compare_and_remove_input_binding(id,"o",field,&base,"","mouse.x").unwrap();
+            let restored=fork.tick(id,400.,input(6.)).unwrap().unwrap();let original=live.tick(id,400.,input(6.)).unwrap().unwrap();assert_eq!(restored.objects,original.objects,"{field}");
+        }
+    }
+    #[test]
     fn simple_mouse_binding_rejects_unsupported_target_without_mutating_rig(){
-        for (script,parent) in [("x = time",None),("",Some("other"))] {
+        for (script,parent) in [("x = time",None),("x = time",Some("other"))] {
             let mut cfg=preset();cfg.objects[0].script=script.into();cfg.objects[0].parent_id=parent.map(str::to_owned);
             if parent.is_some(){let mut parent=cfg.objects[0].clone();parent.id="other".into();parent.parent_id=None;parent.script="".into();cfg.objects.push(parent);}
             let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();
