@@ -36,6 +36,21 @@ fn application_editor_publication_handles_success_and_gpu_commit_failure(){
     PROJECT_REVISION.with(|revision|revision.set(11));
     let mut animation=ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone:None,trackers:vec![],mouse:None,twitch:None,diagnostic_sample:None,costs:Default::default(),project_revision:11,project_path:std::path::PathBuf::new(),host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,selection_history:None,published_gpu:None};
     let mut slot=Some((11,scene));
+    // Exercise the event adapter without routing it into the temporary UI.
+    // Composition keeps Enter pending; committed text only stages, never writes.
+    let event=|kind:i32,text:&str|{let mut e=Event::default();e.kind=kind;e.text[..text.len()].copy_from_slice(text.as_bytes());e};
+    let mut keyboard=animation.begin_inspector(BindingField::X).unwrap();
+    assert!(matches!(animation.inspector_key(&mut keyboard,&event(29,"")),Ok(InspectorKeyResult::Updated)));
+    assert!(matches!(animation.inspector_key(&mut keyboard,&event(11,"2")),Ok(InspectorKeyResult::Updated)));
+    assert!(animation.inspector_key(&mut keyboard,&event(25,"")).is_err());
+    assert!(matches!(animation.inspector_key(&mut keyboard,&event(10,"2")),Ok(InspectorKeyResult::Updated)));
+    let proposed=animation.inspector_key(&mut keyboard,&event(25,"")).unwrap();assert!(matches!(proposed,InspectorKeyResult::Confirmed(Some(_))));
+    assert_eq!(animation.editor_draft.as_ref().unwrap().raw(),&raw);drop(proposed);
+    let mut keyboard=animation.begin_inspector(BindingField::X).unwrap();
+    assert!(matches!(animation.inspector_key(&mut keyboard,&event(31,"")),Ok(InspectorKeyResult::Updated)));
+    assert!(matches!(animation.inspector_key(&mut keyboard,&event(26,"")),Ok(InspectorKeyResult::Cancel)));
+    let mut stale=animation.begin_inspector(BindingField::X).unwrap();animation.catalog_epoch.invalidate();
+    assert!(animation.inspector_key(&mut stale,&event(10,"7")).is_err());assert_eq!(stale.edit.text().text(),"0");
     let mut edit=animation.begin_inspector(BindingField::X).unwrap();
     edit.edit.text_mut().select_all();edit.edit.text_mut().commit("5");
     let stage=animation.stage_inspector_enter(&mut edit).unwrap().unwrap();

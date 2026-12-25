@@ -142,7 +142,45 @@ struct ProjectInspectorSession {
     picker:native_window_rig_demo::parameter_picker::ProjectPicker,
 }
 #[cfg(surface)]
+#[allow(dead_code)]
+enum InspectorKeyResult {
+    Ignored, Updated, Cancel,
+    Confirmed(Option<native_window_rig_demo::parameter_picker::GuardedInspectorStage>),
+}
+#[cfg(surface)]
 impl ProjectAnimation {
+    /// Translate a focused field's already-dispatched SDL key/text event into
+    /// the WebView ParamPicker behavior. This only prepares a guarded change;
+    /// no host routing, draw, GPU commit or project write happens here.
+    #[allow(dead_code)]
+    fn inspector_key(&mut self,session:&mut ProjectInspectorSession,e:&Event)->Result<InspectorKeyResult,String>{
+        use InspectorKeyResult::*;
+        if !matches!(e.kind,10..=15|25..=31){return Ok(Ignored);}
+        // Check ownership/catalog before mutating the edit buffer, including
+        // ABA selection changes. A caller discards this session on error.
+        session.picker.choices(self.playback.inspection(),self.project_revision,self.playback.selected_id(),&self.catalog_epoch)?;
+        match e.kind {
+            25=>return self.stage_inspector_enter(session).map(Confirmed),
+            26=>return Ok(Cancel),
+            30|31=>{
+                if session.edit.text().composition().is_some(){return Ok(Updated);}
+                session.picker.arrow(e.kind==31,self.playback.inspection(),self.project_revision,self.playback.selected_id(),&self.catalog_epoch)?;
+            },
+            10|11=>{
+                let end=e.text.iter().position(|&b|b==0).unwrap_or(e.text.len());
+                let value=std::str::from_utf8(&e.text[..end]).map_err(|_|"invalid SDL text")?;
+                if e.kind==10{session.edit.text_mut().commit(value);}else{session.edit.text_mut().preedit(value,e.start,e.length);}
+                if e.kind==10 {session.picker.input_changed(session.edit.text().text(),self.playback.inspection(),self.project_revision,self.playback.selected_id(),&self.catalog_epoch)?;}
+            },
+            12=>session.edit.text_mut().left(e.shift!=0),13=>session.edit.text_mut().right(e.shift!=0),
+            14|15=>{
+                if e.kind==14{session.edit.text_mut().backspace();}else{session.edit.text_mut().delete();}
+                session.picker.input_changed(session.edit.text().text(),self.playback.inspection(),self.project_revision,self.playback.selected_id(),&self.catalog_epoch)?;
+            },
+            27=>session.edit.text_mut().home(e.shift!=0),28=>session.edit.text_mut().end(e.shift!=0),29=>session.edit.text_mut().select_all(),_=>{}
+        }
+        Ok(Updated)
+    }
     /// Open from the actual selected project object, not the rounded property
     /// summary or a fixture. Draft creation is lazy and never touches disk.
     /// The host must still route lifecycle/IME, show incomplete-catalog warnings,
@@ -401,7 +439,7 @@ impl View {
             if e.kind==5 {self.text_dragging=false;unsafe{host_capture(0)};}
             return true;
         }
-        if (10..=15).contains(&e.kind) || (27..=29).contains(&e.kind) {
+        if (10..=15).contains(&e.kind) || (27..=31).contains(&e.kind) {
             if self.active_tab!=Some(101) || !self.text.borrow().focused(){return false;}
             let mut text_state=self.text.borrow_mut();
             let end=e.text.iter().position(|&b|b==0).unwrap_or(e.text.len());
@@ -410,7 +448,7 @@ impl View {
                 11=>if let Ok(text)=std::str::from_utf8(&e.text[..end]){text_state.preedit(text,e.start,e.length)},
                 12=>text_state.left(e.shift!=0),13=>text_state.right(e.shift!=0),
                 14=>text_state.backspace(),15=>text_state.delete(),
-                27=>text_state.home(e.shift!=0),28=>text_state.end(e.shift!=0),29=>text_state.select_all(),_=>{}
+                27|30=>text_state.home(e.shift!=0),28|31=>text_state.end(e.shift!=0),29=>text_state.select_all(),_=>{}
             }
             return true;
         }
