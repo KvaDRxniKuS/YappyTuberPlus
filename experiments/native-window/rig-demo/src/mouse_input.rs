@@ -50,8 +50,13 @@ impl MouseInputs {
         let sx=sample.map_or(0.,|s|area.map_or(0.,|r|signed(s.x,r.x,r.width,m.offset_x)));let sy=sample.map_or(0.,|s|area.map_or(0.,|r|signed(s.y,r.y,r.height,m.offset_y)));
         set("x",sx);set("y",if m.invert_y{-sy}else{sy});set("dx",sample.map_or(0.,|s|s.dx));set("dy",sample.map_or(0.,|s|if m.invert_y{-s.dy}else{s.dy}));set("wheel",sample.map_or(0.,|s|s.wheel));
         for button in ["left","right","middle"] {set(button,sample.and_then(|s|s.buttons.get(button)).copied().unwrap_or(0.));}
-        // The frontend reads custom entries by their exposed input name.
-        for (name,_) in &m.buttons {set(name,sample.and_then(|s|s.buttons.get(name)).copied().unwrap_or(0.));}
+        // WebView resolves every spec by name through mouseValue. A custom
+        // entry named like a built-in therefore reads the built-in channel,
+        // rather than overwriting it with an unrelated button-map value.
+        for (name,_) in &m.buttons {
+            if matches!(name.as_str(),"x"|"y"|"dx"|"dy"|"wheel"|"left"|"right"|"middle"){continue;}
+            set(name,sample.and_then(|s|s.buttons.get(name)).copied().unwrap_or(0.));
+        }
     }
  }
 }
@@ -62,6 +67,18 @@ impl MouseInputs {
     let m=MouseInputs::compile(&p).unwrap();assert!(m.provides_axis("mouse.x"));assert!(m.provides_axis("mouse.y"));assert!(!m.provides_axis("mouse.left"));assert!(!m.provides_axis("other.x"));
     p["modules"][0]["disabledInputs"]=serde_json::json!(["x"]);let m=MouseInputs::compile(&p).unwrap();assert!(!m.provides_axis("mouse.x"));assert!(m.provides_axis("mouse.y"));
     p["modules"][0]["enabled"]=false.into();let m=MouseInputs::compile(&p).unwrap();assert!(!m.provides_axis("mouse.y"));
+ }
+ #[test] fn custom_names_cannot_overwrite_builtin_mouse_channels(){
+    let p=serde_json::json!({"modules":[{"type":"mouse","name":"cursor","enabled":true,"config":{"space":"window","buttons":[
+        {"button":"back","name":"x"},{"button":"forward","name":"y"},{"button":"middle","name":"dx"},
+        {"button":"custom","name":"wheel"},{"button":"other","name":"extra"}]}}]});
+    let m=MouseInputs::compile(&p).unwrap();let rect=Rect{x:0.,y:0.,width:100.,height:100.};
+    let screen=Screen{window:rect,scene:None,monitors:&[]};let mut sample=MouseSample{x:75.,y:25.,dx:12.,wheel:2.,..Default::default()};
+    for name in ["x","y","dx","wheel","extra"] {sample.buttons.insert(name.into(),1.);}
+    let mut inputs=InputValues::default();m.apply(Some(&sample),Some(&screen),&mut inputs);
+    assert_eq!(inputs.values["cursor.x"],0.5);assert_eq!(inputs.values["cursor.y"],-0.5);
+    assert_eq!(inputs.values["cursor.dx"],12.);assert_eq!(inputs.values["cursor.wheel"],2.);assert_eq!(inputs.values["cursor.extra"],1.);
+    assert!(m.provides_axis("cursor.x"));
  }
  #[test] fn shifted_origin_inverted_y_and_monitor_fallback(){
     let p=serde_json::json!({"modules":[{"type":"mouse","name":"cursor","enabled":true,"config":{"space":"monitor","monitor":"7","offsetX":0.5,"invertY":true,"buttons":[]},"disabledInputs":["wheel"]}]});
