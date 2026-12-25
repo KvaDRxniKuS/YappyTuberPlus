@@ -11,6 +11,7 @@ unsafe extern "C" {
     fn test_rust_commit_count()->i32;
     fn test_rust_active_count()->i32;
     fn test_rust_active_valid()->i32;
+    fn test_rust_push_inspector_navigation(key:i32,shift:i32)->i32;
 }
 #[test]
 fn application_editor_publication_handles_success_and_gpu_commit_failure(){
@@ -47,7 +48,11 @@ fn application_editor_publication_handles_success_and_gpu_commit_failure(){
     let proposed=animation.inspector_key(&mut keyboard,&event(25,"")).unwrap();assert!(matches!(proposed,InspectorKeyResult::Confirmed(Some(_))));
     assert_eq!(animation.editor_draft.as_ref().unwrap().raw(),&raw);drop(proposed);
     let mut keyboard=animation.begin_inspector(BindingField::X).unwrap();
-    assert!(matches!(animation.inspector_key(&mut keyboard,&event(31,"")),Ok(InspectorKeyResult::Updated)));
+    // Feed the actual SDL-translated Down key through the adapter, instead of
+    // treating an assumed numeric event as proof of platform behavior.
+    assert_eq!(unsafe{test_rust_push_inspector_navigation(4,0)},1);
+    let mut down=None;for _ in 0..100 {let mut e=Event::default();if unsafe{host_event(&mut e,100)}!=0 && e.kind==31 {down=Some(e);break;}}
+    assert!(matches!(animation.inspector_key(&mut keyboard,&down.expect("SDL Down event")),Ok(InspectorKeyResult::Updated)));
     assert!(matches!(animation.inspector_key(&mut keyboard,&event(26,"")),Ok(InspectorKeyResult::Cancel)));
     let mut stale=animation.begin_inspector(BindingField::X).unwrap();animation.catalog_epoch.invalidate();
     assert!(animation.inspector_key(&mut stale,&event(10,"7")).is_err());assert_eq!(stale.edit.text().text(),"0");
