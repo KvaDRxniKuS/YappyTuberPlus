@@ -146,6 +146,14 @@ impl GuardedInspectorStage {
         Ok(&self.stage)
     }
 }
+/// Focus locations as observed by the host for a ParamPicker blur. `Unknown`
+/// is deliberately not treated as outside: an unclassified focus transition
+/// must not silently commit a pending edit.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum PickerFocus { Field, Popup, Outside, Unknown }
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum PickerBlur { Field, Search }
+
 pub struct ProjectPicker {
     picker:GuardedPicker,source:crate::project_inspect::Inspection,revision:u64,selected:String,
     omitted_modules:Vec<String>,
@@ -227,6 +235,19 @@ impl ProjectPicker {
     pub fn stage_guarded_blur(&mut self,edit:&mut crate::inspector_edit::InspectorEdit,current:&crate::project_inspect::Inspection,draft:&crate::project_properties::Draft,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch,path:Option<&std::path::Path>)->Result<Option<GuardedInspectorStage>,String>{
         let stage=self.stage_blur(edit,current,draft,revision,selected,epoch,path)?;
         Ok(stage.map(|stage|GuardedInspectorStage{stage,selected:self.selected.clone(),token:epoch.0.clone()}))
+    }
+    /// Route blur using the original two input handlers: leaving the field for
+    /// any popup child does not commit; leaving search for popup or field does
+    /// not commit. The host must classify the *new* focus before calling this;
+    /// this model does not manage SDL focus, composition or event ordering.
+    pub fn stage_guarded_focus_blur_at(&mut self,origin:PickerBlur,destination:PickerFocus,edit:&mut crate::inspector_edit::InspectorEdit,current:&crate::project_inspect::Inspection,draft:&crate::project_properties::Draft,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch,path:Option<&std::path::Path>,now_ms:u64)->Result<Option<GuardedInspectorStage>,String>{
+        self.check(current,revision,selected,epoch)?;
+        match (origin,destination) {
+            (_,PickerFocus::Unknown)=>Err("unknown picker focus destination".into()),
+            (PickerBlur::Field,PickerFocus::Field)|(PickerBlur::Search,PickerFocus::Popup)=>Ok(None),
+            (PickerBlur::Field,PickerFocus::Popup)|(PickerBlur::Search,PickerFocus::Field)=>Ok(None),
+            (_,PickerFocus::Outside)=>self.stage_guarded_blur_at(edit,current,draft,revision,selected,epoch,path,now_ms),
+        }
     }
     /// Pointer selection must use the same publication guard as keyboard Enter.
     pub fn stage_guarded_choice(&mut self,index:usize,edit:&mut crate::inspector_edit::InspectorEdit,current:&crate::project_inspect::Inspection,draft:&crate::project_properties::Draft,revision:u64,selected:Option<&str>,epoch:&CatalogEpoch,path:Option<&std::path::Path>)->Result<Option<GuardedInspectorStage>,String>{
@@ -332,6 +353,24 @@ impl ProjectPicker {
     let candidate=HistoryBoundEdit::begin(stage,&draft,7,&host,&mut live).unwrap().prepare(&draft,&host,&live,1.,Default::default()).unwrap();
     let pending=candidate.stage_gpu(&draft,&live,&host,8,2,&mut gpu).unwrap();let published=unsafe{pending.publish(&mut draft,&mut live,7,&host)}.unwrap();
     assert_eq!((gpu.staged,gpu.committed),(1,1));let edited=draft.raw()["objects"].as_array().unwrap().iter().find(|o|o["id"].as_str()==Some(id.as_str())).unwrap();assert_eq!(edited["base"]["x"],5.);assert_eq!(live.selected_id(),Some(id.as_str()));assert_eq!(source.raw(),&raw);drop(published);
+ }
+ #[test] fn focus_blur_keeps_internal_transitions_and_stages_only_when_leaving(){
+    use crate::{inspector_edit::InspectorEdit,project_properties::{BindingField,Draft}};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["base"]["x"]=0.into();sprite["script"]="y = time".into();raw["objects"]=serde_json::json!([sprite]);
+    let source=inspect(&raw);let draft=Draft::new(&raw).unwrap();let id=raw["objects"][0]["id"].as_str().unwrap();let mut epoch=CatalogEpoch::new();
+    let mut picker=ProjectPicker::begin(&source,3,id,&epoch).unwrap();picker.show(&source,3,Some(id),&epoch).unwrap();
+    let mut edit=InspectorEdit::begin(3,&source,&draft,id,BindingField::X,"0").unwrap();edit.text_mut().backspace();edit.text_mut().commit("2");
+    for (origin,destination) in [(PickerBlur::Field,PickerFocus::Popup),(PickerBlur::Search,PickerFocus::Popup),(PickerBlur::Search,PickerFocus::Field)] {
+        assert!(picker.stage_guarded_focus_blur_at(origin,destination,&mut edit,&source,&draft,3,Some(id),&epoch,None,100).unwrap().is_none());
+    }
+    assert!(picker.stage_guarded_focus_blur_at(PickerBlur::Field,PickerFocus::Unknown,&mut edit,&source,&draft,3,Some(id),&epoch,None,100).is_err());
+    epoch.invalidate();assert!(picker.stage_guarded_focus_blur_at(PickerBlur::Search,PickerFocus::Field,&mut edit,&source,&draft,3,Some(id),&epoch,None,100).is_err());
+    let mut picker=ProjectPicker::begin(&source,3,id,&epoch).unwrap();picker.show(&source,3,Some(id),&epoch).unwrap();
+    edit.text_mut().preedit("3",0,1);assert!(picker.stage_guarded_focus_blur_at(PickerBlur::Search,PickerFocus::Outside,&mut edit,&source,&draft,3,Some(id),&epoch,None,100).is_err());
+    edit.text_mut().commit("3");let value=edit.text().text().parse::<f64>().unwrap();
+    let stage=picker.stage_guarded_focus_blur_at(PickerBlur::Search,PickerFocus::Outside,&mut edit,&source,&draft,3,Some(id),&epoch,None,100).unwrap().unwrap();
+    assert_eq!(stage.checked(&draft,3,Some(id),&epoch).unwrap().draft().raw()["objects"][0]["base"]["x"].as_f64(),Some(value));assert_eq!(draft.raw(),&raw);assert_eq!(draft.history_depths(),(0,0));
  }
  #[test] fn guarded_blur_and_pointer_choice_share_selection_guard(){
     use crate::{inspector_edit::InspectorEdit,project_properties::{BindingField,Draft}};
