@@ -845,6 +845,23 @@ impl ProjectPlayback {
     }
     assert_eq!(raw["objects"][1]["baseBindings"]["x"],"cursor.x");
  }
+ #[test] fn loaded_binding_survives_unrelated_base_edit_and_history(){
+    use crate::{draft_scene_stage::{self,DraftAction},project_properties::{Draft,Field},mouse_input::{MouseSample,Rect,Screen}};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["base"]["x"]=0.into();sprite["base"]["y"]=0.into();sprite["script"]="x = -0.5".into();sprite["baseBindings"]=serde_json::json!({"x":"cursor.x"});raw["objects"]=serde_json::json!([sprite]);raw["modules"]=serde_json::json!([{"type":"mouse","name":"cursor","enabled":true,"config":{}}]);
+    let bytes=serde_json::to_vec(&raw).unwrap();let inspection=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&inspection).unwrap());let mut live=ProjectPlayback::new(scene,inspection).unwrap();
+    let rect=Rect{x:0.,y:0.,width:100.,height:100.};let monitors=[(0,true,rect)];let screen=Screen{window:rect,scene:None,monitors:&monitors};live.sample_mouse(&MouseSample{x:100.,y:50.,..Default::default()},&screen);let first=live.prepare(0.,Default::default()).unwrap();
+    let id=raw["objects"][0]["id"].as_str().unwrap();let mut draft=Draft::new(&raw).unwrap();
+    for (revision,action,dy) in [(1,DraftAction::Set{id,field:Field::Y,value:2.},2.),(2,DraftAction::Undo,0.),(3,DraftAction::Redo,2.)] {
+        let current=live.inspection().clone();let staged=draft_scene_stage::prepare_action(revision,&current,&draft,action,None).unwrap().unwrap();
+        let candidate=live.begin_speculative_edit(revision,staged.scene()).unwrap().render(&live,revision,0.,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,revision).unwrap();
+        assert!((candidate.frame().points[0].x-first.points[0].x).abs()<1e-5);assert!((candidate.frame().points[0].y-first.points[0].y-dy).abs()<1e-5);
+        let _=apply_cpu_for_test(candidate,&mut live,revision).unwrap();draft=staged.into_draft(&draft,revision).unwrap();assert_eq!(draft.raw()["objects"][0]["baseBindings"]["x"],"cursor.x");
+    }
+    let current=live.inspection().clone();let staged=draft_scene_stage::prepare_action(4,&current,&draft,DraftAction::Set{id,field:Field::X,value:0.},None).unwrap().unwrap();
+    let candidate=live.begin_speculative_edit(4,staged.scene()).unwrap().render(&live,4,0.,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,4).unwrap();
+    let _=apply_cpu_for_test(candidate,&mut live,4).unwrap();draft=staged.into_draft(&draft,4).unwrap();assert!(draft.raw()["objects"][0].get("baseBindings").is_none());assert_eq!(raw["objects"][0]["baseBindings"]["x"],"cursor.x");
+ }
  #[test] fn existing_twitch_binding_uses_only_ingested_synthetic_events(){
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
     let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["base"]["x"]=0.into();sprite["script"]="y = time".into();sprite["baseBindings"]=serde_json::json!({"x":"twitch.cheer"});raw["objects"]=serde_json::json!([sprite]);

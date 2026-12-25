@@ -157,9 +157,17 @@ impl Instances {
             let index=*indices.get(update.id.as_str()).ok_or_else(||Error::InvalidBaseUpdate("unknown object".into()))?;
             if !seen.insert(update.id.as_str()){return Err(Error::InvalidBaseUpdate("duplicate object".into()));}
             let b=&update.base;if [b.x,b.y,b.rotation,b.size_x,b.size_y,b.skew_x,b.skew_y,b.opacity,b.visible,b.layer].iter().any(|v|!v.is_finite()) {return Err(Error::InvalidBaseUpdate("nonfinite base".into()));}
+            if let Some(origin)=item.input_binding_origins.get(&update.id) {
+                let current=&item.preset.objects[index].base;
+                let bound_value=|base:&BasePose|match origin.field.as_str(){"x"=>base.x,"y"=>base.y,"rotation"=>base.rotation,"sizeX"=>base.size_x,"sizeY"=>base.size_y,_=>f64::NAN};
+                if *current!=origin.base || bound_value(current)!=bound_value(b){return Err(Error::InvalidBaseUpdate("bound field update requires recompilation".into()));}
+            }
             targets.push(index);
         }
-        for (index,update) in targets.into_iter().zip(updates) {item.preset.objects[index].base=update.base.clone();}
+        for (index,update) in targets.into_iter().zip(updates) {
+            item.preset.objects[index].base=update.base.clone();
+            if let Some(origin)=item.input_binding_origins.get_mut(&update.id){origin.base=update.base.clone();}
+        }
         item.rig.update_base(updates);Ok(())
     }
     /// Reject stale or invalid batches before touching the current rig. This
@@ -183,6 +191,7 @@ impl Instances {
         let item=self.items.get_mut(&id).ok_or(Error::MissingInstance)?;
         let index=item.preset.objects.iter().position(|o|o.id==change.id).ok_or_else(||Error::InvalidBaseUpdate("unknown object".into()))?;
         let object=&item.preset.objects[index];
+        if item.input_binding_origins.contains_key(&change.id){return Err(Error::InvalidBaseUpdate("bound layer update requires rebase".into()));}
         if object.base!=change.before || object.script!=change.before_script{return Err(Error::StaleBaseUpdate(change.id.clone()));}
         let prepared=item.rig.prepare_literal_layer(&change.id,&change.before,&change.after,&change.before_script,&change.after_script).map_err(Error::InvalidBaseUpdate)?;
         // All allocations/copies needed by the preset are made before the rig
@@ -259,6 +268,20 @@ mod tests {
     }
     fn input(x:f64)->InputValues {
         let mut v=InputValues::default();v.values.insert("mouse.x".into(),x);v
+    }
+    #[test]
+    fn bound_unrelated_base_change_rebases_origin_without_changing_formula(){
+        let p:RigPreset=serde_json::from_value(json!({"objects":[{"id":"o","script":"y = time","base":{"x":10,"y":0,"sizeX":1,"sizeY":1}}]})).unwrap();
+        let mut instances=Instances::new();let id=instances.create(p).unwrap();instances.play(id).unwrap();
+        let original=BasePose{x:10.,..Default::default()};instances.compare_and_add_input_binding(id,"o","x",&original,"y = time","mouse.x").unwrap();
+        let mut changed=original.clone();changed.y=7.;instances.compare_and_update_bases(id,&[BaseChange{id:"o".into(),before:original.clone(),after:changed.clone()}]).unwrap();
+        let mut bad=changed.clone();bad.x=11.;assert!(instances.compare_and_update_bases(id,&[BaseChange{id:"o".into(),before:changed.clone(),after:bad}]).is_err());
+        assert!(instances.compare_and_remove_input_binding(id,"o","x",&original,"y = time","mouse.x").is_err());
+        instances.tick(id,0.,input(20.)).unwrap();let f=instances.tick(id,1.,input(20.)).unwrap().unwrap();assert_eq!(f.objects["o"]["x"],10.);assert_eq!(f.objects["o"]["y"],1.);
+        instances.compare_and_remove_input_binding(id,"o","x",&changed,"y = time","mouse.x").unwrap();
+        instances.compare_and_add_input_binding(id,"o","x",&changed,"y = time","mouse.x").unwrap();
+        instances.compare_and_update_bases(id,&[BaseChange{id:"o".into(),before:changed.clone(),after:original.clone()}]).unwrap();
+        instances.compare_and_remove_input_binding(id,"o","x",&original,"y = time","mouse.x").unwrap();
     }
     #[test]
     fn independent_pause_resume_and_stop_preserve_other_instances() {

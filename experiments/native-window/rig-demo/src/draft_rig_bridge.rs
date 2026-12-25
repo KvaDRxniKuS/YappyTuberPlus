@@ -26,10 +26,12 @@ pub fn plan(before:&Value,after:&Value)->Result<Vec<BaseChange>,String>{
         if !same_except(left,right,"base"){return Err(format!("object {id}: non-base data changed"));}
         let prev=left.get("base").and_then(Value::as_object).ok_or("missing old base")?;
         let next=right.get("base").and_then(Value::as_object).ok_or("missing new base")?;
-        // A binding's compiled expression and reversible origin capture the
-        // complete base. Editing it without rebasing both makes later removal
-        // stale (and changing the bound field also changes its formula).
-        if prev!=next && !crate::project_properties::canonical_bindings(left.get("baseBindings")).map_err(str::to_owned)?.is_empty(){return Err(format!("object {id}: bound base update requires rebase"));}
+        // The rig can rebase the origin when unrelated fields change, but a
+        // bound field is embedded in its script and requires recompilation.
+        if prev!=next {
+            let bindings=crate::project_properties::canonical_bindings(left.get("baseBindings")).map_err(str::to_owned)?;
+            for field in bindings.keys(){if prev.get(field)!=next.get(field){return Err(format!("object {id}: bound field update requires recompilation"));}}
+        }
         if prev.len()!=next.len() || prev.keys().any(|k|!next.contains_key(k)){return Err(format!("object {id}: base fields changed"));}
         for (key,value) in prev {
             let new_value=&next[key];if value==new_value {continue;}
@@ -147,7 +149,7 @@ pub fn plan_remove_input_binding(before:&Value,after:&Value)->Result<InputBindin
  #[test] fn bound_bases_cannot_be_changed_without_rebasing_binding_origin(){
     let p=serde_json::json!({"objects":[{"id":"g","base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"layer":0},"script":""},
       {"id":"c","parentId":"g","base":{"x":2,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"layer":0},"script":"layer = 0","baseBindings":{"x":"mouse.x"}}]});
-    let mut d=Draft::new(&p).unwrap();d.set("c",Field::Y,2.).unwrap();assert!(plan(&p,d.raw()).is_err());
+    let mut d=Draft::new(&p).unwrap();d.set("c",Field::Y,2.).unwrap();assert!(plan(&p,d.raw()).is_ok());
     let mut d=Draft::new(&p).unwrap();d.set("g",Field::X,1.).unwrap();assert!(plan(&p,d.raw()).is_err());
     let mut d=Draft::new(&p).unwrap();d.set("c",Field::Layer,2.).unwrap();assert!(plan_literal_layer(&p,d.raw()).is_err());
     let mut d=Draft::new(&p).unwrap();d.set("g",Field::Y,0.).unwrap();assert_eq!(d.raw(),&p);
