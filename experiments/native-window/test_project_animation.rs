@@ -49,5 +49,24 @@ fn application_editor_publication_handles_success_and_gpu_commit_failure(){
     assert_eq!(animation.project_revision,12);assert_eq!(slot.as_ref().unwrap().0,12);
     assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],5.);
     assert_eq!(unsafe{test_rust_commit_count()},1);assert_eq!(unsafe{test_rust_active_valid()},1);
+    // The failed edit must not create an undo step; real application history
+    // methods restore the preceding state and then redo the one successful edit.
+    let undo=animation.stage_history(true).unwrap().unwrap();
+    animation.publish_history(&undo,&owner,&mut slot).unwrap();
+    assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],0.);
+    assert_eq!(animation.playback.selected_id(),Some(id.as_str()));
+    let redo=animation.stage_history(false).unwrap().unwrap();
+    animation.publish_history(&redo,&owner,&mut slot).unwrap();
+    assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],5.);
+    assert_eq!(animation.playback.selected_id(),Some(id.as_str()));
+    assert_eq!(unsafe{test_rust_commit_count()},3);assert_eq!(unsafe{test_rust_active_valid()},1);
+    // Selection/catalog changes invalidate an open session even if the same
+    // selected ID is subsequently restored (ABA).
+    let mut stale=animation.begin_inspector(BindingField::X).unwrap();
+    stale.edit.text_mut().select_all();stale.edit.text_mut().commit("9");
+    animation.catalog_epoch.invalidate();
+    assert!(animation.stage_inspector_enter(&mut stale).is_err());
+    assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],5.);
+    assert_eq!(unsafe{test_rust_commit_count()},3);
     unsafe{host_forget_project_gpu()};assert_eq!(unsafe{test_rust_active_count()},0);drop(animation);
 }
