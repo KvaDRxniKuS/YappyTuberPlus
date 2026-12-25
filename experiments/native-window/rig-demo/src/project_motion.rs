@@ -21,11 +21,12 @@ impl ProjectMotion {
         for module in raw.get("modules").and_then(|v|v.as_array()).into_iter().flatten(){
             if module.get("enabled").and_then(|v|v.as_bool())==Some(true){if let Some(name)=module.get("name").and_then(|v|v.as_str()){providers.entry(name).or_default().push(module);}}
         }
-        let mut mouse=None;
-        for (object,rig_object) in objects.iter().zip(preset.objects.iter_mut()) {
+        if objects.len()!=preset.objects.len(){return Err("animation: object count mismatch".into());}
+        let mut mouse=None;let mut bindings_to_install=Vec::new();
+        for (object,rig_object) in objects.iter().zip(preset.objects.iter()) {
             let bindings=crate::project_properties::canonical_bindings(object.get("baseBindings")).map_err(|e|format!("animation: {e}"))?;
             if bindings.is_empty(){continue;}if bindings.len()!=1{return Err("animation: multiple base bindings on one object not supported".into());}
-            let (_,value)=bindings.iter().next().unwrap();let source=value.as_str().ok_or("animation: invalid base binding")?;
+            let (field,value)=bindings.iter().next().unwrap();let source=value.as_str().ok_or("animation: invalid base binding")?;
             let (name,_)=source.split_once('.').ok_or("animation: invalid base binding source")?;
             if ids.contains(name){return Err("animation: binding source conflicts with object".into());}
             let candidates=providers.get(name).ok_or("animation: binding provider unavailable")?;
@@ -38,8 +39,10 @@ impl ProjectMotion {
                 Some("twitch")=>if !crate::twitch_events::TwitchEvents::compile(candidates[0])?.provides_numeric_input(source){return Err("animation: Twitch input unavailable".into());},
                 _=>return Err("animation: unsupported binding provider".into()),
             }
-            let compiled=crate::draft_binding_compile::compile_append_input(object)?;
-            rig_object.script=compiled.script;if !rig_object.watch.contains(&compiled.watch){rig_object.watch.push(compiled.watch);}
+            crate::draft_binding_compile::compile_append_input(object)?;
+            let base=match field.as_str(){"x"=>rig_object.base.x,"y"=>rig_object.base.y,"rotation"=>rig_object.base.rotation,"sizeX"=>rig_object.base.size_x,"sizeY"=>rig_object.base.size_y,_=>return Err("animation: unsupported binding field".into())};
+            if !base.is_finite() || base.abs()>1_000_000. || (matches!(field.as_str(),"sizeX"|"sizeY") && base==0.) {return Err("animation: invalid binding base".into());}
+            bindings_to_install.push((rig_object.id.clone(),field.clone(),rig_object.base.clone(),rig_object.script.clone(),source.to_owned()));
         }
         if physics {
             preset.physics=crate::module_physics::extract(inspection.raw())?;preset.pulses=crate::module_pulse::extract(inspection.raw())?;
@@ -73,6 +76,11 @@ impl ProjectMotion {
         }
         let mut instances=Instances::new();
         let id=instances.create(preset).map_err(|e|format!("rig initialization: {e:?}"))?;
+        // Install on the private instance before playback, retaining the same
+        // verified origin token as a staged edit for later guarded removal.
+        for (object,field,base,script,source) in bindings_to_install {
+            instances.compare_and_add_input_binding(id,&object,&field,&base,&script,&source).map_err(|e|format!("rig binding initialization: {e:?}"))?;
+        }
         instances.play(id).map_err(|e|format!("rig start: {e:?}"))?;
         Ok(Self{instances,id})
     }

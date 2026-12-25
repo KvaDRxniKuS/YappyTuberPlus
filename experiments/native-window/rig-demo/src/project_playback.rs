@@ -833,6 +833,17 @@ impl ProjectPlayback {
     live.sample_mouse(&MouseSample{x:100.,y:50.,..Default::default()},&screen);let frame=live.prepare(0.,Default::default()).unwrap();assert!((frame.points[0].x-before.points[0].x-1.).abs()<1e-5);
     live.sample_mouse(&MouseSample{x:0.,y:50.,..Default::default()},&screen);let frame=live.prepare(1.,Default::default()).unwrap();assert!((frame.points[0].x-before.points[0].x+1.).abs()<1e-5);assert!((frame.points[0].y-before.points[0].y-1.).abs()<1e-5);
     assert_eq!(live.inspection().raw(),&raw);assert_eq!(raw["objects"][1]["script"],"x = -0.5");
+    use crate::{draft_scene_stage::{self,DraftAction},project_properties::{Draft,Field}};
+    let mut draft=Draft::new(&raw).unwrap();
+    for (revision,action,bound) in [(1,DraftAction::Set{id:"child",field:Field::X,value:0.},false),(2,DraftAction::Undo,true),(3,DraftAction::Redo,false)] {
+        let current=live.inspection().clone();let staged=draft_scene_stage::prepare_action(revision,&current,&draft,action,None).unwrap().unwrap();
+        let candidate=live.begin_speculative_edit(revision,staged.scene()).unwrap().render(&live,revision,1.,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,revision).unwrap();
+        assert!((candidate.frame().points[0].x-before.points[0].x-if bound{-1.}else{0.}).abs()<1e-5);
+        let (_,frame)=apply_cpu_for_test(candidate,&mut live,revision).unwrap();draft=staged.into_draft(&draft,revision).unwrap();
+        assert!((frame.points[0].x-before.points[0].x-if bound{-1.}else{0.}).abs()<1e-5);assert_eq!(draft.raw(),live.inspection().raw());
+        assert_eq!(draft.raw()["objects"][1].get("baseBindings").is_some(),bound);assert_eq!(draft.raw()["objects"][1]["script"],"x = -0.5");
+    }
+    assert_eq!(raw["objects"][1]["baseBindings"]["x"],"cursor.x");
  }
  #[test] fn existing_twitch_binding_uses_only_ingested_synthetic_events(){
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
