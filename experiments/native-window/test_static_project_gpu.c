@@ -23,7 +23,7 @@ static void map_cb(WGPUMapAsyncStatus s,WGPUStringView m,void *p,void *u){(void)
 int main(int argc,char **argv){
  (void)argv;int inverted=argc>1 && argv[1][0]=='i';int animated=argc>2;int reverse=argc>3 && argv[3][0]=='r';int half=argc>3 && argv[3][0]=='h';
  WGPUInstance instance=wgpuCreateInstance(NULL);WGPUAdapter adapter=NULL;WGPUDevice dev=NULL;
-#ifdef NATIVE_GPU_SCOPE_DIAGNOSTIC
+#if defined(NATIVE_GPU_SCOPE_DIAGNOSTIC) || defined(NATIVE_GPU_FAULT_DIAGNOSTIC)
  NativeBackend requested=native_backend_parse(SDL_getenv("NATIVE_WGPU_BACKEND"));assert(requested!=NATIVE_BACKEND_INVALID);
  WGPURequestAdapterOptions options=WGPU_REQUEST_ADAPTER_OPTIONS_INIT;if(requested==NATIVE_BACKEND_DX12)options.backendType=WGPUBackendType_D3D12;
  wgpuInstanceRequestAdapter(instance,&options,(WGPURequestAdapterCallbackInfo){.callback=test_adapter_cb,.userdata1=&adapter});assert(adapter);
@@ -33,7 +33,7 @@ int main(int argc,char **argv){
 #if defined(NATIVE_GPU_FAULT_DIAGNOSTIC) || defined(NATIVE_GPU_SCOPE_DIAGNOSTIC)
  WGPUAdapterInfo info=WGPU_ADAPTER_INFO_INIT;
  int has_info=wgpuAdapterGetInfo(adapter,&info)==WGPUStatus_Success;
-#ifdef NATIVE_GPU_SCOPE_DIAGNOSTIC
+#if defined(NATIVE_GPU_SCOPE_DIAGNOSTIC) || defined(NATIVE_GPU_FAULT_DIAGNOSTIC)
  assert(requested!=NATIVE_BACKEND_DX12||(has_info&&info.backendType==WGPUBackendType_D3D12));
 #endif
  if(has_info){fprintf(stderr,"adapter backend=%d type=%d vendor=%04x device=%04x\n",(int)info.backendType,(int)info.adapterType,info.vendorID,info.deviceID);wgpuAdapterInfoFreeMembers(info);}
