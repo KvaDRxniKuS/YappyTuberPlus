@@ -49,14 +49,22 @@ impl BindingField {
 impl From<BindingField> for Field {
     fn from(field:BindingField)->Self{match field{BindingField::X=>Self::X,BindingField::Y=>Self::Y,BindingField::Rotation=>Self::Rotation,BindingField::SizeX=>Self::SizeX,BindingField::SizeY=>Self::SizeY,BindingField::SkewX=>Self::SkewX,BindingField::SkewY=>Self::SkewY,BindingField::Opacity=>Self::Opacity,BindingField::Layer=>Self::Layer}}
 }
-/// Narrow, ASCII-only text parsing for a future native inspector. This is not
-/// yet a UI: hexadecimal/octal/binary and Unicode whitespace are refused, even
-/// where WebView accepts them. No JavaScript expressions are evaluated.
+/// Bounded scalar parsing for a future native inspector. JavaScript whitespace
+/// is accepted at the edges; nondecimal integers are accepted only up to 2^53
+/// so their conversion is exact. No JavaScript expressions are evaluated.
 #[derive(Debug,PartialEq)] pub enum InspectorScalar<'a>{Number(f64),Source(&'a str)}
 pub fn parse_inspector_text(text:&str)->Result<InspectorScalar<'_>,&'static str>{
-    if text.len()>256 || !text.is_ascii(){return Err("unsupported scalar text");}
-    let text=text.trim();if text.is_empty(){return Err("empty scalar text");}
+    if text.len()>256{return Err("unsupported scalar text");}
+    let text=text.trim_matches(crate::parameter_search::js_space);if text.is_empty(){return Err("empty scalar text");}
+    if !text.is_ascii(){return Err("unsupported scalar text");}
     let normalized=text.replacen(',',".",1);
+    let radix=match normalized.as_bytes().get(..2){Some(b"0x"|b"0X")=>Some(16),Some(b"0o"|b"0O")=>Some(8),Some(b"0b"|b"0B")=>Some(2),_=>None};
+    if let Some(radix)=radix {
+        let digits=&normalized[2..];if digits.is_empty() || !digits.bytes().all(|b|(b as char).to_digit(radix).is_some()){return Err("invalid scalar text");}
+        let value=u64::from_str_radix(digits,radix).map_err(|_|"invalid scalar text")?;
+        if value>(1u64<<53){return Err("nondecimal scalar exceeds exact range");}
+        return Ok(InspectorScalar::Number(value as f64));
+    }
     if normalized.bytes().all(|c|c.is_ascii_digit()||matches!(c,b'+'|b'-'|b'.'|b'e'|b'E')) {
         if let Ok(value)=normalized.parse::<f64>() {if value.is_finite(){return Ok(InspectorScalar::Number(value));}}
     }
@@ -348,12 +356,12 @@ impl Draft {
         Value::Number(expected)=>assert_eq!(result.unwrap(),InspectorScalar::Number(expected.as_f64().unwrap()),"{text:?}"),_=>panic!("invalid reference")
     }}
     // These are intentionally outside the supported subset, not parity claims.
-    for text in ["0x10","0b101","0o12","\u{00a0}1\u{00a0}"]{assert!(parse_inspector_text(text).is_err(),"{text:?}");}
+    for text in ["0x20000000000001","0x","0b2","\u{0085}1\u{0085}"]{assert!(parse_inspector_text(text).is_err(),"{text:?}");}
     let p=serde_json::json!({"objects":[{"id":"a","base":{"x":1,"y":2,"rotation":0,"sizeX":1,"sizeY":1,"opacity":0.5},"script":""}]});let mut d=Draft::new(&p).unwrap();
     assert!(d.set_inspector_text("a",BindingField::X," 2,5 ").unwrap());assert_eq!(d.raw()["objects"][0]["base"]["x"],2.5);
     assert!(d.set_inspector_text("a",BindingField::Opacity,"2").unwrap());assert_eq!(d.raw()["objects"][0]["base"]["opacity"],1.);
     assert!(d.set_inspector_text("a",BindingField::Y," mouse.y ").unwrap());assert_eq!(d.raw()["objects"][0]["baseBindings"]["y"],"mouse.y");
-    let snapshot=d.raw().clone();let checkpoint=d.checkpoint();for bad in ["", "1 + 2", "0x10"]{assert!(d.set_inspector_text("a",BindingField::Y,bad).is_err());assert_eq!(d.raw(),&snapshot);assert!(checkpoint.is_current(&d));}
+    let snapshot=d.raw().clone();let checkpoint=d.checkpoint();for bad in ["", "1 + 2", "0xzz"]{assert!(d.set_inspector_text("a",BindingField::Y,bad).is_err());assert_eq!(d.raw(),&snapshot);assert!(checkpoint.is_current(&d));}
     assert!(d.undo().unwrap());assert!(d.raw()["objects"][0].get("baseBindings").is_none());assert!(d.redo().unwrap());assert_eq!(d.raw(),&snapshot);
  }
  #[test] fn numeric_skew_and_opacity_match_inspector_clamping_and_do_not_move_children(){

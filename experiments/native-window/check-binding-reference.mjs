@@ -144,7 +144,7 @@ try {
   const searchTarget=path.join(root,'experiments/native-window/rig-demo/tests/fixtures/parameter_search_reference.json');
   if(process.argv.includes('--check')){if((await readFile(searchTarget,'utf8')).replaceAll('\r\n','\n')!==searchText)throw new Error('parameter search reference differs');}else await writeFile(searchTarget,searchText);
   const {scalarValue}=await import(pathToFileURL(path.join(temp,'scalarValue.mjs')));
-  const scalarTexts=['','   ','0','-0','+1.5','-.25','1.','1e3','-2.5e-2','  1,5  ','1,2,3','1 + 2','mouse.x',' twitch.redeem_test ','a','a.b.c','foo..bar','_x.y_2','1e','Infinity','NaN','false','-Infinity','1e999','+','0xzz'];
+  const scalarTexts=['','   ','0','-0','+1.5','-.25','1.','1e3','-2.5e-2','  1,5  ','1,2,3','1 + 2','mouse.x',' twitch.redeem_test ','a','a.b.c','foo..bar','_x.y_2','1e','Infinity','NaN','false','-Infinity','1e999','+','0xzz','0x10','0Xff','0b101','0B1001','0o12','0O77','0x20000000000000','0x','0b2','0x+1','0b_1','+0x10','-0b1','\u00a01\u00a0','\uFEFFmouse.x\uFEFF','\u20031,5\u2003','\u00851\u0085'];
   const scalarText=JSON.stringify(scalarTexts.map(text=>({text,result:scalarValue(text)})),null,2)+'\n';
   const scalarTarget=path.join(root,'experiments/native-window/rig-demo/tests/fixtures/scalar_value_reference.json');
   if(process.argv.includes('--check')){if((await readFile(scalarTarget,'utf8')).replaceAll('\r\n','\n')!==scalarText)throw new Error('scalar reference differs');}else await writeFile(scalarTarget,scalarText);

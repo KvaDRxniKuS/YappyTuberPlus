@@ -102,5 +102,73 @@
   {
     "text": "0xzz",
     "result": null
+  },
+  {
+    "text": "0x10",
+    "result": 16
+  },
+  {
+    "text": "0Xff",
+    "result": 255
+  },
+  {
+    "text": "0b101",
+    "result": 5
+  },
+  {
+    "text": "0B1001",
+    "result": 9
+  },
+  {
+    "text": "0o12",
+    "result": 10
+  },
+  {
+    "text": "0O77",
+    "result": 63
+  },
+  {
+    "text": "0x20000000000000",
+    "result": 9007199254740992
+  },
+  {
+    "text": "0x",
+    "result": null
+  },
+  {
+    "text": "0b2",
+    "result": null
+  },
+  {
+    "text": "0x+1",
+    "result": null
+  },
+  {
+    "text": "0b_1",
+    "result": null
+  },
+  {
+    "text": "+0x10",
+    "result": null
+  },
+  {
+    "text": "-0b1",
+    "result": null
+  },
+  {
+    "text": " 1 ",
+    "result": 1
+  },
+  {
+    "text": "﻿mouse.x﻿",
+    "result": "mouse.x"
+  },
+  {
+    "text": " 1,5 ",
+    "result": 1.5
+  },
+  {
+    "text": "1",
+    "result": null
   }
 ]
