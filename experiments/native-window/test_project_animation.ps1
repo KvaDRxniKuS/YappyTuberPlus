@@ -11,5 +11,8 @@ if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Application GPU diagnosti
 # Test harness listing does not execute tests or initialize a GPU. Ensure the
 # wrapper's exact filter cannot silently select zero tests after a rename.
 $testName='test_project_animation_gpu::actual_application_edit_undo_redo_on_four_real_gpu_windows'
+$wgpuDll=Get-ChildItem "$env:RUNNER_TEMP/wgpu" -Filter 'wgpu_native.dll' -Recurse | Select-Object -First 1
+if (!$wgpuDll) {throw 'Missing wgpu runtime for diagnostic test list'}
+Copy-Item $wgpuDll.FullName out/wgpu_native.dll -Force
 $list=& out/test-project-animation-gpu.exe --exact $testName --list 2>&1 | Out-String
-if ($LASTEXITCODE -ne 0 -or $list -notmatch ([regex]::Escape("${testName}: test"))) {throw 'application GPU diagnostic exact test missing'}
+if ($LASTEXITCODE -ne 0 -or $list -notmatch ([regex]::Escape("${testName}: test"))) {Write-Output ('::error title=Diagnostic list::'+$list.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'));throw 'application GPU diagnostic exact test missing'}
