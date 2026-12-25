@@ -290,7 +290,7 @@ jobs:
           # Separate optional diagnostic: never add its executable to the
           # updater archive, whose installed allowlist cannot accept it.
           New-Item -ItemType Directory -Force out/gpu-diagnostic | Out-Null
-          Copy-Item out/test-static-project-gpu.exe,out/test-gpu-fault-real.exe,out/test-gpu-fault-offscreen.exe,out/test-gpu-fault-transaction.exe,out/test-gpu-error-scope.exe,out/test-gpu-scope-transaction.exe out/gpu-diagnostic/
+          Copy-Item out/test-static-project-gpu.exe,out/test-text-layers-gpu.exe,out/test-gpu-fault-real.exe,out/test-gpu-fault-offscreen.exe,out/test-gpu-fault-transaction.exe,out/test-gpu-error-scope.exe,out/test-gpu-scope-transaction.exe out/gpu-diagnostic/
           Copy-Item out/package/SDL2.dll,out/package/SDL2_ttf.dll,out/package/wgpu_native.dll out/gpu-diagnostic/
           Copy-Item out/package/licenses out/gpu-diagnostic/ -Recurse
           Copy-Item experiments/native-window/GPU-DIAGNOSTIC.txt out/gpu-diagnostic/README.txt

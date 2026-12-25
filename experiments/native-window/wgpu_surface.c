@@ -74,6 +74,8 @@ typedef struct {
     WGPUBuffer text_vertices;uint32_t text_width,text_height;int clip_x,clip_y,clip_w,clip_h;
     WGPUBindGroup panel_group;WGPUTexture panel_texture;WGPUTextureView panel_view;WGPUBuffer panel_vertices;
     uint32_t panel_width,panel_height;int panel_x,panel_y,panel_w,panel_h;
+    WGPUBindGroup popup_group;WGPUTexture popup_texture;WGPUTextureView popup_view;WGPUBuffer popup_vertices;
+    uint32_t popup_width,popup_height;int popup_x,popup_y,popup_w,popup_h;
     int scene_clip_enabled,scene_x,scene_y,scene_w,scene_h;uint32_t scene_first,scene_overlay_count,ui_overlay_count;
     int fixture_ready,fixture_enabled,fixture_has_frame;
     WGPUBuffer fixture_transform;
@@ -134,6 +136,10 @@ static void gpu_close(Gpu *g) {
     if(g->project_layout)wgpuBindGroupLayoutRelease(g->project_layout);
     if(g->project_pipeline)wgpuRenderPipelineRelease(g->project_pipeline);
     if(g->project_shader)wgpuShaderModuleRelease(g->project_shader);
+    if(g->popup_vertices)wgpuBufferRelease(g->popup_vertices);
+    if(g->popup_group)wgpuBindGroupRelease(g->popup_group);
+    if(g->popup_view)wgpuTextureViewRelease(g->popup_view);
+    if(g->popup_texture)wgpuTextureRelease(g->popup_texture);
     if(g->panel_vertices)wgpuBufferRelease(g->panel_vertices);
     if(g->panel_group)wgpuBindGroupRelease(g->panel_group);
     if(g->panel_view)wgpuTextureViewRelease(g->panel_view);
@@ -306,7 +312,8 @@ static int make_pipeline(Gpu *g) {
     g->text_sampler=wgpuDeviceCreateSampler(g->device,&sampler);if(!g->text_sampler)return 0;
     WGPUBufferDescriptor bd=WGPU_BUFFER_DESCRIPTOR_INIT;bd.size=6*32;bd.usage=WGPUBufferUsage_Vertex|WGPUBufferUsage_CopyDst;
     g->text_vertices=wgpuDeviceCreateBuffer(g->device,&bd);
-    g->panel_vertices=wgpuDeviceCreateBuffer(g->device,&bd);return g->text_vertices!=NULL && g->panel_vertices!=NULL;
+    g->panel_vertices=wgpuDeviceCreateBuffer(g->device,&bd);
+    g->popup_vertices=wgpuDeviceCreateBuffer(g->device,&bd);return g->text_vertices!=NULL && g->panel_vertices!=NULL && g->popup_vertices!=NULL;
 }
 static int gpu_open(Gpu *g,SDL_Window *window) {
     if(wgpuGetVersion()!=0x1d000101u) {fprintf(stderr,"requires wgpu-native 29.0.1.1\n");return 0;}
@@ -367,12 +374,18 @@ static void clear_panel_text(Gpu *g) {
     if(g->panel_texture)wgpuTextureRelease(g->panel_texture);
     g->panel_group=NULL;g->panel_view=NULL;g->panel_texture=NULL;g->panel_width=0;g->panel_height=0;
 }
+static void clear_popup_text(Gpu *g) {
+    if(g->popup_group)wgpuBindGroupRelease(g->popup_group);
+    if(g->popup_view)wgpuTextureViewRelease(g->popup_view);
+    if(g->popup_texture)wgpuTextureRelease(g->popup_texture);
+    g->popup_group=NULL;g->popup_view=NULL;g->popup_texture=NULL;g->popup_width=0;g->popup_height=0;
+}
 static int set_text_layer(Gpu *g,const uint8_t *rgba,uint32_t width,uint32_t height,int panel) {
 #ifdef NATIVE_GPU_FAULT_MONITOR
     if(native_gpu_fault_read(&monitored_fault)!=NATIVE_GPU_HEALTHY)return 0;
 #endif
     if(!g)return 0;
-    if(!width || !height){if(panel)clear_panel_text(g);else clear_text(g);return 1;}
+    if(!width || !height){if(panel==2)clear_popup_text(g);else if(panel==1)clear_panel_text(g);else clear_text(g);return 1;}
     if(!rgba || width>UINT32_MAX/4)return 0;
     WGPULimits limits=WGPU_LIMITS_INIT;
     if(wgpuDeviceGetLimits(g->device,&limits)!=WGPUStatus_Success || width>limits.maxTextureDimension2D || height>limits.maxTextureDimension2D)return 0;
@@ -389,12 +402,15 @@ static int set_text_layer(Gpu *g,const uint8_t *rgba,uint32_t width,uint32_t hei
     WGPUTexelCopyTextureInfo dst=WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;dst.texture=tex;dst.aspect=WGPUTextureAspect_All;
     WGPUTexelCopyBufferLayout copy=WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;copy.bytesPerRow=width*4;copy.rowsPerImage=height;
     wgpuQueueWriteTexture(g->queue,&dst,rgba,(size_t)width*height*4,&copy,&td.size);
-    if(panel){clear_panel_text(g);g->panel_texture=tex;g->panel_view=view;g->panel_group=group;g->panel_width=width;g->panel_height=height;}
+    if(panel==2){clear_popup_text(g);g->popup_texture=tex;g->popup_view=view;g->popup_group=group;g->popup_width=width;g->popup_height=height;}
+    else if(panel==1){clear_panel_text(g);g->panel_texture=tex;g->panel_view=view;g->panel_group=group;g->panel_width=width;g->panel_height=height;}
     else {clear_text(g);g->text_texture=tex;g->text_view=view;g->text_group=group;g->text_width=width;g->text_height=height;}
     return 1;
 }
 int surface_set_text(void *ctx,const uint8_t *rgba,uint32_t width,uint32_t height) {return set_text_layer(ctx,rgba,width,height,0);}
 int surface_set_panel_text(void *ctx,const uint8_t *rgba,uint32_t width,uint32_t height) {return set_text_layer(ctx,rgba,width,height,1);}
+int surface_set_popup_text(void *ctx,const uint8_t *rgba,uint32_t width,uint32_t height) {return set_text_layer(ctx,rgba,width,height,2);}
+void surface_popup_position(void *ctx,int x,int y,int w,int h) {Gpu *g=ctx;if(g){g->popup_x=x;g->popup_y=y;g->popup_w=w;g->popup_h=h;}}
 /* The built-in benchmark has exactly these 100 64x64 original PNGs. This is
  * not a limit on project textures. No atlas or user asset rewriting is used. */
 /* This pipeline batches only the fixed, equal-size built-in fixture, not
@@ -705,7 +721,8 @@ static void upload_text_layer(Gpu *g,WGPUBindGroup group,WGPUBuffer buffer,uint3
 }
 static int upload_text_quad(Gpu *g) {
     upload_text_layer(g,g->text_group,g->text_vertices,g->text_width,g->text_height,g->clip_x,g->clip_y,g->clip_w,g->clip_h);
-    upload_text_layer(g,g->panel_group,g->panel_vertices,g->panel_width,g->panel_height,g->panel_x,g->panel_y,g->panel_w,g->panel_h);return 1;
+    upload_text_layer(g,g->panel_group,g->panel_vertices,g->panel_width,g->panel_height,g->panel_x,g->panel_y,g->panel_w,g->panel_h);
+    upload_text_layer(g,g->popup_group,g->popup_vertices,g->popup_width,g->popup_height,g->popup_x,g->popup_y,g->popup_w,g->popup_h);return 1;
 }
 static void encode_text_layer(Gpu *g,WGPURenderPassEncoder pass,WGPUBindGroup group,WGPUBuffer vertices,int cx,int cy,int cw,int ch) {
     if(!group || !vertices || cw<=0 || ch<=0 || g->width<=0 || g->height<=0)return;
@@ -722,9 +739,10 @@ static int encode(Gpu *g,WGPUCommandEncoder encoder,WGPUTextureView view,uint32_
     attachment.clearValue=(WGPUColor){0.10,0.16,0.25,1.0};
     WGPURenderPassDescriptor desc=WGPU_RENDER_PASS_DESCRIPTOR_INIT;desc.colorAttachmentCount=1;desc.colorAttachments=&attachment;
     WGPURenderPassEncoder pass=wgpuCommandEncoderBeginRenderPass(encoder,&desc);if(!pass)return 0;
+    uint32_t ui_start=0;
     if(count) {
         wgpuRenderPassEncoderSetPipeline(pass,g->pipeline);wgpuRenderPassEncoderSetVertexBuffer(pass,0,g->vertices,0,(uint64_t)count*32);
-        uint32_t ui_start,scene_end;
+        uint32_t scene_end;
         if(!scene_ui_vertex_ranges(count,g->scene_clip_enabled?g->scene_first:0,g->scene_clip_enabled?g->scene_overlay_count:0,g->ui_overlay_count,&scene_end,&ui_start)) {wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);return 0;}
         if(!g->scene_clip_enabled) {if(ui_start)wgpuRenderPassEncoderDraw(pass,ui_start,1,0,0);}
         else {
@@ -760,15 +778,18 @@ static int encode(Gpu *g,WGPUCommandEncoder encoder,WGPUTextureView view,uint32_
                 }
             }
         }
-        if(g->ui_overlay_count) {
-            wgpuRenderPassEncoderSetScissorRect(pass,0,0,(uint32_t)g->width,(uint32_t)g->height);
-            wgpuRenderPassEncoderSetPipeline(pass,g->pipeline);
-            wgpuRenderPassEncoderSetVertexBuffer(pass,0,g->vertices,0,(uint64_t)count*32);
-            wgpuRenderPassEncoderDraw(pass,g->ui_overlay_count,1,ui_start,0);
-        }
     }
+    // Base text must precede the opaque popup background; otherwise old list
+    // labels show through it. Popup text is an independent layer above both.
     encode_text_layer(g,pass,g->text_group,g->text_vertices,g->clip_x,g->clip_y,g->clip_w,g->clip_h);
     encode_text_layer(g,pass,g->panel_group,g->panel_vertices,g->panel_x,g->panel_y,g->panel_w,g->panel_h);
+    if(count && g->ui_overlay_count) {
+        wgpuRenderPassEncoderSetScissorRect(pass,0,0,(uint32_t)g->width,(uint32_t)g->height);
+        wgpuRenderPassEncoderSetPipeline(pass,g->pipeline);
+        wgpuRenderPassEncoderSetVertexBuffer(pass,0,g->vertices,0,(uint64_t)count*32);
+        wgpuRenderPassEncoderDraw(pass,g->ui_overlay_count,1,ui_start,0);
+    }
+    encode_text_layer(g,pass,g->popup_group,g->popup_vertices,g->popup_x,g->popup_y,g->popup_w,g->popup_h);
     wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);return 1;
 }
 #ifdef NATIVE_PROBE_QUEUE_GATE

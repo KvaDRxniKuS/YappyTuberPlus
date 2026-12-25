@@ -23,6 +23,25 @@ static void render_and_check(Gpu *g,WGPUTexture target,WGPUTextureView view,int 
     else assert(panel[0]>=25 && panel[0]<=26 && panel[1]>=40 && panel[1]<=41);
     wgpuBufferUnmap(read);wgpuCommandBufferRelease(cmd);wgpuCommandEncoderRelease(e);wgpuBufferRelease(read);
 }
+/* Verify the entire layer stack with overlapping content: base field and
+ * panel text, opaque popup rectangle, then popup text. */
+static void render_popup_check(Gpu *g,WGPUTexture target,WGPUTextureView view) {
+    const uint8_t green[4]={0,255,0,255};assert(surface_set_popup_text(g,green,1,1));
+    surface_text_position(g,0,0,16,16);surface_panel_position(g,0,0,16,16);surface_popup_position(g,8,0,8,16);
+    float vertices[6*8]={0};const float xy[]={-1,-1,3,-1,-1,3};
+    for(int i=0;i<3;i++){float *v=vertices+(3+i)*8;v[0]=xy[2*i];v[1]=xy[2*i+1];v[4]=1;v[5]=1;}
+    assert(upload(g,vertices,6));g->ui_overlay_count=3;assert(upload_text_quad(g));
+    WGPUBufferDescriptor bd=WGPU_BUFFER_DESCRIPTOR_INIT;bd.size=256*16;bd.usage=WGPUBufferUsage_CopyDst|WGPUBufferUsage_MapRead;
+    WGPUBuffer read=wgpuDeviceCreateBuffer(g->device,&bd);assert(read);WGPUCommandEncoder e=wgpuDeviceCreateCommandEncoder(g->device,NULL);assert(encode(g,e,view,6));
+    WGPUTexelCopyTextureInfo src=WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;src.texture=target;
+    WGPUTexelCopyBufferInfo dst=WGPU_TEXEL_COPY_BUFFER_INFO_INIT;dst.buffer=read;dst.layout.bytesPerRow=256;dst.layout.rowsPerImage=16;
+    WGPUExtent3D extent={16,16,1};wgpuCommandEncoderCopyTextureToBuffer(e,&src,&dst,&extent);WGPUCommandBuffer cmd=wgpuCommandEncoderFinish(e,NULL);wgpuQueueSubmit(g->queue,1,&cmd);
+    int done=0;wgpuBufferMapAsync(read,WGPUMapMode_Read,0,256*16,(WGPUBufferMapCallbackInfo){.callback=map_cb_test,.userdata1=&done});wgpuDevicePoll(g->device,1,NULL);assert(done);
+    const uint8_t *p=wgpuBufferGetConstMappedRange(read,0,256*16);assert(p);const uint8_t *bg=p+4*256+4*4,*popup=p+4*256+12*4;
+    assert(bg[0]<5 && bg[1]<5 && bg[2]>240);assert(popup[0]<5 && popup[1]>240 && popup[2]<5);
+    wgpuBufferUnmap(read);wgpuCommandBufferRelease(cmd);wgpuCommandEncoderRelease(e);wgpuBufferRelease(read);g->ui_overlay_count=0;
+    surface_popup_position(g,0,0,0,0);assert(surface_set_popup_text(g,NULL,0,0));
+}
 int main(void) {
     WGPUInstance instance=wgpuCreateInstance(NULL);WGPUAdapter adapter=NULL;WGPUDevice dev=NULL;
     wgpuInstanceRequestAdapter(instance,NULL,(WGPURequestAdapterCallbackInfo){.callback=adapter_cb_test,.userdata1=&adapter});assert(adapter);
@@ -35,5 +54,7 @@ int main(void) {
     WGPUTexture target=wgpuDeviceCreateTexture(dev,&td);WGPUTextureView view=wgpuTextureCreateView(target,NULL);assert(target&&view);
     render_and_check(&g,target,view,1);surface_panel_position(&g,0,0,0,0);render_and_check(&g,target,view,0);
     assert(surface_set_panel_text(&g,green,1,1));surface_panel_position(&g,8,0,8,8);render_and_check(&g,target,view,1);
+    render_popup_check(&g,target,view);
+    fprintf(stderr,"GPU field, panel, popup background and popup text layers: OK\n");
     return 0;
 }

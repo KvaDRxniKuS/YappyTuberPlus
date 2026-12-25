@@ -14,7 +14,7 @@
 typedef struct { int kind, x, y, width, height; uint32_t window_id; char text[32]; int start,length,shift; } HostEvent;
 typedef struct WindowSlot {
     SDL_Window *window; SDL_Renderer *renderer; void *surface;
-    SDL_Texture *text_texture; char *text_cache,*panel_cache; unsigned char *panel_spans_key; size_t panel_spans_key_len;
+    SDL_Texture *text_texture; char *text_cache,*panel_cache; unsigned char *panel_spans_key,*popup_spans_key; size_t panel_spans_key_len,popup_spans_key_len;
     int text_width,text_height,panel_width,panel_height;
     Uint32 id; int captured; struct WindowSlot *next;
 } WindowSlot;
@@ -33,6 +33,8 @@ void host_gpu_reset_timings(void) {if(selected)surface_reset_timings(selected->s
 void host_gpu_timings(double *acquire,double *present) {surface_get_timings(selected?selected->surface:NULL,acquire,present);}
 int surface_set_text(void *ctx,const uint8_t *rgba,uint32_t width,uint32_t height);
 int surface_set_panel_text(void *ctx,const uint8_t *rgba,uint32_t width,uint32_t height);
+int surface_set_popup_text(void *ctx,const uint8_t *rgba,uint32_t width,uint32_t height);
+void surface_popup_position(void *ctx,int x,int y,int w,int h);
 void surface_panel_position(void *ctx,int x,int y,int w,int h);
 void surface_text_position(void *ctx,int x,int y,int w,int h);
 /* Dialog runs only in response to explicit user input, on the SDL thread. */
@@ -101,9 +103,11 @@ int host_panel_text(const char *text,int x,int y,int w,int h,int line_height) {
  * duration of this call. Unlike a hash, the full serialized key is compared.
  * This remains an experimental raster primitive, not an inspector or popup. */
 typedef struct {const char *text;int x,y,w,h;uint8_t r,g,b,a;} HostPanelSpan;
-int host_panel_spans(const HostPanelSpan *spans,uint32_t count,int x,int y,int w,int h) {
+static int host_spans_layer(const HostPanelSpan *spans,uint32_t count,int x,int y,int w,int h,int popup) {
     if(!selected || !selected->surface || !font || count>256 || (count&&!spans) || w<0 || h<0 || w>4096 || h>4096)return 0;
-    if(!w || !h){surface_panel_position(selected->surface,0,0,0,0);return 1;}
+    if(!w || !h){if(popup)surface_popup_position(selected->surface,0,0,0,0);else surface_panel_position(selected->surface,0,0,0,0);return 1;}
+    unsigned char **old_key=popup?&selected->popup_spans_key:&selected->panel_spans_key;
+    size_t *old_len=popup?&selected->popup_spans_key_len:&selected->panel_spans_key_len;
     size_t lengths[256],key_size=sizeof(int)*2;
     for(uint32_t i=0;i<count;i++) {
         const HostPanelSpan *s=&spans[i];if(!s->text || s->x < -4096 || s->x > 4096 || s->y < -4096 || s->y > 4096 || s->w<0 || s->h<0 || s->w>8192 || s->h>8192)return 0;
@@ -117,8 +121,8 @@ int host_panel_spans(const HostPanelSpan *spans,uint32_t count,int x,int y,int w
         SDL_memcpy(cursor,values,sizeof(values));cursor+=sizeof(values);*cursor++=s->r;*cursor++=s->g;*cursor++=s->b;*cursor++=s->a;
         SDL_memcpy(cursor,s->text,lengths[i]);cursor+=lengths[i];
     }
-    if(selected->panel_spans_key && selected->panel_spans_key_len==key_size && SDL_memcmp(selected->panel_spans_key,key,key_size)==0) {
-        SDL_free(key);surface_panel_position(selected->surface,x,y,w,h);return 1;
+    if(*old_key && *old_len==key_size && SDL_memcmp(*old_key,key,key_size)==0) {
+        SDL_free(key);if(popup)surface_popup_position(selected->surface,x,y,w,h);else surface_panel_position(selected->surface,x,y,w,h);return 1;
     }
     SDL_Surface *canvas=SDL_CreateRGBSurfaceWithFormat(0,w,h,32,SDL_PIXELFORMAT_RGBA32);if(!canvas){SDL_free(key);return 0;}
     SDL_FillRect(canvas,NULL,0);int ok=1;
@@ -129,11 +133,15 @@ int host_panel_spans(const HostPanelSpan *spans,uint32_t count,int x,int y,int w
         SDL_SetSurfaceBlendMode(glyph,SDL_BLENDMODE_NONE);SDL_Rect dest={s->x,s->y,0,0};if(SDL_BlitSurface(glyph,NULL,canvas,&dest)!=0)ok=0;
         SDL_FreeSurface(glyph);if(!ok)break;
     }
-    if(!ok || canvas->pitch!=w*4 || !surface_set_panel_text(selected->surface,canvas->pixels,(uint32_t)w,(uint32_t)h)){SDL_FreeSurface(canvas);SDL_free(key);return 0;}
-    SDL_FreeSurface(canvas);SDL_free(selected->panel_cache);selected->panel_cache=NULL;SDL_free(selected->panel_spans_key);
-    selected->panel_spans_key=key;selected->panel_spans_key_len=key_size;selected->panel_width=w;selected->panel_height=h;
-    surface_panel_position(selected->surface,x,y,w,h);return 1;
+    if(!ok || canvas->pitch!=w*4 || !(popup?surface_set_popup_text(selected->surface,canvas->pixels,(uint32_t)w,(uint32_t)h):surface_set_panel_text(selected->surface,canvas->pixels,(uint32_t)w,(uint32_t)h))){SDL_FreeSurface(canvas);SDL_free(key);return 0;}
+    SDL_FreeSurface(canvas);SDL_free(*old_key);*old_key=key;*old_len=key_size;
+    if(popup)surface_popup_position(selected->surface,x,y,w,h);
+    else {SDL_free(selected->panel_cache);selected->panel_cache=NULL;selected->panel_width=w;selected->panel_height=h;surface_panel_position(selected->surface,x,y,w,h);}
+    return 1;
 }
+int host_panel_spans(const HostPanelSpan *spans,uint32_t count,int x,int y,int w,int h) {return host_spans_layer(spans,count,x,y,w,h,0);}
+int host_popup_spans(const HostPanelSpan *spans,uint32_t count,int x,int y,int w,int h) {return host_spans_layer(spans,count,x,y,w,h,1);}
+void host_popup_hide(void) {if(selected && selected->surface)surface_popup_position(selected->surface,0,0,0,0);}
 void host_panel_hide(void) {if(selected && selected->surface)surface_panel_position(selected->surface,0,0,0,0);}
 typedef struct {const uint8_t *rgba;uint32_t width,height;} ProjectImageInput;
 typedef struct {uint32_t first,count,image,mask;} ProjectDraw;
@@ -330,7 +338,7 @@ static void free_window(WindowSlot *p) {
     if(p->surface)surface_destroy(p->surface);
 #endif
     if(p->text_texture)SDL_DestroyTexture(p->text_texture);
-    SDL_free(p->text_cache);SDL_free(p->panel_cache);SDL_free(p->panel_spans_key);
+    SDL_free(p->text_cache);SDL_free(p->panel_cache);SDL_free(p->panel_spans_key);SDL_free(p->popup_spans_key);
     if(p->renderer)SDL_DestroyRenderer(p->renderer);
     if(p->window)SDL_DestroyWindow(p->window);
     free(p);

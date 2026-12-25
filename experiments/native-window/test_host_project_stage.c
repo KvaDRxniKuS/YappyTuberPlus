@@ -4,7 +4,7 @@
 #include "sdl_host.c"
 #include <assert.h>
 static int surfaces,stages,commits,aborts,stage_fail,commit_fail,last_count,forgotten,checking_close;
-static int panel_uploads,panel_fail,panel_inside,panel_outside;
+static int panel_uploads,panel_fail,panel_inside,panel_outside,popup_uploads,popup_fail;
 #ifdef HOST_STAGE_RUST_TEST
 #include "gpu_fault_signal.h"
 /* Fake-device policy only. Never reset: a real callback could arrive late. */
@@ -45,6 +45,8 @@ int surface_set_panel_text(void *c,const uint8_t *p,uint32_t w,uint32_t h){
         else panel_outside++;
     }return 1;
 }
+int surface_set_popup_text(void *c,const uint8_t *p,uint32_t w,uint32_t h){(void)c;(void)p;(void)w;(void)h;popup_uploads++;return !popup_fail;}
+void surface_popup_position(void *c,int x,int y,int w,int h){(void)c;(void)x;(void)y;(void)w;(void)h;}
 void surface_panel_position(void *c,int x,int y,int w,int h){(void)c;(void)x;(void)y;(void)w;(void)h;}
 void surface_text_position(void *c,int x,int y,int w,int h){(void)c;(void)x;(void)y;(void)w;(void)h;}
 void *surface_stage_project(void *const *contexts,uint32_t count,const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const float *points,uint32_t point_count,uint64_t revision,uint64_t frame_revision){
@@ -105,7 +107,14 @@ int test_rust_panel_spans(void){
     spans[0].x=6;if(!host_panel_spans(spans,2,0,0,64,24) || panel_uploads!=3)return 0;
     if(host_panel_spans(spans,257,0,0,64,24) || host_panel_spans(spans,2,0,0,4097,24))return 0;
     if(!host_panel_text("legacy",0,0,64,24,20) || panel_uploads!=4)return 0;
-    if(!host_panel_spans(spans,2,0,0,64,24) || panel_uploads!=5)return 0;return 1;
+    if(!host_panel_spans(spans,2,0,0,64,24) || panel_uploads!=5)return 0;
+    if(!host_popup_spans(spans,2,0,0,64,24)||popup_uploads!=1||panel_uploads!=5)return 0;
+    if(!host_popup_spans(spans,2,1,1,64,24)||popup_uploads!=1)return 0;
+    spans[0].x=7;popup_fail=1;if(host_popup_spans(spans,2,0,0,64,24)||popup_uploads!=2)return 0;
+    popup_fail=0;spans[0].x=6;if(!host_popup_spans(spans,2,0,0,64,24)||popup_uploads!=2)return 0;
+    if(!host_panel_spans(spans,2,0,0,64,24)||panel_uploads!=5)return 0;
+    host_popup_hide();if(!host_popup_spans(spans,2,0,0,64,24)||popup_uploads!=2)return 0;
+    return 1;
 }
 int test_rust_push_inspector_key(int enter,int repeat){SDL_Event e;SDL_zero(e);e.type=SDL_KEYDOWN;e.key.windowID=selected->id;e.key.keysym.sym=enter?SDLK_RETURN:SDLK_ESCAPE;e.key.repeat=(Uint8)repeat;return SDL_PushEvent(&e)==1;}
 int test_rust_push_inspector_navigation(int key,int shift){SDL_Event e;SDL_zero(e);e.type=SDL_KEYDOWN;e.key.windowID=selected->id;e.key.keysym.sym=key==0?SDLK_HOME:key==1?SDLK_END:key==2?SDLK_a:key==3?SDLK_UP:SDLK_DOWN;e.key.keysym.mod=(SDL_Keymod)((shift?KMOD_SHIFT:0)|(key==2?KMOD_CTRL:0));return SDL_PushEvent(&e)==1;}

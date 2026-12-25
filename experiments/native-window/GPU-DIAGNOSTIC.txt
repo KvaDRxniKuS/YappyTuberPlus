@@ -17,6 +17,15 @@ asynchronous GPU errors; it may select any available backend/adapter. The DLLs
 and license files must remain alongside the test executable. This unsigned test
 is not a malware-safety verdict; do not bypass Windows security warnings.
 
+Optional offscreen text and popup layer diagnostic (run separately):
+
+  test-text-layers-gpu.exe
+
+This reads back pixels to check that the popup background covers existing text
+and popup text appears above it. Success prints "GPU field, panel, popup
+background and popup text layers: OK" and exits 0. It is not an interactive UI
+or IME test and may choose any available GPU adapter.
+
 Optional separate callback diagnostic (not run by the test above):
 
   test-gpu-fault-real.exe
