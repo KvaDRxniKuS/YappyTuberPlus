@@ -1333,6 +1333,18 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
             }
         }
     }
+    #[cfg(surface)]
+    if matches!(e.kind,32|33) && windows[index].view.inspector.borrow().is_some() {
+        // Do not turn a text field's Ctrl+Z into a project undo. Local text
+        // undo is not implemented yet; while editing this is a safe no-op.
+        if windows.iter().any(|w|w.view.inspector.borrow().as_ref().is_some_and(|c|c.active())){return true;}
+        let result=PROJECT_ANIMATION.with(|slot|{let mut slot=slot.borrow_mut();let Some(a)=slot.as_mut().filter(|a|a.running&&!a.failed) else{return Ok(false)};
+            let Some(stage)=a.stage_history(e.kind==32)? else{return Ok(false)};
+            PROJECT_STATIC.with(|source|{let mut source=source.borrow_mut();a.publish_history(&stage,&windows[index],&mut source)?;Ok::<_,String>(true)})
+        });
+        match result {Ok(true)=>{reveal_selection(windows,e.window_id);},Ok(false)=>{},Err(error)=>{set_project_status(format!("История инспектора: {error}"));eprintln!("inspector history: {error}");}}
+        for w in windows.iter_mut(){w.dirty=true;}return true;
+    }
     if e.kind==1 {workspace.cancel();let w=&mut windows[index];
         #[cfg(surface)] {w.view.list_press=None;w.view.canvas_press=None;}
         w.view.router.cancel_all();if w.view.active_tab==Some(101){w.view.text.borrow_mut().blur();}unsafe{host_capture(0);host_text_focus(0);host_hide()};w.visible=false;w.dirty=false;w.stats.reset();w.api_timings.reset();sync_tabs(windows,workspace);return true;}

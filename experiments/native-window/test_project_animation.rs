@@ -12,6 +12,7 @@ unsafe extern "C" {
     fn test_rust_active_count()->i32;
     fn test_rust_active_valid()->i32;
     fn test_rust_push_inspector_navigation(key:i32,shift:i32)->i32;
+    fn test_rust_push_inspector_history(redo:i32,shift:i32)->i32;
     fn test_rust_panel_spans()->i32;
 }
 #[test]
@@ -363,5 +364,16 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     assert!(!windows[0].view.inspector.borrow().as_ref().unwrap().active());
     PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],6.));
     assert_eq!(raw["objects"][0]["base"]["x"],0);assert_eq!(unsafe{test_rust_commit_count()},1);assert!(windows[0].view.draw().unwrap());
+    // Translate real SDL Ctrl+Z, then exercise project redo and the guard
+    // preventing global undo while a text edit is active.
+    assert_eq!(unsafe{test_rust_push_inspector_history(0,0)},1);
+    let mut undo=None;for _ in 0..100 {let mut e=Event::default();if unsafe{host_event(&mut e,100)}!=0 && e.kind==32 {undo=Some(e);break;}}
+    assert!(dispatch(&mut windows,&mut workspace,id,&undo.expect("SDL Ctrl+Z")));
+    PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().editor_draft.as_ref().unwrap().raw(),&raw));
+    assert!(dispatch(&mut windows,&mut workspace,id,&key(33,"")));
+    PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],6.));
+    assert!(dispatch(&mut windows,&mut workspace,id,&mouse(3)));assert!(dispatch(&mut windows,&mut workspace,id,&mouse(5)));
+    assert!(dispatch(&mut windows,&mut workspace,id,&key(32,"")));assert!(windows[0].view.inspector.borrow().as_ref().unwrap().active());
+    assert!(dispatch(&mut windows,&mut workspace,id,&key(26,"")));assert_eq!(unsafe{test_rust_commit_count()},3);
     unsafe{host_forget_project_gpu()};PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);PROJECT_STATIC.with(|s|*s.borrow_mut()=None);PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);
 }
