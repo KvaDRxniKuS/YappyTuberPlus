@@ -1,6 +1,7 @@
 //! Experimental single-selection history paired with the isolated Draft.
-//! WebView history stores a selection array, has coalescing and a byte budget;
-//! this model deliberately does not claim that parity and is not wired to UI.
+//! WebView stores a selection array and estimates retained JS snapshots; this
+//! single-selection model follows the draft's own conservative history budget.
+//! It deliberately does not claim full parity and is not wired to UI.
 //! It stages selection restoration only: rendering, GPU, windows and host event
 //! lifecycle must still be guarded and committed together before use.
 use crate::{draft_gpu_transaction::{HostEpoch,HostSnapshot},draft_scene_stage::{HistoryOperation,StagedDraft},project_properties::{Draft,DraftCheckpoint}};
@@ -24,12 +25,14 @@ impl SelectionHistory {
         validate_selection(draft,selected)?;
         let mut past=self.past.clone();let mut future=self.future.clone();let current=selected.map(str::to_owned);
         let selection=match stage.operation(){
-            HistoryOperation::Edit=>{past.push(current.clone());if past.len()>100{past.remove(0);}future.clear();current},
+            HistoryOperation::Edit=>{past.push(current.clone());future.clear();current},
             HistoryOperation::CoalescedEdit=>{if past.is_empty(){return Err("missing coalesced selection history".into());}future.clear();current},
             HistoryOperation::Undo=>{let target=past.pop().ok_or("missing selection undo")?;future.push(current);target},
             HistoryOperation::Redo=>{let target=future.pop().ok_or("missing selection redo")?;past.push(current);target},
         };
-        if (past.len(),future.len())!=stage.draft().history_depths(){return Err("selection history diverged from draft".into());}
+        // The draft can evict oldest entries due to its count/byte budget;
+        // mirror exactly those evictions before pairing the new checkpoints.
+        trim_selections(&mut past,&mut future,stage.draft().history_depths())?;
         validate_selection(stage.draft(),selection.as_deref())?;
         Ok(SelectionPlan{source:self.identity.clone(),draft:draft.checkpoint(),host:host.snapshot(),source_selection:selected.map(str::to_owned),next:SelectionHistory{draft:stage.draft().checkpoint(),identity:Rc::new(()),past,future},selection})
     }
@@ -43,6 +46,12 @@ impl SelectionPlan {
         if self.source_selection.as_deref()!=selected || !self.host.is_current(host) || !Rc::ptr_eq(&self.source,&history.identity)||!self.draft.is_current(draft)||!history.draft.is_current(draft)||!stage.is_current(draft,revision)||!self.next.draft.is_current(stage.draft()) {return Err("stale selection plan".into());}
         Ok((self.next,self.selection))
     }
+}
+fn trim_selections(past:&mut Vec<Option<String>>,future:&mut Vec<Option<String>>,target:(usize,usize))->Result<(),String>{
+    if past.len()<target.0 || future.len()<target.1{return Err("selection history diverged from draft".into());}
+    while past.len()>target.0 {past.remove(0);}
+    while future.len()>target.1 {future.remove(0);}
+    Ok(())
 }
 fn validate_selection(draft:&Draft,selected:Option<&str>)->Result<(),String>{
     if let Some(id)=selected {
@@ -62,6 +71,11 @@ fn validate_selection(draft:&Draft,selected:Option<&str>)->Result<(),String>{
     let bytes=serde_json::to_vec(&raw).unwrap();let inspection=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let draft=Draft::new(&raw).unwrap();(raw,inspection,draft,a,b)
  }
  fn inspect(draft:&Draft)->crate::project_inspect::Inspection{let bytes=serde_json::to_vec(draft.raw()).unwrap();crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap()}
+ #[test] fn eviction_removes_oldest_matching_selection_snapshots(){
+    let mut past=vec![Some("old".into()),None,Some("new".into())];let mut future=vec![Some("later".into()),Some("next".into())];
+    trim_selections(&mut past,&mut future,(2,1)).unwrap();assert_eq!(past,vec![None,Some("new".into())]);assert_eq!(future,vec![Some("next".into())]);
+    let before=(past.clone(),future.clone());assert!(trim_selections(&mut past,&mut future,(3,1)).is_err());assert_eq!((past,future),before);
+ }
  #[test] fn edit_undo_redo_restore_snapshot_selection_and_branch(){
     let (raw,source,mut draft,a,b)=fixture();let mut history=SelectionHistory::begin(&draft).unwrap();let host=HostEpoch::new();
     let edit=draft_scene_stage::prepare_action(1,&source,&draft,DraftAction::Set{id:&a,field:Field::X,value:5.},None).unwrap().unwrap();

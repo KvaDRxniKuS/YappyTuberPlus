@@ -172,8 +172,9 @@ impl ProjectAnimation {
         session.picker.stage_guarded_enter_at(&mut session.edit,self.playback.inspection(),draft,self.project_revision,self.playback.selected_id(),&self.catalog_epoch,Some(&self.project_path),now_ms)
     }
     /// Prepare undo or redo from the current draft. WebView's history also
-    /// uses a byte budget and supports multi-selection; those are not yet
-    /// implemented, so this is not bound to input commands.
+    /// uses shared-snapshot memory accounting and supports multi-selection;
+    /// native accounting is conservative and selection is single-object only,
+    /// so this is not bound to input commands.
     #[allow(dead_code)]
     fn stage_history(&self,undo:bool)->Result<Option<native_window_rig_demo::draft_scene_stage::StagedDraft>,String>{
         use native_window_rig_demo::draft_scene_stage::{prepare_action,DraftAction};

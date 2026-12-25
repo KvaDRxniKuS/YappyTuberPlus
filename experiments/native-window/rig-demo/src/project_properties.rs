@@ -92,6 +92,27 @@ fn set_layer_script(script:&str,value:f64)->String{
 // calls remain independent steps; time is supplied explicitly by the host.
 #[derive(Clone)] struct Change {objects:Vec<Mutation>,coalesce_at:Option<u64>}
 const HISTORY_LIMIT:usize=100;
+// WebView uses a 64 MiB retained-data estimate and retains at least one
+// step. Native stores cloned mutations, not shared JS snapshots, so this is a
+// conservative estimate of our own history allocations, not a byte-for-byte
+// reproduction of retainedDataBytes or a bound on total process memory.
+const HISTORY_BYTE_LIMIT:usize=64*1024*1024;
+fn value_heap_size(root:&Value)->usize{
+    let mut pending=vec![root];let mut total=0usize;
+    while let Some(value)=pending.pop(){match value {
+        Value::String(s)=>total=total.saturating_add(s.capacity()),
+        Value::Array(items)=>{total=total.saturating_add(items.capacity().saturating_mul(std::mem::size_of::<Value>()));pending.extend(items);},
+        Value::Object(items)=>{for (key,value) in items {total=total.saturating_add(key.capacity()).saturating_add(128);pending.push(value);}},
+        _=>{},
+    }}total
+}
+fn change_size(change:&Change)->usize{
+    let mut total=std::mem::size_of::<Change>().saturating_add(change.objects.capacity().saturating_mul(std::mem::size_of::<Mutation>()));
+    for m in &change.objects {
+        total=total.saturating_add(m.id.capacity()).saturating_add(value_heap_size(&m.before)).saturating_add(value_heap_size(&m.after));
+        for value in [&m.before_bindings,&m.after_bindings,&m.before_script,&m.after_script].into_iter().flatten(){total=total.saturating_add(value_heap_size(value));}
+    }total
+}
 fn compose_changes(mut before:Change,after:Change)->Result<Change,&'static str>{
     for next in after.objects {
         if let Some(prev)=before.objects.iter_mut().find(|m|m.id==next.id){
@@ -119,6 +140,14 @@ impl Draft {
     /// imply parity with WebView history limits, coalescing, or selection.
     pub fn history_depths(&self)->(usize,usize){(self.undo.len(),self.redo.len())}
     fn invalidate_checkpoint(&mut self){self.history_token=std::rc::Rc::new(());}
+    fn trim_history(&mut self,byte_limit:usize){
+        while self.undo.len()>HISTORY_LIMIT {self.undo.remove(0);}
+        let mut bytes=self.undo.iter().chain(&self.redo).fold(0usize,|n,c|n.saturating_add(change_size(c)));
+        while self.undo.len()+self.redo.len()>1 && bytes>byte_limit {
+            let discarded=if !self.undo.is_empty(){self.undo.remove(0)}else{self.redo.remove(0)};
+            bytes=bytes.saturating_sub(change_size(&discarded));
+        }
+    }
     fn write(&mut self,c:&Change,forward:bool)->Result<(),&'static str>{
         // Validate every original base before writing any of them.
         let objects=self.root.get("objects").and_then(Value::as_array).ok_or("missing objects")?;
@@ -167,7 +196,7 @@ impl Draft {
             let mut history=prior;let previous=history.pop().ok_or("missing coalesce history")?;
             let mut combined=compose_changes(previous,latest)?;combined.coalesce_at=Some(now_ms);history.push(combined);next.undo=history;
         }else if eligible {next.undo.last_mut().ok_or("missing edit history")?.coalesce_at=Some(now_ms);}
-        *self=next;Ok((true,coalesce))
+        next.trim_history(HISTORY_BYTE_LIMIT);*self=next;Ok((true,coalesce))
     }
     /// Numeric single-object inspector edit, with original propagateBase for
     /// translation, rotation and scale. Canonical base binding names are
@@ -218,7 +247,7 @@ impl Draft {
             let bindings=obj.get("baseBindings").cloned();changes.push(Mutation{id:obj["id"].as_str().ok_or("invalid id")?.to_owned(),before:Value::Object(before.clone()),after,before_bindings:bindings.clone(),after_bindings:bindings,before_script:obj.get("script").cloned(),after_script:obj.get("script").cloned()});
         }
         let change=Change{objects:changes,coalesce_at:None};self.write(&change,true)?;
-        self.undo.push(change);if self.undo.len()>HISTORY_LIMIT{self.undo.remove(0);}self.redo.clear();self.invalidate_checkpoint();Ok(true)
+        self.undo.push(change);self.redo.clear();self.trim_history(HISTORY_BYTE_LIMIT);self.invalidate_checkpoint();Ok(true)
     }
     /// Set a source name as in Inspector/baseValue + setBaseBinding. This is
     /// draft-only: live binding compilation and playback publication are not
@@ -237,10 +266,10 @@ impl Draft {
         // so even group descendants remain unchanged for this operation.
         let script=target.get("script").cloned();
         let change=Change{objects:vec![Mutation{id:id.to_owned(),before,after,before_bindings,after_bindings,before_script:script.clone(),after_script:script}],coalesce_at:None};
-        self.write(&change,true)?;self.undo.push(change);if self.undo.len()>HISTORY_LIMIT{self.undo.remove(0);}self.redo.clear();self.invalidate_checkpoint();Ok(true)
+        self.write(&change,true)?;self.undo.push(change);self.redo.clear();self.trim_history(HISTORY_BYTE_LIMIT);self.invalidate_checkpoint();Ok(true)
     }
-    pub fn undo(&mut self)->Result<bool,&'static str>{let Some(c)=self.undo.last().cloned() else{return Ok(false);};self.write(&c,false)?;self.undo.pop();let mut c=c;c.coalesce_at=None;self.redo.push(c);self.invalidate_checkpoint();Ok(true)}
-    pub fn redo(&mut self)->Result<bool,&'static str>{let Some(c)=self.redo.last().cloned() else{return Ok(false);};self.write(&c,true)?;self.redo.pop();let mut c=c;c.coalesce_at=None;self.undo.push(c);self.invalidate_checkpoint();Ok(true)}
+    pub fn undo(&mut self)->Result<bool,&'static str>{let Some(c)=self.undo.last().cloned() else{return Ok(false);};self.write(&c,false)?;self.undo.pop();let mut c=c;c.coalesce_at=None;self.redo.push(c);self.trim_history(HISTORY_BYTE_LIMIT);self.invalidate_checkpoint();Ok(true)}
+    pub fn redo(&mut self)->Result<bool,&'static str>{let Some(c)=self.redo.last().cloned() else{return Ok(false);};self.write(&c,true)?;self.redo.pop();let mut c=c;c.coalesce_at=None;self.undo.push(c);self.trim_history(HISTORY_BYTE_LIMIT);self.invalidate_checkpoint();Ok(true)}
 }
 
 #[cfg(test)] mod tests {
@@ -252,6 +281,11 @@ impl Draft {
  }
  #[test] fn base_properties_are_explicit_sanitized_and_read_only(){let p=serde_json::json!({"objects":[{"id":"a","name":"A\nB","kind":"sprite","base":{"x":1,"y":2,"rotation":3},"future":{"x":99}}]});let copy=p.clone();let summary=lines(&p,Some("a"));assert_eq!(summary[1],"Имя: AB");assert!(summary[3].contains("1"));assert!(summary[5].contains('—'));assert_eq!(p,copy);assert_eq!(lines(&p,Some("missing"))[1],"Нет выбранного объекта");}
  #[test] fn draft_undo_redo_isolated_and_rejects_invalid_input(){let p=serde_json::json!({"objects":[{"id":"a","base":{"x":1,"y":2,"rotation":3},"future":{"x":99}}],"unknown":[1,2]});let mut d=Draft::new(&p).unwrap();assert!(d.set("a",Field::X,4.).unwrap());assert_eq!(d.raw()["objects"][0]["base"]["x"],4.);assert_eq!(p["objects"][0]["base"]["x"],1);assert!(d.set("a",Field::Y,f64::NAN).is_err());assert!(d.set("bad",Field::X,2.).is_err());assert!(d.undo().unwrap());assert_eq!(d.raw(),&p);assert!(d.redo().unwrap());assert_eq!(d.raw()["unknown"],p["unknown"]);assert!(d.undo().unwrap());assert!(d.set("a",Field::Rotation,5.).unwrap());assert!(!d.redo().unwrap());assert!(!d.set("a",Field::Rotation,5.).unwrap());}
+ #[test] fn history_budget_evicts_oldest_and_keeps_one_step(){
+    let root=serde_json::json!({"objects":[{"id":"a","base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"extra":"some retained data"},"script":""}]});let mut d=Draft::new(&root).unwrap();
+    d.set("a",Field::X,1.).unwrap();d.set("a",Field::X,2.).unwrap();d.set("a",Field::Y,3.).unwrap();assert_eq!(d.history_depths(),(3,0));d.trim_history(0);assert_eq!(d.history_depths(),(1,0));assert!(d.undo().unwrap());assert_eq!(d.raw()["objects"][0]["base"]["x"],2.);assert_eq!(d.raw()["objects"][0]["base"]["y"],0);assert!(!d.undo().unwrap());
+    let mut d=Draft::new(&root).unwrap();d.set("a",Field::X,1.).unwrap();d.set("a",Field::X,2.).unwrap();d.set("a",Field::Y,3.).unwrap();d.undo().unwrap();d.undo().unwrap();assert_eq!(d.history_depths(),(1,2));d.trim_history(0);assert_eq!(d.history_depths(),(0,1));assert!(d.redo().unwrap());assert_eq!(d.raw()["objects"][0]["base"]["x"],2.);assert!(!d.redo().unwrap());
+ }
  #[test] fn timed_numeric_inspector_history_coalesces_like_multi_base(){
     let base=serde_json::json!({"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"layer":0});
     let original=serde_json::json!({"objects":[{"id":"a","base":base,"script":"layer = 0"},{"id":"b","base":base,"script":"layer = 0"}]});let mut d=Draft::new(&original).unwrap();
