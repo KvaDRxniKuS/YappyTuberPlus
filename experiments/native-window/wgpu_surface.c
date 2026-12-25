@@ -656,6 +656,16 @@ int surface_commit_staged_project(void *candidate){
     return commit_staged_project((StagedProjectGpu*)candidate);
 }
 void surface_abort_staged_project(void *candidate){discard_staged_project((StagedProjectGpu*)candidate);}
+#if defined(NATIVE_GPU_FAULT_MONITOR) && defined(NATIVE_GPU_FAULT_INJECTION)
+/* Diagnostic-only: deliberately trigger one unscoped validation callback on
+ * the disposable test device. Never compiled into the application binary. */
+int surface_test_inject_validation(void *ctx){
+    Gpu *g=ctx;if(!g||!g->device||native_gpu_fault_read(&monitored_fault)!=NATIVE_GPU_HEALTHY)return 0;
+    WGPUBufferDescriptor bad=WGPU_BUFFER_DESCRIPTOR_INIT;bad.size=4;bad.usage=0;
+    WGPUBuffer invalid=wgpuDeviceCreateBuffer(g->device,&bad);if(invalid)wgpuBufferRelease(invalid);
+    return native_gpu_fault_read(&monitored_fault)==NATIVE_GPU_UNCAPTURED_ERROR;
+}
+#endif
 void surface_text_position(void *ctx,int x,int y,int w,int h) {
     Gpu *g=ctx;if(g){g->clip_x=x;g->clip_y=y;g->clip_w=w;g->clip_h=h;}
 }

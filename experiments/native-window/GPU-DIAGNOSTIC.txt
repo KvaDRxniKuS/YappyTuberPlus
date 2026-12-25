@@ -32,11 +32,11 @@ Optional transaction callback diagnostic (run separately):
 
   test-gpu-fault-transaction.exe
 
-It runs the two-view offscreen transaction test, deliberately generates a GPU
-validation error after staging, then checks that a diagnostic-only gate rejects
-commit and new staging in the diagnostic surface adapter after the callback
-is observed. Expected success:
-"Observed GPU fault blocks diagnostic transaction: OK" and exit code 0.
+It runs an offscreen two-view test, then opens four short-lived SDL windows.
+Each process deliberately generates a GPU validation error after staging; the
+second also checks rejection of CPU/GPU/history commit, subsequent staging and
+drawing. The published resource owner remains alive until surfaces are cleared. Expected success:
+"Four-window observed GPU fault stops commit, staging and draw: OK" and exit code 0.
 This cannot prove atomicity if a fault arrives after the check, GPU completion,
 rollback, spontaneous device loss, recovery, or production behavior.
 

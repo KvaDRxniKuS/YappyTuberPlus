@@ -20,3 +20,13 @@ if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Rust/SDL test::'+$rustHos
 # Compiled only: opening real windows and selecting a GPU require user hardware.
 $gpuDiagnostic=& rustc --edition=2021 --target x86_64-pc-windows-msvc -C opt-level=3 experiments/native-window/test_rust_gpu_stage.rs --extern "native_window_rig_demo=$($rigLib.FullName)" --extern "serde_json=$serde" @dependencyDirs -L "native=$pwd/out" -l static=native_host -l comdlg32 -l user32 -C "link-arg=$($sdlLib.FullName)" -C "link-arg=$($ttfLib.FullName)" -C "link-arg=$($wgpuLib.FullName)" -o out/test-rust-gpu-stage.exe 2>&1 | Out-String
 if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Rust real GPU diagnostic::'+$gpuDiagnostic.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'));throw 'Rust GPU diagnostic compilation failed'}
+
+# Separate opt-in monitor/injection build: never linked into the application.
+$faultHost=& cl.exe /nologo /utf-8 /std:c11 /O2 /DHOST_WGPU /DNATIVE_GPU_FAULT_INJECTION "/I$($sdl.DirectoryName)" "/I$($ttf.DirectoryName)" /c experiments/native-window/sdl_host.c /Foout/sdl_host_fault.obj 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Fault host compile::'+$faultHost.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'));throw 'fault host compilation failed'}
+$faultSurface=& cl.exe /nologo /utf-8 /std:c11 /O2 /DWGPU_SURFACE_LIBRARY /DNATIVE_GPU_FAULT_MONITOR /DNATIVE_GPU_FAULT_INJECTION "/I$($sdl.DirectoryName)" "/I$($wgpu.DirectoryName)" /c experiments/native-window/wgpu_surface.c /Foout/wgpu_surface_fault.obj 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Fault surface compile::'+$faultSurface.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'));throw 'fault surface compilation failed'}
+& lib.exe /nologo /OUT:out/native_host_fault.lib out/sdl_host_fault.obj out/wgpu_surface_fault.obj
+if ($LASTEXITCODE -ne 0) {throw 'fault diagnostic library failed'}
+$faultDiagnostic=& rustc --edition=2021 --target x86_64-pc-windows-msvc -C opt-level=3 experiments/native-window/test_rust_gpu_fault.rs --extern "native_window_rig_demo=$($rigLib.FullName)" --extern "serde_json=$serde" @dependencyDirs -L "native=$pwd/out" -l static=native_host_fault -l comdlg32 -l user32 -C "link-arg=$($sdlLib.FullName)" -C "link-arg=$($ttfLib.FullName)" -C "link-arg=$($wgpuLib.FullName)" -o out/test-gpu-fault-transaction.exe 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Rust fault diagnostic::'+$faultDiagnostic.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'));throw 'Rust fault diagnostic compilation failed'}

@@ -146,6 +146,10 @@ int host_gpu_fixture_textures(const uint8_t *rgba,size_t len,int enabled) {retur
 void surface_scene_clip(void *ctx,uint32_t first,uint32_t overlay_count,int x,int y,int w,int h);
 void host_gpu_scene_clip(uint32_t first,uint32_t overlay_count,int x,int y,int w,int h) {if(selected)surface_scene_clip(selected->surface,first,overlay_count,x,y,w,h);}
 int host_gpu_draw(const float *vertices, uint32_t count) {return surface_draw(selected->surface,selected->window,vertices,count);}
+#ifdef NATIVE_GPU_FAULT_INJECTION
+int surface_test_inject_validation(void *ctx);
+int host_test_inject_gpu_validation(void){return selected&&selected->surface?surface_test_inject_validation(selected->surface):0;}
+#endif
 #endif
 /* One shared bounded microphone ring for all views and all loudness modules.
  * SDL calls the callback under the device lock; snapshot uses the same lock.
