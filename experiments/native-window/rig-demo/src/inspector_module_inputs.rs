@@ -7,6 +7,28 @@ use std::collections::HashSet;
 pub struct ModuleInputs {pub items:Vec<Item>,pub unsupported:Vec<String>}
 fn trim(s:&str)->&str{s.trim_matches(parameter_search::js_space)}
 fn identifier(s:&str)->bool{let mut b=s.bytes();b.next().is_some_and(|c|c.is_ascii_lowercase()||c==b'_')&&b.all(|c|c.is_ascii_lowercase()||c.is_ascii_digit()||c==b'_')}
+// Conservative subset of external.ts::readInputName: ASCII and the Russian
+// alphabet. Reject other Unicode instead of approximating JavaScript casing.
+fn external_input_name(raw:&str)->Result<String,String>{
+    if raw.len()>4096{return Err("external input too long".into());}
+    let mut latin=String::new();
+    for ch in raw.chars(){
+        if ch.is_ascii(){latin.push(ch.to_ascii_lowercase());continue;}
+        let mapped=match ch.to_lowercase().next().unwrap_or(ch){
+            'а'=>"a",'б'=>"b",'в'=>"v",'г'=>"g",'д'=>"d",'е'|'ё'=>"e",'ж'=>"zh",'з'=>"z",'и'=>"i",'й'=>"y",'к'=>"k",'л'=>"l",'м'=>"m",'н'=>"n",'о'=>"o",'п'=>"p",'р'=>"r",'с'=>"s",'т'=>"t",'у'=>"u",'ф'=>"f",'х'=>"h",'ц'=>"c",'ч'=>"ch",'ш'=>"sh",'щ'=>"sch",'ъ'|'ь'=>"",'ы'=>"y",'э'=>"e",'ю'=>"yu",'я'=>"ya",
+            _=>return Err("external input requires unsupported Unicode normalization".into()),
+        };latin.push_str(mapped);
+    }
+    let mut name=String::new();let mut separator=false;
+    for ch in latin.chars(){
+        if ch.is_ascii_lowercase()||ch.is_ascii_digit()||ch=='_' {
+            if separator && !name.is_empty(){name.push('_');}separator=false;name.push(ch);
+        }else{separator=true;}
+    }
+    let name=name.trim_matches('_');if name.is_empty(){return Ok(String::new());}
+    let prefixed=if name.as_bytes()[0].is_ascii_digit(){format!("v_{name}")}else{name.to_owned()};
+    Ok(prefixed.chars().take(24).collect())
+}
 fn physics_identifier(s:&str)->bool{let mut b=s.bytes();b.next().is_some_and(|c|c.is_ascii_alphabetic()||c==b'_')&&b.all(|c|c.is_ascii_alphanumeric()||c==b'_')}
 fn definitions(raw:&str)->Result<Vec<(String,String)>,String>{
     let v:Value=serde_json::from_str(raw).map_err(|_|"module definition JSON")?;
@@ -43,14 +65,11 @@ pub fn enumerate(modules:&[Value])->Result<ModuleInputs,String>{
                 let source=config.get("source").filter(|v|v.is_object()).ok_or("missing external source")?;
                 let mapping=source.get("mapping").and_then(Value::as_array).ok_or("missing Twitch mapping")?;if mapping.len()>1024{return Err("too many Twitch mappings".into());}
                 let mut names=HashSet::new();
-                for row in mapping {let input=trim(row.get("input").and_then(Value::as_str).ok_or("unsupported Twitch input")?);
-                    // WebView normalizes/transliterates arbitrary input names;
-                    // require already-normalized ASCII here rather than guess.
-                    if input.len()>24||!identifier(input){return Err("Twitch input requires normalization".into());}
-                    let path=trim(row.get("path").and_then(Value::as_str).ok_or("unsupported Twitch path")?);if path.is_empty(){continue;}
-                    if !names.insert(input.to_owned()){continue;}
-                    let label=match row.get("label").and_then(Value::as_str).map(trim).filter(|s|!s.is_empty()){Some(s) if s.encode_utf16().count()<=24=>s,Some(_)=>return Err("Twitch label requires truncation".into()),None=>input};
-                    inputs.push((input.into(),label.into()));
+                for row in mapping {let input=external_input_name(row.get("input").and_then(Value::as_str).ok_or("unsupported Twitch input")?)?;
+                    let path=trim(row.get("path").and_then(Value::as_str).ok_or("unsupported Twitch path")?);if input.is_empty()||path.is_empty(){continue;}
+                    if !names.insert(input.clone()){continue;}
+                    let label=match row.get("label").and_then(Value::as_str).map(trim).filter(|s|!s.is_empty()){Some(s) if s.encode_utf16().count()<=24=>s,Some(_)=>return Err("Twitch label requires truncation".into()),None=>input.as_str()};
+                    inputs.push((input.clone(),label.into()));
                 }
                 if inputs.is_empty(){inputs.extend(external_def(kind)?);}
             },
@@ -107,6 +126,6 @@ pub fn enumerate(modules:&[Value])->Result<ModuleInputs,String>{
  }
  #[test] fn incomplete_and_unnormalized_inputs_are_explicit(){
     let mut project=vec![serde_json::json!({"type":"mouse","name":"mouse","enabled":false,"disabledInputs":["x"],"config":{}}),serde_json::json!({"type":"unknown","name":"manual","config":{}})];let got=enumerate(&project).unwrap();assert_eq!(got.unsupported,["manual (unknown)"]);assert!(got.items.iter().any(|i|i.name=="mouse.x"));
-    project.push(serde_json::json!({"type":"twitch","name":"twitch","config":{"source":{"transport":"twitch","mapping":[{"input":"Русский","path":"$.a"}]}}}));assert!(enumerate(&project).is_err());
+    project.push(serde_json::json!({"type":"twitch","name":"twitch","config":{"source":{"transport":"twitch","mapping":[{"input":"😀","path":"$.a"}]}}}));assert!(enumerate(&project).is_err());
  }
 }
