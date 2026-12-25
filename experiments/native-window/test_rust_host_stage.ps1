@@ -1,5 +1,5 @@
 # Rust payload -> real SDL host lifecycle -> fake GPU; no display/GPU.
-$compileOutput=& cl.exe /nologo /std:c11 /O2 /DSDL_MAIN_HANDLED /DHOST_STAGE_RUST_TEST "/I$($sdl.DirectoryName)" "/I$($ttf.DirectoryName)" /c experiments/native-window/test_host_project_stage.c /Foout/rust_host_stage.obj 2>&1 | Out-String
+$compileOutput=& cl.exe /nologo /std:c11 /O2 /DSDL_MAIN_HANDLED /DHOST_STAGE_RUST_TEST "/I$($sdl.DirectoryName)" "/I$($ttf.DirectoryName)" "/I$($wgpu.DirectoryName)" /c experiments/native-window/test_host_project_stage.c /Foout/rust_host_stage.obj 2>&1 | Out-String
 if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Rust SDL C compile::'+$compileOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'));throw 'Rust/SDL fake host compile failed'}
 Copy-Item (Join-Path $sdlLib.DirectoryName 'SDL2.dll') out/SDL2.dll -Force
 Copy-Item (Join-Path $ttfLib.DirectoryName 'SDL2_ttf.dll') out/SDL2_ttf.dll -Force

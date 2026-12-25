@@ -5,6 +5,11 @@
 #include <assert.h>
 static int surfaces,stages,commits,aborts,stage_fail,commit_fail,last_count,forgotten;
 #ifdef HOST_STAGE_RUST_TEST
+#include "gpu_fault_signal.h"
+/* Fake-device policy only. Never reset: a real callback could arrive late. */
+static NativeGpuFaultSignal fake_fault;
+#endif
+#ifdef HOST_STAGE_RUST_TEST
 static const ProjectDraw *active_draws;
 static const uint32_t *active_order;
 static uint32_t active_count;
@@ -36,6 +41,9 @@ void surface_panel_position(void *c,int x,int y,int w,int h){(void)c;(void)x;(vo
 void surface_text_position(void *c,int x,int y,int w,int h){(void)c;(void)x;(void)y;(void)w;(void)h;}
 void *surface_stage_project(void *const *contexts,uint32_t count,const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const float *points,uint32_t point_count,uint64_t revision,uint64_t frame_revision){
     last_count=(int)count;for(uint32_t i=0;i<count;i++)assert(contexts[i]);if(stage_fail)return NULL;
+#ifdef HOST_STAGE_RUST_TEST
+    if(native_gpu_fault_read(&fake_fault)!=NATIVE_GPU_HEALTHY)return NULL;
+#endif
     if(draw_count){
         assert(images&&image_count&&draws&&order&&points&&point_count&&revision&&frame_revision);
         for(uint32_t i=0;i<image_count;i++)assert(images[i].rgba&&images[i].width&&images[i].height);
@@ -44,6 +52,9 @@ void *surface_stage_project(void *const *contexts,uint32_t count,const ProjectIm
     FakeCandidate *candidate=malloc(sizeof(*candidate));assert(candidate);candidate->draws=draws;candidate->order=order;candidate->draw_count=draw_count;stages++;return candidate;
 }
 int surface_commit_staged_project(void *p){assert(p);if(commit_fail)return 0;
+#ifdef HOST_STAGE_RUST_TEST
+    if(native_gpu_fault_read(&fake_fault)!=NATIVE_GPU_HEALTHY)return 0;
+#endif
 #ifdef HOST_STAGE_RUST_TEST
     FakeCandidate *candidate=p;assert(active_valid());active_draws=candidate->draws;active_order=candidate->order;active_count=candidate->draw_count;assert(active_valid());
 #endif
@@ -66,6 +77,7 @@ int surface_fixture_frame(void *c,const float *p,uint32_t n,uint64_t r,const flo
 int surface_fixture_textures(void *c,const uint8_t *p,size_t n,int e){(void)c;(void)p;(void)n;(void)e;return 1;}
 void surface_scene_clip(void *c,uint32_t a,uint32_t b,int x,int y,int w,int h){(void)c;(void)a;(void)b;(void)x;(void)y;(void)w;(void)h;}
 #ifdef HOST_STAGE_RUST_TEST
+int test_rust_inject_gpu_fault(void){WGPUStringView msg={0};native_gpu_fault_uncaptured(NULL,WGPUErrorType_Validation,msg,&fake_fault,NULL);return native_gpu_fault_read(&fake_fault);}
 int test_rust_host_start(void){SDL_SetMainReady();SDL_setenv("SDL_VIDEODRIVER","dummy",1);if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)!=0)return 0;return new_window("a",0,0)&&new_window("b",0,0);}
 uint32_t test_rust_host_add(void){return new_window("c",0,0);}
 int test_rust_push_inspector_key(int enter,int repeat){SDL_Event e;SDL_zero(e);e.type=SDL_KEYDOWN;e.key.windowID=selected->id;e.key.keysym.sym=enter?SDLK_RETURN:SDLK_ESCAPE;e.key.repeat=(Uint8)repeat;return SDL_PushEvent(&e)==1;}

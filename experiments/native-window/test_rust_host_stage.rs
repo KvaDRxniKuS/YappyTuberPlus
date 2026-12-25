@@ -6,6 +6,7 @@ use std::rc::Rc;
 unsafe extern "C" {
     fn test_rust_host_start()->i32;fn test_rust_host_add()->u32;fn test_rust_host_end();
     fn test_rust_push_inspector_key(enter:i32,repeat:i32)->i32;fn test_rust_push_inspector_navigation(key:i32,shift:i32)->i32;fn host_test_text(text:*const i8,editing:i32,start:i32,length:i32)->i32;fn host_test_mouse_clicks(x:i32,y:i32,clicks:i32)->i32;fn host_event(event:*mut TestEvent,timeout:i32)->i32;
+    fn test_rust_inject_gpu_fault()->i32;
     fn test_rust_stage_fail(fail:i32);fn test_rust_stage_count()->i32;fn test_rust_abort_count()->i32;
     fn test_rust_window_count()->i32;fn test_rust_surface_count()->i32;
     fn host_commit_project_gpu(token:u64)->i32;fn test_rust_commit_fail(fail:i32);fn test_rust_commit_count()->i32;fn test_rust_active_valid()->i32;fn test_rust_active_count()->i32;fn test_rust_forgotten()->i32;fn host_forget_project_gpu();
@@ -254,6 +255,22 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
         assert!((published.frame.points[0].x-baseline.points[0].x-51.).abs()<1e-5);assert!((published.frame.points[0].y-baseline.points[0].y-5.).abs()<1e-5);
         assert_eq!(unsafe{test_rust_window_count()},4);assert_eq!(unsafe{test_rust_active_valid()},1);assert_eq!(draft.raw()["objects"][0]["base"]["y"],5.);
         unsafe{host_forget_project_gpu()};assert_eq!(unsafe{test_rust_active_count()},0);drop(published);assert_eq!(original.raw(),&fixture);
+    }
+    // Simulated callback on a fake device after staging and before commit.
+    // Unlike an actual GPU callback this injection is deliberately ordered;
+    // it proves neither asynchronous timing nor rollback after publication.
+    {
+        let mut playback=ProjectPlayback::new(Rc::new(native_window_rig_demo::static_project::from_inspection(&original).unwrap()),original.clone()).unwrap();
+        playback.prepare(0.,Default::default()).unwrap();let mut draft=Draft::new(&raw).unwrap();
+        let stage=draft_scene_stage::prepare_action(70,&original,&draft,draft_scene_stage::DraftAction::Set{id,field:Field::X,value:x+5.},None).unwrap().unwrap();
+        let edit=HistoryBoundEdit::begin(&stage,&draft,70,&epoch,&mut playback).unwrap();let candidate=edit.prepare(&draft,&epoch,&playback,1.,Default::default()).unwrap();
+        let pending=candidate.stage_gpu(&draft,&playback,&epoch,300,300,&mut gpu).unwrap();let commits_before=unsafe{test_rust_commit_count()};let aborts_before=unsafe{test_rust_abort_count()};
+        assert_eq!(unsafe{test_rust_inject_gpu_fault()},2);
+        assert!(unsafe{pending.publish(&mut draft,&mut playback,70,&epoch)}.is_err());assert_eq!(draft.raw(),&raw);assert_eq!(playback.inspection().raw(),&raw);
+        assert_eq!(unsafe{test_rust_commit_count()},commits_before);assert_eq!(unsafe{test_rust_abort_count()},aborts_before+1);assert_eq!(unsafe{test_rust_active_count()},0);
+        let edit=HistoryBoundEdit::begin(&stage,&draft,70,&epoch,&mut playback).unwrap();let candidate=edit.prepare(&draft,&epoch,&playback,1.,Default::default()).unwrap();
+        assert!(candidate.stage_gpu(&draft,&playback,&epoch,301,301,&mut gpu).is_err());assert_eq!(draft.raw(),&raw);
+        unsafe{host_forget_project_gpu()};assert_eq!(unsafe{test_rust_active_count()},0);
     }
     host.close();assert_eq!(unsafe{test_rust_surface_count()},0);
 
