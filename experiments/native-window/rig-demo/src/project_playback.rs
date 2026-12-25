@@ -780,7 +780,7 @@ impl ProjectPlayback {
  #[test] fn renamed_mouse_binding_samples_and_restores_history(){
     use crate::{mouse_input::{Rect,Screen,MouseSample},draft_scene_stage::{self,DraftAction},project_properties::{Draft,BindingField}};
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
-    let mut object=raw["objects"][0].clone();object.as_object_mut().unwrap().remove("artMesh");object["base"]["x"]=0.into();object["script"]="y = time".into();raw["objects"]=serde_json::json!([object]);
+    let mut object=raw["objects"][0].clone();object.as_object_mut().unwrap().remove("artMesh");object["base"]["x"]=0.into();object["script"]="x = -0.5\ny = time".into();raw["objects"]=serde_json::json!([object]);
     raw["modules"]=serde_json::json!([{"type":"mouse","name":"cursor","enabled":true,"config":{}}]);
     let bytes=serde_json::to_vec(&raw).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();
     let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=ProjectPlayback::new(scene,inspect()).unwrap();assert!(live.preview_visibility().select_index(0));
@@ -794,7 +794,7 @@ impl ProjectPlayback {
         let source=live.inspection.clone();let stage=draft_scene_stage::prepare_action(revision,&source,&draft,action,None).unwrap().unwrap();
         assert_eq!(stage.scene().added_mouse_axis(),if present{Some("cursor.x")}else{None});
         let candidate=live.begin_speculative_edit(revision,stage.scene()).unwrap().render(&live,revision,revision as f64,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,revision).unwrap();
-        let (_,frame)=apply_cpu_for_test(candidate,&mut live,revision).unwrap();draft=stage.into_draft(&draft,revision).unwrap();assert_eq!(draft.raw()["objects"][0].get("baseBindings").is_some(),present);assert_eq!(frame.selection.as_ref().unwrap().0,id);
+        let (_,frame)=apply_cpu_for_test(candidate,&mut live,revision).unwrap();draft=stage.into_draft(&draft,revision).unwrap();assert_eq!(draft.raw()["objects"][0].get("baseBindings").is_some(),present);assert_eq!(frame.selection.as_ref().unwrap().0,id);assert!((frame.points[0].x-baseline.points[0].x-if present{1.}else{0.}).abs()<1e-5);assert_eq!(draft.raw()["objects"][0]["script"],"x = -0.5\ny = time");
     }
     assert_eq!(original.raw(),&raw);
  }
