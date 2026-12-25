@@ -58,12 +58,7 @@ impl StagedScene {
     /// Project revisions must be unique for every replacement, including a
     /// reopen of identical content; equal poses alone cannot distinguish ABA.
     pub fn matches_source(&self,current_revision:u64,current:&Inspection)->bool {
-        current_revision!=0 && current_revision==self.revision && match (&self.layer_change,&self.input_binding) {
-          (Some(layer),None)=>self.changes.is_empty() && draft_rig_bridge::plan_literal_layer(current.raw(),self.inspection.raw()).is_ok_and(|p|p==*layer),
-          (None,Some(binding))=>self.changes.is_empty() && (if binding.remove {draft_rig_bridge::plan_remove_input_binding(current.raw(),self.inspection.raw())}else{draft_rig_bridge::plan_input_binding(current.raw(),self.inspection.raw())}).is_ok_and(|p|p==*binding),
-          (None,None)=>draft_rig_bridge::plan(current.raw(),self.inspection.raw()).is_ok_and(|p|p==self.changes),
-          _=>false,
-        }
+        current_revision!=0 && current_revision==self.revision && plan_transition(current.raw(),self.inspection.raw()).is_ok_and(|(changes,layer,binding)|changes==self.changes && layer==self.layer_change && binding==self.input_binding)
     }
 }
 fn plan_transition(current:&serde_json::Value,next:&serde_json::Value)->Result<(Vec<BaseChange>,Option<rig_core::instances::LiteralLayerChange>,Option<draft_rig_bridge::InputBindingChange>),String>{
@@ -72,7 +67,9 @@ fn plan_transition(current:&serde_json::Value,next:&serde_json::Value)->Result<(
         Err(base_error)=>match draft_rig_bridge::plan_literal_layer(current,next) {
             Ok(layer)=>Ok((Vec::new(),Some(layer),None)),Err(_)=>match draft_rig_bridge::plan_input_binding(current,next) {
                 Ok(binding)=>Ok((Vec::new(),None,Some(binding))),Err(_)=>match draft_rig_bridge::plan_remove_input_binding(current,next) {
-                    Ok(binding)=>Ok((Vec::new(),None,Some(binding))),Err(_)=>Err(base_error),
+                    Ok(binding)=>Ok((Vec::new(),None,Some(binding))),Err(_)=>match draft_rig_bridge::plan_numeric_binding_transition(current,next){
+                        Ok((changes,binding))=>Ok((changes,None,Some(binding))),Err(_)=>Err(base_error),
+                    },
                 },
             },
         },

@@ -132,6 +132,40 @@ pub fn plan_input_binding(before:&Value,after:&Value)->Result<InputBindingChange
 pub fn plan_remove_input_binding(before:&Value,after:&Value)->Result<InputBindingChange,String>{
     let mut change=plan_input_binding(after,before)?;change.remove=true;Ok(change)
 }
+/// An inspector numeric edit can remove an existing binding and propagate a
+/// new base through descendants in the same history entry. Only accept an
+/// exact Draft::set round-trip; this rules out unrelated project edits. The
+/// intermediate JSON exists solely for compare-and-apply planning.
+pub fn plan_numeric_binding_transition(before:&Value,after:&Value)->Result<(Vec<BaseChange>,InputBindingChange),String>{
+    fn removal(bound:&Value,plain:&Value)->Result<(Vec<BaseChange>,InputBindingChange),String>{
+        use crate::project_properties::{Draft,Field};
+        let old=bound.get("objects").and_then(Value::as_array).ok_or("missing bound objects")?;
+        let new=plain.get("objects").and_then(Value::as_array).ok_or("missing plain objects")?;
+        if old.len()!=new.len(){return Err("object count changed".into());}
+        let mut target=None;
+        for (a,b) in old.iter().zip(new){
+            if a.get("baseBindings")==b.get("baseBindings"){continue;}
+            if target.is_some(){return Err("multiple binding changes".into());}
+            let map=crate::project_properties::canonical_bindings(a.get("baseBindings")).map_err(str::to_owned)?;
+            if map.len()!=1 || !crate::project_properties::canonical_bindings(b.get("baseBindings")).map_err(str::to_owned)?.is_empty(){return Err("unsupported binding transition".into());}
+            let (key,_)=map.iter().next().unwrap();let field=match key.as_str(){"x"=>Field::X,"y"=>Field::Y,"rotation"=>Field::Rotation,"sizeX"=>Field::SizeX,"sizeY"=>Field::SizeY,_=>return Err("unsupported binding field".into())};
+            let id=a.get("id").and_then(Value::as_str).ok_or("missing object id")?;
+            let value=b.get("base").and_then(|v|v.get(key)).and_then(Value::as_f64).filter(|v|v.is_finite()).ok_or("invalid numeric target")?;
+            target=Some((id.to_owned(),field,value));
+        }
+        let (id,field,value)=target.ok_or("no binding change")?;
+        let mut expected=Draft::new(bound).map_err(str::to_owned)?;
+        if !expected.set(&id,field,value).map_err(str::to_owned)? || expected.raw()!=plain{return Err("transition is not a single numeric inspector edit".into());}
+        let mut middle=bound.clone();let objects=middle.get_mut("objects").and_then(Value::as_array_mut).ok_or("missing objects")?;
+        let target=objects.iter_mut().find(|o|o.get("id").and_then(Value::as_str)==Some(id.as_str())).and_then(Value::as_object_mut).ok_or("missing target")?;
+        target.remove("baseBindings");
+        let binding=plan_remove_input_binding(bound,&middle)?;let bases=plan(&middle,plain)?;
+        if bases.is_empty(){return Err("no numeric base change".into());}Ok((bases,binding))
+    }
+    if let Ok(plan)=removal(before,after){return Ok(plan);}
+    let (mut bases,mut binding)=removal(after,before)?;
+    for change in &mut bases{std::mem::swap(&mut change.before,&mut change.after);}binding.remove=false;Ok((bases,binding))
+}
 #[cfg(test)] mod tests {
  use super::*;
  use crate::project_properties::{Draft,Field};
@@ -164,6 +198,16 @@ pub fn plan_remove_input_binding(before:&Value,after:&Value)->Result<InputBindin
     let mut bad=d.raw().clone();bad["objects"][0]["script"]="x = time + 1\nlayer = 2".into();assert!(plan_literal_layer(&p,&bad).is_err());
     let mut bad=d.raw().clone();bad["objects"][0]["script"]="x = time\nlayer = 2\nlayer = 2".into();assert!(plan_literal_layer(&p,&bad).is_err());
     let mut bad=d.raw().clone();bad["future"]="changed".into();assert!(plan_literal_layer(&p,&bad).is_err());
+ }
+ #[test] fn compound_binding_numeric_change_is_exact_and_reversible(){
+    let p=serde_json::json!({"objects":[{"id":"g","base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1},"script":"y = time","baseBindings":{"x":"cursor.x"}},
+      {"id":"c","parentId":"g","base":{"x":10,"y":0,"rotation":0,"sizeX":1,"sizeY":1},"script":""}],"modules":[{"type":"mouse","name":"cursor","enabled":true,"config":{}}],"extra":"keep"});
+    let mut d=Draft::new(&p).unwrap();d.set("g",Field::X,3.).unwrap();let (bases,binding)=plan_numeric_binding_transition(&p,d.raw()).unwrap();
+    assert!(binding.remove);assert_eq!(bases.len(),2);assert_eq!(bases[0].after.x,3.);assert_eq!(bases[1].after.x,13.);
+    let (reverse,binding)=plan_numeric_binding_transition(d.raw(),&p).unwrap();assert!(!binding.remove);assert_eq!(reverse[0].before.x,3.);assert_eq!(reverse[0].after.x,0.);
+    let mut bad=d.raw().clone();bad["objects"][1]["base"]["x"]=14.into();assert!(plan_numeric_binding_transition(&p,&bad).is_err());
+    let mut bad=d.raw().clone();bad["extra"]="changed".into();assert!(plan_numeric_binding_transition(&p,&bad).is_err());
+    let mut bad=d.raw().clone();bad["objects"][0]["script"]="x = time".into();assert!(plan_numeric_binding_transition(&p,&bad).is_err());
  }
  #[test] fn mouse_binding_plan_is_narrow_and_rejects_unrelated_edits(){
     use crate::project_properties::BindingField;
