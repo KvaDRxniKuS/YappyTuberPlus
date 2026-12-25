@@ -1,11 +1,25 @@
 /* Fixture texture-array sharing, layer uploads and failure cleanup without a GPU. */
 #define PROJECT_TEST_FAILURES
 #define WGPU_SURFACE_LIBRARY
+/* Keep fake handles away from the real wgpu runtime; simulate the pinned
+ * synchronous scope callbacks and forbid event pumping in staged publication. */
+#define wgpuDevicePushErrorScope fixture_push_scope
+#define wgpuDevicePopErrorScope fixture_pop_scope
+#define wgpuDevicePoll fixture_device_poll
+#define wgpuInstanceProcessEvents fixture_process_events
 #include "wgpu_surface.c"
 #include <assert.h>
 static int textures,views,groups,shaders,pipelines,layouts,writes,buffers,vertex_writes,uniform_writes,project_writes,fail_view,fail_group,low_limits;
 static unsigned next_layer;
 #define H(T,n) ((T)(uintptr_t)(n))
+static int fake_scope_index,fake_scope_error;
+void fixture_push_scope(WGPUDevice d,WGPUErrorFilter filter){(void)d;assert(filter==WGPUErrorFilter_Validation||filter==WGPUErrorFilter_OutOfMemory);}
+WGPUFuture fixture_pop_scope(WGPUDevice d,WGPUPopErrorScopeCallbackInfo info){
+ (void)d;WGPUStringView message={0};WGPUErrorType type=fake_scope_error&&fake_scope_index%2==0?WGPUErrorType_Validation:WGPUErrorType_NoError;
+ fake_scope_index++;info.callback(WGPUPopErrorScopeStatus_Success,type,message,info.userdata1,info.userdata2);return (WGPUFuture){0};
+}
+WGPUBool fixture_device_poll(WGPUDevice d,WGPUBool wait,WGPUSubmissionIndex const *index){(void)d;(void)wait;(void)index;assert(!"unexpected GPU event polling");return 0;}
+void fixture_process_events(WGPUInstance instance){(void)instance;assert(!"unexpected GPU event dispatch");}
 WGPUStatus wgpuDeviceGetLimits(WGPUDevice d,WGPULimits *l){(void)d;l->maxTextureDimension2D=64;l->maxBufferSize=1048576;l->maxTextureArrayLayers=low_limits?99:100;return WGPUStatus_Success;}
 WGPUTexture wgpuDeviceCreateTexture(WGPUDevice d,const WGPUTextureDescriptor *x){(void)d;assert(x->size.depthOrArrayLayers==100 || x->size.depthOrArrayLayers==1);textures++;return H(WGPUTexture,x->size.depthOrArrayLayers==100?1:9);}
 WGPUTextureView wgpuTextureCreateView(WGPUTexture t,const WGPUTextureViewDescriptor *d){if(t==H(WGPUTexture,1))assert(d && d->dimension==WGPUTextureViewDimension_2DArray && d->arrayLayerCount==100);else assert(!d);if(fail_view)return NULL;views++;return H(WGPUTextureView,2);}
@@ -25,7 +39,7 @@ void wgpuBufferRelease(WGPUBuffer b){(void)b;buffers--;}
 void wgpuQueueWriteBuffer(WGPUQueue q,WGPUBuffer b,uint64_t offset,const void *p,size_t size){(void)q;(void)offset;(void)p;if(b==H(WGPUBuffer,7)){assert(size==16);uniform_writes++;}else{assert(size==100*486*32 || size==6*32);vertex_writes++;}}
 
 int main(void){
- static uint8_t pixels[100*64*64*4];SharedGpu s={0};Gpu a={0},b={0};a.shared=b.shared=&s;a.device=b.device=H(WGPUDevice,1);a.queue=b.queue=H(WGPUQueue,1);a.text_sampler=b.text_sampler=H(WGPUSampler,1);
+ static uint8_t pixels[100*64*64*4];SharedGpu s={0};Gpu a={0},b={0};a.shared=b.shared=&s;a.instance=b.instance=H(WGPUInstance,1);a.device=b.device=H(WGPUDevice,1);a.queue=b.queue=H(WGPUQueue,1);a.text_sampler=b.text_sampler=H(WGPUSampler,1);
  low_limits=1;assert(!surface_fixture_textures(&a,pixels,sizeof pixels,1));assert(!textures);low_limits=0;
  fail_view=1;assert(!surface_fixture_textures(&a,pixels,sizeof pixels,1));assert(!textures&&!views);fail_view=0;
  fail_group=1;assert(!surface_fixture_textures(&a,pixels,sizeof pixels,1));assert(textures==1&&views==1&&writes==100&&!groups&&!shaders&&!pipelines&&!layouts);fail_group=0;
@@ -71,6 +85,14 @@ int main(void){
  candidate=surface_stage_project(contexts,2,project,2,draws,valid_order,2,project_points,6,2,3);assert(candidate&&surface_commit_staged_project(candidate));
  assert(s.project_revision==2&&s.project_frame_revision==3&&s.project_mask_revision==3);
  assert(a.project_revision==2&&b.project_revision==2&&a.project_has_frame&&b.project_has_frame&&a.project_draws==draws&&b.project_order==valid_order);
+ assert(textures==2&&views==2&&groups==6&&buffers==3);
+ /* The real staging wrapper must discard the candidate when a synchronous
+    scope callback reports validation; active resources stay unchanged. */
+ old_images=s.project_images;old_vertices=s.project_vertices;old_a=a.project_groups;old_b=b.project_groups;fake_scope_error=1;
+ assert(!surface_stage_project(contexts,2,project,2,draws,valid_order,2,project_points,6,3,4));fake_scope_error=0;
+ assert(s.project_revision==2&&s.project_images==old_images&&s.project_vertices==old_vertices&&a.project_groups==old_a&&b.project_groups==old_b);
+ assert(textures==2&&views==2&&groups==6&&buffers==3);
+ candidate=surface_stage_project(contexts,2,project,2,draws,valid_order,2,project_points,6,3,4);assert(candidate);surface_abort_staged_project(candidate);
  assert(textures==2&&views==2&&groups==6&&buffers==3);
  ProjectImageInput bad={pixels,65,1};assert(!surface_project(&a,&bad,1,3,draws,2));assert(s.project_revision==2&&textures==2&&views==2);
  assert(surface_project(&a,NULL,0,0,NULL,0));assert(!a.project_enabled);
