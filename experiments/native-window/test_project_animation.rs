@@ -235,6 +235,26 @@ fn inspector_event_owner_guards_focus_ime_and_failed_publication(){
     control.key(&event(window,29,""),&mut animation,&owner,&mut slot).unwrap();control.key(&event(window,10,"4"),&mut animation,&owner,&mut slot).unwrap();
     assert_eq!(control.key(&event(window,26,""),&mut animation,&owner,&mut slot).unwrap(),InspectorDispatch::Closed{published:false});
     pointer.cancel();assert_eq!(animation.editor_draft.as_ref().unwrap().raw(),&raw);assert_eq!(unsafe{test_rust_commit_count()},0);
+    // End-to-end coordinator flow over real project data and fake GPU; the
+    // live UI has not yet adopted this coordinator.
+    use inspector_coordinator::{InspectorCoordinator,Outcome};
+    let mut ui=InspectorCoordinator::new(window).unwrap();let vp=rect(0.,0.,300.,180.);let win=rect(0.,0.,800.,600.);
+    let mouse=|kind:i32,x:i32,y:i32|{let mut e=Event::default();e.window_id=window;e.kind=kind;e.x=x;e.y=y;e};
+    assert_eq!(ui.event(&mouse(3,10,40),&mut animation,&owner,&mut slot,vp,win).unwrap(),Outcome::Consumed);
+    assert_eq!(ui.event(&mouse(5,10,40),&mut animation,&owner,&mut slot,vp,win).unwrap(),Outcome::Consumed);
+    let painted=ui.frame(&animation,vp,win).unwrap();let popup=painted.layout.popup.unwrap();
+    let (sx,sy)=((popup.search.x+1.) as i32,(popup.search.y+1.) as i32);
+    ui.event(&mouse(3,sx,sy),&mut animation,&owner,&mut slot,vp,win).unwrap();ui.event(&mouse(5,sx,sy),&mut animation,&owner,&mut slot,vp,win).unwrap();
+    assert_eq!(ui.event(&event(window,11,"я"),&mut animation,&owner,&mut slot,vp,win).unwrap(),Outcome::Consumed);
+    assert!(ui.event(&event(window,25,""),&mut animation,&owner,&mut slot,vp,win).is_err());
+    let (cx,cy)=((popup.tabs[1].x+1.) as i32,(popup.tabs[1].y+1.) as i32);
+    ui.event(&mouse(3,cx,cy),&mut animation,&owner,&mut slot,vp,win).unwrap();assert!(ui.event(&mouse(5,cx,cy),&mut animation,&owner,&mut slot,vp,win).is_err());
+    ui.event(&event(window,11,""),&mut animation,&owner,&mut slot,vp,win).unwrap();
+    ui.event(&event(window,10,"not-found"),&mut animation,&owner,&mut slot,vp,win).unwrap();
+    assert_eq!(ui.event(&event(window,25,""),&mut animation,&owner,&mut slot,vp,win).unwrap(),Outcome::Consumed);
+    assert_eq!(ui.event(&event(window,26,""),&mut animation,&owner,&mut slot,vp,win).unwrap(),Outcome::Consumed);
+    assert_eq!(ui.event(&event(window,26,""),&mut animation,&owner,&mut slot,vp,win).unwrap(),Outcome::Closed{published:false});
+    assert_eq!(animation.editor_draft.as_ref().unwrap().raw(),&raw);assert_eq!(unsafe{test_rust_commit_count()},0);
     let mut search_owner=InspectorController::begin(window,&mut animation,BindingField::X).unwrap();
     let mut search=native_window_rig_demo::text::TextField::new("");search.focus();
     assert_eq!(search_owner.search_key(&event(other,10,"x"),&mut search,&mut animation,&owner,&mut slot).unwrap(),InspectorDispatch::Ignored);assert_eq!(search.text(),"");
