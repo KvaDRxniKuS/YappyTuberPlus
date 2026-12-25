@@ -193,6 +193,10 @@ jobs:
           Get-ChildItem "$env:RUNNER_TEMP/wgpu" -Filter 'wgpu_native.dll' -Recurse | Copy-Item -Destination out/package/
           foreach ($name in @('SDL2.dll','SDL2_ttf.dll','wgpu_native.dll')) { if (!(Test-Path "out/package/$name")) { throw "Missing $name" } }
           Copy-Item out/package/SDL2.dll out/SDL2.dll
+          & cl.exe /nologo /std:c11 /O2 "/I$($sdl.DirectoryName)" "/I$($wgpu.DirectoryName)" experiments/native-window/test_gpu_fault_signal.c /Fe:out/test-gpu-fault-signal.exe /Fo:out/test_gpu_fault_signal.obj /link "$($sdlLib.FullName)"
+          if ($LASTEXITCODE -ne 0) { throw 'GPU fault signal test compilation failed' }
+          & out/test-gpu-fault-signal.exe
+          if ($LASTEXITCODE -ne 0) { throw 'GPU fault signal CPU test failed' }
           & cl.exe /nologo /std:c11 /O2 /DSDL_MAIN_HANDLED "/I$($sdl.DirectoryName)" experiments/native-window/test_probe_queue_gate.c /Fe:out/test-probe-gate.exe /Fo:out/test_probe_gate.obj /link "$($sdlLib.FullName)"
           if ($LASTEXITCODE -ne 0) { throw 'probe queue gate test compilation failed' }
           & out/test-probe-gate.exe
