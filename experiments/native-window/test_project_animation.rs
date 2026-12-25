@@ -12,11 +12,12 @@ unsafe extern "C" {
     fn test_rust_active_count()->i32;
     fn test_rust_active_valid()->i32;
     fn test_rust_push_inspector_navigation(key:i32,shift:i32)->i32;
+    fn test_rust_panel_spans()->i32;
 }
 #[test]
 fn application_editor_publication_handles_success_and_gpu_commit_failure(){
     assert_eq!(unsafe{test_rust_host_start()},1);
-    let _host=Host;
+    let _host=Host;assert_eq!(unsafe{test_rust_panel_spans()},1);
     assert_ne!(unsafe{test_rust_host_add()},0);assert_ne!(unsafe{test_rust_host_add()},0);
     let window=unsafe{test_rust_selected_id()};assert_ne!(window,0);
     let owner=WindowView::new(window,Rc::new(std::cell::RefCell::new(native_window_rig_demo::text::TextField::new(""))));

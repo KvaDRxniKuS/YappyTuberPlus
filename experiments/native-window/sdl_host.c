@@ -14,7 +14,8 @@
 typedef struct { int kind, x, y, width, height; uint32_t window_id; char text[32]; int start,length,shift; } HostEvent;
 typedef struct WindowSlot {
     SDL_Window *window; SDL_Renderer *renderer; void *surface;
-    SDL_Texture *text_texture; char *text_cache,*panel_cache; int text_width,text_height,panel_width,panel_height;
+    SDL_Texture *text_texture; char *text_cache,*panel_cache; unsigned char *panel_spans_key; size_t panel_spans_key_len;
+    int text_width,text_height,panel_width,panel_height;
     Uint32 id; int captured; struct WindowSlot *next;
 } WindowSlot;
 static WindowSlot *windows, *selected;
@@ -74,7 +75,7 @@ int host_panel_text(const char *text,int x,int y,int w,int h,int line_height) {
     if(!selected || !selected->surface || !font || !text || line_height<=0)return 0;
     if(w<=0 || h<=0) {surface_panel_position(selected->surface,0,0,0,0);return 1;}
     int width=w>4096?4096:w, height=h>4096?4096:h;
-    if(!selected->panel_cache || selected->panel_width!=width || selected->panel_height!=height || SDL_strcmp(selected->panel_cache,text)!=0) {
+    if(selected->panel_spans_key || !selected->panel_cache || selected->panel_width!=width || selected->panel_height!=height || SDL_strcmp(selected->panel_cache,text)!=0) {
         char *copy=SDL_strdup(text);if(!copy)return 0;
         SDL_Surface *canvas=SDL_CreateRGBSurfaceWithFormat(0,width,height,32,SDL_PIXELFORMAT_RGBA32);
         if(!canvas){SDL_free(copy);return 0;}
@@ -91,7 +92,46 @@ int host_panel_text(const char *text,int x,int y,int w,int h,int line_height) {
         }
         if(!ok || canvas->pitch!=width*4 || !surface_set_panel_text(selected->surface,canvas->pixels,(uint32_t)width,(uint32_t)height)) {SDL_FreeSurface(canvas);SDL_free(copy);return 0;}
         SDL_FreeSurface(canvas);SDL_free(selected->panel_cache);selected->panel_cache=copy;selected->panel_width=width;selected->panel_height=height;
+        SDL_free(selected->panel_spans_key);selected->panel_spans_key=NULL;selected->panel_spans_key_len=0;
     }
+    surface_panel_position(selected->surface,x,y,w,h);return 1;
+}
+/* A single cached text canvas for positioned, independently clipped labels.
+ * Coordinates are relative to the canvas; callers retain strings only for the
+ * duration of this call. Unlike a hash, the full serialized key is compared.
+ * This remains an experimental raster primitive, not an inspector or popup. */
+typedef struct {const char *text;int x,y,w,h;uint8_t r,g,b,a;} HostPanelSpan;
+int host_panel_spans(const HostPanelSpan *spans,uint32_t count,int x,int y,int w,int h) {
+    if(!selected || !selected->surface || !font || count>256 || (count&&!spans) || w<0 || h<0 || w>4096 || h>4096)return 0;
+    if(!w || !h){surface_panel_position(selected->surface,0,0,0,0);return 1;}
+    size_t lengths[256],key_size=sizeof(int)*2;
+    for(uint32_t i=0;i<count;i++) {
+        const HostPanelSpan *s=&spans[i];if(!s->text || s->x < -4096 || s->x > 4096 || s->y < -4096 || s->y > 4096 || s->w<0 || s->h<0 || s->w>8192 || s->h>8192)return 0;
+        size_t len=0;while(len<=4096 && s->text[len])len++;if(len>4096)return 0;lengths[i]=len;
+        if(key_size>65536-(sizeof(int)*5+4+len))return 0;key_size+=sizeof(int)*5+4+len;
+    }
+    unsigned char *key=SDL_malloc(key_size);if(!key)return 0;unsigned char *cursor=key;
+    SDL_memcpy(cursor,&w,sizeof(w));cursor+=sizeof(w);SDL_memcpy(cursor,&h,sizeof(h));cursor+=sizeof(h);
+    for(uint32_t i=0;i<count;i++) {
+        const HostPanelSpan *s=&spans[i];int values[5]={s->x,s->y,s->w,s->h,(int)lengths[i]};
+        SDL_memcpy(cursor,values,sizeof(values));cursor+=sizeof(values);*cursor++=s->r;*cursor++=s->g;*cursor++=s->b;*cursor++=s->a;
+        SDL_memcpy(cursor,s->text,lengths[i]);cursor+=lengths[i];
+    }
+    if(selected->panel_spans_key && selected->panel_spans_key_len==key_size && SDL_memcmp(selected->panel_spans_key,key,key_size)==0) {
+        SDL_free(key);surface_panel_position(selected->surface,x,y,w,h);return 1;
+    }
+    SDL_Surface *canvas=SDL_CreateRGBSurfaceWithFormat(0,w,h,32,SDL_PIXELFORMAT_RGBA32);if(!canvas){SDL_free(key);return 0;}
+    SDL_FillRect(canvas,NULL,0);int ok=1;
+    for(uint32_t i=0;i<count;i++) {
+        const HostPanelSpan *s=&spans[i];if(!lengths[i]||!s->w||!s->h)continue;
+        SDL_Rect clip={s->x,s->y,s->w,s->h};if(!SDL_SetClipRect(canvas,&clip))continue;
+        raster_count++;SDL_Surface *glyph=TTF_RenderUTF8_Blended(font,s->text,(SDL_Color){s->r,s->g,s->b,s->a});if(!glyph){ok=0;break;}
+        SDL_SetSurfaceBlendMode(glyph,SDL_BLENDMODE_NONE);SDL_Rect dest={s->x,s->y,0,0};if(SDL_BlitSurface(glyph,NULL,canvas,&dest)!=0)ok=0;
+        SDL_FreeSurface(glyph);if(!ok)break;
+    }
+    if(!ok || canvas->pitch!=w*4 || !surface_set_panel_text(selected->surface,canvas->pixels,(uint32_t)w,(uint32_t)h)){SDL_FreeSurface(canvas);SDL_free(key);return 0;}
+    SDL_FreeSurface(canvas);SDL_free(selected->panel_cache);selected->panel_cache=NULL;SDL_free(selected->panel_spans_key);
+    selected->panel_spans_key=key;selected->panel_spans_key_len=key_size;selected->panel_width=w;selected->panel_height=h;
     surface_panel_position(selected->surface,x,y,w,h);return 1;
 }
 void host_panel_hide(void) {if(selected && selected->surface)surface_panel_position(selected->surface,0,0,0,0);}
@@ -288,7 +328,7 @@ static void free_window(WindowSlot *p) {
     if(p->surface)surface_destroy(p->surface);
 #endif
     if(p->text_texture)SDL_DestroyTexture(p->text_texture);
-    SDL_free(p->text_cache);SDL_free(p->panel_cache);
+    SDL_free(p->text_cache);SDL_free(p->panel_cache);SDL_free(p->panel_spans_key);
     if(p->renderer)SDL_DestroyRenderer(p->renderer);
     if(p->window)SDL_DestroyWindow(p->window);
     free(p);
