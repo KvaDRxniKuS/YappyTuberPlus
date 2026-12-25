@@ -12,6 +12,7 @@ pub mod motion;
 pub mod selection;
 pub mod object_list;
 pub mod inspector_popup;
+pub mod inspector_grid;
 
 use std::collections::HashSet;
 

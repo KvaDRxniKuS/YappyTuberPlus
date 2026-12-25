@@ -8,6 +8,8 @@ on:
       - 'src/engine/baseBindings.ts'
       - 'src/engine/scalarValue.ts'
       - 'src/components/ParamPicker.tsx'
+      - 'src/components/Inspector.tsx'
+      - 'src/styles.css'
       - 'src/engine/history.ts'
       - 'src/engine/retainedSize.ts'
       - 'src/engine/scripts.ts'
@@ -32,6 +34,8 @@ jobs:
           $env:NODE_PATH="$env:RUNNER_TEMP/binding-reference/node_modules"
           node experiments/native-window/check-binding-reference.mjs --check
           if ($LASTEXITCODE -ne 0) {throw 'WebView binding reference mismatch'}
+          node experiments/native-window/check-inspector-grid-reference.mjs
+          if ($LASTEXITCODE -ne 0) {throw 'WebView inspector grid reference mismatch'}
       - name: Verify bundled fixture image bytes
         shell: pwsh
         run: |
