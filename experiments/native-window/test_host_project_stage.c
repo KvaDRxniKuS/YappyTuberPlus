@@ -79,7 +79,10 @@ int surface_fixture_textures(void *c,const uint8_t *p,size_t n,int e){(void)c;(v
 void surface_scene_clip(void *c,uint32_t a,uint32_t b,int x,int y,int w,int h){(void)c;(void)a;(void)b;(void)x;(void)y;(void)w;(void)h;}
 #ifdef HOST_STAGE_RUST_TEST
 int test_rust_inject_gpu_fault(void){WGPUStringView msg={0};native_gpu_fault_uncaptured(NULL,WGPUErrorType_Validation,msg,&fake_fault,NULL);return native_gpu_fault_read(&fake_fault);}
-int test_rust_host_start(void){SDL_SetMainReady();SDL_setenv("SDL_VIDEODRIVER","dummy",1);if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)!=0)return 0;return new_window("a",0,0)&&new_window("b",0,0);}
+int test_rust_host_start(void){
+    if(windows || surfaces)return 0;stages=commits=aborts=stage_fail=commit_fail=last_count=forgotten=checking_close=0;
+    SDL_SetMainReady();SDL_setenv("SDL_VIDEODRIVER","dummy",1);if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)!=0)return 0;return new_window("a",0,0)&&new_window("b",0,0);
+}
 uint32_t test_rust_host_add(void){return new_window("c",0,0);}
 uint32_t test_rust_selected_id(void){return selected?selected->id:0;}
 int test_rust_push_inspector_key(int enter,int repeat){SDL_Event e;SDL_zero(e);e.type=SDL_KEYDOWN;e.key.windowID=selected->id;e.key.keysym.sym=enter?SDLK_RETURN:SDLK_ESCAPE;e.key.repeat=(Uint8)repeat;return SDL_PushEvent(&e)==1;}
