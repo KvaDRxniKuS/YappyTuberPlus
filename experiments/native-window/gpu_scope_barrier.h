@@ -1,6 +1,6 @@
 #ifndef NATIVE_GPU_SCOPE_BARRIER_H
 #define NATIVE_GPU_SCOPE_BARRIER_H
-/* Experimental synchronous diagnostic barrier, not wired to production.
+/* Experimental staging barrier; not connected to editor publication.
  * Pinned wgpu-native 29 supports Validation and OutOfMemory only; passing the
  * WebGPU header's Internal filter aborts the process. Internal/device-lost
  * failures are NOT captured by these scopes and need a separate fault policy.
@@ -8,6 +8,10 @@
  * device loss, uncaptured errors, or errors from another thread. The caller
  * must separately observe device faults and keep all resources alive.
  *
+ * For the host staging transaction pass timeout_ms=0, which never pumps
+ * callbacks or waits: pinned wgpu-native 29 currently calls pop synchronously.
+ * Any unexpected deferral permanently poisons this barrier and fails closed.
+ * A nonzero timeout is for isolated diagnostics only and can dispatch callbacks.
  * State MUST have process lifetime: even after timeout, callbacks may arrive.
  * begin/end run on the same event thread, with no intervening event dispatch,
  * nested scopes, device replacement or calls by any other device user on that
