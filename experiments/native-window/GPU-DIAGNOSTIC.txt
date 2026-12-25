@@ -24,7 +24,8 @@ Optional offscreen text and popup layer diagnostic (run separately):
 This reads back pixels to check that the popup background covers existing text
 and popup text appears above it. Success prints "GPU field, panel, popup
 background and popup text layers: OK" and exits 0. It is not an interactive UI
-or IME test and may choose any available GPU adapter.
+or IME test and may choose any available GPU adapter. To require DX12, run
+`set NATIVE_WGPU_BACKEND=dx12` in Command Prompt before the executable.
 
 Optional separate callback diagnostic (not run by the test above):
 

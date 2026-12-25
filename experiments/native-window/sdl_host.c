@@ -36,6 +36,7 @@ int surface_set_panel_text(void *ctx,const uint8_t *rgba,uint32_t width,uint32_t
 int surface_set_popup_text(void *ctx,const uint8_t *rgba,uint32_t width,uint32_t height);
 void surface_popup_position(void *ctx,int x,int y,int w,int h);
 void surface_panel_position(void *ctx,int x,int y,int w,int h);
+void surface_panel_span_position(void *ctx,int x,int y,int w,int h);
 void surface_text_position(void *ctx,int x,int y,int w,int h);
 /* Dialog runs only in response to explicit user input, on the SDL thread. */
 int host_choose_project(char *out,int cap) {
@@ -107,7 +108,7 @@ int host_panel_text(const char *text,int x,int y,int w,int h,int line_height) {
 typedef struct {const char *text;int x,y,w,h;uint8_t r,g,b,a;int dx,dy;} HostPanelSpan;
 static int host_spans_layer(const HostPanelSpan *spans,uint32_t count,int x,int y,int w,int h,int popup) {
     if(!selected || !selected->surface || !font || count>256 || (count&&!spans) || w<0 || h<0 || w>4096 || h>4096)return 0;
-    if(!w || !h){if(popup)surface_popup_position(selected->surface,0,0,0,0);else surface_panel_position(selected->surface,0,0,0,0);return 1;}
+    if(!w || !h){if(popup)surface_popup_position(selected->surface,0,0,0,0);else surface_panel_span_position(selected->surface,0,0,0,0);return 1;}
     unsigned char **old_key=popup?&selected->popup_spans_key:&selected->panel_spans_key;
     size_t *old_len=popup?&selected->popup_spans_key_len:&selected->panel_spans_key_len;
     size_t lengths[256],key_size=sizeof(int)*2;
@@ -124,7 +125,7 @@ static int host_spans_layer(const HostPanelSpan *spans,uint32_t count,int x,int 
         SDL_memcpy(cursor,s->text,lengths[i]);cursor+=lengths[i];
     }
     if(*old_key && *old_len==key_size && SDL_memcmp(*old_key,key,key_size)==0) {
-        SDL_free(key);if(popup)surface_popup_position(selected->surface,x,y,w,h);else surface_panel_position(selected->surface,x,y,w,h);return 1;
+        SDL_free(key);if(popup)surface_popup_position(selected->surface,x,y,w,h);else surface_panel_span_position(selected->surface,x,y,w,h);return 1;
     }
     SDL_Surface *canvas=SDL_CreateRGBSurfaceWithFormat(0,w,h,32,SDL_PIXELFORMAT_RGBA32);if(!canvas){SDL_free(key);return 0;}
     SDL_FillRect(canvas,NULL,0);int ok=1;
@@ -138,7 +139,7 @@ static int host_spans_layer(const HostPanelSpan *spans,uint32_t count,int x,int 
     if(!ok || canvas->pitch!=w*4 || !(popup?surface_set_popup_text(selected->surface,canvas->pixels,(uint32_t)w,(uint32_t)h):surface_set_panel_text(selected->surface,canvas->pixels,(uint32_t)w,(uint32_t)h))){SDL_FreeSurface(canvas);SDL_free(key);return 0;}
     SDL_FreeSurface(canvas);SDL_free(*old_key);*old_key=key;*old_len=key_size;
     if(popup)surface_popup_position(selected->surface,x,y,w,h);
-    else {SDL_free(selected->panel_cache);selected->panel_cache=NULL;selected->panel_width=w;selected->panel_height=h;surface_panel_position(selected->surface,x,y,w,h);}
+    else {SDL_free(selected->panel_cache);selected->panel_cache=NULL;selected->panel_width=w;selected->panel_height=h;surface_panel_span_position(selected->surface,x,y,w,h);}
     return 1;
 }
 int host_panel_spans(const HostPanelSpan *spans,uint32_t count,int x,int y,int w,int h) {return host_spans_layer(spans,count,x,y,w,h,0);}

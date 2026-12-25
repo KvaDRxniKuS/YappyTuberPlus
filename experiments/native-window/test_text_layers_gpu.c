@@ -37,14 +37,19 @@ static void render_popup_check(Gpu *g,WGPUTexture target,WGPUTextureView view) {
     WGPUTexelCopyBufferInfo dst=WGPU_TEXEL_COPY_BUFFER_INFO_INIT;dst.buffer=read;dst.layout.bytesPerRow=256;dst.layout.rowsPerImage=16;
     WGPUExtent3D extent={16,16,1};wgpuCommandEncoderCopyTextureToBuffer(e,&src,&dst,&extent);WGPUCommandBuffer cmd=wgpuCommandEncoderFinish(e,NULL);wgpuQueueSubmit(g->queue,1,&cmd);
     int done=0;wgpuBufferMapAsync(read,WGPUMapMode_Read,0,256*16,(WGPUBufferMapCallbackInfo){.callback=map_cb_test,.userdata1=&done});wgpuDevicePoll(g->device,1,NULL);assert(done);
-    const uint8_t *p=wgpuBufferGetConstMappedRange(read,0,256*16);assert(p);const uint8_t *bg=p+4*256+4*4,*popup=p+4*256+12*4;
+    const uint8_t *p=wgpuBufferGetConstMappedRange(read,0,256*16);assert(p);const uint8_t *bg=p+4*256+4*4,*popup=p+8*4;
     assert(bg[0]<5 && bg[1]<5 && bg[2]>240);assert(popup[0]<5 && popup[1]>240 && popup[2]<5);
     wgpuBufferUnmap(read);wgpuCommandBufferRelease(cmd);wgpuCommandEncoderRelease(e);wgpuBufferRelease(read);g->ui_overlay_count=0;
     surface_popup_position(g,0,0,0,0);assert(surface_set_popup_text(g,NULL,0,0));
 }
 int main(void) {
     WGPUInstance instance=wgpuCreateInstance(NULL);WGPUAdapter adapter=NULL;WGPUDevice dev=NULL;
-    wgpuInstanceRequestAdapter(instance,NULL,(WGPURequestAdapterCallbackInfo){.callback=adapter_cb_test,.userdata1=&adapter});assert(adapter);
+    NativeBackend requested=native_backend_parse(SDL_getenv("NATIVE_WGPU_BACKEND"));assert(requested!=NATIVE_BACKEND_INVALID);
+    WGPURequestAdapterOptions options=WGPU_REQUEST_ADAPTER_OPTIONS_INIT;if(requested==NATIVE_BACKEND_DX12)options.backendType=WGPUBackendType_D3D12;
+    wgpuInstanceRequestAdapter(instance,&options,(WGPURequestAdapterCallbackInfo){.callback=adapter_cb_test,.userdata1=&adapter});assert(adapter);
+    WGPUAdapterInfo info=WGPU_ADAPTER_INFO_INIT;int has_info=wgpuAdapterGetInfo(adapter,&info)==WGPUStatus_Success;
+    assert(requested!=NATIVE_BACKEND_DX12||(has_info&&info.backendType==WGPUBackendType_D3D12));
+    if(has_info){fprintf(stderr,"adapter backend=%d type=%d vendor=%04x device=%04x\n",(int)info.backendType,(int)info.adapterType,info.vendorID,info.deviceID);wgpuAdapterInfoFreeMembers(info);}
     wgpuAdapterRequestDevice(adapter,NULL,(WGPURequestDeviceCallbackInfo){.callback=device_cb_test,.userdata1=&dev});assert(dev);
     SharedGpu shared={0};Gpu g={0};g.shared=&shared;g.device=dev;g.queue=wgpuDeviceGetQueue(dev);g.format=WGPUTextureFormat_RGBA8Unorm;g.width=16;g.height=16;assert(make_pipeline(&g));
     const uint8_t red[4]={255,0,0,255},green[4]={0,255,0,255};

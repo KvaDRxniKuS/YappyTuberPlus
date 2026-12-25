@@ -73,7 +73,7 @@ typedef struct {
     WGPUBindGroupLayout text_layout;WGPUBindGroup text_group;WGPUTexture text_texture;WGPUTextureView text_view;
     WGPUBuffer text_vertices;uint32_t text_width,text_height;int clip_x,clip_y,clip_w,clip_h;
     WGPUBindGroup panel_group;WGPUTexture panel_texture;WGPUTextureView panel_view;WGPUBuffer panel_vertices;
-    uint32_t panel_width,panel_height;int panel_x,panel_y,panel_w,panel_h;
+    uint32_t panel_width,panel_height;int panel_x,panel_y,panel_w,panel_h,panel_inset;
     WGPUBindGroup popup_group;WGPUTexture popup_texture;WGPUTextureView popup_view;WGPUBuffer popup_vertices;
     uint32_t popup_width,popup_height;int popup_x,popup_y,popup_w,popup_h;
     int scene_clip_enabled,scene_x,scene_y,scene_w,scene_h;uint32_t scene_first,scene_overlay_count,ui_overlay_count;
@@ -707,12 +707,15 @@ void surface_text_position(void *ctx,int x,int y,int w,int h) {
     Gpu *g=ctx;if(g){g->clip_x=x;g->clip_y=y;g->clip_w=w;g->clip_h=h;}
 }
 void surface_panel_position(void *ctx,int x,int y,int w,int h) {
-    Gpu *g=ctx;if(g){g->panel_x=x;g->panel_y=y;g->panel_w=w;g->panel_h=h;}
+    Gpu *g=ctx;if(g){g->panel_x=x;g->panel_y=y;g->panel_w=w;g->panel_h=h;g->panel_inset=4;}
+}
+void surface_panel_span_position(void *ctx,int x,int y,int w,int h) {
+    Gpu *g=ctx;if(g){g->panel_x=x;g->panel_y=y;g->panel_w=w;g->panel_h=h;g->panel_inset=0;}
 }
 /* Separate textures and vertex buffers allow the field and list to coexist. */
-static void upload_text_layer(Gpu *g,WGPUBindGroup group,WGPUBuffer buffer,uint32_t width,uint32_t height,int cx,int cy,int cw,int ch) {
+static void upload_text_layer(Gpu *g,WGPUBindGroup group,WGPUBuffer buffer,uint32_t width,uint32_t height,int cx,int cy,int cw,int ch,int inset) {
     if(!group || !buffer || g->width<=0 || g->height<=0 || cw<=0 || ch<=0)return;
-    float x=(float)cx+4.f,y=(float)cy+4.f;
+    float x=(float)cx+(float)inset,y=(float)cy+(float)inset;
     float l=x/g->width*2.f-1.f,r=(x+width)/g->width*2.f-1.f;
     float t=1.f-y/g->height*2.f,b=1.f-(y+height)/g->height*2.f;
     float v[6][8]={{l,t,0,0,0,0,0,0},{r,t,0,0,0,0,1,0},{r,b,0,0,0,0,1,1},
@@ -720,9 +723,9 @@ static void upload_text_layer(Gpu *g,WGPUBindGroup group,WGPUBuffer buffer,uint3
     wgpuQueueWriteBuffer(g->queue,buffer,0,v,sizeof(v));
 }
 static int upload_text_quad(Gpu *g) {
-    upload_text_layer(g,g->text_group,g->text_vertices,g->text_width,g->text_height,g->clip_x,g->clip_y,g->clip_w,g->clip_h);
-    upload_text_layer(g,g->panel_group,g->panel_vertices,g->panel_width,g->panel_height,g->panel_x,g->panel_y,g->panel_w,g->panel_h);
-    upload_text_layer(g,g->popup_group,g->popup_vertices,g->popup_width,g->popup_height,g->popup_x,g->popup_y,g->popup_w,g->popup_h);return 1;
+    upload_text_layer(g,g->text_group,g->text_vertices,g->text_width,g->text_height,g->clip_x,g->clip_y,g->clip_w,g->clip_h,4);
+    upload_text_layer(g,g->panel_group,g->panel_vertices,g->panel_width,g->panel_height,g->panel_x,g->panel_y,g->panel_w,g->panel_h,g->panel_inset);
+    upload_text_layer(g,g->popup_group,g->popup_vertices,g->popup_width,g->popup_height,g->popup_x,g->popup_y,g->popup_w,g->popup_h,0);return 1;
 }
 static void encode_text_layer(Gpu *g,WGPURenderPassEncoder pass,WGPUBindGroup group,WGPUBuffer vertices,int cx,int cy,int cw,int ch) {
     if(!group || !vertices || cw<=0 || ch<=0 || g->width<=0 || g->height<=0)return;
