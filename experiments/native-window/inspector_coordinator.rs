@@ -10,13 +10,14 @@ enum Focus {Field,Search}
 pub(super) enum Outcome {Ignored,Consumed,Closed{published:bool},Outside{published:bool},NeedsFieldChange(Target)}
 pub(super) struct InspectorCoordinator {
     pointer:InspectorPointerBridge,focus:Focus,search:TextField,popup:bool,category:usize,
-    grid_scroll:f32,popup_scroll:usize,generation:u64,
+    grid_scroll:f32,popup_scroll:usize,generation:u64,click_info:Option<(bool,bool)>,
 }
+fn measure_text(s:&str)->f32 {std::ffi::CString::new(s).ok().map(|s|unsafe{host_text_measure(s.as_ptr())} as f32).filter(|v|*v>=0.).unwrap_or(f32::NAN)}
 impl InspectorCoordinator {
-    pub(super) fn new(owner:u32)->Result<Self,String>{Ok(Self{pointer:InspectorPointerBridge::new(owner)?,focus:Focus::Field,search:TextField::new(""),popup:false,category:0,grid_scroll:0.,popup_scroll:0,generation:1})}
+    pub(super) fn new(owner:u32)->Result<Self,String>{Ok(Self{pointer:InspectorPointerBridge::new(owner)?,focus:Focus::Field,search:TextField::new(""),popup:false,category:0,grid_scroll:0.,popup_scroll:0,generation:1,click_info:None})}
     fn invalidate(&mut self)->Result<(),String>{self.generation=self.generation.checked_add(1).ok_or("inspector generation exhausted")?;Ok(())}
-    pub(super) fn cancel(&mut self){self.pointer.cancel();self.search=TextField::new("");self.popup=false;self.focus=Focus::Field;self.category=0;self.popup_scroll=0;}
-    pub(super) fn geometry_changed(&mut self)->Result<(),String>{self.pointer.capture.cancel();self.pointer.pressed_source=None;self.invalidate()}
+    pub(super) fn cancel(&mut self){self.pointer.cancel();self.search=TextField::new("");self.popup=false;self.focus=Focus::Field;self.category=0;self.popup_scroll=0;self.click_info=None;}
+    pub(super) fn geometry_changed(&mut self)->Result<(),String>{self.pointer.capture.cancel();self.pointer.pressed_source=None;self.click_info=None;self.invalidate()}
     pub(super) fn active(&self)->bool{self.pointer.session.as_ref().is_some_and(|(_,c)|c.session.is_some())}
     /// Attach caret/selection using actual font measurements. If a field is
     /// completely clipped or the font cannot measure it, draw without a caret.
@@ -95,6 +96,7 @@ impl InspectorCoordinator {
         if e.kind==3 {if let (Some((active,_)),Target::Field(field)|Target::Toggle(field))=(&self.pointer.session,target){
             if *active!=field{return Ok(Outcome::NeedsFieldChange(target));}
         }}
+        let click=if e.kind==3 {self.click_info=Some((e.shift!=0,e.length>=2));None}else{self.click_info.take()};
         let was_active=self.active();
         let result=self.pointer.pointer(e,self.generation,&frame.layout,animation,owner,slot);
         let result=match result {Ok(value)=>value,Err(error)=>{if self.pointer.session.is_none(){self.popup=false;self.search.blur();self.focus=Focus::Field;}self.invalidate()?;return Err(error);}};
@@ -104,6 +106,11 @@ impl InspectorCoordinator {
             InspectorPointerResult::Editing=>{
                 if self.focus==Focus::Search && self.search.composition().is_some(){return Err("inspector composition pending".into());}
                 self.search.blur();self.focus=Focus::Field;
+                if let (Target::Field(field),Some((extend,all)))=(target,click) {
+                    if let Some(cell)=frame.layout.grid.cells.iter().find(|c|c.field==field) {if let (Some(visible),Some((_,controller)))=(cell.visible_input,self.pointer.session.as_mut()) {if let Some(session)=controller.session.as_mut(){
+                        inspector_text_edit::pointer_caret(session.edit.text_mut(),cell.input,visible,24.,e.x as f32,extend,all,measure_text);
+                    }}}
+                }
                 if !was_active{self.category=0;self.popup_scroll=0;self.search=TextField::new("");}
                 if matches!(target,Target::Toggle(_)) && self.popup {self.popup=false;if let Some((_,c))=&mut self.pointer.session {if let Some(s)=&mut c.session{s.picker.close();}}}
                 else {
@@ -115,7 +122,12 @@ impl InspectorCoordinator {
                 self.invalidate()?;Ok(Outcome::Consumed)
             },
             InspectorPointerResult::NeedsFocus(target)=>match target {
-                Target::Search=>{self.search.focus();self.focus=Focus::Search;self.invalidate()?;Ok(Outcome::Consumed)},
+                Target::Search=>{
+                    if self.search.composition().is_some(){return Err("inspector composition pending".into());}
+                    self.search.focus();self.focus=Focus::Search;
+                    if let (Some(p),Some((extend,all)))=(&frame.layout.popup,click){if let Some(visible)=p.search.intersect(p.bounds){inspector_text_edit::pointer_caret(&mut self.search,p.search,visible,0.,e.x as f32,extend,all,measure_text);}}
+                    self.invalidate()?;Ok(Outcome::Consumed)
+                },
                 Target::Category(index)=>{
                     let Some((_,controller))=self.pointer.session.as_mut() else{return Ok(Outcome::Ignored);};
                     controller.category(index,&self.search,animation,owner)?;self.category=index;self.popup_scroll=0;self.invalidate()?;Ok(Outcome::Consumed)

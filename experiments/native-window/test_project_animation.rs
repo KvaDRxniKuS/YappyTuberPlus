@@ -360,9 +360,12 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     assert!(dispatch(&mut windows,&mut workspace,id,&mouse(3)));assert!(dispatch(&mut windows,&mut workspace,id,&mouse(5)));
     assert!(windows[0].view.inspector.borrow().as_ref().unwrap().active());assert!(windows[0].view.draw().unwrap());
     let key=|kind,text:&str|{let mut e=Event::default();e.window_id=id;e.kind=kind;e.text[..text.len()].copy_from_slice(text.as_bytes());e};
-    assert!(dispatch(&mut windows,&mut workspace,id,&key(29,"")));assert!(dispatch(&mut windows,&mut workspace,id,&key(10,"6")));assert!(dispatch(&mut windows,&mut workspace,id,&key(25,"")));
+    assert!(dispatch(&mut windows,&mut workspace,id,&key(29,"")));assert!(dispatch(&mut windows,&mut workspace,id,&key(10,"123")));
+    let at_start=|kind|{let mut e=mouse(kind);e.x=(viewport.x+5.) as i32;e};
+    assert!(dispatch(&mut windows,&mut workspace,id,&at_start(3)));assert!(dispatch(&mut windows,&mut workspace,id,&at_start(5)));
+    assert!(dispatch(&mut windows,&mut workspace,id,&key(10,"9")));assert!(dispatch(&mut windows,&mut workspace,id,&key(25,"")));
     assert!(!windows[0].view.inspector.borrow().as_ref().unwrap().active());
-    PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],6.));
+    PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],9123.));
     assert_eq!(raw["objects"][0]["base"]["x"],0);assert_eq!(unsafe{test_rust_commit_count()},1);assert!(windows[0].view.draw().unwrap());
     // Translate real SDL Ctrl+Z, then exercise project redo and the guard
     // preventing global undo while a text edit is active.
@@ -371,7 +374,7 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     assert!(dispatch(&mut windows,&mut workspace,id,&undo.expect("SDL Ctrl+Z")));
     PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().editor_draft.as_ref().unwrap().raw(),&raw));
     assert!(dispatch(&mut windows,&mut workspace,id,&key(33,"")));
-    PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],6.));
+    PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],9123.));
     assert!(dispatch(&mut windows,&mut workspace,id,&mouse(3)));assert!(dispatch(&mut windows,&mut workspace,id,&mouse(5)));
     assert!(dispatch(&mut windows,&mut workspace,id,&key(32,"")));assert!(windows[0].view.inspector.borrow().as_ref().unwrap().active());
     assert!(dispatch(&mut windows,&mut workspace,id,&key(26,"")));assert_eq!(unsafe{test_rust_commit_count()},3);

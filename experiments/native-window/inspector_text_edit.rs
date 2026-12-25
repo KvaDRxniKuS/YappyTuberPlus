@@ -37,6 +37,17 @@ pub(super) fn decorate(frame:&mut InspectorViewFrame,window:Rect,target:TextTarg
     vertices.extend(paint::rectangles(&layer,&commands).map_err(|e|format!("invalid text paint: {e:?}"))?);
     Ok(geometry.caret)
 }
+/// Position a caret in the same scrolled coordinate system used for drawing.
+/// Pending composition is owned by the IME and is never moved by pointer input.
+#[allow(dead_code)]
+pub(super) fn pointer_caret(text:&mut TextField,input:Rect,visible:Rect,reserved:f32,x:f32,extend:bool,select_all:bool,mut measure:impl FnMut(&str)->f32)->bool{
+    if !text.focused()||text.composition().is_some()||!x.is_finite(){return false;}
+    if select_all{text.select_all();return true;}
+    let (display,caret,(start,end))=text.display_parts();
+    let full=measure(&display);let at=measure(&display[..caret]);let a=measure(&display[..start]);let b=measure(&display[..end]);
+    let Some(geometry)=text_geometry::single_line(input,visible,reserved,full,at,a,b) else{return false;};
+    text.move_to_x(x-geometry.origin[0],extend,measure)
+}
 #[cfg(test)] mod tests {
     use super::*;
     #[test] fn field_selection_scroll_and_search_caret_are_independent(){
@@ -48,5 +59,7 @@ pub(super) fn decorate(frame:&mut InspectorViewFrame,window:Rect,target:TextTarg
         let span=f.paint.base_text.iter().find(|s|s.text==value.text()).unwrap();assert!(span.origin[0]<0.);
         let mut search=TextField::new("abc");search.focus();let old=f.paint.overlay.len();assert!(decorate(&mut f,win,TextTarget::Search,&search,measure).unwrap().is_some());assert!(f.paint.overlay.len()>old);
         search.preedit("я",0,1);assert!(decorate(&mut f,win,TextTarget::Search,&search,measure).is_err()); // frame must be rebuilt for preedit
+        search.preedit("",0,0);assert!(pointer_caret(&mut search,rect(0.,0.,100.,26.),win,0.,14.,false,false,|s|s.chars().count() as f32*10.));assert_eq!(search.caret(),1);
+        assert!(pointer_caret(&mut search,rect(0.,0.,100.,26.),win,0.,5.,false,true,|s|s.chars().count() as f32*10.));assert_eq!(search.display_parts().2,(0,3));
     }
 }

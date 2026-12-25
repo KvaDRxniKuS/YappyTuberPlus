@@ -449,7 +449,7 @@ int host_event(HostEvent *out,int timeout) {
         else if(e.window.event==SDL_WINDOWEVENT_MINIMIZED)out->kind=7;
         else if(e.window.event==SDL_WINDOWEVENT_RESTORED || e.window.event==SDL_WINDOWEVENT_MAXIMIZED)out->kind=8;
     } else if(e.type==SDL_MOUSEBUTTONDOWN && e.button.button==SDL_BUTTON_LEFT) {
-        out->kind=3;out->x=e.button.x;out->y=e.button.y;out->start=(SDL_GetModState() & KMOD_CTRL)!=0;out->length=e.button.clicks;
+        out->kind=3;out->x=e.button.x;out->y=e.button.y;out->start=(SDL_GetModState() & KMOD_CTRL)!=0;out->shift=(SDL_GetModState() & KMOD_SHIFT)!=0;out->length=e.button.clicks;
     } else if(e.type==SDL_MOUSEMOTION) {
         out->kind=4;out->x=e.motion.x;out->y=e.motion.y;
     } else if(e.type==SDL_MOUSEBUTTONUP && e.button.button==SDL_BUTTON_LEFT) {
