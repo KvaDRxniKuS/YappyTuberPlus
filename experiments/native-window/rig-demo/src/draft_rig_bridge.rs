@@ -82,12 +82,19 @@ pub fn plan_input_binding(before:&Value,after:&Value)->Result<InputBindingChange
         let left=left.as_object().ok_or("invalid object")?;let right=right.as_object().ok_or("invalid object")?;
         let id=left.get("id").and_then(Value::as_str).filter(|s|!s.is_empty()).ok_or("invalid id")?;if !ids.insert(id){return Err("duplicate object id".into());}
         if left==right {continue;}if result.is_some(){return Err("multiple objects changed".into());}
-        if !same_except(left,right,"baseBindings"){return Err("non-binding data changed".into());}
+        if left.iter().filter(|(k,_)|!matches!(k.as_str(),"baseBindings"|"base")).any(|(k,v)|right.get(k)!=Some(v)) ||
+           right.iter().filter(|(k,_)|!matches!(k.as_str(),"baseBindings"|"base")).any(|(k,v)|left.get(k)!=Some(v)){return Err("non-binding data changed".into());}
         if left.get("baseBindings").is_some_and(|v|!v.is_null()&&!v.as_object().is_some_and(|m|m.is_empty())){return Err("prior bindings not supported".into());}
         let bindings=right.get("baseBindings").and_then(Value::as_object).ok_or("missing candidate binding")?;
         if bindings.len()!=1{return Err("only one binding is supported".into());}
         let (field,source)=bindings.iter().next().unwrap();let source=source.as_str().ok_or("missing binding source")?;
         if !matches!(field.as_str(),"x"|"y"|"rotation"|"sizeX"|"sizeY"){return Err("unsupported transform input binding".into());}
+        // Numeric inspector commits may serialize an unchanged integer as a
+        // float. Permit only that field's equivalent finite value; never hide
+        // changes to any other base field or a real value change.
+        let old_base=left.get("base").and_then(Value::as_object).ok_or("missing base")?;
+        let new_base=right.get("base").and_then(Value::as_object).ok_or("missing base")?;
+        if !same_except(old_base,new_base,field) || !old_base.get(field).and_then(Value::as_f64).filter(|x|x.is_finite()&&x.abs()<=1_000_000.).is_some_and(|x|new_base.get(field).and_then(Value::as_f64)==Some(x)){return Err("binding base changed".into());}
         crate::draft_binding_compile::compile_append_input(&Value::Object(right.clone()))?;
         if !matches!(source,"mouse.x"|"mouse.y") {
             let (name,_)=source.split_once('.').ok_or("invalid input source")?;
