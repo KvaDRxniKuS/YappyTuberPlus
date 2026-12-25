@@ -266,7 +266,7 @@ fn inspector_view_frame(animation:&ProjectAnimation,viewport:Rect,window:Rect,gr
         let index=F::ALL.iter().position(|f|*f==field).ok_or("unknown inspector field")?;
         values[index]=Some(session.edit.text().display());
         let found=session.picker.choices(animation.playback.inspection(),animation.project_revision,Some(selected),&animation.catalog_epoch)?;
-        choices=found.into_iter().map(|item|item.name.clone()).collect();
+        choices=found;
         if !choices.is_empty(){selected_choice=Some(session.picker.active(animation.playback.inspection(),animation.project_revision,Some(selected),&animation.catalog_epoch)?);}
         omitted_modules=session.picker.omitted_modules().to_vec();
     } else if popup {return Err("popup without inspector session".into());}
@@ -274,7 +274,7 @@ fn inspector_view_frame(animation:&ProjectAnimation,viewport:Rect,window:Rect,gr
     let layout=native_ui_core::inspector_interaction::InspectorLayout::new(viewport,window,grid_scroll,12.,popup_input).ok_or("invalid inspector layout")?;
     let display:Vec<&str>=values.iter().map(|v|v.as_deref().unwrap_or("—")).collect();
     let values:[&str;9]=display.try_into().map_err(|_|"invalid inspector values")?;
-    let names:Vec<&str>=choices.iter().map(String::as_str).collect();
+    let names:Vec<&str>=choices.iter().map(|item|item.name.as_str()).collect();
     let paint=native_ui_core::inspector_paint::frame(window,&layout,values,active.map(|(field,_)|field),&names,selected_choice,category,search).map_err(|e|format!("inspector paint: {e:?}"))?;
     Ok(InspectorViewFrame{layout,paint,omitted_modules})
 }

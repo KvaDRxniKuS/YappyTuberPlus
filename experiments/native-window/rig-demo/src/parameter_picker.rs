@@ -3,21 +3,24 @@
 //! catalog, render a popup, authenticate sources, or publish a draft.
 use crate::parameter_search::{self,Category,Group,Item};
 
-pub struct Picker {groups:Vec<Group>,query:String,category:Option<Category>,active:usize,navigating:bool,open:bool}
+pub struct Picker {groups:Vec<Group>,query:String,category:Option<Category>,active:usize,navigating:bool,open:bool,results:Vec<Item>}
 impl Picker {
     /// Freeze a bounded catalog for this session, so ordering cannot change
     /// between navigation and selection. The host must still invalidate this
     /// session when the project, source catalog, or selected object changes.
-    pub fn new(groups:Vec<Group>)->Result<Self,&'static str>{parameter_search::search(&groups,"",None)?;Ok(Self{groups,query:String::new(),category:None,active:0,navigating:false,open:false})}
-    pub fn show(&mut self){self.open=true;self.query.clear();self.active=0;self.navigating=false;}
+    pub fn new(groups:Vec<Group>)->Result<Self,&'static str>{let results=parameter_search::search(&groups,"",None)?.into_iter().cloned().collect();Ok(Self{groups,query:String::new(),category:None,active:0,navigating:false,open:false,results})}
+    fn results_for(&self,query:&str,category:Option<Category>)->Result<Vec<Item>,&'static str>{Ok(parameter_search::search(&self.groups,query,category)?.into_iter().cloned().collect())}
+    pub fn show(&mut self){self.results=self.results_for("",self.category).expect("validated picker catalog");self.open=true;self.query.clear();self.active=0;self.navigating=false;}
     pub fn is_open(&self)->bool{self.open}
     pub fn active(&self)->usize{self.active}
-    pub fn choices(&self)->Result<Vec<&Item>,&'static str>{if !self.open{return Ok(Vec::new());}parameter_search::search(&self.groups,&self.query,self.category)}
+    /// Search/sort only on input or category changes, not on every render.
+    /// Results are owned by this frozen session and remain subject to epoch guards.
+    pub fn choices(&self)->Result<Vec<&Item>,&'static str>{if !self.open{return Ok(Vec::new());}Ok(self.results.iter().collect())}
     /// Main input onChange updates the search and stops keyboard navigation.
-    pub fn input_changed(&mut self,text:&str)->Result<(),&'static str>{parameter_search::search(&self.groups,text,self.category)?;self.query=text.into();self.active=0;self.navigating=false;self.open=true;Ok(())}
+    pub fn input_changed(&mut self,text:&str)->Result<(),&'static str>{let results=self.results_for(text,self.category)?;self.results=results;self.query=text.into();self.active=0;self.navigating=false;self.open=true;Ok(())}
     /// Search box changes the query, but does not edit the input field.
-    pub fn search_changed(&mut self,text:&str)->Result<(),&'static str>{parameter_search::search(&self.groups,text,self.category)?;self.query=text.into();self.active=0;Ok(())}
-    pub fn set_category(&mut self,category:Option<Category>){self.category=category;self.active=0;}
+    pub fn search_changed(&mut self,text:&str)->Result<(),&'static str>{let results=self.results_for(text,self.category)?;self.results=results;self.query=text.into();self.active=0;Ok(())}
+    pub fn set_category(&mut self,category:Option<Category>){self.results=self.results_for(&self.query,category).expect("validated picker query and catalog");self.category=category;self.active=0;}
     /// Input arrow handling follows ParamPicker: opening does not advance the
     /// initial result, subsequent arrows clamp; typing resets navigating.
     pub fn arrow(&mut self,down:bool)->Result<(),&'static str>{
@@ -91,6 +94,15 @@ impl GuardedPicker {
 #[cfg(test)] mod tests {
  use super::*;
  fn groups()->Vec<Group>{vec![Group{title:"входы".into(),category:Some(Category::Modules),items:vec![Item{name:"mouse.x".into(),note:Some("Мышь X".into())},Item{name:"mouse.y".into(),note:Some("Мышь Y".into())}]},Group{title:"свои".into(),category:None,items:vec![Item{name:"local_var".into(),note:None}]}]}
+ #[test] fn cached_results_remain_stable_until_a_successful_query_or_category_change(){
+    let mut p=Picker::new(groups()).unwrap();p.show();let ptr=p.choices().unwrap()[0] as *const Item;
+    assert_eq!(ptr,p.choices().unwrap()[0] as *const Item);
+    assert!(p.search_changed(&"x".repeat(513)).is_err());assert_eq!(ptr,p.choices().unwrap()[0] as *const Item);
+    p.search_changed("мышь").unwrap();assert_eq!(p.choices().unwrap().len(),2);
+    p.set_category(Some(Category::Locals));assert!(p.choices().unwrap().is_empty());
+    p.set_category(Some(Category::Modules));assert_eq!(p.choices().unwrap()[0].name,"mouse.x");
+    p.close();assert!(p.choices().unwrap().is_empty());p.show();assert_eq!(p.choices().unwrap().len(),2);
+ }
  #[test] fn typing_navigation_category_and_selection_match_picker_contract(){
     let mut p=Picker::new(groups()).unwrap();assert!(p.choices().unwrap().is_empty());p.arrow(true).unwrap();assert!(p.is_open());assert_eq!(p.active(),0);
     p.arrow(true).unwrap();assert_eq!(p.active(),1);assert_eq!(p.enter("unused").unwrap(),"mouse.y");assert!(!p.is_open());
