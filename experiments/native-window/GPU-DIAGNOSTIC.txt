@@ -76,3 +76,14 @@ completion or later device loss.
 The callback monitor is enabled only in the fault-transaction diagnostic build.
 Its checks cannot be atomic with an asynchronous callback and do not provide
 rollback, recovery, protection after a successful commit, or GPU completion.
+
+The application transaction subtest in TEST-NATIVE-GPU.bat also opens the
+Windows global mouse hook and samples the cursor for a synthetic child-object
+binding over a literal script value. It does not open or write a project, or
+connect Twitch. Expected output includes:
+
+  Application child literal mouse binding and undo/redo on four GPU windows: OK
+
+This checks a sampled value and synchronous transactions on the selected GPU;
+it does not prove that all mouse events are captured, test an interactive
+inspector, or demonstrate recovery from asynchronous device errors.

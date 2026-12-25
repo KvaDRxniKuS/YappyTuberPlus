@@ -305,7 +305,7 @@ fn run_application_gpu_test()->Result<(),String>{
         .arg("--nocapture").arg("--test-threads=1").current_dir(dir).output().map_err(|e|format!("application GPU diagnostic could not start: {e}"))?;
     let stdout=String::from_utf8_lossy(&output.stdout);let stderr=String::from_utf8_lossy(&output.stderr);
     print!("{stdout}");eprint!("{stderr}");
-    if !output.status.success() || !stdout.contains("1 passed; 0 failed") || !stderr.contains("Application edit and undo/redo on four GPU windows: OK") {
+    if !output.status.success() || !stdout.contains("1 passed; 0 failed") || (!stderr.contains("Application edit and undo/redo on four GPU windows: OK") || !stderr.contains("Application child literal mouse binding and undo/redo on four GPU windows: OK")) {
         return Err(format!("application GPU diagnostic missing or failed: {}",output.status));
     }Ok(())
 }
