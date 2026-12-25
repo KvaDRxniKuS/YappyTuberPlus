@@ -90,6 +90,21 @@ fn validate_selection(draft:&Draft,selected:Option<&str>)->Result<(),String>{
     let undo=draft_scene_stage::prepare_action(4,&inspect(&draft),&draft,DraftAction::Undo,None).unwrap().unwrap();let plan=history.prepare(&draft,&undo,4,None,&host).unwrap();let(next,selected)=plan.checked(&history,&draft,&undo,4,None,&host).unwrap();assert_eq!(selected.as_deref(),Some(a.as_str()));draft=undo.into_draft(&draft,4).unwrap();history=next;
     let branch=draft_scene_stage::prepare_action(5,&inspect(&draft),&draft,DraftAction::Set{id:&b,field:Field::X,value:8.},None).unwrap().unwrap();let plan=history.prepare(&draft,&branch,5,Some(&b),&host).unwrap();let(next,_)=plan.checked(&history,&draft,&branch,5,Some(&b),&host).unwrap();draft=branch.into_draft(&draft,5).unwrap();history=next;assert_eq!(history.depths(),(1,0));assert_eq!(draft.history_depths(),history.depths());assert!(draft_scene_stage::prepare_action(6,&inspect(&draft),&draft,DraftAction::Redo,None).unwrap().is_none());
  }
+ #[test] fn count_limit_evicts_the_same_oldest_draft_and_selection_steps(){
+    let(_raw,_source,mut draft,a,b)=fixture();let mut history=SelectionHistory::begin(&draft).unwrap();let host=HostEpoch::new();let mut revision=1u64;
+    for step in 1..=101 {
+        let selected=if step%2==1 {a.as_str()}else{b.as_str()};let source=inspect(&draft);
+        let stage=draft_scene_stage::prepare_action(revision,&source,&draft,DraftAction::Set{id:&a,field:Field::X,value:step as f64},None).unwrap().unwrap();
+        let plan=history.prepare(&draft,&stage,revision,Some(selected),&host).unwrap();let(next,target)=plan.checked(&history,&draft,&stage,revision,Some(selected),&host).unwrap();assert_eq!(target.as_deref(),Some(selected));draft=stage.into_draft(&draft,revision).unwrap();history=next;revision+=1;
+    }
+    assert_eq!(draft.history_depths(),(100,0));assert_eq!(history.depths(),(100,0));
+    for step in (2..=101).rev() {
+        let source=inspect(&draft);let stage=draft_scene_stage::prepare_action(revision,&source,&draft,DraftAction::Undo,None).unwrap().unwrap();
+        let plan=history.prepare(&draft,&stage,revision,None,&host).unwrap();let(next,target)=plan.checked(&history,&draft,&stage,revision,None,&host).unwrap();
+        let expected=if step%2==1 {a.as_str()}else{b.as_str()};assert_eq!(target.as_deref(),Some(expected));draft=stage.into_draft(&draft,revision).unwrap();history=next;revision+=1;
+    }
+    assert_eq!(history.depths(),(0,100));assert_eq!(draft.raw()["objects"][0]["base"]["x"].as_f64(),Some(1.));assert!(draft_scene_stage::prepare_action(revision,&inspect(&draft),&draft,DraftAction::Undo,None).unwrap().is_none());
+ }
  #[test] fn narrow_numeric_and_selection_history_matches_webview_reference(){
     use crate::project_properties::BindingField;
     let scenarios:serde_json::Value=serde_json::from_str(include_str!("../tests/fixtures/inspector_history_reference.json")).unwrap();
