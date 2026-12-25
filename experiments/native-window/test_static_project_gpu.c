@@ -124,6 +124,19 @@ int main(int argc,char **argv){
    assert(result[31*4]==255&&result[31*4+1]==0);wgpuBufferUnmap(read);
    wgpuCommandBufferRelease(finished);wgpuCommandEncoderRelease(pass);
   }
+  /* A floating inspector popup must be painted after the project, and may
+   * extend outside the scene clip. Verify actual pixels on the selected GPU. */
+  float overlay[6*8]={0};const float full[6]={-1,-1,3,-1,-1,3};
+  for(int i=0;i<3;i++){float *q=overlay+(3+i)*8;q[0]=full[2*i];q[1]=full[2*i+1];q[4]=1.f;q[5]=1.f;}
+  assert(upload(&g,overlay,6));g.ui_overlay_count=3;
+  WGPUCommandEncoder over=wgpuDeviceCreateCommandEncoder(dev,NULL);assert(encode(&g,over,v,6));
+  wgpuCommandEncoderCopyTextureToBuffer(over,&src,&dst,&extent);WGPUCommandBuffer over_cmd=wgpuCommandEncoderFinish(over,NULL);wgpuQueueSubmit(g.queue,1,&over_cmd);
+  int overlay_done=0;wgpuBufferMapAsync(read,WGPUMapMode_Read,0,256,(WGPUBufferMapCallbackInfo){.callback=map_cb,.userdata1=&overlay_done});wgpuDevicePoll(dev,1,NULL);assert(overlay_done);
+  const uint8_t *overlay_pixel=wgpuBufferGetConstMappedRange(read,0,256);
+  assert(overlay_pixel[0]==0&&overlay_pixel[1]==0&&overlay_pixel[2]==255&&overlay_pixel[3]==255);
+  assert(overlay_pixel[63*4]==0&&overlay_pixel[63*4+1]==0&&overlay_pixel[63*4+2]==255&&overlay_pixel[63*4+3]==255);
+  wgpuBufferUnmap(read);wgpuCommandBufferRelease(over_cmd);wgpuCommandEncoderRelease(over);g.ui_overlay_count=0;
+  fprintf(stderr,"GPU full-window UI overlay order and clipping: OK\n");
   fprintf(stderr,"GPU two-window transaction test: OK\n");
 #ifdef NATIVE_GPU_SCOPE_DIAGNOSTIC
   /* The scope covers only validation from resource staging on this thread.

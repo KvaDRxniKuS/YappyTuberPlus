@@ -18,4 +18,10 @@ static int scene_vertex_ranges(uint32_t count,uint32_t first,uint32_t overlay,ui
     if(!scene_end || count%3 || first%3 || overlay%3 || overlay>count || first>count-overlay)return 0;
     *scene_end=count-overlay;return 1;
 }
+/* Vertices may additionally end with a full-window UI overlay, painted after
+ * the clipped scene/selection. All boundaries must remain triangle-aligned. */
+static int scene_ui_vertex_ranges(uint32_t count,uint32_t first,uint32_t scene_overlay,uint32_t ui_overlay,uint32_t *scene_end,uint32_t *ui_start) {
+    if(!scene_end || !ui_start || ui_overlay%3 || ui_overlay>count)return 0;
+    *ui_start=count-ui_overlay;return scene_vertex_ranges(*ui_start,first,scene_overlay,scene_end);
+}
 #endif

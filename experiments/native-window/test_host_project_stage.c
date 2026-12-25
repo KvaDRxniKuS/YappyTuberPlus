@@ -83,6 +83,7 @@ int surface_project_masks(void *c,const ProjectMaskUpdate *p,uint32_t n,uint64_t
 int surface_project_frame(void *c,const float *p,uint32_t n,uint64_t r,const float *t){(void)c;(void)p;(void)n;(void)r;(void)t;return 1;}
 int surface_fixture_frame(void *c,const float *p,uint32_t n,uint64_t r,const float *t){(void)c;(void)p;(void)n;(void)r;(void)t;return 1;}
 int surface_fixture_textures(void *c,const uint8_t *p,size_t n,int e){(void)c;(void)p;(void)n;(void)e;return 1;}
+void surface_ui_overlay(void *c,uint32_t n){(void)c;(void)n;}
 void surface_scene_clip(void *c,uint32_t a,uint32_t b,int x,int y,int w,int h){(void)c;(void)a;(void)b;(void)x;(void)y;(void)w;(void)h;}
 #ifdef HOST_STAGE_RUST_TEST
 int test_rust_inject_gpu_fault(void){WGPUStringView msg={0};native_gpu_fault_uncaptured(NULL,WGPUErrorType_Validation,msg,&fake_fault,NULL);return native_gpu_fault_read(&fake_fault);}

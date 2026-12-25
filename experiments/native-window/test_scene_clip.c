@@ -20,5 +20,11 @@ int main(void) {
     assert(!scene_vertex_ranges(7,0,0,&end));
     assert(!scene_vertex_ranges(6,0,1,&end));
     assert(!scene_vertex_ranges(6,0,0,0));
+    uint32_t ui;
+    assert(scene_ui_vertex_ranges(24,6,6,6,&end,&ui) && end==12 && ui==18);
+    assert(scene_ui_vertex_ranges(6,0,0,6,&end,&ui) && end==0 && ui==0);
+    assert(!scene_ui_vertex_ranges(6,0,0,7,&end,&ui));
+    assert(!scene_ui_vertex_ranges(6,0,0,1,&end,&ui));
+    assert(!scene_ui_vertex_ranges(6,6,0,3,&end,&ui));
     return 0;
 }
