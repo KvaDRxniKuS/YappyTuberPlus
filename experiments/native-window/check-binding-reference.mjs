@@ -72,7 +72,7 @@ try {
     {id:'grandchild',parentId:'child',base:base(-4,8,-30,0.5,-2)},
     {id:'other',parentId:null,base:base(7,9)}];
   const propagationCases=[['x',20],['y',-20],['rotation',105],['rotation',-25],['sizeX',-3],['sizeY',2],['sizeX',0]];
-  const propagation=propagationCases.map(([field,value])=>{const before=objects[0].base;const after={...before,[field]:value};const expected=propagateBase(objects,'group',before,after);return {field,value,objects,expected};});
+  const propagation=propagationCases.map(([field,value])=>{const before=objects[0].base;const after={...before,[field]:value};const expected=propagateBase(objects,'group',before,after).map(o=>o.id==='group'?{...o,base:after}:o);return {field,value,objects,expected};});
   const propagationText=JSON.stringify(propagation,null,2)+'\n';
   const propagationTarget=path.join(root,'experiments/native-window/rig-demo/tests/fixtures/inspector_propagation_reference.json');
   if(process.argv.includes('--check')){if((await readFile(propagationTarget,'utf8')).replaceAll('\r\n','\n')!==propagationText)throw new Error('inspector propagation reference differs');}else await writeFile(propagationTarget,propagationText);
