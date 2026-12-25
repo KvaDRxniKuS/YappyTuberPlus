@@ -742,6 +742,22 @@ impl ProjectPlayback {
     let bytes=serde_json::to_vec(&p).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&data).unwrap());let mut playback=ProjectPlayback::new(scene,data).unwrap();assert!(playback.needs_mouse());
     let a=playback.prepare(0.,Default::default()).unwrap();let rect=Rect{x:0.,y:0.,width:100.,height:100.};let monitors=[(0,true,rect)];let screen=Screen{window:rect,scene:None,monitors:&monitors};let sample=MouseSample{x:100.,y:50.,wheel:1.,..Default::default()};playback.sample_mouse(&sample,&screen);let b=playback.prepare(0.1,Default::default()).unwrap();assert!((b.points[0].x-a.points[0].x-11.).abs()<1e-5);
  }
+ #[test] fn speculative_edit_uses_sampled_mouse_and_rejects_later_sample(){
+    use crate::{mouse_input::{Rect,Screen,MouseSample},draft_scene_stage::{self,DraftAction},project_properties::{Draft,BindingField}};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut object=raw["objects"][0].clone();object.as_object_mut().unwrap().remove("artMesh");object["base"]["y"]=0.into();object["script"]="x = cursor.x * 10 + cursor.wheel".into();raw["objects"]=serde_json::json!([object]);
+    raw["modules"]=serde_json::json!([{"type":"mouse","name":"cursor","enabled":true,"config":{"space":"monitor","monitor":"0","offsetX":0,"offsetY":0,"buttons":[]}}]);
+    let bytes=serde_json::to_vec(&raw).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();
+    let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=ProjectPlayback::new(scene,inspect()).unwrap();
+    let rect=Rect{x:0.,y:0.,width:100.,height:100.};let monitors=[(0,true,rect)];let screen=Screen{window:rect,scene:None,monitors:&monitors};
+    let initial=live.prepare(0.,Default::default()).unwrap();let draft=Draft::new(&raw).unwrap();let id=raw["objects"][0]["id"].as_str().unwrap();
+    let stage=draft_scene_stage::prepare_action(41,&original,&draft,DraftAction::SetText{id,field:BindingField::Y,text:"5"},None).unwrap().unwrap();
+    live.sample_mouse(&MouseSample{x:100.,y:50.,wheel:1.,..Default::default()},&screen);
+    let candidate=live.begin_speculative_edit(41,stage.scene()).unwrap().render(&live,41,0.1,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,41).unwrap();
+    assert!((candidate.frame().points[0].x-initial.points[0].x-11.).abs()<1e-5);assert!((candidate.frame().points[0].y-initial.points[0].y-5.).abs()<1e-5);
+    assert!(candidate.is_current(&live,41));live.sample_mouse(&MouseSample{x:50.,y:50.,wheel:0.,..Default::default()},&screen);assert!(!candidate.is_current(&live,41));
+    drop(candidate);assert_eq!(draft.raw(),&raw);assert_eq!(original.raw(),&raw);
+ }
  #[test] fn auto_blink_is_a_live_rig_input(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["script"]="x = auto.blink".into();p["objects"]=serde_json::json!([a]);
     p["modules"]=serde_json::json!([{"type":"autoblink","name":"auto","enabled":true,"config":{"outputs":[{"name":"blink","period":1000,"hold":100,"jitter":0,"min":0,"max":1,"seed":42}]}}]);
