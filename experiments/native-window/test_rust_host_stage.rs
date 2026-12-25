@@ -224,6 +224,37 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
         let redo=draft_scene_stage::prepare_action(44,live.inspection(),&draft,DraftAction::Redo,None).unwrap().unwrap();owners.push(publish(&redo,&mut draft,&mut history,&mut live,&epoch,&mut gpu,44).unwrap());assert_eq!(history.depths(),(1,0));assert_eq!(live.selected_id(),Some("b"));assert_eq!(owners.last().unwrap().frame.selection.as_ref().map(|s|s.0.as_str()),Some("b"));assert_eq!(unsafe{test_rust_active_valid()},1);
         unsafe{host_forget_project_gpu()};assert_eq!(unsafe{test_rust_active_count()},0);drop(owners);
     }
+    // Synthetic snapshots through the actual SDL slot and four fake GPU
+    // surfaces. This does not open devices, sockets, or a real GPU.
+    {
+        use native_window_rig_demo::mouse_input::{MouseSample,Rect,Screen};
+        let mut fixture=raw.clone();fixture["objects"][0]["base"]["y"]=0.into();
+        fixture["objects"][0]["script"]="x = cursor.x * 10 + cursor.wheel + mic.talking * 10 + vts.head_x".into();
+        fixture["modules"]=serde_json::json!([
+            {"type":"mouse","name":"cursor","enabled":true,"config":{"space":"monitor","monitor":"0","offsetX":0,"offsetY":0,"buttons":[]}},
+            {"type":"loudness","name":"mic","enabled":true,"source":"live","config":{"deviceId":"default"}},
+            {"type":"vtuberstudio","name":"vts","enabled":true,"config":{"source":{"transport":"vtuberstudio","trackerStaleMs":3000,"mapping":[{"input":"head_x","path":"$.head.rx","min":-90,"max":90}]}}}
+        ]);
+        let bytes=serde_json::to_vec(&fixture).unwrap();let original=native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).unwrap();
+        let scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&original).unwrap());let mut playback=ProjectPlayback::new(scene,original.clone()).unwrap();
+        let baseline=playback.prepare(0.,Default::default()).unwrap();let mut draft=Draft::new(&fixture).unwrap();let id=fixture["objects"][0]["id"].as_str().unwrap();
+        let stage=draft_scene_stage::prepare_action(61,&original,&draft,draft_scene_stage::DraftAction::SetText{id,field:BindingField::Y,text:"5"},None).unwrap().unwrap();
+        let rect=Rect{x:0.,y:0.,width:100.,height:100.};let monitors=[(0,true,rect)];let screen=Screen{window:rect,scene:None,monitors:&monitors};
+        playback.sample_mouse(&MouseSample{x:100.,y:50.,wheel:1.,..Default::default()},&screen);
+        playback.sample_microphone(&[0.1;1024],0.04,48000.).unwrap();playback.ingest_vtube(0,br#"{"Rotation":{"x":20}}"#,0.04).unwrap();
+        let edit=HistoryBoundEdit::begin(&stage,&draft,61,&epoch,&mut playback).unwrap();let candidate=edit.prepare(&draft,&epoch,&playback,0.04,Default::default()).unwrap();
+        let pending=candidate.stage_gpu(&draft,&playback,&epoch,201,201,&mut gpu).unwrap();assert!((pending.candidate().frame().points[0].x-baseline.points[0].x-41.).abs()<1e-5);
+        playback.ingest_vtube(0,br#"{"Rotation":{"x":30}}"#,0.04).unwrap();assert!(!pending.is_current(&draft,&playback,61,&epoch));
+        assert!(unsafe{pending.publish(&mut draft,&mut playback,61,&epoch)}.is_err());assert_eq!(draft.raw(),&fixture);assert_eq!(unsafe{test_rust_active_count()},0);
+        let edit=HistoryBoundEdit::begin(&stage,&draft,61,&epoch,&mut playback).unwrap();let candidate=edit.prepare(&draft,&epoch,&playback,0.04,Default::default()).unwrap();
+        let pending=candidate.stage_gpu(&draft,&playback,&epoch,202,202,&mut gpu).unwrap();
+        // SAFETY: the host retains the published buffers until forgotten and
+        // this test dispatches no events during the synchronous publication.
+        let published=unsafe{pending.publish(&mut draft,&mut playback,61,&epoch)}.unwrap();
+        assert!((published.frame.points[0].x-baseline.points[0].x-51.).abs()<1e-5);assert!((published.frame.points[0].y-baseline.points[0].y-5.).abs()<1e-5);
+        assert_eq!(unsafe{test_rust_window_count()},4);assert_eq!(unsafe{test_rust_active_valid()},1);assert_eq!(draft.raw()["objects"][0]["base"]["y"],5.);
+        unsafe{host_forget_project_gpu()};assert_eq!(unsafe{test_rust_active_count()},0);drop(published);assert_eq!(original.raw(),&fixture);
+    }
     host.close();assert_eq!(unsafe{test_rust_surface_count()},0);
 
 }
