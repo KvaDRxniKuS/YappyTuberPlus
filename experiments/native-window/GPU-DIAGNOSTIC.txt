@@ -28,6 +28,13 @@ project or installation is read or modified. This checks one uncaptured
 validation callback, not spontaneous device loss, recovery, rollback, GPU
 completion or the production rendering path. It may select any adapter.
 
+The updater installs each release under .yappytuber-native-test/versions and
+switches current.txt; it does not overwrite older BAT files in the installation
+root. A root diagnostic BAT can therefore display outdated explanatory text
+while launching the executable from the current version. For current text, run
+TEST-NATIVE-GPU-FAULT.bat inside the version named in current.txt. Do not run a
+BAT from an older version directory.
+
 Optional transaction callback diagnostic (run separately):
 
   test-gpu-fault-transaction.exe
