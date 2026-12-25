@@ -5,22 +5,16 @@
 #include <assert.h>
 #if defined(NATIVE_GPU_FAULT_DIAGNOSTIC) || defined(NATIVE_GPU_SCOPE_DIAGNOSTIC)
 #include "gpu_fault_signal.h"
-/* Diagnostic-only gate; it observes a sticky callback signal, but cannot make
- * the check atomic with a callback arriving later or undo a prior commit. */
+/* When compiled with the fault monitor, use the surface adapter's real
+ * diagnostic signal rather than a separate wrapper or userdata object. */
+#ifdef NATIVE_GPU_FAULT_MONITOR
+#define observed_fault monitored_fault
+#else
 static NativeGpuFaultSignal observed_fault;
+#endif
 #ifdef NATIVE_GPU_SCOPE_DIAGNOSTIC
 #include "gpu_scope_barrier.h"
 static NativeScopeBarrier diagnostic_barrier;
-#endif
-#ifdef NATIVE_GPU_FAULT_DIAGNOSTIC
-static void *diagnostic_stage(void *const *contexts,uint32_t n,const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const float *points,uint32_t point_count,uint64_t revision,uint64_t frame_revision) {
- if(native_gpu_fault_read(&observed_fault)!=NATIVE_GPU_HEALTHY)return NULL;
- return surface_stage_project(contexts,n,images,image_count,draws,order,draw_count,points,point_count,revision,frame_revision);
-}
-static int diagnostic_commit(void *candidate) {
- if(native_gpu_fault_read(&observed_fault)!=NATIVE_GPU_HEALTHY)return 0;
- return surface_commit_staged_project(candidate);
-}
 #endif
 #endif
 static void test_adapter_cb(WGPURequestAdapterStatus s,WGPUAdapter a,WGPUStringView m,void *p,void *u){(void)m;(void)u;assert(s==WGPURequestAdapterStatus_Success);*(WGPUAdapter*)p=a;}
@@ -169,15 +163,15 @@ int main(int argc,char **argv){
    * and observe it BEFORE attempting the diagnostic-only commit. */
   assert(native_gpu_fault_read(&observed_fault)==NATIVE_GPU_HEALTHY);
   ProjectImage *live_images=shared.project_images;WGPUBindGroup *live_g=g.project_groups,*live_g2=g2.project_groups;
-  candidate=diagnostic_stage(surfaces,2,inputs,3,draws,order,2,all+3*8,6,3,3);assert(candidate);
+  candidate=surface_stage_project(surfaces,2,inputs,3,draws,order,2,all+3*8,6,3,3);assert(candidate);
   assert(native_gpu_fault_read(&observed_fault)==NATIVE_GPU_HEALTHY);
   fprintf(stderr,"Injecting expected GPU validation error before diagnostic commit...\n");
   WGPUBufferDescriptor bad=WGPU_BUFFER_DESCRIPTOR_INIT;bad.size=4;bad.usage=0;WGPUBuffer invalid=wgpuDeviceCreateBuffer(dev,&bad);
   for(int i=0;i<200 && native_gpu_fault_read(&observed_fault)==NATIVE_GPU_HEALTHY;i++){wgpuDevicePoll(dev,0,NULL);wgpuInstanceProcessEvents(instance);SDL_Delay(10);}
   assert(native_gpu_fault_read(&observed_fault)==NATIVE_GPU_UNCAPTURED_ERROR);
-  assert(!diagnostic_commit(candidate));assert(shared.project_images==live_images&&g.project_groups==live_g&&g2.project_groups==live_g2);
+  assert(!surface_commit_staged_project(candidate));assert(shared.project_images==live_images&&g.project_groups==live_g&&g2.project_groups==live_g2);
   surface_abort_staged_project(candidate);
-  assert(!diagnostic_stage(surfaces,2,inputs,3,draws,order,2,all+3*8,6,3,3));
+  assert(!surface_stage_project(surfaces,2,inputs,3,draws,order,2,all+3*8,6,3,3));
   if(invalid)wgpuBufferRelease(invalid);
   fprintf(stderr,"Observed GPU fault blocks diagnostic transaction: OK\n");
 #endif

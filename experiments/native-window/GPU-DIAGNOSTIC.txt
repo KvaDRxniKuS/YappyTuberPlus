@@ -34,7 +34,8 @@ Optional transaction callback diagnostic (run separately):
 
 It runs the two-view offscreen transaction test, deliberately generates a GPU
 validation error after staging, then checks that a diagnostic-only gate rejects
-commit and new staging after the callback is observed. Expected success:
+commit and new staging in the diagnostic surface adapter after the callback
+is observed. Expected success:
 "Observed GPU fault blocks diagnostic transaction: OK" and exit code 0.
 This cannot prove atomicity if a fault arrives after the check, GPU completion,
 rollback, spontaneous device loss, recovery, or production behavior.
@@ -65,3 +66,7 @@ The scoped staging diagnostic also injects an error inside the diagnostic
 staging wrapper. Success includes "Injected GPU staging validation is rejected: OK". The experimental staged-publication path now uses the same non-waiting two-scope
 check. Editor publication remains disconnected. It does not handle GPU
 completion or later device loss.
+
+The callback monitor is enabled only in the fault-transaction diagnostic build.
+Its checks cannot be atomic with an asynchronous callback and do not provide
+rollback, recovery, protection after a successful commit, or GPU completion.

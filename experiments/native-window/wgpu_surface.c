@@ -14,6 +14,12 @@
 #ifdef NATIVE_PROBE_QUEUE_GATE
 #include "probe_queue_gate.h"
 #endif
+#ifdef NATIVE_GPU_FAULT_MONITOR
+/* Diagnostic build only. No userdata outlives process-lifetime storage; the
+ * sticky signal is never reset, including after intentional device teardown. */
+#include "gpu_fault_signal.h"
+static NativeGpuFaultSignal monitored_fault;
+#endif
 
 #define FIXTURE_VERTICES_PER_TEXTURE 486
 #define STRINGIFY_INNER(x) #x
@@ -225,6 +231,12 @@ static int share_device(Gpu *g,WGPUSurface surface) {
     descriptor.deviceLostCallbackInfo.mode=WGPUCallbackMode_AllowSpontaneous;
     descriptor.deviceLostCallbackInfo.callback=probe_device_lost;
     descriptor.uncapturedErrorCallbackInfo.callback=probe_uncaptured_error;
+    wgpuAdapterRequestDevice(g->adapter,&descriptor,(WGPURequestDeviceCallbackInfo){.callback=device_cb,.userdata1=&g->shared->device});
+#elif defined(NATIVE_GPU_FAULT_MONITOR)
+    WGPUDeviceDescriptor descriptor=WGPU_DEVICE_DESCRIPTOR_INIT;
+    descriptor.deviceLostCallbackInfo.mode=WGPUCallbackMode_AllowSpontaneous;
+    descriptor.deviceLostCallbackInfo.callback=native_gpu_fault_device_lost;descriptor.deviceLostCallbackInfo.userdata1=&monitored_fault;
+    descriptor.uncapturedErrorCallbackInfo.callback=native_gpu_fault_uncaptured;descriptor.uncapturedErrorCallbackInfo.userdata1=&monitored_fault;
     wgpuAdapterRequestDevice(g->adapter,&descriptor,(WGPURequestDeviceCallbackInfo){.callback=device_cb,.userdata1=&g->shared->device});
 #else
     wgpuAdapterRequestDevice(g->adapter,NULL,(WGPURequestDeviceCallbackInfo){.callback=device_cb,.userdata1=&g->shared->device});
@@ -616,6 +628,9 @@ static NativeScopeBarrier stage_barrier;
  * must be aborted before any participating surface is destroyed. */
 void *surface_stage_project(void *const *contexts,uint32_t n,const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const float *points,uint32_t point_count,uint64_t revision,uint64_t frame_revision) {
     if(!contexts||!n||n>64)return NULL;Gpu *surfaces[64];for(uint32_t i=0;i<n;i++)surfaces[i]=(Gpu*)contexts[i];
+#ifdef NATIVE_GPU_FAULT_MONITOR
+    if(native_gpu_fault_read(&monitored_fault)!=NATIVE_GPU_HEALTHY)return NULL;
+#endif
 #ifndef NATIVE_PROBE_QUEUE_GATE
     Gpu *first=surfaces[0];if(!first||!first->device||!first->instance)return NULL;
     if(!native_scope_begin(&stage_barrier,first->device))return NULL;
@@ -625,12 +640,21 @@ void *surface_stage_project(void *const *contexts,uint32_t n,const ProjectImageI
      * callbacks are unexpectedly deferred, poison and fail closed instead. */
     NativeScopeOutcome outcome=native_scope_finish(&stage_barrier,first->instance,first->device,0);
     if(outcome!=NATIVE_SCOPE_CLEAN){discard_staged_project(candidate);return NULL;}
+#ifdef NATIVE_GPU_FAULT_MONITOR
+    if(native_gpu_fault_read(&monitored_fault)!=NATIVE_GPU_HEALTHY){discard_staged_project(candidate);return NULL;}
+#endif
     return candidate;
 #else
     return stage_project_gpu(surfaces,n,images,image_count,draws,order,draw_count,points,point_count,revision,frame_revision);
 #endif
 }
-int surface_commit_staged_project(void *candidate){return commit_staged_project((StagedProjectGpu*)candidate);}
+int surface_commit_staged_project(void *candidate){
+#ifdef NATIVE_GPU_FAULT_MONITOR
+    /* A fault can race after this observation. This is not rollback or a fence. */
+    if(native_gpu_fault_read(&monitored_fault)!=NATIVE_GPU_HEALTHY)return 0;
+#endif
+    return commit_staged_project((StagedProjectGpu*)candidate);
+}
 void surface_abort_staged_project(void *candidate){discard_staged_project((StagedProjectGpu*)candidate);}
 void surface_text_position(void *ctx,int x,int y,int w,int h) {
     Gpu *g=ctx;if(g){g->clip_x=x;g->clip_y=y;g->clip_w=w;g->clip_h=h;}
@@ -801,10 +825,16 @@ static int draw(Gpu *g,SDL_Window *window,const float *vertices,uint32_t count) 
 }
 /* The SDL window must outlive this single-thread-owned context. */
 void *surface_create(SDL_Window *window) {
+#ifdef NATIVE_GPU_FAULT_MONITOR
+    if(native_gpu_fault_read(&monitored_fault)!=NATIVE_GPU_HEALTHY)return NULL;
+#endif
     Gpu *g=calloc(1,sizeof(*g));if(!g)return NULL;
     if(!gpu_open(g,window)){gpu_close(g);free(g);return NULL;}return g;
 }
 int surface_draw(void *ctx,SDL_Window *window,const float *vertices,uint32_t count) {
+#ifdef NATIVE_GPU_FAULT_MONITOR
+    if(native_gpu_fault_read(&monitored_fault)!=NATIVE_GPU_HEALTHY)return -1;
+#endif
     return ctx && window ? draw(ctx,window,vertices,count) : -1;
 }
 void surface_scene_clip(void *ctx,uint32_t first,uint32_t overlay_count,int x,int y,int w,int h) {
