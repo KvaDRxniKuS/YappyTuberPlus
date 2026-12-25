@@ -176,7 +176,8 @@ pub fn prepare_action(revision:u64,current:&Inspection,draft:&Draft,action:Draft
     assert_eq!(candidate.draft().raw()["objects"][0]["base"]["layer"],2.);
     assert!(redone.into_draft(&check,3).is_err());assert!(candidate.into_draft(&draft,1).is_ok());
     let mut bound=p.clone();bound["objects"][0]["baseBindings"]=serde_json::json!({"x":"mouse.x"});let bound_inspection=inspect(&bound);let bound_draft=Draft::new(&bound).unwrap();
-    let x=bound["objects"][0]["base"]["x"].as_f64().unwrap();assert!(prepare_action(4,&bound_inspection,&bound_draft,DraftAction::Set{id,field:Field::X,value:x+1.},None).is_err());
+    let x=bound["objects"][0]["base"]["x"].as_f64().unwrap();let proposed=prepare_action(4,&bound_inspection,&bound_draft,DraftAction::Set{id,field:Field::X,value:x+1.},None).unwrap().unwrap();
+    assert_eq!(proposed.draft().raw()["objects"][0]["base"]["x"].as_f64(),Some(x+1.));assert!(proposed.draft().raw()["objects"][0].get("baseBindings").is_none());drop(proposed);
     assert_eq!(bound_draft.raw(),&bound);let mut check=bound_draft.clone();assert!(!check.undo().unwrap());
  }
  #[test] fn contradictory_internal_plans_are_never_current(){
