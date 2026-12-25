@@ -196,6 +196,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'GPU fault signal test compilation failed' }
           & out/test-gpu-fault-signal.exe
           if ($LASTEXITCODE -ne 0) { throw 'GPU fault signal CPU test failed' }
+          & cl.exe /nologo /std:c11 /O2 "/I$($sdl.DirectoryName)" "/I$($wgpu.DirectoryName)" experiments/native-window/test_gpu_scope_barrier.c /Fe:out/test-gpu-scope-barrier.exe /Fo:out/test_gpu_scope_barrier.obj /link "$($sdlLib.FullName)"
+          if ($LASTEXITCODE -ne 0) { throw 'GPU scope barrier test compilation failed' }
+          & out/test-gpu-scope-barrier.exe
+          if ($LASTEXITCODE -ne 0) { throw 'GPU scope barrier fake test failed' }
           & cl.exe /nologo /std:c11 /O2 /DSDL_MAIN_HANDLED "/I$($sdl.DirectoryName)" experiments/native-window/test_probe_queue_gate.c /Fe:out/test-probe-gate.exe /Fo:out/test_probe_gate.obj /link "$($sdlLib.FullName)"
           if ($LASTEXITCODE -ne 0) { throw 'probe queue gate test compilation failed' }
           & out/test-probe-gate.exe
