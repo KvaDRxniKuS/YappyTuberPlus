@@ -168,6 +168,7 @@ jobs:
           & experiments/native-window/updater/test_gpu_scope_bat.ps1
           & experiments/native-window/updater/test_gpu_scope_bat.ps1 -Fault
           & experiments/native-window/test_inspector_layers_bat.ps1
+          & experiments/native-window/updater/test_inspector_launch_bat.ps1
           # This offscreen test requires an available adapter and is not run on the hosted runner.
           & cl.exe /nologo /std:c11 /O2 experiments/native-window/test_host_stage_slot.c /Fe:out/test-host-stage-slot.exe /Fo:out/test_host_stage_slot.obj
           if ($LASTEXITCODE -ne 0) {throw 'stage token test compilation failed'}
@@ -316,6 +317,7 @@ jobs:
           Copy-Item out/test-static-project-gpu.exe,out/test-gpu-fault-real.exe,out/test-gpu-fault-offscreen.exe,out/test-gpu-fault-transaction.exe,out/test-gpu-error-scope.exe,out/test-gpu-scope-transaction.exe out/full-package/
           Copy-Item out/test-rust-gpu-stage.exe,out/test-project-animation-gpu.exe out/full-package/
           Copy-Item experiments/native-window/updater/TEST-NATIVE-GPU.bat out/full-package/
+          Copy-Item experiments/native-window/updater/START-INSPECTOR-EXPERIMENT.bat out/full-package/
           Copy-Item experiments/native-window/updater/TEST-NATIVE-GPU-SCOPE.bat,experiments/native-window/updater/TEST-NATIVE-GPU-FAULT.bat out/full-package/
           [IO.File]::WriteAllText("$pwd/out/full-package/updater-protocol-4.txt",'4',[Text.Encoding]::ASCII)
           Compress-Archive out/full-package/* out/YappyTuberPlus-native-windows-full.zip
