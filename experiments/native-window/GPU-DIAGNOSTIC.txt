@@ -96,3 +96,7 @@ base, then undoes and redoes the removal across four GPU windows. Expected:
 
 No user project is opened or saved. This exercises transaction methods, not
 real inspector UI events, arbitrary replacement of bindings or live Twitch.
+It also changes the synthetic bound child's unrelated Y base, undoes and
+redoes that edit, then removes the X binding. Expected output includes:
+
+  Loaded child binding survives unrelated base edit and undo/redo on four GPU windows: OK

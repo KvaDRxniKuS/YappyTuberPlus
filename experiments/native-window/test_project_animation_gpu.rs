@@ -84,6 +84,15 @@ fn loaded_child_binding_removal_undo_redo_on_four_real_gpu_windows(){
     PROJECT_REVISION.with(|revision|revision.set(12));
     session.animation=Some(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone:None,trackers:vec![],mouse:Some(GlobalMouse::open().expect("global mouse hook")),twitch:None,diagnostic_sample:None,costs:Default::default(),project_revision:12,project_path:std::path::PathBuf::new(),host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,selection_history:None,published_gpu:None});
     let owner=WindowView::new(first,Rc::new(std::cell::RefCell::new(native_window_rig_demo::text::TextField::new(""))));let animation=session.animation.as_mut().unwrap();
+    let initial_y=raw["objects"][1]["base"]["y"].as_f64().unwrap();let changed_y=initial_y+2.;
+    let mut edit=animation.begin_inspector(BindingField::Y).unwrap();edit.edit.text_mut().select_all();edit.edit.text_mut().commit(&changed_y.to_string());
+    let stage=animation.stage_inspector_enter(&mut edit).unwrap().unwrap();animation.publish_staged(&stage,&owner,&mut session.slot).unwrap();
+    assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][1]["base"]["y"].as_f64(),Some(changed_y));draw(&ids);
+    let undo=animation.stage_history(true).unwrap().unwrap();animation.publish_history(&undo,&owner,&mut session.slot).unwrap();
+    assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][1]["base"]["y"].as_f64(),Some(initial_y));draw(&ids);
+    let redo=animation.stage_history(false).unwrap().unwrap();animation.publish_history(&redo,&owner,&mut session.slot).unwrap();
+    assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][1]["base"]["y"].as_f64(),Some(changed_y));draw(&ids);
+    eprintln!("Loaded child binding survives unrelated base edit and undo/redo on four GPU windows: OK");
     let mut edit=animation.begin_inspector(BindingField::X).unwrap();edit.edit.text_mut().select_all();edit.edit.text_mut().commit("0");
     let stage=animation.stage_inspector_enter(&mut edit).unwrap().unwrap();animation.publish_staged(&stage,&owner,&mut session.slot).unwrap();
     assert!(animation.editor_draft.as_ref().unwrap().raw()["objects"][1].get("baseBindings").is_none());draw(&ids);
