@@ -147,6 +147,46 @@ enum InspectorKeyResult {
     Ignored, Updated, Cancel,
     Confirmed(Option<native_window_rig_demo::parameter_picker::GuardedInspectorStage>),
 }
+/// Event-thread owner for one experimental inspector field. Rendering and
+/// window hit testing remain separate; a host must classify popup focus before
+/// calling blur. An unclassified transition never silently commits.
+#[cfg(surface)]
+#[allow(dead_code)]
+struct InspectorController {owner:u32,session:Option<ProjectInspectorSession>}
+#[cfg(surface)]
+#[allow(dead_code)]
+#[derive(Debug,PartialEq,Eq)]
+enum InspectorDispatch {Ignored,Editing,Closed{published:bool}}
+#[cfg(surface)]
+#[allow(dead_code)]
+impl InspectorController {
+    fn begin(owner:u32,animation:&mut ProjectAnimation,field:native_window_rig_demo::project_properties::BindingField)->Result<Self,String>{
+        if owner==0{return Err("invalid inspector window".into());}
+        Ok(Self{owner,session:Some(animation.begin_inspector(field)?)})
+    }
+    fn key(&mut self,event:&Event,animation:&mut ProjectAnimation,owner:&WindowView,slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>)->Result<InspectorDispatch,String>{
+        if event.window_id!=self.owner || owner.id!=self.owner{return Ok(InspectorDispatch::Ignored);}
+        let Some(session)=self.session.as_mut() else{return Ok(InspectorDispatch::Ignored);};
+        let result=animation.inspector_key(session,event);
+        let result=match result {Ok(value)=>value,Err(error)=>{if session.edit.text().composition().is_none(){self.session=None;}return Err(error);}};
+        match result {
+            InspectorKeyResult::Ignored=>Ok(InspectorDispatch::Ignored),InspectorKeyResult::Updated=>Ok(InspectorDispatch::Editing),
+            InspectorKeyResult::Cancel=>{self.session=None;Ok(InspectorDispatch::Closed{published:false})},
+            InspectorKeyResult::Confirmed(stage)=>{self.session=None;if let Some(stage)=stage {animation.publish_staged(&stage,owner,slot)?;Ok(InspectorDispatch::Closed{published:true})}else{Ok(InspectorDispatch::Closed{published:false})}},
+        }
+    }
+    fn blur(&mut self,origin:native_window_rig_demo::parameter_picker::PickerBlur,destination:native_window_rig_demo::parameter_picker::PickerFocus,animation:&mut ProjectAnimation,owner:&WindowView,slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>)->Result<InspectorDispatch,String>{
+        use native_window_rig_demo::parameter_picker::PickerFocus;
+        if owner.id!=self.owner{return Ok(InspectorDispatch::Ignored);}
+        let Some(session)=self.session.as_mut() else{return Ok(InspectorDispatch::Ignored);};
+        if destination==PickerFocus::Unknown{return Err("unknown inspector focus destination".into());}
+        if destination==PickerFocus::Outside && session.edit.text().composition().is_some(){return Err("inspector composition pending".into());}
+        let stage=match animation.stage_inspector_blur(session,origin,destination){Ok(stage)=>stage,Err(error)=>{self.session=None;return Err(error);}};
+        if destination!=PickerFocus::Outside{return Ok(InspectorDispatch::Editing);}
+        self.session=None;if let Some(stage)=stage {animation.publish_staged(&stage,owner,slot)?;Ok(InspectorDispatch::Closed{published:true})}else{Ok(InspectorDispatch::Closed{published:false})}
+    }
+    fn cancel(&mut self){self.session=None;}
+}
 #[cfg(surface)]
 impl ProjectAnimation {
     /// Translate a focused field's already-dispatched SDL key/text event into
