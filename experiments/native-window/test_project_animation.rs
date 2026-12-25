@@ -229,6 +229,7 @@ fn inspector_event_owner_guards_focus_ime_and_failed_publication(){
     use native_window_rig_demo::parameter_picker::{PickerBlur,PickerFocus};
     assert_eq!(unsafe{test_rust_host_start()},1);let _host=Host;let window=unsafe{test_rust_selected_id()};let other=unsafe{test_rust_host_add()};assert_ne!(other,0);
     let owner=WindowView::new(window,Rc::new(std::cell::RefCell::new(native_window_rig_demo::text::TextField::new(""))));
+    PRIMARY_MOUSE_WINDOW.with(|p|{let mut primary=mouse_window(&owner);primary.id=other;p.set(Some(primary));assert_eq!(publication_mouse_window(&owner).id,other);p.set(None);assert_eq!(publication_mouse_window(&owner).id,window);});
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["base"]["x"]=0.into();sprite["script"]="y = time".into();raw["objects"]=serde_json::json!([sprite]);
     let bytes=serde_json::to_vec(&raw).unwrap();let inspection=native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&inspection).unwrap());let mut playback=ProjectPlayback::new(scene.clone(),inspection).unwrap();assert!(playback.preview_visibility().select_index(0));let frame=playback.prepare(0.,Default::default()).unwrap();
     PROJECT_REVISION.with(|revision|revision.set(41));let mut slot=Some((41,scene));

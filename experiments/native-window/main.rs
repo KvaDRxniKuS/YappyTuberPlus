@@ -115,7 +115,7 @@ impl GlobalMouse {
         if unsafe{host_mouse_acquire()}==0 {let p=unsafe{host_mouse_error()};let e=if p.is_null(){"unknown mouse error".into()}else{unsafe{std::ffi::CStr::from_ptr(p)}.to_string_lossy().into_owned()};return Err(format!("Не удалось подключить системную мышь: {e}"));}
         Ok(Self{state:Default::default()})
     }
-    fn update(&mut self,window:&WindowView,playback:&mut native_window_rig_demo::project_playback::ProjectPlayback)->Result<(),String>{
+    fn update(&mut self,window:MouseWindow,playback:&mut native_window_rig_demo::project_playback::ProjectPlayback)->Result<(),String>{
         use native_window_rig_demo::mouse_input::{Rect,Screen};
         let(mut x,mut y,mut buttons,mut wheel)=(0,0,0,0);if unsafe{host_mouse_sample(&mut x,&mut y,&mut buttons,&mut wheel)}==0{return Err("Системная мышь недоступна".into());}
         self.state.move_to(x as f64,y as f64);for (name,bit) in [("left",1),("right",2),("middle",4),("back",8),("forward",16)] {self.state.button(name,buttons&bit!=0);}
@@ -124,7 +124,7 @@ impl GlobalMouse {
         let bounds=Rect{x:wx as f64,y:wy as f64,width:ww as f64,height:wh as f64};
         let count=unsafe{host_mouse_monitor_count()};if count<0{return Err("Не удалось определить мониторы мыши".into());}
         let mut monitors=Vec::new();for i in 0..count {let(mut x,mut y,mut w,mut h,mut primary)=(0,0,0,0,0);if unsafe{host_mouse_monitor(i,&mut x,&mut y,&mut w,&mut h,&mut primary)}==0{return Err("Не удалось прочитать монитор мыши".into());}monitors.push((i,primary!=0,Rect{x:x as f64,y:y as f64,width:w as f64,height:h as f64}));}
-        let (layout,_)=window.view.layout();let scene=layout.clip(2).map(|area|{let sx=ww as f64/(window.view.width.max(1) as f64);let sy=wh as f64/(window.view.height.max(1) as f64);Rect{x:wx as f64+area.x as f64*sx,y:wy as f64+area.y as f64*sy,width:area.width as f64*sx,height:area.height as f64*sy}});
+        let scene=window.scene.map(|area|{let sx=ww as f64/(window.width.max(1) as f64);let sy=wh as f64/(window.height.max(1) as f64);Rect{x:wx as f64+area.x as f64*sx,y:wy as f64+area.y as f64*sy,width:area.width as f64*sx,height:area.height as f64*sy}});
         playback.sample_mouse(&sample,&Screen{window:bounds,scene,monitors:&monitors});Ok(())
     }
 }
@@ -451,7 +451,7 @@ impl ProjectAnimation {
         prepare_action(self.project_revision,self.playback.inspection(),draft,if undo{DraftAction::Undo}else{DraftAction::Redo},Some(&self.project_path))
     }
     /// Synchronous event-thread publication for a previously staged inspector
-    /// change. Not called by UI yet. No event dispatch or window mutation may
+    /// change. Opt-in experimental UI only. No event dispatch or window mutation may
     /// occur here; the caller must pass the actual PROJECT_STATIC slot and mark
     /// all windows dirty after success. Async GPU errors/device loss remain
     /// unhandled and this function must not be exposed as production-ready.
@@ -470,7 +470,7 @@ impl ProjectAnimation {
     /// Shared input sampling for ordinary and speculative frames. Consuming
     /// wheel/UDP input is irreversible; callers must never call this twice for
     /// one frame or claim failed staging restored the external input streams.
-    fn sample_frame_inputs(&mut self,owner:Option<&WindowView>,elapsed:f64)->Result<(),String>{
+    fn sample_frame_inputs(&mut self,owner:Option<MouseWindow>,elapsed:f64)->Result<(),String>{
         if let Some(mouse)=&mut self.mouse {mouse.update(owner.ok_or("Главное окно отсутствует")?,&mut self.playback)?;}
         if let Some(microphone)=&self.microphone {let samples=microphone.snapshot()?;let sample_rate=unsafe{host_audio_rate()};if sample_rate<=0{return Err("Микрофон: неверная частота дискретизации".into());}self.playback.sample_microphone(&samples,elapsed,sample_rate as f64)?;}
         for (index,tracker) in self.trackers.iter_mut().enumerate() {tracker.poll(elapsed,|packet|self.playback.ingest_vtube(index,packet,elapsed).is_ok())?;}
@@ -491,7 +491,7 @@ impl ProjectAnimation {
         // this is not a rollback of OS/network input. The caller supplies the
         // same main window used by the normal tick, on the event thread.
         self.host_epoch.invalidate();
-        self.sample_frame_inputs(Some(owner),now)?;
+        self.sample_frame_inputs(Some(publication_mouse_window(owner)),now)?;
         // Serialize worker notifications and shutdown. Drain all events already
         // queued before the snapshot; producer waits until commit/abort.
         let frozen=self.twitch.as_ref().map(|worker|worker.freeze_queue());
@@ -525,6 +525,15 @@ impl ProjectAnimation {
         drop(frozen);Ok(())
     }
 }
+#[cfg(surface)]
+#[derive(Clone,Copy)]
+struct MouseWindow {id:u32,width:i32,height:i32,scene:Option<Rect>}
+#[cfg(surface)]
+fn mouse_window(window:&WindowView)->MouseWindow {let (layout,_)=window.view.layout();MouseWindow{id:window.id,width:window.view.width,height:window.view.height,scene:layout.clip(2)}}
+#[cfg(surface)]
+thread_local! {static PRIMARY_MOUSE_WINDOW:std::cell::Cell<Option<MouseWindow>>=const {std::cell::Cell::new(None)};}
+#[cfg(surface)]
+fn publication_mouse_window(owner:&WindowView)->MouseWindow {PRIMARY_MOUSE_WINDOW.with(|primary|primary.get().unwrap_or_else(||mouse_window(owner)))}
 #[cfg(surface)]
 thread_local! {
     static PROJECT_ANIMATION:std::cell::RefCell<Option<ProjectAnimation>>=const {std::cell::RefCell::new(None)};
@@ -1096,6 +1105,8 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
     // A future synchronous publication may start a fresh epoch only inside
     // this dispatch after the current event has been routed.
     #[cfg(surface)]
+    PRIMARY_MOUSE_WINDOW.with(|primary|primary.set(windows.first().map(mouse_window)));
+    #[cfg(surface)]
     PROJECT_ANIMATION.with(|slot|{if let Some(a)=slot.borrow_mut().as_mut(){a.host_epoch.invalidate();}});
     if e.kind==1 && (e.window_id==0 || e.window_id==main_id) {workspace.cancel();return false;}
     #[cfg(surface)]
@@ -1466,7 +1477,7 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
             if project_active && !a.failed && now>=*next_tick {
                 let elapsed=now.saturating_duration_since(a.started).as_secs_f64();
                 let cost_started=Instant::now();let result=(|| {
-                    a.sample_frame_inputs(windows.first(),elapsed)?;
+                    a.sample_frame_inputs(windows.first().map(mouse_window),elapsed)?;
                     a.playback.prepare(elapsed,Default::default())
                 })();
                 match result {
@@ -1626,7 +1637,7 @@ fn main()->Result<(),String> {
     let main_id=unsafe {host_open()};
     if main_id==0 {unsafe{host_close()};return Err("cannot open SDL window".into());}
     let _host=Host;
-    #[cfg(surface)]
+     #[cfg(surface)]
     let mut metrics=if let Some(path)=metrics_path {
         let file=std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e|format!("cannot create new metrics file: {e}"))?;
         Some(native_window_rig_demo::diagnostic_log::CsvLog::new(std::io::BufWriter::new(file)).map_err(|e|format!("cannot write metrics header: {e}"))?)
