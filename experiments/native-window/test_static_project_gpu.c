@@ -150,7 +150,7 @@ int main(int argc,char **argv){
   surface_abort_staged_project(candidate);if(invalid_scope)wgpuBufferRelease(invalid_scope);
   assert(shared.project_images==scope_images&&g.project_groups==scope_g&&g2.project_groups==scope_g2&&shared.project_revision==3);
   assert(native_scope_begin(&diagnostic_barrier,dev));assert(native_scope_finish(&diagnostic_barrier,instance,dev,2000)==NATIVE_SCOPE_CLEAN);
-  fprintf(stderr,"Three-scope two-view GPU staging barrier: OK\n");
+  fprintf(stderr,"Two-scope two-view GPU staging barrier: OK\n");
 #endif
 #ifdef NATIVE_GPU_FAULT_DIAGNOSTIC
   /* Stage against two real GPU views, then trigger a real validation callback
