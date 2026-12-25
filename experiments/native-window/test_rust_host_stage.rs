@@ -69,8 +69,8 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
     let mut session=native_window_rig_demo::inspector_edit::InspectorEdit::begin(3,&original,&source_draft,id,BindingField::X,&format!("{}",x)).unwrap();
     assert_eq!(unsafe{test_rust_push_inspector_navigation(0,0)},1);let event=next_kind(27);session.text_mut().home(event.shift!=0);assert_eq!(session.text().caret(),0);
     assert_eq!(unsafe{test_rust_push_inspector_navigation(1,1)},1);let event=next_kind(28);session.text_mut().end(event.shift!=0);assert_eq!(session.text().display_parts().2,(0,session.text().text().len()));
-    assert_eq!(unsafe{test_rust_push_inspector_navigation(3,0)},1);let event=next_kind(27);session.text_mut().home(event.shift!=0);assert_eq!(session.text().caret(),0);
-    assert_eq!(unsafe{test_rust_push_inspector_navigation(4,1)},1);let event=next_kind(28);session.text_mut().end(event.shift!=0);assert_eq!(session.text().display_parts().2,(0,session.text().text().len()));
+    assert_eq!(unsafe{test_rust_push_inspector_navigation(3,0)},1);let event=next_kind(30);session.text_mut().home(event.shift!=0);assert_eq!(session.text().caret(),0);
+    assert_eq!(unsafe{test_rust_push_inspector_navigation(4,1)},1);let event=next_kind(31);session.text_mut().end(event.shift!=0);assert_eq!(session.text().display_parts().2,(0,session.text().text().len()));
     assert_eq!(unsafe{test_rust_push_inspector_navigation(2,0)},1);next_kind(29);session.text_mut().select_all();
     assert_eq!(unsafe{host_test_mouse_clicks(10,20,2)},1);let event=next_kind(3);assert_eq!(event.length,2);assert_ne!(event.window_id,0);
     let typed=std::ffi::CString::new(text_value).unwrap();assert_eq!(unsafe{host_test_text(typed.as_ptr(),0,0,0)},1);let event=next_kind(10);let end=event.text.iter().position(|&b|b==0).unwrap();session.text_mut().commit(std::str::from_utf8(&event.text[..end]).unwrap());
