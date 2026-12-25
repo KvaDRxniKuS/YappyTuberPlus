@@ -349,7 +349,7 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     let mut w=WindowView::new(id,Rc::new(std::cell::RefCell::new(native_window_rig_demo::text::TextField::new(""))));w.view.fixture_mode=true;
     let mut windows=vec![w];let mut workspace=Workspace::default();workspace.add_group(group(id)).unwrap();for tab in [101,102,103]{workspace.add_tab(group(id),tab).unwrap();}sync_tabs(&mut windows,&workspace);
     if let Some(old)=old{std::env::set_var("NATIVE_INSPECTOR_EXPERIMENT",old)}else{std::env::remove_var("NATIVE_INSPECTOR_EXPERIMENT")};
-    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut object=raw["objects"][0].clone();object.as_object_mut().unwrap().remove("artMesh");object["base"]["x"]=0.into();object["script"]="y = time".into();raw["objects"]=serde_json::json!([object]);
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut object=raw["objects"][0].clone();object.as_object_mut().unwrap().remove("artMesh");object["base"]["x"]=0.into();object["script"]="y = time".into();raw["objects"]=serde_json::json!([object]);raw["modules"]=serde_json::json!([{"type":"mouse","name":"cursor","enabled":true,"config":{}}]);
     let bytes=serde_json::to_vec(&raw).unwrap();let inspection=native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&inspection).unwrap());
     let mut playback=ProjectPlayback::new(scene.clone(),inspection).unwrap();assert!(playback.preview_visibility().select_index(0));let frame=playback.prepare(0.,Default::default()).unwrap();
     PROJECT_REVISION.with(|r|r.set(71));PROJECT_STATIC.with(|s|*s.borrow_mut()=Some((71,scene)));PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
@@ -378,5 +378,18 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     assert!(dispatch(&mut windows,&mut workspace,id,&mouse(3)));assert!(dispatch(&mut windows,&mut workspace,id,&mouse(5)));
     assert!(dispatch(&mut windows,&mut workspace,id,&key(32,"")));assert!(windows[0].view.inspector.borrow().as_ref().unwrap().active());
     assert!(dispatch(&mut windows,&mut workspace,id,&key(26,"")));assert_eq!(unsafe{test_rust_commit_count()},3);
+    // Drive the popup search and choose a project-provided mouse source. Since
+    // this fake host has no OS mouse hook, the real publication guard rejects
+    // it and the already-published numeric value remains unchanged.
+    assert!(dispatch(&mut windows,&mut workspace,id,&mouse(3)));assert!(dispatch(&mut windows,&mut workspace,id,&mouse(5)));
+    let win=rect(0.,0.,800.,600.);
+    let frame=PROJECT_ANIMATION.with(|s|windows[0].view.inspector.borrow().as_ref().unwrap().frame(s.borrow().as_ref().unwrap(),viewport,win).unwrap());
+    let popup=frame.layout.popup.unwrap();let click_at=|kind,x:f32,y:f32|{let mut e=mouse(kind);e.x=(x+1.) as i32;e.y=(y+1.) as i32;e};
+    assert!(dispatch(&mut windows,&mut workspace,id,&click_at(3,popup.search.x,popup.search.y)));assert!(dispatch(&mut windows,&mut workspace,id,&click_at(5,popup.search.x,popup.search.y)));
+    assert!(dispatch(&mut windows,&mut workspace,id,&key(10,"cursor.x")));
+    let frame=PROJECT_ANIMATION.with(|s|windows[0].view.inspector.borrow().as_ref().unwrap().frame(s.borrow().as_ref().unwrap(),viewport,win).unwrap());
+    let row=frame.layout.popup.unwrap().rows[0];assert!(dispatch(&mut windows,&mut workspace,id,&click_at(3,row.bounds.x,row.bounds.y)));assert!(dispatch(&mut windows,&mut workspace,id,&click_at(5,row.bounds.x,row.bounds.y)));
+    assert!(!windows[0].view.inspector.borrow().as_ref().unwrap().active());assert_eq!(unsafe{test_rust_commit_count()},3);
+    PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],9123.));
     unsafe{host_forget_project_gpu()};PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);PROJECT_STATIC.with(|s|*s.borrow_mut()=None);PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);
 }
