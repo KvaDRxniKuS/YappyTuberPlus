@@ -200,7 +200,7 @@ pub fn plan_numeric_binding_transition(before:&Value,after:&Value)->Result<(Vec<
     let mut bad=d.raw().clone();bad["future"]="changed".into();assert!(plan_literal_layer(&p,&bad).is_err());
  }
  #[test] fn compound_binding_numeric_propagation_matches_webview_reference(){
-    let cases:Vec<Value>=serde_json::from_str(include_str!("../tests/fixtures/inspector_propagation_reference.json")).unwrap();assert_eq!(cases.len(),5);
+    let cases:Vec<Value>=serde_json::from_str(include_str!("../tests/fixtures/inspector_propagation_reference.json")).unwrap();assert_eq!(cases.len(),7);
     for case in cases {
         let name=case["field"].as_str().unwrap();let field=match name{"x"=>Field::X,"y"=>Field::Y,"rotation"=>Field::Rotation,"sizeX"=>Field::SizeX,"sizeY"=>Field::SizeY,_=>panic!("invalid field")};
         let mut p=serde_json::json!({"objects":case["objects"],"future":"retained"});for obj in p["objects"].as_array_mut().unwrap(){obj["script"]="".into();}
