@@ -1714,3 +1714,22 @@ prevent races, reserve a destination, or prove WebView interoperability. It
 must not be used to delete anything. Project and sidecar writes remain disabled;
 GUI, physical GPU and the user's project were not tested for this preparation.
 Defender was disabled on the hosted CI runner.
+
+### Read-only source-sidecar experiment and WebView zero bases
+
+Windows CI 52025179821 and 52025772444 tested a separate, not-yet-connected
+read-only sidecar snapshot against synthetic Windows projects. It checks the
+source JSON against the original inspection, draft/history freshness, index,
+all indexed entries including unused ones, sizes and directory contents. It
+refuses missing/extra entries and links and rereads bytes and directory listing
+to detect ordinary concurrent changes. It never writes, renames or removes a
+project or resource. This is **not** race-free filesystem access: parent links,
+ABA changes and changes after capture remain possible; no safe destination or
+atomic commit is implemented. An existing indexed sidecar is required by this
+experiment, including for empty-resource cases.
+
+The legacy copy preflight now refuses bound zero `sizeX`, `sizeY` or `opacity`:
+the real WebView normalizer would silently load these as one. CI checks that
+behavior against the actual TypeScript implementation. Saving is still disabled;
+these tests do not establish full format interoperability, verify the user's
+project, exercise real GUI/GPU, or scan the build with Defender (disabled).
