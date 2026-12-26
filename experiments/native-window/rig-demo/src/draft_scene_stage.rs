@@ -67,8 +67,13 @@ impl StagedScene {
     }
     /// Project revisions must be unique for every replacement, including a
     /// reopen of identical content; equal poses alone cannot distinguish ABA.
-    pub fn matches_source(&self,current_revision:u64,current:&Inspection)->bool {
-        current_revision!=0 && current_revision==self.revision && plan_transition(current.raw(),self.inspection.raw()).is_ok_and(|(changes,layer,binding)|changes==self.changes && layer==self.layer_change && binding==self.input_binding)
+    pub fn matches_source(&self,current_revision:u64,current:&Inspection)->bool {self.check_source(current_revision,current).is_ok()}
+    pub(crate) fn check_source(&self,current_revision:u64,current:&Inspection)->Result<(),String>{
+        if current_revision==0||current_revision!=self.revision{return Err("project revision changed".into());}
+        let (changes,layer,binding)=plan_transition(current.raw(),self.inspection.raw()).map_err(|e|format!("transition no longer validates: {e}"))?;
+        if changes!=self.changes{return Err("base change plan differs".into());}
+        if layer!=self.layer_change{return Err("layer change plan differs".into());}
+        if binding!=self.input_binding{return Err("binding change plan differs".into());}Ok(())
     }
 }
 fn plan_transition(current:&serde_json::Value,next:&serde_json::Value)->Result<(Vec<BaseChange>,Option<rig_core::instances::LiteralLayerChange>,Option<draft_rig_bridge::InputBindingChange>),String>{

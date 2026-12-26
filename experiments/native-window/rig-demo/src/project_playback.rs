@@ -161,7 +161,7 @@ impl ProjectPlayback {
     /// Prepare only against this playback and a matching project revision.
     /// The revision must be globally unique for every project replacement.
     pub fn begin_speculative_edit<'a>(&mut self,revision:u64,stage:&'a crate::draft_scene_stage::StagedScene)->Result<SpeculativeEdit<'a>,String>{
-        if !stage.matches_source(revision,&self.inspection){return Err("stale project candidate".into());}
+        stage.check_source(revision,&self.inspection).map_err(|e|format!("stale project candidate: {e}"))?;
         // Static scene preparation may reread sidecar files. Refuse changed
         // sprite pixels rather than silently publishing unrelated asset edits.
         crate::static_project::ensure_same_sprite_images(&self.scene,&stage.scene)?;
