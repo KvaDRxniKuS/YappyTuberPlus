@@ -228,7 +228,7 @@ impl Instances {
         if origins.is_some_and(|s|s.iter().any(|o|o.field=="layer")){return Err(Error::InvalidBaseUpdate("bound layer requires binding removal".into()));}
         let old_script=object.script.clone();
         let new_script=if origins.is_some(){crate::literal_layer::rebase_existing(&old_script,&change.before_script,&change.after_script,change.after.layer).map_err(|e|Error::InvalidBaseUpdate(e.into()))?}else{change.after_script.clone()};
-        let prepared=item.rig.prepare_literal_layer(&change.id,&change.before,&change.after,&old_script,&new_script).map_err(Error::InvalidBaseUpdate)?;
+        let prepared=item.rig.prepare_literal_layer(&change.id,&change.before,&change.after,&old_script,&new_script,origins.is_some()).map_err(Error::InvalidBaseUpdate)?;
         if let Some(origins)=item.input_binding_origins.get_mut(&change.id){for origin in origins {
             origin.old_script=crate::literal_layer::rebase_existing(&origin.old_script,&change.before_script,&change.after_script,change.after.layer).map_err(|e|Error::InvalidBaseUpdate(e.into()))?;
             origin.script=crate::literal_layer::rebase_existing(&origin.script,&change.before_script,&change.after_script,change.after.layer).map_err(|e|Error::InvalidBaseUpdate(e.into()))?;

@@ -33,6 +33,11 @@ fn parsed_layer(script:&str)->Result<Option<Arc<Expr>>,&'static str>{
 /// must match byte-for-byte and stay at the same line numbers. Ambiguous
 /// layer assignments inside blocks are rejected rather than recompiled.
 pub(crate) fn prepare(before:&str,after:&str,expected:f64)->Result<LiteralLayerPatch,&'static str>{
+    prepare_with_insert(before,after,expected,false)
+}
+/// Only callers that have independently verified the exact insertion point
+/// in every binding-origin script may allow insertion inside generated text.
+pub(crate) fn prepare_with_insert(before:&str,after:&str,expected:f64,generated:bool)->Result<LiteralLayerPatch,&'static str>{
     if !expected.is_finite()||expected.abs()>1_000_000. {return Err("invalid layer");}
     let old=parsed_layer(before)?;let new=parsed_layer(after)?;
     if old.is_none() && new.is_none(){return Err("missing layer assignment");}
@@ -44,22 +49,26 @@ pub(crate) fn prepare(before:&str,after:&str,expected:f64)->Result<LiteralLayerP
     let (old_index,new_index)=(old_indices.first().copied(),new_indices.first().copied());
     let old_rest:Vec<_>=old_lines.iter().enumerate().filter_map(|(i,s)|(Some(i)!=old_index).then_some(*s)).collect();
     let new_rest:Vec<_>=new_lines.iter().enumerate().filter_map(|(i,s)|(Some(i)!=new_index).then_some(*s)).collect();
-    let valid_position=match (old_index,new_index){(Some(a),Some(b))=>a==b,(None,Some(b))=>b==old_lines.len(),(Some(a),None)=>a==new_lines.len(),_=>false};
+    let valid_position=match (old_index,new_index){(Some(a),Some(b))=>a==b,(None,Some(b))=>generated||b==old_lines.len(),(Some(a),None)=>generated||a==new_lines.len(),_=>false};
     if old_rest!=new_rest || !valid_position{return Err("non-layer script changed");}
     Ok(LiteralLayerPatch{old:old.as_deref().and_then(literal),new})
 }
-/// Apply an already validated authored-layer replacement to a generated
-/// script. Existing binding wrappers may follow it, but the original line must
-/// still be present byte-for-byte at the original position. Appended layer
-/// lines remain unsupported here because wrappers change the insertion point.
+/// Rebase a validated authored layer edit into one generated binding script.
+/// Insertion/removal occurs exactly at the old authored boundary, before all
+/// generated wrappers. Literal insertion does not change parser call IDs.
 pub(crate) fn rebase_existing(generated:&str,before:&str,after:&str,value:f64)->Result<String,&'static str>{
     let patch=prepare(before,after,value)?;
-    if patch.old.is_none()||patch.new.is_none(){return Err("layer insertion or removal requires rebase");}
     let old:Vec<_>=before.split('\n').collect();let new:Vec<_>=after.split('\n').collect();
-    let index=old.iter().position(|s|is_layer_line(s)).ok_or("missing authored layer")?;
     let mut lines:Vec<_>=generated.split('\n').collect();
-    if lines.get(index)!=old.get(index){return Err("generated layer differs from authored script");}
-    lines[index]=new[index];let candidate=lines.join("\n");prepare(generated,&candidate,value)?;Ok(candidate)
+    match (patch.old,patch.new.is_some()) {
+        (Some(_),true)=>{let index=old.iter().position(|s|is_layer_line(s)).ok_or("missing authored layer")?;
+            if lines.get(index)!=old.get(index){return Err("generated layer differs from authored script");}lines[index]=new[index];}
+        (None,true)=>{let index=old.len();if lines.len()<index{return Err("generated script shorter than authored script");}
+            lines.insert(index,*new.get(index).ok_or("missing new layer")?);}
+        (Some(_),false)=>{let index=new.len();if lines.get(index)!=old.get(index){return Err("generated layer differs from authored script");}lines.remove(index);}
+        _=>return Err("missing layer assignment"),
+    }
+    let candidate=lines.join("\n");prepare_with_insert(generated,&candidate,value,true)?;Ok(candidate)
 }
 #[cfg(test)] mod tests {
  use super::*;
@@ -74,6 +83,14 @@ pub(crate) fn rebase_existing(generated:&str,before:&str,after:&str,value:f64)->
     let old="event speak() { mic.talking > 0.5 in 300 }\non speak {\n  ticks = ticks + 1\n}\nlayer = 0";
     let new="event speak() { mic.talking > 0.5 in 300 }\non speak {\n  ticks = ticks + 1\n}\nlayer = 2";
     assert!(prepare(old,new,2.).is_ok());
+ }
+ #[test] fn rebases_layer_insertion_and_removal_before_generated_wrappers(){
+    let old="x = smooth(mouse.x, 100)";let new="x = smooth(mouse.x, 100)\nlayer = 3";
+    let generated="x = (smooth(mouse.x, 100)) + ((base_bound_x) - (0))\nbase_bound_x = mouse.x";
+    let candidate=rebase_existing(generated,old,new,3.).unwrap();assert_eq!(candidate,"x = (smooth(mouse.x, 100)) + ((base_bound_x) - (0))\nlayer = 3\nbase_bound_x = mouse.x");
+    assert_eq!(rebase_existing(&candidate,new,old,0.).unwrap(),generated);
+    assert!(rebase_existing("layer = 4\nbase_bound_x = 1",old,new,3.).is_err());
+    assert!(rebase_existing("x = 1\nlayer = 4\nbase_bound_x = 1",new,old,0.).is_err());
  }
  #[test] fn rejects_complex_or_unrelated_changes(){
     for (old,new,value) in [
