@@ -376,7 +376,7 @@ pub struct Rig {
 /// Private, immediately consumed preflight for a single literal layer edit.
 /// This is not a general script hot-reload mechanism.
 pub(crate) struct PreparedLiteralLayer {
-    index:usize,key:NodeKey,expr:Arc<Expr>,script:String,base:crate::BasePose,
+    index:usize,key:NodeKey,expr:Option<Arc<Expr>>,script:String,base:crate::BasePose,
 }
 /// Preflight for one root script acquiring a single input binding.
 /// Other scripts and AST nodes stay shared with the original rig snapshot.
@@ -990,7 +990,7 @@ impl Rig {
         // Reserve before any mutation; the previous literal has no stateful
         // nodes. Other AST allocations, event/physics state and clock survive.
         self.expressions.try_reserve(1).map_err(|_|"layer allocation failed")?;
-        self.expressions.insert(patch.key,patch.expr);
+        if let Some(expr)=patch.expr {self.expressions.insert(patch.key,expr);}else{self.expressions.remove(&patch.key);}
         self.preset.objects[patch.index].script=patch.script;self.preset.objects[patch.index].base=patch.base;Ok(())
     }
 

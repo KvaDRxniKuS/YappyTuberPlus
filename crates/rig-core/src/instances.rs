@@ -435,6 +435,17 @@ mod tests {
         candidate.stop(id).unwrap();candidate.play(id).unwrap();let restarted=candidate.tick(id,1.,values(0.)).unwrap().unwrap();assert_eq!(restarted.objects["o"]["layer"],3.);
     }
     #[test]
+    fn appended_literal_layer_can_be_undone_without_resetting_other_state(){
+        let mut cfg=preset();cfg.objects[0].script="y = smooth(mouse.x, 100)".into();
+        let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();live.tick(id,0.,input(0.)).unwrap();live.tick(id,50.,input(1.)).unwrap();let mut control=live.fork(id).unwrap();
+        let before=BasePose::default();let after=BasePose{layer:3.,..before.clone()};let original="y = smooth(mouse.x, 100)";
+        let forward=LiteralLayerChange{id:"o".into(),before:before.clone(),after:after.clone(),before_script:original.into(),after_script:format!("{original}\nlayer = 3")};
+        live.compare_and_update_literal_layer(id,&forward).unwrap();let a=live.tick(id,100.,input(1.)).unwrap().unwrap();let b=control.tick(id,100.,input(1.)).unwrap().unwrap();assert_eq!(a.objects["o"]["y"],b.objects["o"]["y"]);assert_eq!(a.objects["o"]["layer"],3.);
+        let reverse=LiteralLayerChange{id:"o".into(),before:after,after:before,before_script:forward.after_script,after_script:original.into()};live.compare_and_update_literal_layer(id,&reverse).unwrap();
+        let a=live.tick(id,150.,input(0.)).unwrap().unwrap();let b=control.tick(id,150.,input(0.)).unwrap().unwrap();assert_eq!(a.objects,b.objects);assert_eq!(a.time,b.time);assert_eq!(live.items[&id].preset.objects[0].script,original);
+        live.stop(id).unwrap();live.play(id).unwrap();let frame=live.tick(id,200.,input(0.)).unwrap().unwrap();assert_eq!(frame.objects["o"]["layer"],0.);
+    }
+    #[test]
     fn simple_mouse_binding_on_fork_preserves_clock_events_physics_and_stop_preset(){
         let mut cfg=preset();cfg.objects[0].script="".into();cfg.objects[0].base.x=10.;
         cfg.globals="event speak() { mic.talking > 0.5 in 300 }\non speak {\n ticks = ticks + 1\n}".into();

@@ -3,7 +3,7 @@
 use crate::parser::{parse_script,AssignTarget,Expr,UnaryOp};
 use std::sync::Arc;
 
-pub(crate) struct LiteralLayerPatch {pub old:Option<f64>,pub new:Arc<Expr>}
+pub(crate) struct LiteralLayerPatch {pub old:Option<f64>,pub new:Option<Arc<Expr>>}
 pub(crate) fn literal(expr:&Expr)->Option<f64>{
     match expr {
         Expr::Number(v) if v.is_finite()=>Some(*v),
@@ -34,16 +34,18 @@ fn parsed_layer(script:&str)->Result<Option<Arc<Expr>>,&'static str>{
 /// layer assignments inside blocks are rejected rather than recompiled.
 pub(crate) fn prepare(before:&str,after:&str,expected:f64)->Result<LiteralLayerPatch,&'static str>{
     if !expected.is_finite()||expected.abs()>1_000_000. {return Err("invalid layer");}
-    let old=parsed_layer(before)?;let new=parsed_layer(after)?.ok_or("missing new layer")?;
-    if literal(&new)!=Some(expected){return Err("layer value mismatch");}
+    let old=parsed_layer(before)?;let new=parsed_layer(after)?;
+    if old.is_none() && new.is_none(){return Err("missing layer assignment");}
+    if new.as_deref().is_some_and(|expr|literal(expr)!=Some(expected)){return Err("layer value mismatch");}
     let old_lines:Vec<_>=before.split('\n').collect();let new_lines:Vec<_>=after.split('\n').collect();
     let old_indices:Vec<_>=old_lines.iter().enumerate().filter_map(|(i,s)|is_layer_line(s).then_some(i)).collect();
     let new_indices:Vec<_>=new_lines.iter().enumerate().filter_map(|(i,s)|is_layer_line(s).then_some(i)).collect();
-    if old_indices.len()!=usize::from(old.is_some())||new_indices.len()!=1{return Err("ambiguous layer line");}
-    let (old_index,new_index)=(old_indices.first().copied(),new_indices[0]);
+    if old_indices.len()!=usize::from(old.is_some())||new_indices.len()!=usize::from(new.is_some()){return Err("ambiguous layer line");}
+    let (old_index,new_index)=(old_indices.first().copied(),new_indices.first().copied());
     let old_rest:Vec<_>=old_lines.iter().enumerate().filter_map(|(i,s)|(Some(i)!=old_index).then_some(*s)).collect();
-    let new_rest:Vec<_>=new_lines.iter().enumerate().filter_map(|(i,s)|(i!=new_index).then_some(*s)).collect();
-    if old_rest!=new_rest || old_index.map_or(new_index!=old_lines.len(),|i|i!=new_index){return Err("non-layer script changed");}
+    let new_rest:Vec<_>=new_lines.iter().enumerate().filter_map(|(i,s)|(Some(i)!=new_index).then_some(*s)).collect();
+    let valid_position=match (old_index,new_index){(Some(a),Some(b))=>a==b,(None,Some(b))=>b==old_lines.len(),(Some(a),None)=>a==new_lines.len(),_=>false};
+    if old_rest!=new_rest || !valid_position{return Err("non-layer script changed");}
     Ok(LiteralLayerPatch{old:old.as_deref().and_then(literal),new})
 }
 /// Apply an already validated authored-layer replacement to a generated
@@ -51,7 +53,8 @@ pub(crate) fn prepare(before:&str,after:&str,expected:f64)->Result<LiteralLayerP
 /// still be present byte-for-byte at the original position. Appended layer
 /// lines remain unsupported here because wrappers change the insertion point.
 pub(crate) fn rebase_existing(generated:&str,before:&str,after:&str,value:f64)->Result<String,&'static str>{
-    if prepare(before,after,value)?.old.is_none(){return Err("new layer line requires rebase");}
+    let patch=prepare(before,after,value)?;
+    if patch.old.is_none()||patch.new.is_none(){return Err("layer insertion or removal requires rebase");}
     let old:Vec<_>=before.split('\n').collect();let new:Vec<_>=after.split('\n').collect();
     let index=old.iter().position(|s|is_layer_line(s)).ok_or("missing authored layer")?;
     let mut lines:Vec<_>=generated.split('\n').collect();
@@ -62,9 +65,11 @@ pub(crate) fn rebase_existing(generated:&str,before:&str,after:&str,value:f64)->
  use super::*;
  #[test] fn accepts_only_one_replaced_or_appended_literal(){
     let p=prepare("x = time\n  layer = -2 // old\ny = 7","x = time\nlayer = 3\ny = 7",3.).unwrap();
-    assert_eq!(p.old,Some(-2.));assert_eq!(literal(&p.new),Some(3.));
+    assert_eq!(p.old,Some(-2.));assert_eq!(p.new.as_deref().and_then(literal),Some(3.));
     let p=prepare("x = 2","x = 2\nlayer = -0.25",-0.25).unwrap();assert_eq!(p.old,None);
     let p=prepare("","\nlayer = 1",1.).unwrap();assert_eq!(p.old,None);
+    let p=prepare("x = 2\nlayer = -0.25","x = 2",9.).unwrap();assert_eq!(p.old,Some(-0.25));assert!(p.new.is_none());
+    let p=prepare("\nlayer = 1","",0.).unwrap();assert_eq!(p.old,Some(1.));assert!(p.new.is_none());
     let p=prepare("// @states {metadata}\nx = time // {comment}\nlayer = 0","// @states {metadata}\nx = time // {comment}\nlayer = 1",1.).unwrap();assert_eq!(p.old,Some(0.));
     let old="event speak() { mic.talking > 0.5 in 300 }\non speak {\n  ticks = ticks + 1\n}\nlayer = 0";
     let new="event speak() { mic.talking > 0.5 in 300 }\non speak {\n  ticks = ticks + 1\n}\nlayer = 2";
@@ -75,6 +80,8 @@ pub(crate) fn rebase_existing(generated:&str,before:&str,after:&str,value:f64)->
       ("x = 1\nlayer = time","x = 1\nlayer = 3",3.),
       ("x = 1\nlayer = 0","x = 2\nlayer = 3",3.),
       ("layer = 0\nx = 1","x = 1\nlayer = 3",3.),
+      ("layer = 0\nx = 1","x = 1",0.),
+      ("x = 1\nlayer = time","x = 1",0.),
       ("on start {\n layer = 1\n}\nlayer = 0","on start {\n layer = 3\n}\nlayer = 3",3.),
       ("on start { x = 1 }\nlayer = 0","on start { x = 2 }\nlayer = 3",3.),
       ("x = 1","layer = 2\nx = 1",2.),
