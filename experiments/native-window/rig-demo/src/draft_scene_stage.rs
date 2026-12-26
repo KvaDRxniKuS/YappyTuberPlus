@@ -151,6 +151,19 @@ pub fn prepare_action(revision:u64,current:&Inspection,draft:&Draft,action:Draft
 #[cfg(test)] mod tests {
  use super::*;
  use crate::project_properties::Field;
+ #[test] fn timed_numeric_edits_preserve_empty_and_null_bindings_through_history(){
+    use crate::project_properties::BindingField;
+    for bindings in [serde_json::json!({}),serde_json::Value::Null] {
+        let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+        let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["base"]["x"]=0.into();sprite["script"]="y = time".into();sprite["baseBindings"]=bindings;raw["objects"]=serde_json::json!([sprite]);
+        let inspect=|v:&serde_json::Value|crate::project_inspect::inspect_reader(serde_json::to_vec(v).unwrap().as_slice()).unwrap();
+        let id=raw["objects"][0]["id"].as_str().unwrap();let draft=Draft::new(&raw).unwrap();
+        let edit=prepare_action(1,&inspect(&raw),&draft,DraftAction::SetTextAt{id,field:BindingField::X,text:"5",now_ms:1},None).unwrap().unwrap();
+        assert_eq!(edit.draft().raw()["objects"][0]["baseBindings"],raw["objects"][0]["baseBindings"]);
+        let undo=prepare_action(2,&inspect(edit.draft().raw()),edit.draft(),DraftAction::Undo,None).unwrap().unwrap();assert_eq!(undo.draft().raw(),&raw);
+        let redo=prepare_action(3,&inspect(&raw),undo.draft(),DraftAction::Redo,None).unwrap().unwrap();assert_eq!(redo.draft().raw(),edit.draft().raw());
+    }
+ }
  #[test] fn timed_coalescing_cannot_publish_an_unreversible_step(){
     use crate::project_properties::BindingField;
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["base"]["x"]=0.into();sprite["script"]="y = time".into();raw["objects"]=serde_json::json!([sprite]);

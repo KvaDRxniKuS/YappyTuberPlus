@@ -123,6 +123,7 @@ int test_rust_panel_spans(void){
     return 1;
 }
 int test_rust_push_inspector_key(int enter,int repeat){SDL_Event e;SDL_zero(e);e.type=SDL_KEYDOWN;e.key.windowID=selected->id;e.key.keysym.sym=enter?SDLK_RETURN:SDLK_ESCAPE;e.key.repeat=(Uint8)repeat;return SDL_PushEvent(&e)==1;}
+int test_rust_push_inspector_clipboard(int paste){SDL_Event e;SDL_zero(e);e.type=SDL_KEYDOWN;e.key.windowID=selected->id;e.key.keysym.sym=paste?SDLK_v:SDLK_c;e.key.keysym.mod=KMOD_CTRL;return SDL_PushEvent(&e)==1;}
 int test_rust_push_inspector_history(int redo,int shift){SDL_Event e;SDL_zero(e);e.type=SDL_KEYDOWN;e.key.windowID=selected->id;e.key.keysym.sym=redo?SDLK_y:SDLK_z;e.key.keysym.mod=(SDL_Keymod)(KMOD_CTRL|(shift?KMOD_SHIFT:0));return SDL_PushEvent(&e)==1;}
 int test_rust_push_inspector_navigation(int key,int shift){SDL_Event e;SDL_zero(e);e.type=SDL_KEYDOWN;e.key.windowID=selected->id;e.key.keysym.sym=key==0?SDLK_HOME:key==1?SDLK_END:key==2?SDLK_a:key==3?SDLK_UP:SDLK_DOWN;e.key.keysym.mod=(SDL_Keymod)((shift?KMOD_SHIFT:0)|(key==2?KMOD_CTRL:0));return SDL_PushEvent(&e)==1;}
 void test_rust_host_end(void){host_close();}

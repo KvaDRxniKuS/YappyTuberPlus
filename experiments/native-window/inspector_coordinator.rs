@@ -52,6 +52,26 @@ impl InspectorCoordinator {
         if e.window_id!=self.pointer.owner||owner.id!=self.pointer.owner{return Ok(Outcome::Ignored);}
         if e.kind==2{self.geometry_changed()?;return Ok(Outcome::Ignored);}
         if matches!(e.kind,1|6|7){self.cancel();self.invalidate()?;return Ok(Outcome::Consumed);}
+        if matches!(e.kind,34|35) {
+            let Some((_,controller))=self.pointer.session.as_mut() else{return Ok(Outcome::Ignored)};
+            let Some(session)=controller.session.as_mut() else{return Ok(Outcome::Ignored)};
+            session.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch)?;
+            let text=if self.focus==Focus::Search {&mut self.search}else{session.edit.text_mut()};
+            if !text.focused() || text.composition().is_some(){return Ok(Outcome::Consumed);}
+            if e.kind==34 {
+                if let Some(selected)=text.selected_text(){let value=std::ffi::CString::new(selected).map_err(|_|"invalid clipboard text")?;
+                    if unsafe{host_clipboard_set(value.as_ptr())}==0{return Err("clipboard copy failed".into());}}
+            } else {
+                let mut bytes=[0u8;513];let len=unsafe{host_clipboard_get(bytes.as_mut_ptr() as *mut i8,bytes.len() as i32)};
+                if len<0{return Err("clipboard unavailable or exceeds 512 bytes".into());}
+                let value=std::str::from_utf8(&bytes[..len as usize]).map_err(|_|"clipboard is not UTF-8")?;
+                let mut candidate=text.clone();candidate.commit(value);
+                if self.focus==Focus::Search {session.picker.search_changed(candidate.text(),animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch)?;}
+                else {session.picker.input_changed(candidate.text(),animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch)?;self.popup=true;}
+                *text=candidate;
+            }
+            self.invalidate()?;return Ok(Outcome::Consumed);
+        }
         if matches!(e.kind,10..=15|25..=31) {
             let Some((_,controller))=self.pointer.session.as_mut() else{return Ok(Outcome::Ignored);};
             let result=if self.focus==Focus::Field{controller.key(e,animation,owner,slot)}else{controller.search_key(e,&mut self.search,animation,owner,slot)};

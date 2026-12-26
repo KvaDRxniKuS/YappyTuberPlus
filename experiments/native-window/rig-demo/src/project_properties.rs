@@ -237,8 +237,11 @@ impl Draft {
         let before_bindings=target.get("baseBindings").cloned();
         let mut after_bindings=before_bindings.clone();
         if before_bindings.is_some(){
-            let mut map=canonical_bindings(before_bindings.as_ref())?;map.remove(field.key());
-            after_bindings=if map.is_empty(){None}else{Some(Value::Object(map))};
+            let mut map=canonical_bindings(before_bindings.as_ref())?;
+            // A project may explicitly store {} or null. Removing a field
+            // that was never bound must not change that representation: the
+            // runtime history bridge requires an exact reversible transition.
+            if map.remove(field.key()).is_some(){after_bindings=if map.is_empty(){None}else{Some(Value::Object(map))};}
         }
         let base=target.get("base").and_then(Value::as_object).ok_or("missing base")?;
         let get=|o:&serde_json::Map<String,Value>,key:&str|o.get(key).and_then(Value::as_f64).filter(|v|v.is_finite()).ok_or("invalid base");

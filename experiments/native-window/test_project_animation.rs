@@ -13,6 +13,7 @@ unsafe extern "C" {
     fn test_rust_active_valid()->i32;
     fn test_rust_push_inspector_navigation(key:i32,shift:i32)->i32;
     fn test_rust_push_inspector_history(redo:i32,shift:i32)->i32;
+    fn test_rust_push_inspector_clipboard(paste:i32)->i32;
     fn test_rust_panel_spans()->i32;
 }
 #[test]
@@ -349,7 +350,7 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     let mut w=WindowView::new(id,Rc::new(std::cell::RefCell::new(native_window_rig_demo::text::TextField::new(""))));w.view.fixture_mode=true;
     let mut windows=vec![w];let mut workspace=Workspace::default();workspace.add_group(group(id)).unwrap();for tab in [101,102,103]{workspace.add_tab(group(id),tab).unwrap();}sync_tabs(&mut windows,&workspace);
     if let Some(old)=old{std::env::set_var("NATIVE_INSPECTOR_EXPERIMENT",old)}else{std::env::remove_var("NATIVE_INSPECTOR_EXPERIMENT")};
-    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut object=raw["objects"][0].clone();object.as_object_mut().unwrap().remove("artMesh");object["base"]["x"]=0.into();object["script"]="y = time".into();raw["objects"]=serde_json::json!([object]);raw["modules"]=serde_json::json!([{"type":"mouse","name":"cursor","enabled":true,"config":{}}]);
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut object=raw["objects"][0].clone();object.as_object_mut().unwrap().remove("artMesh");object["base"]["x"]=0.into();object["script"]="y = time".into();object["baseBindings"]=serde_json::json!({});raw["objects"]=serde_json::json!([object]);raw["modules"]=serde_json::json!([{"type":"mouse","name":"cursor","enabled":true,"config":{}}]);
     let bytes=serde_json::to_vec(&raw).unwrap();let inspection=native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&inspection).unwrap());
     let mut playback=ProjectPlayback::new(scene.clone(),inspection).unwrap();assert!(playback.preview_visibility().select_index(0));let frame=playback.prepare(0.,Default::default()).unwrap();
     PROJECT_REVISION.with(|r|r.set(71));PROJECT_STATIC.with(|s|*s.borrow_mut()=Some((71,scene)));PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
@@ -361,6 +362,16 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     assert!(windows[0].view.inspector.borrow().as_ref().unwrap().active());assert!(windows[0].view.draw().unwrap());
     let key=|kind,text:&str|{let mut e=Event::default();e.window_id=id;e.kind=kind;e.text[..text.len()].copy_from_slice(text.as_bytes());e};
     assert!(dispatch(&mut windows,&mut workspace,id,&key(29,"")));assert!(dispatch(&mut windows,&mut workspace,id,&key(10,"123")));
+    // SDL shortcut translation, clipboard round trip, and replacement of the
+    // selected scalar without truncating to SDL's 32-byte text event buffer.
+    assert!(dispatch(&mut windows,&mut workspace,id,&key(29,"")));
+    for (paste,expected) in [(0,34),(1,35)] {
+        assert_eq!(unsafe{test_rust_push_inspector_clipboard(paste)},1);
+        let mut found=None;for _ in 0..100 {let mut e=Event::default();if unsafe{host_event(&mut e,100)}!=0 && e.kind==expected {found=Some(e);break;}}
+        assert!(dispatch(&mut windows,&mut workspace,id,&found.expect("clipboard SDL event")));
+    }
+    let mut clipboard=[0u8;513];let len=unsafe{host_clipboard_get(clipboard.as_mut_ptr() as *mut i8,513)};
+    assert_eq!(&clipboard[..len as usize],b"123");
     let at_start=|kind|{let mut e=mouse(kind);e.x=(viewport.x+5.) as i32;e};
     assert!(dispatch(&mut windows,&mut workspace,id,&at_start(3)));assert!(dispatch(&mut windows,&mut workspace,id,&at_start(5)));
     assert!(dispatch(&mut windows,&mut workspace,id,&key(10,"9")));assert!(dispatch(&mut windows,&mut workspace,id,&key(25,"")));
@@ -386,7 +397,8 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     let frame=PROJECT_ANIMATION.with(|s|windows[0].view.inspector.borrow().as_ref().unwrap().frame(s.borrow().as_ref().unwrap(),viewport,win).unwrap());
     let popup=frame.layout.popup.unwrap();let click_at=|kind,x:f32,y:f32|{let mut e=mouse(kind);e.x=(x+1.) as i32;e.y=(y+1.) as i32;e};
     assert!(dispatch(&mut windows,&mut workspace,id,&click_at(3,popup.search.x,popup.search.y)));assert!(dispatch(&mut windows,&mut workspace,id,&click_at(5,popup.search.x,popup.search.y)));
-    assert!(dispatch(&mut windows,&mut workspace,id,&key(10,"cursor.x")));
+    let source=std::ffi::CString::new("cursor.x").unwrap();assert_eq!(unsafe{host_clipboard_set(source.as_ptr())},1);
+    assert!(dispatch(&mut windows,&mut workspace,id,&key(35,"")));
     let frame=PROJECT_ANIMATION.with(|s|windows[0].view.inspector.borrow().as_ref().unwrap().frame(s.borrow().as_ref().unwrap(),viewport,win).unwrap());
     let row=frame.layout.popup.unwrap().rows[0];assert!(dispatch(&mut windows,&mut workspace,id,&click_at(3,row.bounds.x,row.bounds.y)));assert!(dispatch(&mut windows,&mut workspace,id,&click_at(5,row.bounds.x,row.bounds.y)));
     assert!(!windows[0].view.inspector.borrow().as_ref().unwrap().active());assert_eq!(unsafe{test_rust_commit_count()},3);

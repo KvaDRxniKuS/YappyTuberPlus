@@ -13,6 +13,8 @@ impl TextField {
     pub fn text(&self)->&str {&self.text}
     pub fn composition(&self)->Option<&Composition> {self.composition.as_ref()}
     pub fn caret(&self)->usize {self.caret}
+    /// Selected committed text only; composition belongs to the platform IME.
+    pub fn selected_text(&self)->Option<&str>{if !self.focused||self.composition.is_some(){return None;}let (a,b)=self.selection();(a!=b).then(||&self.text[a..b])}
     pub fn focused(&self)->bool {self.focused}
     /// Display text, caret byte offset, and byte range to highlight. Preedit
     /// cursor positions supplied by SDL are treated as Unicode scalar indices;

@@ -475,6 +475,10 @@ int host_event(HostEvent *out,int timeout) {
         else if(e.key.keysym.sym==SDLK_DOWN)out->kind=31;
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_a && (e.key.keysym.mod & KMOD_CTRL))out->kind=29;
 #ifdef HOST_WGPU
+        else if(!e.key.repeat && e.key.keysym.sym==SDLK_c && (e.key.keysym.mod & KMOD_CTRL))out->kind=34;
+        else if(!e.key.repeat && e.key.keysym.sym==SDLK_v && (e.key.keysym.mod & KMOD_CTRL))out->kind=35;
+#endif
+#ifdef HOST_WGPU
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_z && (e.key.keysym.mod & KMOD_CTRL))out->kind=(e.key.keysym.mod & KMOD_SHIFT)?33:32;
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_y && (e.key.keysym.mod & KMOD_CTRL))out->kind=33;
 #endif
@@ -533,6 +537,15 @@ int host_text_measure(const char *text) {
 void host_ime_rect(int x,int y,int w,int h) {
     if(selected && text_owner==selected->id){SDL_Rect r={x,y,w,h};SDL_SetTextInputRect(&r);}
 }
+/* Clipboard contents stay on the event thread. Reject oversized pastes rather
+ * than truncating UTF-8 or silently replacing a user's selection. */
+int host_clipboard_get(char *out,int cap) {
+    if(!out || cap<=0)return -1;
+    char *text=SDL_GetClipboardText();if(!text)return -1;
+    size_t len=SDL_strlen(text);if(len>=(size_t)cap){SDL_free(text);return -1;}
+    SDL_memcpy(out,text,len+1);SDL_free(text);return (int)len;
+}
+int host_clipboard_set(const char *text) {return text && SDL_SetClipboardText(text)==0;}
 void host_text_focus(int enabled) {
     if(enabled) {SDL_Rect rect={8,8,200,32};text_owner=selected->id;SDL_SetTextInputRect(&rect);SDL_StartTextInput();}
     else if(selected && text_owner==selected->id) {SDL_StopTextInput();text_owner=0;}
