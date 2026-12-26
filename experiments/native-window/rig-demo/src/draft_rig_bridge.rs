@@ -104,27 +104,7 @@ pub fn plan_input_binding(before:&Value,after:&Value)->Result<InputBindingChange
         if !same_except(old_base,new_base,field) || !old_base.get(field).and_then(Value::as_f64).filter(|x|x.is_finite()&&x.abs()<=1_000_000.).is_some_and(|x|new_base.get(field).and_then(Value::as_f64)==Some(x)){return Err("binding base changed".into());}
         let mut target=right.clone();let mut selected=Map::new();selected.insert(field.clone(),Value::String(source.into()));target.insert("baseBindings".into(),Value::Object(selected));
         crate::draft_binding_compile::compile_append_input(&Value::Object(target))?;
-        if !source.contains('.') {
-            let globals=a.get("globals").and_then(Value::as_str).ok_or("missing global script")?;
-            let locals=left.get("script").and_then(Value::as_str).ok_or("missing object script")?;
-            if !crate::inspector_catalog::local_names(globals).map_err(str::to_owned)?.iter().any(|n|n==source) || crate::inspector_catalog::local_names(locals).map_err(str::to_owned)?.iter().any(|n|n==source){return Err("global binding source missing or shadowed".into());}
-        } else if !matches!(source,"mouse.x"|"mouse.y") {
-            let (name,_)=source.split_once('.').ok_or("invalid input source")?;
-            if old.iter().any(|v|v.get("id").and_then(Value::as_str)==Some(name)){return Err("input source conflicts with object".into());}
-            let matching:Vec<_>=a.get("modules").and_then(Value::as_array).into_iter().flatten().filter(|m|m.get("enabled").and_then(Value::as_bool)==Some(true)&&m.get("name").and_then(Value::as_str)==Some(name)).collect();
-            if matching.len()!=1{return Err("unavailable or ambiguous input provider".into());}
-            match matching[0].get("type").and_then(Value::as_str){
-                Some("mouse")=>{
-                    let mouse=crate::mouse_input::MouseInputs::compile(before)?;
-                    if !mouse.provides_axis(source){return Err("mouse axis is disabled or unavailable".into());}
-                },
-                Some("twitch")=>{
-                    let twitch=crate::twitch_events::TwitchEvents::compile(matching[0])?;
-                    if !twitch.provides_numeric_input(source){return Err("Twitch input is disabled or unavailable".into());}
-                },
-                _=>if !crate::draft_binding_compile::adapter_provides(matching[0],source)?{return Err("input is disabled or unavailable".into());},
-            }
-        }
+        crate::draft_binding_compile::validate_expression_sources(before,left,source,true)?;
         let before:BasePose=serde_json::from_value(left.get("base").cloned().ok_or("missing base")?).map_err(|_|"invalid base")?;
         let base=match field.as_str(){"x"=>before.x,"y"=>before.y,"rotation"=>before.rotation,"sizeX"=>before.size_x,"sizeY"=>before.size_y,"skewX"=>before.skew_x,"skewY"=>before.skew_y,"opacity"=>before.opacity,"layer"=>before.layer,_=>unreachable!()};if !base.is_finite()||base.abs()>1_000_000.||(matches!(field.as_str(),"sizeX"|"sizeY"|"opacity")&&base==0.){return Err("invalid binding base".into());}
         let old_script=left.get("script").and_then(Value::as_str).ok_or("missing script")?.to_owned();

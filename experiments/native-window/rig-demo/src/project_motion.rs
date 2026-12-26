@@ -16,34 +16,12 @@ impl ProjectMotion {
         // edits. Compile into this private rig preset; inspection/project JSON
         // and the authored script remain unchanged. Unknown forms fail closed.
         let raw=inspection.raw();let objects=raw.get("objects").and_then(|v|v.as_array()).ok_or("missing objects")?;
-        let ids:std::collections::HashSet<&str>=objects.iter().filter_map(|o|o.get("id").and_then(|v|v.as_str())).collect();
-        let mut providers:std::collections::HashMap<&str,Vec<&serde_json::Value>>=std::collections::HashMap::new();
-        for module in raw.get("modules").and_then(|v|v.as_array()).into_iter().flatten(){
-            if module.get("enabled").and_then(|v|v.as_bool())==Some(true){if let Some(name)=module.get("name").and_then(|v|v.as_str()){providers.entry(name).or_default().push(module);}}
-        }
         if objects.len()!=preset.objects.len(){return Err("animation: object count mismatch".into());}
-        let mut mouse=None;let mut bindings_to_install=Vec::new();
+        let mut bindings_to_install=Vec::new();
         for (object,rig_object) in objects.iter().zip(preset.objects.iter()) {
             let bindings=crate::project_properties::canonical_bindings(object.get("baseBindings")).map_err(|e|format!("animation: {e}"))?;
             for (field,value) in &bindings {let source=value.as_str().ok_or("animation: invalid base binding")?;
-            if !source.contains('.') {
-                let globals=raw.get("globals").and_then(|v|v.as_str()).ok_or("animation: missing globals")?;
-                let script=object.get("script").and_then(|v|v.as_str()).ok_or("animation: missing object script")?;
-                if !crate::inspector_catalog::local_names(globals)?.iter().any(|n|n==source) || crate::inspector_catalog::local_names(script)?.iter().any(|n|n==source){return Err("animation: global source missing or shadowed".into());}
-            } else {
-            let (name,_)=source.split_once('.').ok_or("animation: invalid base binding source")?;
-            if ids.contains(name){return Err("animation: binding source conflicts with object".into());}
-            let candidates=providers.get(name).ok_or("animation: binding provider unavailable")?;
-            if candidates.len()!=1{return Err("animation: ambiguous binding provider".into());}
-            match candidates[0].get("type").and_then(|v|v.as_str()){
-                Some("mouse")=>{
-                    if mouse.is_none(){mouse=Some(crate::mouse_input::MouseInputs::compile(raw)?);}
-                    if !mouse.as_ref().unwrap().provides_axis(source){return Err("animation: mouse axis unavailable".into());}
-                },
-                Some("twitch")=>if !crate::twitch_events::TwitchEvents::compile(candidates[0])?.provides_numeric_input(source){return Err("animation: Twitch input unavailable".into());},
-                _=>if !crate::draft_binding_compile::adapter_provides(candidates[0],source)?{return Err("animation: input disabled or unavailable".into());},
-            }
-            }
+            crate::draft_binding_compile::validate_expression_sources(raw,object.as_object().ok_or("animation: invalid object")?,source,false)?;
             let mut single=object.clone();let mut binding=serde_json::Map::new();binding.insert(field.clone(),value.clone());single["baseBindings"]=serde_json::Value::Object(binding);
             crate::draft_binding_compile::compile_append_input(&single)?;
             let base=match field.as_str(){"x"=>rig_object.base.x,"y"=>rig_object.base.y,"rotation"=>rig_object.base.rotation,"sizeX"=>rig_object.base.size_x,"sizeY"=>rig_object.base.size_y,"skewX"=>rig_object.base.skew_x,"skewY"=>rig_object.base.skew_y,"opacity"=>rig_object.base.opacity,"layer"=>rig_object.base.layer,_=>return Err("animation: unsupported binding field".into())};

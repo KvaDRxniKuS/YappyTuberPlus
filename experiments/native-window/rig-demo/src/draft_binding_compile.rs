@@ -20,6 +20,36 @@ pub(crate) fn adapter_provides(module:&Value,source:&str)->Result<bool,String>{
     Ok(values.values.contains_key(source))
 }
 
+/// Resolve every dependency against the project's actual numeric adapters and
+/// script namespace. The compiled rig and staged frame still detect cycles,
+/// unavailable functions and runtime diagnostics before publication.
+pub(crate) fn validate_expression_sources(raw:&Value,object:&serde_json::Map<String,Value>,source:&str,allow_implicit_mouse:bool)->Result<(),String>{
+    let refs=rig_core::instances::binding_expression_references(source).map_err(str::to_owned)?;
+    let objects=raw.get("objects").and_then(Value::as_array).ok_or("missing objects")?;
+    for dependency in refs {
+        if let Some((provider,_))=dependency.split_once('.') {
+            if allow_implicit_mouse && matches!(dependency.as_str(),"mouse.x"|"mouse.y") {continue;}
+            if objects.iter().any(|v|v.get("id").and_then(Value::as_str)==Some(provider)){return Err("input source conflicts with object".into());}
+            let modules:Vec<_>=raw.get("modules").and_then(Value::as_array).into_iter().flatten().filter(|m|m.get("enabled").and_then(Value::as_bool)==Some(true)&&m.get("name").and_then(Value::as_str)==Some(provider)).collect();
+            if modules.len()!=1{return Err("unavailable or ambiguous input provider".into());}
+            let provides=match modules[0].get("type").and_then(Value::as_str){
+                Some("mouse")=>crate::mouse_input::MouseInputs::compile(raw)?.provides_axis(&dependency),
+                Some("twitch")=>crate::twitch_events::TwitchEvents::compile(modules[0])?.provides_numeric_input(&dependency),
+                _=>adapter_provides(modules[0],&dependency)?,
+            };
+            if !provides{return Err(format!("input is disabled or unavailable: {dependency}"));}
+        } else {
+            if matches!(dependency.as_str(),"pi"|"e"|"time"|"dt"|"canvasWidth"|"canvasHeight"|"width"|"height"|"x"|"y"|"rotation"|"sizeX"|"sizeY"|"skewX"|"skewY"|"opacity"|"layer"){continue;}
+            let globals=raw.get("globals").and_then(Value::as_str).unwrap_or("");let script=object.get("script").and_then(Value::as_str).ok_or("missing object script")?;
+            let local=crate::inspector_catalog::local_names(script).map_err(str::to_owned)?;
+            let global=crate::inspector_catalog::local_names(globals).map_err(str::to_owned)?;
+            if local.contains(&dependency)&&global.contains(&dependency){return Err(format!("binding variable is shadowed: {dependency}"));}
+            if !local.contains(&dependency)&&!global.contains(&dependency){return Err(format!("binding variable unavailable: {dependency}"));}
+        }
+    }
+    Ok(())
+}
+
 pub struct CompiledBinding {pub script:String,pub watch:String}
 /// Mirrors the original fallback expression for an unparented object with an
 /// empty script. Reject unhandled cases rather than discarding authored content
@@ -48,9 +78,8 @@ pub fn compile_append_input(object:&Value)->Result<CompiledBinding,String>{
     let bindings=object.get("baseBindings").and_then(Value::as_object).ok_or("missing base binding")?;
     if bindings.len()!=1{return Err("only one binding is supported".into());}
     let (field,value)=bindings.iter().next().unwrap();let value=value.as_str().ok_or("invalid binding source")?;
-    let ident=|s:&str|{let mut b=s.bytes();b.next().is_some_and(|c|c.is_ascii_alphabetic()||c==b'_')&&b.all(|c|c.is_ascii_alphanumeric()||c==b'_')};
-    let valid_source=value.len()<=256 && if let Some((provider,input))=value.split_once('.') {ident(provider) && ident(input) && (provider!="mouse" || matches!(input,"x"|"y"))}else{ident(value)};
-    if !matches!(field.as_str(),"x"|"y"|"rotation"|"sizeX"|"sizeY"|"skewX"|"skewY"|"opacity"|"layer") || !valid_source{return Err("unsupported transform input binding".into());}
+    rig_core::instances::binding_expression_references(value).map_err(str::to_owned)?;
+    if !matches!(field.as_str(),"x"|"y"|"rotation"|"sizeX"|"sizeY"|"skewX"|"skewY"|"opacity"|"layer"){return Err("unsupported binding field".into());}
     let watch=format!("base_bound_{field}");
     let parent=match object.get("parentId") {None|Some(Value::Null)=>false,Some(Value::String(id)) if !id.is_empty()=>true,_=>return Err("invalid parent id".into())};
     let base=object.get("base").and_then(Value::as_object).and_then(|b|b.get(field)).and_then(Value::as_f64).filter(|v|v.is_finite()).ok_or("invalid bound base")?;
@@ -168,7 +197,7 @@ pub fn preview(revision:u64,current:&crate::project_inspect::Inspection,draft:&c
         let original=object("x",2.,"mouse.x");let mut o=original.clone();o["script"]="x = time".into();assert!(compile_empty_root(&o).is_err());
         let mut o=original.clone();o["parentId"]="parent".into();assert!(compile_empty_root(&o).is_err());
         let mut o=original.clone();o["baseBindings"]["y"]="mouse.y".into();assert!(compile_empty_root(&o).is_err());
-        let mut o=original.clone();o["baseBindings"]["x"]="mouse.x + 1".into();assert!(compile_empty_root(&o).is_err());
+        let mut o=original.clone();o["baseBindings"]["x"]="mouse.x + 1".into();assert!(compile_empty_root(&o).is_ok());
         let mut o=object("sizeX",0.,"mouse.x");assert!(compile_empty_root(&o).is_err());o["base"]["sizeX"]=1.into();assert!(compile_empty_root(&o).is_ok());
         assert_eq!(original,object("x",2.,"mouse.x"));
     }

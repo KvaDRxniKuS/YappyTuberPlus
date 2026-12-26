@@ -1003,16 +1003,18 @@ impl Rig {
         if object.base!=*before || object.script!=old_script || object.watch!=old_watch{return Err("stale or unsupported rig state".into());}
         let (param,base)=match field {"x"=>(Param::X,before.x),"y"=>(Param::Y,before.y),"rotation"=>(Param::Rotation,before.rotation),"sizeX"=>(Param::SizeX,before.size_x),"sizeY"=>(Param::SizeY,before.size_y),"skewX"=>(Param::SkewX,before.skew_x),"skewY"=>(Param::SkewY,before.skew_y),"opacity"=>(Param::Opacity,before.opacity),"layer"=>(Param::Layer,before.layer),_=>return Err("unsupported binding field".into())};
         if !base.is_finite() || base.abs()>1_000_000. || (matches!(field,"sizeX"|"sizeY"|"opacity") && base==0.) {return Err("unsupported binding target".into());}
-        // Only one identifier (verified global) or one dotted provider input;
-        // arbitrary expressions never enter the generated script.
-        let ident=|s:&str|{let mut b=s.bytes();b.next().is_some_and(|c|c.is_ascii_alphabetic()||c==b'_')&&b.all(|c|c.is_ascii_alphanumeric()||c==b'_')};
-        if source.len()>256{return Err("unsupported binding source".into());}
-        if let Some((provider,input))=source.split_once('.') {
-            if !ident(provider)||!ident(input)||(provider=="mouse"&&!matches!(input,"x"|"y")){return Err("unsupported binding source".into());}
-        } else {
-            if !ident(source) || matches!(source,"pi"|"e"|"time"|"dt"|"canvasWidth"|"canvasHeight"|"signal"|"parent"|"inherit"|"offset"|"width"|"height"|"text") || Param::parse(source).is_some() || Param::channel_of(source).is_some() {return Err("unsupported global binding name".into());}
-            let global=NodeKey::Global(source.to_owned());let local=NodeKey::Local(id.to_owned(),source.to_owned());
-            if (!self.expressions.contains_key(&global) && !self.persistent_globals.contains(source)) || self.expressions.contains_key(&local){return Err("missing or shadowed global binding source".into());}
+        // The whole expression is parsed before embedding it in a script; the
+        // project layer separately validates live providers and dependencies.
+        for dependency in crate::instances::binding_expression_references(source).map_err(str::to_owned)? {
+            if let Some((provider,input))=dependency.split_once('.') {
+                if provider=="mouse"&&!matches!(input,"x"|"y"){return Err("unsupported binding source".into());}
+            } else {
+                if matches!(dependency.as_str(),"pi"|"e"|"time"|"dt"|"canvasWidth"|"canvasHeight"|"width"|"height") || Param::parse(&dependency).is_some() {continue;}
+                let global=NodeKey::Global(dependency.clone());let local=NodeKey::Local(id.to_owned(),dependency.clone());
+                let local_exists=self.expressions.contains_key(&local);let global_exists=self.expressions.contains_key(&global)||self.persistent_globals.contains(&dependency);
+                if local_exists&&global_exists{return Err("shadowed binding variable".into());}
+                if !local_exists&&!global_exists{return Err("missing binding variable".into());}
+            }
         }
         if !self.compile_diagnostics.is_empty(){return Err("rig has compilation diagnostics".into());}
         let watch_name=format!("base_bound_{field}");let param_key=NodeKey::Param(id.to_owned(),param);let local_key=NodeKey::Local(id.to_owned(),watch_name.clone());

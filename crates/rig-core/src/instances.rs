@@ -599,7 +599,7 @@ mod tests {
     fn global_binding_rejects_missing_shadowed_and_arbitrary_sources(){
         let mut cfg=preset();cfg.globals="global_value = 20 + time".into();cfg.objects[0].script="y = time".into();cfg.objects[0].base.x=10.;let base=cfg.objects[0].base.clone();
         let mut live=Instances::new();let id=live.create(cfg.clone()).unwrap();live.play(id).unwrap();live.tick(id,0.,InputValues::default()).unwrap();
-        for bad in ["missing", "time", "x", "global_value + 1", "global_value; x = 99"] {let mut fork=live.fork(id).unwrap();assert!(fork.compare_and_add_input_binding(id,"o","x",&base,"y = time",bad).is_err(),"{bad}");}
+        for bad in ["missing", "global_value; x = 99"] {let mut fork=live.fork(id).unwrap();assert!(fork.compare_and_add_input_binding(id,"o","x",&base,"y = time",bad).is_err(),"{bad}");}
         let mut fork=live.fork(id).unwrap();fork.compare_and_add_input_binding(id,"o","x",&base,"y = time","global_value").unwrap();let frame=fork.tick(id,1.,InputValues::default()).unwrap().unwrap();assert!(frame.diagnostics.is_empty());assert_eq!(frame.objects["o"]["x"],11.);
         fork.compare_and_remove_input_binding(id,"o","x",&base,"y = time","global_value").unwrap();assert_eq!(fork.tick(id,2.,InputValues::default()).unwrap().unwrap().objects["o"]["x"],0.);
         cfg.objects[0].script="global_value = 99".into();let mut shadow=Instances::new();let sid=shadow.create(cfg).unwrap();assert!(shadow.compare_and_add_input_binding(sid,"o","x",&base,"global_value = 99","global_value").is_err());
@@ -717,4 +717,33 @@ mod tests {
         s.play(good).unwrap();assert!(s.tick(good,0.,input(0.)).unwrap().is_some());
         let next=s.create(preset()).unwrap();assert_ne!(good,next);
     }
+}
+
+/// Parse one scalar expression for a live inspector binding. It cannot inject
+/// statements or comments into a generated script. Timers use AST addresses,
+/// so they remain unsupported until their state can be relocated safely.
+pub fn binding_expression_references(source:&str)->Result<Vec<String>, &'static str>{
+    use crate::parser::Expr;
+    if source.is_empty() || source.len()>256 || !source.is_ascii() || source.contains(['\n','\r','\0']) || source.contains("//") || source.contains("/*") || source.contains("*/") {return Err("invalid binding expression");}
+    let expr=crate::parser::parse_expression(source).map_err(|_|"invalid binding expression")?;
+    fn walk(e:&Expr,refs:&mut Vec<String>)->Result<(),&'static str>{match e {
+        Expr::Number(n) if n.is_finite()=>Ok(()),Expr::Number(_)|Expr::Text(_)=>Err("unsupported binding literal"),
+        Expr::Name(name)=>{refs.push(name.clone());Ok(())},
+        Expr::Member{expr,name}=>if let Expr::Name(root)=expr.as_ref(){refs.push(format!("{root}.{name}"));Ok(())}else{Err("nested binding member unsupported")},
+        Expr::Unary{expr,..}=>walk(expr,refs),Expr::Binary{left,right,..}=>{walk(left,refs)?;walk(right,refs)},
+        Expr::Ternary{condition,yes,no}=>{walk(condition,refs)?;walk(yes,refs)?;walk(no,refs)},
+        Expr::Call{args,..}=>{for arg in args{walk(arg,refs)?;}Ok(())},
+        Expr::FieldCall{..}|Expr::In{..}=>Err("binding expression requires unsupported retained state"),
+    }}
+    let mut refs=Vec::new();walk(&expr,&mut refs)?;refs.sort();refs.dedup();Ok(refs)
+}
+
+#[cfg(test)] mod inspector_expression_tests {
+ use super::binding_expression_references as refs;
+ #[test] fn bounded_expression_parser_collects_dependencies_without_script_injection(){
+    assert_eq!(refs("mouse.x*200 + global_a").unwrap(),["global_a","mouse.x"]);
+    assert_eq!(refs("smooth(mouse.x, 100) + mouse.y").unwrap(),["mouse.x","mouse.y"]);
+    assert_eq!(refs("1 + 2").unwrap(),Vec::<String>::new());
+    for text in ["", "mouse.x\nx = 2", "mouse.x; x = 2", "mouse.x // comment", "mouse.x > 0 in 100", "foo..x", "\"text\""] {assert!(refs(text).is_err(),"{text:?}");}
+ }
 }

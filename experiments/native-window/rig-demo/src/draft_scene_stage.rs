@@ -35,6 +35,16 @@ impl StagedScene {
             .any(|m|m.get("type").and_then(|v|v.as_str())==Some("mouse") && m.get("name").and_then(|v|v.as_str())==Some(name) && m.get("enabled").and_then(|v|v.as_bool())==Some(true))
             .then_some(binding.source.as_str())
     }
+    /// Every mouse axis referenced by an added expression must have a live
+    /// host adapter, not just expressions that are a single source name.
+    pub fn added_mouse_axes(&self)->Vec<String>{
+        let Some(binding)=self.input_binding.as_ref().filter(|b|!b.remove) else{return Vec::new()};
+        rig_core::instances::binding_expression_references(&binding.source).unwrap_or_default().into_iter().filter(|source|{
+            if matches!(source.as_str(),"mouse.x"|"mouse.y"){return true;}
+            let Some((name,axis))=source.split_once('.') else{return false};if !matches!(axis,"x"|"y"){return false;}
+            self.inspection.raw().get("modules").and_then(|v|v.as_array()).into_iter().flatten().any(|m|m.get("type").and_then(|v|v.as_str())==Some("mouse")&&m.get("name").and_then(|v|v.as_str())==Some(name)&&m.get("enabled").and_then(|v|v.as_bool())==Some(true))
+        }).collect()
+    }
     /// Assemble geometry, ordering, masks and selection against one explicit
     /// speculative frame. The caller must supply a frame produced by a fork
     /// with these base changes, and separately guard all live input/state epochs.

@@ -12,7 +12,7 @@ fn displayed_base(o:&Value,key:&str)->String {
     if let Some(bindings)=o.get("baseBindings").filter(|v|!v.is_null()) {
         let Some(map)=bindings.as_object() else{return "—".into()};
         if let Some(value)=map.get(key).filter(|v|!v.is_null()) {
-            return value.as_str().filter(|s|s.len()<=4096&&source_name(s)).map(clean).filter(|s|!s.is_empty()).unwrap_or_else(||"—".into());
+            return value.as_str().filter(|s|s.len()<=256&&rig_core::instances::binding_expression_references(s).is_ok()).map(clean).filter(|s|!s.is_empty()).unwrap_or_else(||"—".into());
         }
     }
     o.get("base").and_then(|b|b.get(key)).and_then(Value::as_f64).filter(|n|n.is_finite()).map(|n|n.to_string()).filter(|s|s.len()<=100).unwrap_or_else(||"—".into())
@@ -97,7 +97,7 @@ pub(crate) fn canonical_bindings(value:Option<&Value>)->Result<serde_json::Map<S
     let map=value.as_object().ok_or("invalid base bindings")?;
     for (key,v) in map {
         if !["x","y","rotation","sizeX","sizeY","skewX","skewY","opacity","layer"].contains(&key.as_str()){return Err("unsupported base binding");}
-        let source=v.as_str().ok_or("invalid base binding")?;if !source_name(source){return Err("unsupported base binding");}
+        let source=v.as_str().ok_or("invalid base binding")?;if rig_core::instances::binding_expression_references(source).is_err(){return Err("unsupported base binding");}
     }
     Ok(map.clone())
 }
@@ -191,7 +191,7 @@ impl Draft {
     /// Staging may reject additional unsupported scenes/sources. This does not
     /// modify a live scene, history in the host, GPU resources or a project file.
     pub fn set_inspector_text(&mut self,id:&str,field:BindingField,text:&str)->Result<bool,&'static str>{
-        match parse_inspector_text(text)? {
+        match parse_inspector_text(text).or_else(|_|{let value=text.trim_matches(crate::parameter_search::js_space);rig_core::instances::binding_expression_references(value).map(|_|InspectorScalar::Source(value))})? {
             InspectorScalar::Number(value)=>self.set(id,field.into(),value),
             InspectorScalar::Source(source)=>self.set_binding(id,field,source),
         }
@@ -211,7 +211,7 @@ impl Draft {
         self.set_inspector_text_at_policy(id,field,text,now_ms,false)
     }
     fn set_inspector_text_at_policy(&mut self,id:&str,field:BindingField,text:&str,now_ms:u64,allow_merge:bool)->Result<(bool,bool),&'static str>{
-        let numeric=matches!(parse_inspector_text(text)?,InspectorScalar::Number(_));
+        let numeric=matches!(parse_inspector_text(text),Ok(InspectorScalar::Number(_)));
         let eligible=numeric && field!=BindingField::Layer;
         let coalesce=allow_merge && eligible && self.undo.last().and_then(|c|c.coalesce_at).is_some_and(|last|now_ms>=last && now_ms-last<700);
         let prior=self.undo.clone();let mut next=self.clone();
@@ -281,7 +281,7 @@ impl Draft {
     /// draft-only: live binding compilation and playback publication are not
     /// implemented. Unsupported existing data is preserved by rejecting it.
     pub fn set_binding(&mut self,id:&str,field:BindingField,source:&str)->Result<bool,&'static str>{
-        let source=source.trim();if !source_name(source){return Err("invalid binding source");}
+        let source=source.trim();rig_core::instances::binding_expression_references(source).map_err(|_|"invalid binding source")?;
         let target=object(&self.root,id).ok_or("missing object")?;
         let base=target.get("base").and_then(Value::as_object).ok_or("missing base")?;
         let value=base.get(field.key()).and_then(Value::as_f64).filter(|v|v.is_finite()).ok_or("invalid base")?;
@@ -379,7 +379,7 @@ impl Draft {
     assert_eq!(d.raw()["objects"][0]["base"]["sizeX"],1.);assert_eq!(d.raw()["objects"][0]["baseBindings"]["sizeX"],"mic.level");
     assert_eq!(d.raw()["objects"][0]["baseBindings"]["rotation"],"mouse.x");assert_eq!(d.raw()["objects"][1],p["objects"][1]);
     assert!(!d.set_binding("a",BindingField::SizeX,"mic.level").unwrap());let snapshot=d.raw().clone();
-    for invalid in ["", "1.0", "x + 1", "foo..bar", "мышь.x"] {assert!(d.set_binding("a",BindingField::X,invalid).is_err());assert_eq!(d.raw(),&snapshot);}
+    for invalid in ["", "foo..bar", "мышь.x"] {assert!(d.set_binding("a",BindingField::X,invalid).is_err());assert_eq!(d.raw(),&snapshot);}
     assert!(d.set_binding("a",BindingField::Opacity,"auto.alpha").unwrap());assert_eq!(d.raw()["objects"][0]["base"]["opacity"],1.);
     assert!(d.undo().unwrap());assert_eq!(d.raw(),&snapshot);assert!(d.undo().unwrap());assert_eq!(d.raw(),&p);assert!(d.redo().unwrap());assert_eq!(d.raw(),&snapshot);
     assert!(d.set("a",Field::SizeX,2.).unwrap());assert!(d.raw()["objects"][0]["baseBindings"].get("sizeX").is_none());assert!(d.undo().unwrap());assert_eq!(d.raw(),&snapshot);
@@ -397,7 +397,7 @@ impl Draft {
     assert!(d.set_inspector_text("a",BindingField::X," 2,5 ").unwrap());assert_eq!(d.raw()["objects"][0]["base"]["x"],2.5);
     assert!(d.set_inspector_text("a",BindingField::Opacity,"2").unwrap());assert_eq!(d.raw()["objects"][0]["base"]["opacity"],1.);
     assert!(d.set_inspector_text("a",BindingField::Y," mouse.y ").unwrap());assert_eq!(d.raw()["objects"][0]["baseBindings"]["y"],"mouse.y");
-    let snapshot=d.raw().clone();let checkpoint=d.checkpoint();for bad in ["", "1 + 2", "0xzz"]{assert!(d.set_inspector_text("a",BindingField::Y,bad).is_err());assert_eq!(d.raw(),&snapshot);assert!(checkpoint.is_current(&d));}
+    let snapshot=d.raw().clone();let checkpoint=d.checkpoint();for bad in ["", "0xzz", "mouse.x +"]{assert!(d.set_inspector_text("a",BindingField::Y,bad).is_err());assert_eq!(d.raw(),&snapshot);assert!(checkpoint.is_current(&d));}
     assert!(d.undo().unwrap());assert!(d.raw()["objects"][0].get("baseBindings").is_none());assert!(d.redo().unwrap());assert_eq!(d.raw(),&snapshot);
  }
  #[test] fn numeric_skew_and_opacity_match_inspector_clamping_and_do_not_move_children(){
