@@ -516,6 +516,15 @@ mod tests {
         assert!(compile_binding_script("x = time","x","mouse.x",1.,false).is_err());assert!(compile_binding_script("x = smooth(mouse.x, 100)","x","mouse.x",1.,false).is_err());
     }
     #[test]
+    fn global_binding_rejects_missing_shadowed_and_arbitrary_sources(){
+        let mut cfg=preset();cfg.globals="global_value = 20 + time".into();cfg.objects[0].script="y = time".into();cfg.objects[0].base.x=10.;let base=cfg.objects[0].base.clone();
+        let mut live=Instances::new();let id=live.create(cfg.clone()).unwrap();live.play(id).unwrap();live.tick(id,0.,InputValues::default()).unwrap();
+        for bad in ["missing", "time", "x", "global_value + 1", "global_value; x = 99"] {let mut fork=live.fork(id).unwrap();assert!(fork.compare_and_add_input_binding(id,"o","x",&base,"y = time",bad).is_err(),"{bad}");}
+        let mut fork=live.fork(id).unwrap();fork.compare_and_add_input_binding(id,"o","x",&base,"y = time","global_value").unwrap();let frame=fork.tick(id,1.,InputValues::default()).unwrap().unwrap();assert!(frame.diagnostics.is_empty());assert_eq!(frame.objects["o"]["x"],11.);
+        fork.compare_and_remove_input_binding(id,"o","x",&base,"y = time","global_value").unwrap();assert_eq!(fork.tick(id,2.,InputValues::default()).unwrap().unwrap().objects["o"]["x"],0.);
+        cfg.objects[0].script="global_value = 99".into();let mut shadow=Instances::new();let sid=shadow.create(cfg).unwrap();assert!(shadow.compare_and_add_input_binding(sid,"o","x",&base,"global_value = 99","global_value").is_err());
+    }
+    #[test]
     fn input_binding_preserves_timed_event_in_same_object(){
         let script="event speak() { mic.talking > 0.5 in 300 }\non speak {\n y = 7\n}";
         let mut cfg=preset();cfg.objects[0].script=script.into();cfg.objects[0].base.x=10.;let base=cfg.objects[0].base.clone();
