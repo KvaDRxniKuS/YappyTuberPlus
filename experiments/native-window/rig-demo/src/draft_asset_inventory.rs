@@ -90,3 +90,56 @@ pub fn inventory(project:&Value,index:Option<&[u8]>)->Result<AssetInventory,Inve
     for reference in ["asset:","asset:abc\n"] {assert_eq!(inventory(&serde_json::json!({"x":reference}),None),Err(InventoryError::InvalidReference));}
  }
 }
+
+const MAX_BUNDLE_BYTES:usize=256*1024*1024;
+/// Owned, isolated bytes of every *indexed* entry, including entries not
+/// referenced by the JSON. This cannot represent unindexed sidecar files and
+/// does not prove the caller supplied a complete or current filesystem view.
+pub struct IndexedAssetBundle {index:Vec<u8>,files:Vec<(String,Vec<u8>)>}
+impl IndexedAssetBundle {
+    pub fn index(&self)->&[u8]{&self.index}
+    pub fn files(&self)->&[(String,Vec<u8>)]{&self.files}
+}
+#[derive(Debug,PartialEq,Eq)]
+pub enum BundleError {Inventory(InventoryError),MissingReferences,DuplicateFile,UnexpectedFile,MissingFile,WrongSize,TooLarge}
+/// Snapshot caller-supplied bytes with bounded memory and exact index bytes.
+/// No implicit deletion or exclusion of indexed-but-unreferenced assets.
+/// It is not an authorisation to write, and cannot detect missing *unindexed*
+/// files, symlinks, races, changed content at the same size, or stale inputs.
+pub fn bundle(project:&Value,index:&[u8],files:&[(&str,&[u8])])->Result<IndexedAssetBundle,BundleError>{
+    let audit=inventory(project,Some(index)).map_err(BundleError::Inventory)?;
+    if !audit.missing_ids.is_empty(){return Err(BundleError::MissingReferences);}
+    if files.len()>MAX_ENTRIES{return Err(BundleError::TooLarge);}
+    let mut provided=BTreeMap::new();let mut total=index.len();
+    for &(name,bytes) in files {
+        total=total.checked_add(bytes.len()).filter(|n|*n<=MAX_BUNDLE_BYTES).ok_or(BundleError::TooLarge)?;
+        if provided.insert(name,bytes).is_some(){return Err(BundleError::DuplicateFile);}
+    }
+    let expected:BTreeSet<&str>=audit.indexed.iter().map(|entry|entry.file.as_str()).collect();
+    if provided.keys().any(|name|!expected.contains(name)){return Err(BundleError::UnexpectedFile);}
+    let mut copied=Vec::with_capacity(audit.indexed.len());
+    for entry in &audit.indexed {
+        let bytes=provided.get(entry.file.as_str()).ok_or(BundleError::MissingFile)?;
+        if u64::try_from(bytes.len()).ok()!=Some(entry.size){return Err(BundleError::WrongSize);}
+        copied.push((entry.file.clone(),bytes.to_vec()));
+    }
+    Ok(IndexedAssetBundle{index:index.to_vec(),files:copied})
+}
+
+#[cfg(test)] mod bundle_tests {
+ use super::*;
+ fn index()->Vec<u8>{serde_json::to_vec(&serde_json::json!({"version":1,"future":{"keep":true},"assets":[{"id":"used","file":"a.png","name":"a","mime":"image/png","size":3},{"id":"unused","file":"b.png","name":"b","mime":"image/png","size":2}]})).unwrap()}
+ #[test] fn owns_every_indexed_file_and_exact_index_without_touching_inputs(){
+    let project=serde_json::json!({"objects":[{"image":"asset:used"}]});let mut index=index();let original=index.clone();let(mut a,mut b)=(b"abc".to_vec(),b"de".to_vec());
+    let result=bundle(&project,&index,&[("a.png",&a),("b.png",&b)]).unwrap();index[0]=b' ';a[0]=0;b[0]=0;
+    assert_eq!(result.index(),original);assert_eq!(result.files(),&[("b.png".into(),b"de".to_vec()),("a.png".into(),b"abc".to_vec())]);
+ }
+ #[test] fn fails_closed_for_missing_mismatched_duplicate_or_extra_files(){
+    let project=serde_json::json!({"objects":[{"image":"asset:used"}]});let index=index();
+    assert!(matches!(bundle(&project,&index,&[("a.png",b"abc")]),Err(BundleError::MissingFile)));
+    assert!(matches!(bundle(&project,&index,&[("a.png",b"ab"),("b.png",b"de")]),Err(BundleError::WrongSize)));
+    assert!(matches!(bundle(&project,&index,&[("a.png",b"abc"),("a.png",b"abc"),("b.png",b"de")]),Err(BundleError::DuplicateFile)));
+    assert!(matches!(bundle(&project,&index,&[("A.png",b"abc"),("b.png",b"de")]),Err(BundleError::UnexpectedFile)));
+    let missing=serde_json::json!({"objects":[{"image":"asset:missing"}]});assert!(matches!(bundle(&missing,&index,&[("a.png",b"abc"),("b.png",b"de")]),Err(BundleError::MissingReferences)));
+ }
+}

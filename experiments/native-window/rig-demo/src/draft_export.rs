@@ -21,6 +21,12 @@ impl PreparedDraftCopy {
         let value:Value=serde_json::from_slice(&self.bytes).map_err(|_|crate::draft_asset_inventory::InventoryError::InvalidIndex)?;
         crate::draft_asset_inventory::inventory(&value,index)
     }
+    /// Snapshot indexed asset bytes in memory only. See `bundle` limitations;
+    /// neither the source directory nor candidate freshness is checked here.
+    pub fn indexed_asset_bundle(&self,index:&[u8],files:&[(&str,&[u8])])->Result<crate::draft_asset_inventory::IndexedAssetBundle,crate::draft_asset_inventory::BundleError>{
+        let value:Value=serde_json::from_slice(&self.bytes).map_err(|_|crate::draft_asset_inventory::BundleError::Inventory(crate::draft_asset_inventory::InventoryError::InvalidIndex))?;
+        crate::draft_asset_inventory::bundle(&value,index,files)
+    }
     /// A project revision and history identity are both required: identical
     /// JSON after an undo/redo is still a different editing history.
     pub fn is_current(&self,original:&Inspection,draft:&Draft,revision:u64)->bool {
@@ -111,6 +117,9 @@ pub fn prepare(original:&Inspection,draft:&Draft,revision:u64)->Result<PreparedD
     let (original,mut draft)=fixture();draft.set("a",Field::X,12.).unwrap();draft.set("a",Field::Layer,3.).unwrap();draft.set_binding("a",BindingField::Y,"mouse.x").unwrap();
     let candidate=prepare(&original,&draft,9).unwrap();assert!(candidate.is_current(&original,&draft,9));assert!(!candidate.is_current(&original,&draft,10));
     let inventory=candidate.asset_inventory(None).unwrap();assert_eq!(inventory.missing_ids,["keep"]);
+    let index=serde_json::to_vec(&serde_json::json!({"version":1,"assets":[{"id":"keep","file":"keep.png","name":"keep","mime":"image/png","size":3}]})).unwrap();
+    let bundle=candidate.indexed_asset_bundle(&index,&[("keep.png",b"png")]).unwrap();assert_eq!(bundle.index(),&index);assert_eq!(bundle.files()[0].1,b"png");
+    assert!(candidate.indexed_asset_bundle(&index,&[]).is_err());
     let decoded:Value=serde_json::from_slice(candidate.bytes()).unwrap();assert_eq!(decoded,*draft.raw());assert_eq!(decoded["objects"][0]["image"],"asset:keep");assert_eq!(decoded["future"],original.raw()["future"]);assert_eq!(original.raw()["objects"][0]["base"]["x"],0);
     draft.undo().unwrap();draft.redo().unwrap();assert_eq!(decoded,*draft.raw());assert!(!candidate.is_current(&original,&draft,9));
  }
