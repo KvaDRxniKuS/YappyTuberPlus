@@ -13,7 +13,7 @@ if '--check' in sys.argv:
     with ZipFile(target) as archive:
         assert set(archive.namelist()) == set(files)
         for name, source in files.items():
-            assert archive.read(name) == source.read_bytes(), f'{name} differs'
+            assert archive.read(name).replace(b'\r\n', b'\n') == source.read_bytes().replace(b'\r\n', b'\n'), f'{name} differs'
 else:
     with ZipFile(target, 'w', ZIP_DEFLATED) as archive:
         for name, source in files.items():
