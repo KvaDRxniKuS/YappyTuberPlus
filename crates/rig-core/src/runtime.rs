@@ -2121,10 +2121,16 @@ impl Rig {
                         if let Some(param) = Param::parse(name) {
                             Value::Number(self.eval_node(&NodeKey::Param(id, param)))
                         } else {
-                            self.error_value(format!(
-                                "у объекта нет числового параметра '{}'",
-                                name
-                            ))
+                            // A qualified object-local name denotes that object's
+                            // compiled local, not a global or the caller's local.
+                            // Resolve through eval_node so dependencies, cycles,
+                            // caching and runtime diagnostics behave normally.
+                            let local=NodeKey::Local(id.clone(),name.to_string());
+                            if self.expressions.contains_key(&local) {
+                                Value::Number(self.eval_node(&local))
+                            } else {
+                                self.error_value(format!("у объекта '{}' нет числового параметра или переменной '{}'",id,name))
+                            }
                         }
                     }
                     Value::Signals => {
@@ -4993,6 +4999,17 @@ mod tests {
         assert_eq!(lost.objects["o"]["x"], 10.0);
     }
 
+    #[test]
+    fn qualified_local_variable_is_resolved_on_its_owner(){
+        let owner=object("0000s_0002",None,"eye_target = mouse.x * 2");let other=object("b",None,"eye_target = 99\ny = 0000s_0002.eye_target + 1");
+        let mut rig=Rig::new(preset(vec![owner,other],"")).unwrap();let frame=tick_with(&mut rig,0.,&[("mouse.x",3.)]);
+        assert_eq!(frame.objects["b"]["y"],7.);assert!(frame.diagnostics.is_empty(),"{:?}",frame.diagnostics);
+        let frame=tick_with(&mut rig,0.1,&[("mouse.x",4.)]);assert_eq!(frame.objects["b"]["y"],9.);
+        let mut missing=Rig::new(preset(vec![object("a",None,"other = 2"),object("b",None,"y = a.missing")],"")).unwrap();
+        assert!(!tick(&mut missing,0.).diagnostics.is_empty());
+        let mut cycle=Rig::new(preset(vec![object("a",None,"v = b.w"),object("b",None,"w = a.v\ny = w")],"")).unwrap();
+        assert!(!tick(&mut cycle,0.).diagnostics.is_empty());
+    }
     #[test]
     fn local_variable_is_invisible_outside_its_object() {
         // Своя переменная не вытекает ни в чужой объект, ни в глобальный скрипт:

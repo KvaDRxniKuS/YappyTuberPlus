@@ -28,8 +28,19 @@ pub(crate) fn validate_expression_sources(raw:&Value,object:&serde_json::Map<Str
     let objects=raw.get("objects").and_then(Value::as_array).ok_or("missing objects")?;
     for dependency in refs {
         if let Some((provider,_))=dependency.split_once('.') {
+            let named_objects:Vec<_>=objects.iter().filter(|v|v.get("id").and_then(Value::as_str)==Some(provider)).collect();
+            if !named_objects.is_empty(){
+                if named_objects.len()!=1 || raw.get("modules").and_then(Value::as_array).into_iter().flatten().any(|m|m.get("enabled").and_then(Value::as_bool)==Some(true)&&m.get("name").and_then(Value::as_str)==Some(provider)){return Err("ambiguous object or module source".into());}
+                let member=dependency.strip_prefix(provider).and_then(|s|s.strip_prefix('.')).ok_or("invalid object source")?;
+                if member.contains('.') {return Err("nested object source unsupported".into());}
+                let script=named_objects[0].get("script").and_then(Value::as_str).ok_or("missing source object script")?;
+                if !crate::inspector_catalog::local_names(script).map_err(str::to_owned)?.iter().any(|name|name==member){return Err(format!("object variable unavailable: {dependency}"));}
+                let local=crate::inspector_catalog::local_names(object.get("script").and_then(Value::as_str).ok_or("missing object script")?).map_err(str::to_owned)?;
+                let global=crate::inspector_catalog::local_names(raw.get("globals").and_then(Value::as_str).unwrap_or("")).map_err(str::to_owned)?;
+                if local.iter().chain(global.iter()).any(|name|name==provider)||matches!(provider,"time"|"dt"|"state"|"parent"|"inherit"|"pi"|"e"|"x"|"y"|"rotation"|"sizeX"|"sizeY"|"skewX"|"skewY"|"opacity"|"layer"|"width"|"height"|"canvasWidth"|"canvasHeight") {return Err(format!("object source name is shadowed: {provider}"));}
+                continue;
+            }
             if allow_implicit_mouse && matches!(dependency.as_str(),"mouse.x"|"mouse.y") {continue;}
-            if objects.iter().any(|v|v.get("id").and_then(Value::as_str)==Some(provider)){return Err("input source conflicts with object".into());}
             let modules:Vec<_>=raw.get("modules").and_then(Value::as_array).into_iter().flatten().filter(|m|m.get("enabled").and_then(Value::as_bool)==Some(true)&&m.get("name").and_then(Value::as_str)==Some(provider)).collect();
             if modules.len()!=1{return Err("unavailable or ambiguous input provider".into());}
             let provides=match modules[0].get("type").and_then(Value::as_str){
@@ -134,6 +145,15 @@ pub fn preview(revision:u64,current:&crate::project_inspect::Inspection,draft:&c
         let preset:RigPreset=serde_json::from_value(serde_json::json!({"objects":[raw]})).unwrap();let mut instances=Instances::new();let id=instances.create(preset).unwrap();instances.play(id).unwrap();
         let mut inputs=InputValues::default();inputs.values.insert("mouse.x".into(),input);let frame=instances.tick(id,0.,inputs).unwrap().unwrap();assert!(frame.diagnostics.is_empty(),"{:?}",frame.diagnostics);
         (frame.objects["o"][field],frame.vars["o"][&compiled.watch])
+    }
+    #[test] fn qualified_local_sources_require_unique_unshadowed_objects(){
+        let mut raw=serde_json::json!({"objects":[{"id":"leader","script":"sway = 2"},{"id":"follower","script":""}],"globals":"","modules":[]});
+        let valid=|p:&Value,src:&str|validate_expression_sources(p,p["objects"][1].as_object().unwrap(),src,false).is_ok();
+        assert!(valid(&raw,"leader.sway * 2"));assert!(!valid(&raw,"leader.missing"));assert!(!valid(&raw,"leader.sway.x"));
+        raw["globals"]="leader = 3".into();assert!(!valid(&raw,"leader.sway"));raw["globals"]="".into();
+        raw["objects"][1]["script"]="leader = 1".into();assert!(!valid(&raw,"leader.sway"));raw["objects"][1]["script"]="".into();
+        raw["modules"]=serde_json::json!([{"type":"manual","name":"leader","enabled":true}]);assert!(!valid(&raw,"leader.sway"));
+        raw["modules"]=serde_json::json!([]);let duplicate=raw["objects"][0].clone();raw["objects"].as_array_mut().unwrap().push(duplicate);assert!(!valid(&raw,"leader.sway"));
     }
     #[test] fn matches_webview_compiler_reference_cases(){
         let cases:Vec<Value>=serde_json::from_str(include_str!("../tests/fixtures/base_binding_reference.json")).unwrap();assert_eq!(cases.len(),33);

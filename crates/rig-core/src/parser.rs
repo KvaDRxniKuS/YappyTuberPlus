@@ -261,6 +261,17 @@ fn lex(source: &str) -> Result<Vec<Token>, String> {
                 TokenKind::Dot
             }
             '0'..='9' => {
+                // Generated project object IDs can start with digits (for
+                // example 0000s_0002). Recognize them only as the root of a
+                // qualified member; ordinary numeric and exponent literals
+                // retain their existing meaning.
+                let mut end=i;while end<chars.len()&&(chars[end].is_ascii_alphanumeric()||chars[end]=='_'){end+=1;}
+                if end<chars.len()&&chars[end]=='.' {
+                    let ident:String=chars[start..end].iter().collect();
+                    if ident.parse::<f64>().is_err() {
+                        tokens.push(Token{kind:TokenKind::Ident(ident),position:start});i=end;continue;
+                    }
+                }
                 i += 1;
                 while i < chars.len() && chars[i].is_ascii_digit() {
                     i += 1;
