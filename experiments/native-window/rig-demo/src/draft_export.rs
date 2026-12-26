@@ -15,6 +15,12 @@ pub struct PreparedDraftCopy {
 impl PreparedDraftCopy {
     /// Bytes are an isolated candidate, not permission to write them to disk.
     pub fn bytes(&self)->&[u8]{&self.bytes}
+    /// Audit only the candidate JSON and caller-supplied index bytes. The
+    /// caller must separately verify freshness and actual sidecar contents.
+    pub fn asset_inventory(&self,index:Option<&[u8]>)->Result<crate::draft_asset_inventory::AssetInventory,crate::draft_asset_inventory::InventoryError>{
+        let value:Value=serde_json::from_slice(&self.bytes).map_err(|_|crate::draft_asset_inventory::InventoryError::InvalidIndex)?;
+        crate::draft_asset_inventory::inventory(&value,index)
+    }
     /// A project revision and history identity are both required: identical
     /// JSON after an undo/redo is still a different editing history.
     pub fn is_current(&self,original:&Inspection,draft:&Draft,revision:u64)->bool {
@@ -104,6 +110,7 @@ pub fn prepare(original:&Inspection,draft:&Draft,revision:u64)->Result<PreparedD
  #[test] fn prepares_only_an_isolated_exact_candidate_and_guards_history(){
     let (original,mut draft)=fixture();draft.set("a",Field::X,12.).unwrap();draft.set("a",Field::Layer,3.).unwrap();draft.set_binding("a",BindingField::Y,"mouse.x").unwrap();
     let candidate=prepare(&original,&draft,9).unwrap();assert!(candidate.is_current(&original,&draft,9));assert!(!candidate.is_current(&original,&draft,10));
+    let inventory=candidate.asset_inventory(None).unwrap();assert_eq!(inventory.missing_ids,["keep"]);
     let decoded:Value=serde_json::from_slice(candidate.bytes()).unwrap();assert_eq!(decoded,*draft.raw());assert_eq!(decoded["objects"][0]["image"],"asset:keep");assert_eq!(decoded["future"],original.raw()["future"]);assert_eq!(original.raw()["objects"][0]["base"]["x"],0);
     draft.undo().unwrap();draft.redo().unwrap();assert_eq!(decoded,*draft.raw());assert!(!candidate.is_current(&original,&draft,9));
  }
