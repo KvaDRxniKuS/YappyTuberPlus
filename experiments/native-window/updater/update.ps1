@@ -185,7 +185,7 @@ try {
     if (Test-Path -LiteralPath $newDir) {
         $installedHash=Join-Path $newDir '.archive-sha256'
         if (!(Test-Path -LiteralPath $installedHash -PathType Leaf) -or [IO.File]::ReadAllText($installedHash) -cne $actual) { Fail 'Version directory already exists but is not this verified package.' }
-        foreach ($required in @('ui-surface.exe','SDL2.dll','SDL2_ttf.dll','wgpu_native.dll')) { if (!(Test-Path -LiteralPath (Join-Path $newDir $required) -PathType Leaf)) { Fail "Existing version is incomplete: $required" } }
+        foreach ($required in @('ui-surface.exe','native-test-manager.exe','SDL2.dll','SDL2_ttf.dll','wgpu_native.dll')) { if (!(Test-Path -LiteralPath (Join-Path $newDir $required) -PathType Leaf)) { Fail "Existing version is incomplete: $required" } }
     } else {
         $unpacked=Join-Path $stage 'package';[IO.Directory]::CreateDirectory($unpacked) | Out-Null
         Install-Archive $archive $unpacked
@@ -200,7 +200,7 @@ try {
     Write-Host "Installed: $tag"
     Write-Host 'Existing projects, CSV files and previous prototype versions were not modified.'
     Write-Host 'This is unsigned experimental software. Hash verification is not a malware scan.'
-    Write-Host 'Use START-NATIVE-TEST.bat. Do not bypass antivirus or SmartScreen warnings.'
+    Write-Host 'Do not bypass antivirus or SmartScreen warnings.'
     exit 0
 } catch {
     Write-Host (Describe-UpdateError $phase $_)

@@ -169,6 +169,9 @@ jobs:
           & experiments/native-window/updater/test_gpu_scope_bat.ps1 -Fault
           & experiments/native-window/test_inspector_layers_bat.ps1
           & experiments/native-window/updater/test_inspector_launch_bat.ps1
+          & experiments/native-window/bootstrap/test_bootstrap.ps1
+          python experiments/native-window/bootstrap/make_starter.py --check
+          if ($LASTEXITCODE -ne 0) { throw 'Starter ZIP is out of date' }
           # This offscreen test requires an available adapter and is not run on the hosted runner.
           & cl.exe /nologo /std:c11 /O2 experiments/native-window/test_host_stage_slot.c /Fe:out/test-host-stage-slot.exe /Fo:out/test_host_stage_slot.obj
           if ($LASTEXITCODE -ne 0) {throw 'stage token test compilation failed'}
