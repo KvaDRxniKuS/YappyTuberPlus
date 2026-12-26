@@ -1013,7 +1013,7 @@ impl Rig {
                 if !member.contains('.') && self.object_indices.contains_key(owner) {
                     let local=NodeKey::Local(id.to_owned(),owner.to_string());let global=NodeKey::Global(owner.to_string());
                     if matches!(owner,"pi"|"e"|"time"|"dt"|"canvasWidth"|"canvasHeight"|"width"|"height"|"signal"|"state"|"parent"|"inherit"|"offset"|"text") || Param::parse(owner).is_some()||Param::channel_of(owner).is_some()||self.expressions.contains_key(&local)||self.expressions.contains_key(&global)||self.persistent_globals.contains(owner)||self.preset.constants.contains_key(owner){return Err("object source is shadowed".into());}
-                    if !self.expressions.contains_key(&NodeKey::Local(owner.to_owned(),member.to_owned())){return Err("missing object-local variable".into());}
+                    if Param::parse(member).is_none() && !self.expressions.contains_key(&NodeKey::Local(owner.to_owned(),member.to_owned())){return Err("missing object-local variable or numeric parameter".into());}
                 }
                 // The project bridge validates live providers and ambiguity.
             } else {

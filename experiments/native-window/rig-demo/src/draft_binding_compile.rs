@@ -28,13 +28,21 @@ pub(crate) fn validate_expression_sources(raw:&Value,object:&serde_json::Map<Str
     let objects=raw.get("objects").and_then(Value::as_array).ok_or("missing objects")?;
     for dependency in refs {
         if let Some((provider,_))=dependency.split_once('.') {
+            if provider=="state" && !raw.get("modules").and_then(Value::as_array).into_iter().flatten().any(|m|m.get("enabled").and_then(Value::as_bool)==Some(true)&&m.get("name").and_then(Value::as_str)==Some("state")) {
+                if objects.iter().any(|v|v.get("id").and_then(Value::as_str)==Some("state")){return Err("ambiguous state source".into());}
+                let member=dependency.strip_prefix("state.").ok_or("invalid state source")?;if member.contains('.') {return Err("nested state source unsupported".into());}
+                let local=crate::inspector_catalog::local_names(object.get("script").and_then(Value::as_str).ok_or("missing object script")?).map_err(str::to_owned)?;
+                let global=crate::inspector_catalog::local_names(raw.get("globals").and_then(Value::as_str).unwrap_or("")).map_err(str::to_owned)?;
+                if !rig_core::instances::binding_object_parameter(member)&&!local.iter().chain(global.iter()).any(|name|name==member){return Err(format!("previous-frame variable unavailable: {dependency}"));}
+                continue;
+            }
             let named_objects:Vec<_>=objects.iter().filter(|v|v.get("id").and_then(Value::as_str)==Some(provider)).collect();
             if !named_objects.is_empty(){
                 if named_objects.len()!=1 || raw.get("modules").and_then(Value::as_array).into_iter().flatten().any(|m|m.get("enabled").and_then(Value::as_bool)==Some(true)&&m.get("name").and_then(Value::as_str)==Some(provider)){return Err("ambiguous object or module source".into());}
                 let member=dependency.strip_prefix(provider).and_then(|s|s.strip_prefix('.')).ok_or("invalid object source")?;
                 if member.contains('.') {return Err("nested object source unsupported".into());}
                 let script=named_objects[0].get("script").and_then(Value::as_str).ok_or("missing source object script")?;
-                if !crate::inspector_catalog::local_names(script).map_err(str::to_owned)?.iter().any(|name|name==member){return Err(format!("object variable unavailable: {dependency}"));}
+                if !rig_core::instances::binding_object_parameter(member) && !crate::inspector_catalog::local_names(script).map_err(str::to_owned)?.iter().any(|name|name==member){return Err(format!("object variable unavailable: {dependency}"));}
                 let local=crate::inspector_catalog::local_names(object.get("script").and_then(Value::as_str).ok_or("missing object script")?).map_err(str::to_owned)?;
                 let global=crate::inspector_catalog::local_names(raw.get("globals").and_then(Value::as_str).unwrap_or("")).map_err(str::to_owned)?;
                 if local.iter().chain(global.iter()).any(|name|name==provider)||matches!(provider,"time"|"dt"|"state"|"signal"|"offset"|"text"|"parent"|"inherit"|"pi"|"e"|"x"|"y"|"rotation"|"sizeX"|"sizeY"|"skewX"|"skewY"|"opacity"|"layer"|"width"|"height"|"canvasWidth"|"canvasHeight") {return Err(format!("object source name is shadowed: {provider}"));}
@@ -154,6 +162,13 @@ pub fn preview(revision:u64,current:&crate::project_inspect::Inspection,draft:&c
         raw["objects"][1]["script"]="leader = 1".into();assert!(!valid(&raw,"leader.sway"));raw["objects"][1]["script"]="".into();
         raw["modules"]=serde_json::json!([{"type":"manual","name":"leader","enabled":true}]);assert!(!valid(&raw,"leader.sway"));
         raw["modules"]=serde_json::json!([]);let duplicate=raw["objects"][0].clone();raw["objects"].as_array_mut().unwrap().push(duplicate);assert!(!valid(&raw,"leader.sway"));
+    }
+    #[test] fn previous_frame_and_object_parameters_use_runtime_names(){
+        let mut raw=serde_json::json!({"objects":[{"id":"leader","script":"sway = 2"},{"id":"follower","script":"own = 1"}],"globals":"global = 3","modules":[]});
+        let valid=|p:&Value,src:&str|validate_expression_sources(p,p["objects"][1].as_object().unwrap(),src,false).is_ok();
+        for source in ["state.x","state.own","state.global","leader.rotation","leader.size_x","leader.sway"] {assert!(valid(&raw,source),"{source}");}
+        for source in ["state.missing","state.own.x","leader.missing"] {assert!(!valid(&raw,source),"{source}");}
+        raw["modules"]=serde_json::json!([{"type":"manual","name":"state","enabled":true,"config":{"mode":"number"}}]);assert!(valid(&raw,"state.value"));assert!(!valid(&raw,"state.x"));
     }
     #[test] fn matches_webview_compiler_reference_cases(){
         let cases:Vec<Value>=serde_json::from_str(include_str!("../tests/fixtures/base_binding_reference.json")).unwrap();assert_eq!(cases.len(),33);

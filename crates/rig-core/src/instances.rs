@@ -738,6 +738,11 @@ mod tests {
 /// Parse one scalar expression for a live inspector binding. It cannot inject
 /// statements or comments into a generated script. Timers use AST addresses,
 /// so they remain unsupported until their state can be relocated safely.
+/// Numeric fields the actual runtime recognizes on an object or `state`.
+/// This is queried by the experimental bridge instead of maintaining a second
+/// list of parameter names and aliases in the UI layer.
+pub fn binding_object_parameter(name:&str)->bool {crate::model::Param::parse(name).is_some()}
+
 pub fn binding_expression_references(source:&str)->Result<Vec<String>, &'static str>{
     use crate::parser::Expr;
     if source.is_empty() || source.len()>256 || !source.is_ascii() || source.contains(['\n','\r','\0']) || source.contains("//") || source.contains("/*") || source.contains("*/") {return Err("invalid binding expression");}

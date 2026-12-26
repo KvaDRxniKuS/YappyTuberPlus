@@ -100,14 +100,7 @@ jobs:
             Write-Output ('::error title=Rig core tests::'+$tail.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'))
             throw 'rig core tests failed'
           }
-          $nativeCoreOutput = & cargo test -p rig-core --features native-inspector-extensions --target x86_64-pc-windows-msvc 2>&1 | Out-String
-          if ($LASTEXITCODE -ne 0) {
-            $failureStart=$nativeCoreOutput.IndexOf('failures:')
-            if ($failureStart -ge 0) {$tail=$nativeCoreOutput.Substring($failureStart)} else {$tail=$nativeCoreOutput.Substring([Math]::Max(0,$nativeCoreOutput.Length-3000))}
-            if ($tail.Length -gt 3000) {$tail=$tail.Substring(0,3000)}
-            Write-Output ('::error title=Native inspector core tests::'+$tail.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'))
-            throw 'native inspector core tests failed'
-          }
+          . experiments/native-window/test_native_inspector_core.ps1
           $rigTestOutput = & cargo test --manifest-path experiments/native-window/rig-demo/Cargo.toml --target x86_64-pc-windows-msvc 2>&1 | Out-String
           if ($LASTEXITCODE -ne 0) {
             $failureStart=$rigTestOutput.IndexOf('failures:')
