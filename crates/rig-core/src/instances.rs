@@ -32,13 +32,13 @@ struct Instance {
     mode: Mode,
     last_tick: Option<f64>,
     // Only bindings added through this narrow API can be removed safely.
-    input_binding_origins:HashMap<String,InputBindingOrigin>,
+    input_binding_origins:HashMap<String,Vec<InputBindingOrigin>>,
     // Rebase the clock and previous scalar inputs on the first tick after a
     // pause. Do not use reset_clock: it resets more than just elapsed time.
     rebase: bool,
 }
 
-#[derive(Clone)] struct InputBindingOrigin {field:String,source:String,base:BasePose,old_script:String,old_watch:Vec<String>,new_watch:Vec<String>,script:String,old_param_expr:Option<std::sync::Arc<crate::parser::Expr>>}
+#[derive(Clone)] struct InputBindingOrigin {field:String,source:String,base:BasePose,old_script:String,old_watch:Vec<String>,new_watch:Vec<String>,script:String,old_param_expr:Option<std::sync::Arc<crate::parser::Expr>>,param_expr:std::sync::Arc<crate::parser::Expr>,local_expr:std::sync::Arc<crate::parser::Expr>}
 
 /// Expected and desired bases for a compare-and-apply operation.
 #[derive(Clone,Debug,PartialEq)] pub struct BaseChange {pub id:String,pub before:BasePose,pub after:BasePose}
@@ -115,6 +115,25 @@ pub fn compile_binding_script(script:&str,field:&str,source:&str,base:f64,parent
     if !replaced{return Err("missing binding line");}lines.push(format!("{watch} = {source}"));Ok((lines.join("\n"),old))
 }
 
+// All intermediate changes are confined to the caller's cloned instance.
+fn add_binding_to_instance(item:&mut Instance,object_id:&str,field:&str,source:&str,expected:Option<&InputBindingOrigin>)->Result<(),Error>{
+    let index=item.preset.objects.iter().position(|o|o.id==object_id).ok_or_else(||Error::InvalidBaseUpdate("unknown object".into()))?;
+    let object=&item.preset.objects[index];let before=object.base.clone();let old_script=object.script.clone();let old_watch=object.watch.clone();
+    let prepared=item.rig.prepare_input_binding(object_id,field,&before,&old_script,source,&old_watch).map_err(Error::InvalidBaseUpdate)?;
+    if let Some(origin)=expected {if prepared.old_param_expr!=origin.old_param_expr || prepared.param_expr!=origin.param_expr || prepared.local_expr!=origin.local_expr {return Err(Error::InvalidBaseUpdate("binding reordering changes retained expression identity".into()));}}
+    let origin=InputBindingOrigin{field:field.into(),source:source.into(),base:before,old_script,old_watch,new_watch:prepared.watch.clone(),script:prepared.script.clone(),old_param_expr:prepared.old_param_expr.clone(),param_expr:prepared.param_expr.clone(),local_expr:prepared.local_expr.clone()};
+    let script=prepared.script.clone();let watch=prepared.watch.clone();item.rig.install_input_binding(prepared).map_err(Error::InvalidBaseUpdate)?;
+    item.preset.objects[index].script=script;item.preset.objects[index].watch=watch;item.input_binding_origins.entry(object_id.to_owned()).or_default().push(origin);Ok(())
+}
+fn remove_top_binding(item:&mut Instance,object_id:&str)->Result<InputBindingOrigin,Error>{
+    let index=item.preset.objects.iter().position(|o|o.id==object_id).ok_or_else(||Error::InvalidBaseUpdate("unknown object".into()))?;
+    let origin=item.input_binding_origins.get(object_id).and_then(|s|s.last()).cloned().ok_or_else(||Error::InvalidBaseUpdate("binding origin unavailable".into()))?;
+    let object=&item.preset.objects[index];if object.base!=origin.base || object.script!=origin.script || object.watch!=origin.new_watch{return Err(Error::StaleBaseUpdate(object_id.into()));}
+    let patch=item.rig.prepare_remove_input_binding(object_id,&origin.field,&origin.base,&origin.script,&origin.new_watch,&origin.old_script,&origin.old_watch,origin.old_param_expr.clone()).map_err(Error::InvalidBaseUpdate)?;
+    item.rig.install_remove_input_binding(patch);item.preset.objects[index].script=origin.old_script.clone();item.preset.objects[index].watch=origin.old_watch.clone();
+    let origins=item.input_binding_origins.get_mut(object_id).expect("prechecked origin");origins.pop();if origins.is_empty(){item.input_binding_origins.remove(object_id);}Ok(origin)
+}
+
 #[derive(Default)]
 pub struct Instances {
     next_id: u64,
@@ -168,16 +187,18 @@ impl Instances {
             let index=*indices.get(update.id.as_str()).ok_or_else(||Error::InvalidBaseUpdate("unknown object".into()))?;
             if !seen.insert(update.id.as_str()){return Err(Error::InvalidBaseUpdate("duplicate object".into()));}
             let b=&update.base;if [b.x,b.y,b.rotation,b.size_x,b.size_y,b.skew_x,b.skew_y,b.opacity,b.visible,b.layer].iter().any(|v|!v.is_finite()) {return Err(Error::InvalidBaseUpdate("nonfinite base".into()));}
-            if let Some(origin)=item.input_binding_origins.get(&update.id) {
+            if let Some(origins)=item.input_binding_origins.get(&update.id) {
                 let current=&item.preset.objects[index].base;
+                for origin in origins {
                 let bound_value=|base:&BasePose|match origin.field.as_str(){"x"=>base.x,"y"=>base.y,"rotation"=>base.rotation,"sizeX"=>base.size_x,"sizeY"=>base.size_y,"skewX"=>base.skew_x,"skewY"=>base.skew_y,"opacity"=>base.opacity,_=>f64::NAN};
                 if *current!=origin.base || bound_value(current)!=bound_value(b){return Err(Error::InvalidBaseUpdate("bound field update requires recompilation".into()));}
+                }
             }
             targets.push(index);
         }
         for (index,update) in targets.into_iter().zip(updates) {
             item.preset.objects[index].base=update.base.clone();
-            if let Some(origin)=item.input_binding_origins.get_mut(&update.id){origin.base=update.base.clone();}
+            if let Some(origins)=item.input_binding_origins.get_mut(&update.id){for origin in origins {origin.base=update.base.clone();}}
         }
         item.rig.update_base(updates);Ok(())
     }
@@ -218,28 +239,27 @@ impl Instances {
     /// an isolated fork; the caller must guard and stage scene, GPU, history,
     /// input queues and time separately. No project data or files are changed.
     pub fn compare_and_add_input_binding(&mut self,id:InstanceId,object_id:&str,field:&str,before:&BasePose,old_script:&str,source:&str)->Result<(),Error>{
-        let item=self.items.get_mut(&id).ok_or(Error::MissingInstance)?;
-        let index=item.preset.objects.iter().position(|o|o.id==object_id).ok_or_else(||Error::InvalidBaseUpdate("unknown object".into()))?;
-        let object=&item.preset.objects[index];if object.base!=*before || object.script!=old_script || item.input_binding_origins.contains_key(object_id){return Err(Error::StaleBaseUpdate(object_id.into()));}
-        let prepared=item.rig.prepare_input_binding(object_id,field,before,old_script,source,&object.watch).map_err(Error::InvalidBaseUpdate)?;
-        // Make all preset/origin copies and reserve the map before installing.
-        let origin=InputBindingOrigin{field:field.to_owned(),source:source.to_owned(),base:before.clone(),old_script:old_script.to_owned(),old_watch:object.watch.clone(),new_watch:prepared.watch.clone(),script:prepared.script.clone(),old_param_expr:prepared.old_param_expr.clone()};
-        let script=prepared.script.clone();let watch=prepared.watch.clone();let key=object_id.to_owned();
-        item.input_binding_origins.try_reserve(1).map_err(|_|Error::InvalidBaseUpdate("binding allocation failed".into()))?;
-        item.rig.install_input_binding(prepared).map_err(Error::InvalidBaseUpdate)?;
-        item.preset.objects[index].script=script;item.preset.objects[index].watch=watch;item.input_binding_origins.insert(key,origin);Ok(())
+        let original=self.items.get(&id).ok_or(Error::MissingInstance)?;
+        let mut candidate=original.clone();
+        let object=candidate.preset.objects.iter().find(|o|o.id==object_id).ok_or_else(||Error::InvalidBaseUpdate("unknown object".into()))?;
+        let origins=candidate.input_binding_origins.get(object_id);
+        let authored=origins.and_then(|s|s.first()).map(|o|o.old_script.as_str()).unwrap_or(&object.script);
+        if object.base!=*before || authored!=old_script || origins.is_some_and(|s|s.iter().any(|o|o.field==field)){return Err(Error::StaleBaseUpdate(object_id.into()));}
+        add_binding_to_instance(&mut candidate,object_id,field,source,None)?;
+        *self.items.get_mut(&id).ok_or(Error::MissingInstance)?=candidate;Ok(())
     }
-    /// Reverse only a binding added by compare_and_add_input_binding on this
-    /// instance/fork. Existing or externally compiled scripts have no origin
-    /// token and are refused; the original source and script must also match.
-    /// Rejected updates leave all live rig state untouched.
+    /// Restore one origin, temporarily removing and then re-applying later
+    /// bindings on an isolated clone. Unchanged expressions must remain exactly
+    /// equal including parser call IDs; otherwise the entire operation fails.
     pub fn compare_and_remove_input_binding(&mut self,id:InstanceId,object_id:&str,field:&str,before:&BasePose,old_script:&str,source:&str)->Result<(),Error>{
-        let item=self.items.get_mut(&id).ok_or(Error::MissingInstance)?;let index=item.preset.objects.iter().position(|o|o.id==object_id).ok_or_else(||Error::InvalidBaseUpdate("unknown object".into()))?;
-        let origin=item.input_binding_origins.get(object_id).cloned().ok_or_else(||Error::InvalidBaseUpdate("binding origin unavailable".into()))?;
-        let object=&item.preset.objects[index];if field!=origin.field || source!=origin.source || old_script!=origin.old_script || *before!=origin.base || object.base!=origin.base || object.script!=origin.script || object.watch!=origin.new_watch{return Err(Error::StaleBaseUpdate(object_id.into()));}
-        let patch=item.rig.prepare_remove_input_binding(object_id,field,&origin.base,&origin.script,&origin.new_watch,&origin.old_script,&origin.old_watch,origin.old_param_expr.clone()).map_err(Error::InvalidBaseUpdate)?;
-        let watch=origin.old_watch.clone();let old_script=origin.old_script.clone();item.rig.install_remove_input_binding(patch);
-        item.preset.objects[index].script=old_script;item.preset.objects[index].watch=watch;item.input_binding_origins.remove(object_id);Ok(())
+        let original=self.items.get(&id).ok_or(Error::MissingInstance)?;let mut candidate=original.clone();
+        let origins=candidate.input_binding_origins.get(object_id).ok_or_else(||Error::InvalidBaseUpdate("binding origin unavailable".into()))?;
+        let target=origins.iter().position(|o|o.field==field && o.source==source).ok_or_else(||Error::InvalidBaseUpdate("binding origin unavailable".into()))?;
+        if origins.first().map_or(true,|o|o.old_script!=old_script) || origins[target].base!=*before{return Err(Error::StaleBaseUpdate(object_id.into()));}
+        let mut later=Vec::new();while candidate.input_binding_origins.get(object_id).map_or(0,Vec::len)>target+1 {later.push(remove_top_binding(&mut candidate,object_id)?);}
+        remove_top_binding(&mut candidate,object_id)?;
+        for origin in later.into_iter().rev(){add_binding_to_instance(&mut candidate,object_id,&origin.field,&origin.source,Some(&origin))?;}
+        *self.items.get_mut(&id).ok_or(Error::MissingInstance)?=candidate;Ok(())
     }
     /// Recreate only this rig, with no frame emitted. The caller supplies any
     /// desired neutral frame and delivery sequence. Other instances are intact.
@@ -549,6 +569,18 @@ mod tests {
         let a=fork.tick(id,1.,input(15.)).unwrap().unwrap();let b=fresh.tick(rid,1.,input(15.)).unwrap().unwrap();assert_eq!(a.objects,b.objects);assert_eq!(a.objects["o"]["x"],10.);
         fork.compare_and_remove_input_binding(id,"o","x",&base,script,"mouse.x").unwrap();let a=fork.tick(id,2.,input(15.)).unwrap().unwrap();let b=live.tick(id,2.,input(15.)).unwrap().unwrap();assert_eq!(a.objects,b.objects);assert_eq!(a.objects["o"]["x"],7.);
         for bad in ["x = mouse.x > 0 in 100", "x = smooth(mouse.x > 0 in 100, 20)"] {assert!(compile_binding_script(bad,"x","mouse.x",10.,false).is_err());}
+    }
+    #[test]
+    fn multiple_bindings_can_remove_non_last_without_losing_other_state(){
+        let script="x = smooth(mouse.x, 100)\ny = smooth(mouse.y, 100)\nrotation = 10";let mut cfg=preset();cfg.objects[0].script=script.into();let base=cfg.objects[0].base.clone();
+        let values=|x:f64,y:f64|{let mut v=input(x);v.values.insert("mouse.y".into(),y);v};
+        let mut rig=Instances::new();let id=rig.create(cfg).unwrap();rig.play(id).unwrap();rig.tick(id,0.,values(0.,0.)).unwrap();rig.tick(id,0.05,values(1.,1.)).unwrap();
+        rig.compare_and_add_input_binding(id,"o","x",&base,script,"mouse.x").unwrap();rig.compare_and_add_input_binding(id,"o","y",&base,script,"mouse.y").unwrap();
+        let mut control=rig.fork(id).unwrap();let prior=rig.tick(id,0.1,values(3.,5.)).unwrap().unwrap();control.tick(id,0.1,values(3.,5.)).unwrap();
+        rig.compare_and_remove_input_binding(id,"o","x",&base,script,"mouse.x").unwrap();let after=rig.tick(id,0.15,values(4.,8.)).unwrap().unwrap();let baseline=control.tick(id,0.15,values(4.,8.)).unwrap().unwrap();
+        assert_eq!(after.objects["o"]["y"],baseline.objects["o"]["y"]);assert_eq!(after.vars["o"]["base_bound_y"],8.);assert!(!after.vars["o"].contains_key("base_bound_x"));assert!(after.seq>prior.seq);
+        assert!(rig.compare_and_remove_input_binding(id,"o","x",&base,script,"mouse.x").is_err());rig.compare_and_add_input_binding(id,"o","x",&base,script,"mouse.y").unwrap();
+        let result=rig.tick(id,0.2,values(5.,9.)).unwrap().unwrap();assert_eq!(result.vars["o"]["base_bound_x"],9.);assert_eq!(result.vars["o"]["base_bound_y"],9.);
     }
     #[test]
     fn binding_and_replacement_preserve_smooth_call_state_and_ids(){

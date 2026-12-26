@@ -25,8 +25,7 @@ impl ProjectMotion {
         let mut mouse=None;let mut bindings_to_install=Vec::new();
         for (object,rig_object) in objects.iter().zip(preset.objects.iter()) {
             let bindings=crate::project_properties::canonical_bindings(object.get("baseBindings")).map_err(|e|format!("animation: {e}"))?;
-            if bindings.is_empty(){continue;}if bindings.len()!=1{return Err("animation: multiple base bindings on one object not supported".into());}
-            let (field,value)=bindings.iter().next().unwrap();let source=value.as_str().ok_or("animation: invalid base binding")?;
+            for (field,value) in &bindings {let source=value.as_str().ok_or("animation: invalid base binding")?;
             if !source.contains('.') {
                 let globals=raw.get("globals").and_then(|v|v.as_str()).ok_or("animation: missing globals")?;
                 let script=object.get("script").and_then(|v|v.as_str()).ok_or("animation: missing object script")?;
@@ -45,10 +44,12 @@ impl ProjectMotion {
                 _=>if !crate::draft_binding_compile::adapter_provides(candidates[0],source)?{return Err("animation: input disabled or unavailable".into());},
             }
             }
-            crate::draft_binding_compile::compile_append_input(object)?;
+            let mut single=object.clone();let mut binding=serde_json::Map::new();binding.insert(field.clone(),value.clone());single["baseBindings"]=serde_json::Value::Object(binding);
+            crate::draft_binding_compile::compile_append_input(&single)?;
             let base=match field.as_str(){"x"=>rig_object.base.x,"y"=>rig_object.base.y,"rotation"=>rig_object.base.rotation,"sizeX"=>rig_object.base.size_x,"sizeY"=>rig_object.base.size_y,"skewX"=>rig_object.base.skew_x,"skewY"=>rig_object.base.skew_y,"opacity"=>rig_object.base.opacity,_=>return Err("animation: unsupported binding field".into())};
             if !base.is_finite() || base.abs()>1_000_000. || (matches!(field.as_str(),"sizeX"|"sizeY"|"opacity") && base==0.) {return Err("animation: invalid binding base".into());}
             bindings_to_install.push((rig_object.id.clone(),field.clone(),rig_object.base.clone(),rig_object.script.clone(),source.to_owned()));
+            }
         }
         if physics {
             preset.physics=crate::module_physics::extract(inspection.raw())?;preset.pulses=crate::module_pulse::extract(inspection.raw())?;
@@ -129,7 +130,7 @@ impl ProjectMotion {
         let mut bad=raw.clone();bad["modules"][0]["disabledInputs"]=serde_json::json!(["x"]);assert!(!accepts(&bad));
         let mut bad=raw.clone();bad["modules"].as_array_mut().unwrap().push(raw["modules"][0].clone());assert!(!accepts(&bad));
         let mut bad=raw.clone();bad["objects"][0]["id"]="cursor".into();assert!(!accepts(&bad));
-        let mut bad=raw.clone();bad["objects"][0]["baseBindings"]["y"]="cursor.y".into();assert!(!accepts(&bad));
+        let mut bad=raw.clone();bad["objects"][0]["baseBindings"]["y"]="cursor.y".into();assert!(accepts(&bad));
         let mut bad=raw.clone();bad["objects"][0]["baseBindings"]=serde_json::json!(["cursor.x"]);assert!(!accepts(&bad));
         let mut bad=raw.clone();bad["objects"][0]["baseBindings"]["x"]="cursor.left".into();assert!(!accepts(&bad));
         let mut bad=raw.clone();bad["objects"][0]["script"]="x = mouse.x > 0 in 100".into();assert!(!accepts(&bad));

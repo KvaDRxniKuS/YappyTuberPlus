@@ -381,7 +381,7 @@ pub(crate) struct PreparedLiteralLayer {
 /// Preflight for one root script acquiring a single input binding.
 /// Other scripts and AST nodes stay shared with the original rig snapshot.
 pub(crate) struct PreparedInputBinding {
-    index:usize,param_key:NodeKey,param_expr:Arc<Expr>,local_key:NodeKey,local_expr:Arc<Expr>,
+    index:usize,param_key:NodeKey,pub(crate) param_expr:Arc<Expr>,local_key:NodeKey,pub(crate) local_expr:Arc<Expr>,
     pub(crate) script:String,pub(crate) watch:Vec<String>,pub(crate) old_param_expr:Option<Arc<Expr>>,
 }
 pub(crate) struct PreparedRemoveInputBinding {index:usize,param_key:NodeKey,local_key:NodeKey,watch:Vec<String>,old_script:String,old_param_expr:Option<Arc<Expr>>}

@@ -91,10 +91,10 @@ pub fn plan_input_binding(before:&Value,after:&Value)->Result<InputBindingChange
         if left==right {continue;}if result.is_some(){return Err("multiple objects changed".into());}
         if left.iter().filter(|(k,_)|!matches!(k.as_str(),"baseBindings"|"base")).any(|(k,v)|right.get(k)!=Some(v)) ||
            right.iter().filter(|(k,_)|!matches!(k.as_str(),"baseBindings"|"base")).any(|(k,v)|left.get(k)!=Some(v)){return Err("non-binding data changed".into());}
-        if left.get("baseBindings").is_some_and(|v|!v.is_null()&&!v.as_object().is_some_and(|m|m.is_empty())){return Err("prior bindings not supported".into());}
-        let bindings=right.get("baseBindings").and_then(Value::as_object).ok_or("missing candidate binding")?;
-        if bindings.len()!=1{return Err("only one binding is supported".into());}
-        let (field,source)=bindings.iter().next().unwrap();let source=source.as_str().ok_or("missing binding source")?;
+        let previous=crate::project_properties::canonical_bindings(left.get("baseBindings")).map_err(str::to_owned)?;
+        let bindings=crate::project_properties::canonical_bindings(right.get("baseBindings")).map_err(str::to_owned)?;
+        if bindings.len()!=previous.len()+1 || previous.iter().any(|(key,value)|bindings.get(key)!=Some(value)){return Err("expected one added binding without changing other bindings".into());}
+        let (field,source)=bindings.iter().find(|(key,_)|!previous.contains_key(*key)).ok_or("missing added binding")?;let source=source.as_str().ok_or("missing binding source")?;
         if !matches!(field.as_str(),"x"|"y"|"rotation"|"sizeX"|"sizeY"|"skewX"|"skewY"|"opacity"){return Err("unsupported transform input binding".into());}
         // Numeric inspector commits may serialize an unchanged integer as a
         // float. Permit only that field's equivalent finite value; never hide
@@ -102,7 +102,8 @@ pub fn plan_input_binding(before:&Value,after:&Value)->Result<InputBindingChange
         let old_base=left.get("base").and_then(Value::as_object).ok_or("missing base")?;
         let new_base=right.get("base").and_then(Value::as_object).ok_or("missing base")?;
         if !same_except(old_base,new_base,field) || !old_base.get(field).and_then(Value::as_f64).filter(|x|x.is_finite()&&x.abs()<=1_000_000.).is_some_and(|x|new_base.get(field).and_then(Value::as_f64)==Some(x)){return Err("binding base changed".into());}
-        crate::draft_binding_compile::compile_append_input(&Value::Object(right.clone()))?;
+        let mut target=right.clone();let mut selected=Map::new();selected.insert(field.clone(),Value::String(source.into()));target.insert("baseBindings".into(),Value::Object(selected));
+        crate::draft_binding_compile::compile_append_input(&Value::Object(target))?;
         if !source.contains('.') {
             let globals=a.get("globals").and_then(Value::as_str).ok_or("missing global script")?;
             let locals=left.get("script").and_then(Value::as_str).ok_or("missing object script")?;
@@ -149,10 +150,12 @@ pub fn plan_replace_input_binding(before:&Value,after:&Value)->Result<InputBindi
     let index=index.ok_or("no replacement")?;
     let a=old[index].get("baseBindings").and_then(Value::as_object).ok_or("missing prior binding")?;
     let b=new[index].get("baseBindings").and_then(Value::as_object).ok_or("missing replacement binding")?;
-    if a.len()!=1||b.len()!=1{return Err("replacement requires exactly one binding per object".into());}
-    let (old_field,old_source)=a.iter().next().unwrap();let (new_field,new_source)=b.iter().next().unwrap();
-    if old_field!=new_field||old_source==new_source{return Err("replacement must change one field's source".into());}
-    let mut middle=before.clone();middle.get_mut("objects").and_then(Value::as_array_mut).and_then(|v|v.get_mut(index)).and_then(Value::as_object_mut).ok_or("invalid object")?.remove("baseBindings");
+    if a.len()!=b.len(){return Err("replacement must retain other bindings".into());}
+    let changed:Vec<_>=a.iter().filter(|(field,source)|b.get(*field)!=Some(*source)).collect();
+    if changed.len()!=1 || a.keys().any(|field|!b.contains_key(field)){return Err("replacement must change one field's source".into());}
+    let (field,_)=changed[0];
+    let mut middle=before.clone();let object=middle.get_mut("objects").and_then(Value::as_array_mut).and_then(|v|v.get_mut(index)).and_then(Value::as_object_mut).ok_or("invalid object")?;
+    let bindings=object.get_mut("baseBindings").and_then(Value::as_object_mut).ok_or("missing prior bindings")?;bindings.remove(field);if bindings.is_empty(){object.remove("baseBindings");}
     let removal=plan_remove_input_binding(before,&middle)?;let mut addition=plan_input_binding(&middle,after)?;
     if !removal.remove || addition.remove || removal.id!=addition.id || removal.field!=addition.field || removal.before!=addition.before || removal.old_script!=addition.old_script {return Err("replacement guards disagree".into());}
     addition.replaces=Some(Box::new(removal));Ok(addition)
@@ -172,8 +175,9 @@ pub fn plan_numeric_binding_transition(before:&Value,after:&Value)->Result<(Vec<
             if a.get("baseBindings")==b.get("baseBindings"){continue;}
             if target.is_some(){return Err("multiple binding changes".into());}
             let map=crate::project_properties::canonical_bindings(a.get("baseBindings")).map_err(str::to_owned)?;
-            if map.len()!=1 || !crate::project_properties::canonical_bindings(b.get("baseBindings")).map_err(str::to_owned)?.is_empty(){return Err("unsupported binding transition".into());}
-            let (key,_)=map.iter().next().unwrap();let field=match key.as_str(){"x"=>Field::X,"y"=>Field::Y,"rotation"=>Field::Rotation,"sizeX"=>Field::SizeX,"sizeY"=>Field::SizeY,"skewX"=>Field::SkewX,"skewY"=>Field::SkewY,"opacity"=>Field::Opacity,_=>return Err("unsupported binding field".into())};
+            let remaining=crate::project_properties::canonical_bindings(b.get("baseBindings")).map_err(str::to_owned)?;
+            if map.len()!=remaining.len()+1 || remaining.iter().any(|(key,value)|map.get(key)!=Some(value)){return Err("unsupported binding transition".into());}
+            let (key,_)=map.iter().find(|(key,_)|!remaining.contains_key(*key)).ok_or("missing removed binding")?;let field=match key.as_str(){"x"=>Field::X,"y"=>Field::Y,"rotation"=>Field::Rotation,"sizeX"=>Field::SizeX,"sizeY"=>Field::SizeY,"skewX"=>Field::SkewX,"skewY"=>Field::SkewY,"opacity"=>Field::Opacity,_=>return Err("unsupported binding field".into())};
             let id=a.get("id").and_then(Value::as_str).ok_or("missing object id")?;
             let value=b.get("base").and_then(|v|v.get(key)).and_then(Value::as_f64).filter(|v|v.is_finite()).ok_or("invalid numeric target")?;
             target=Some((id.to_owned(),field,value));
@@ -183,7 +187,7 @@ pub fn plan_numeric_binding_transition(before:&Value,after:&Value)->Result<(Vec<
         if !expected.set(&id,field,value).map_err(str::to_owned)? || expected.raw()!=plain{return Err("transition is not a single numeric inspector edit".into());}
         let mut middle=bound.clone();let objects=middle.get_mut("objects").and_then(Value::as_array_mut).ok_or("missing objects")?;
         let target=objects.iter_mut().find(|o|o.get("id").and_then(Value::as_str)==Some(id.as_str())).and_then(Value::as_object_mut).ok_or("missing target")?;
-        target.remove("baseBindings");
+        let bindings=target.get_mut("baseBindings").and_then(Value::as_object_mut).ok_or("missing prior binding")?;bindings.remove(field.key());if bindings.is_empty(){target.remove("baseBindings");}
         let binding=plan_remove_input_binding(bound,&middle)?;let bases=plan(&middle,plain)?;
         if bases.is_empty(){return Err("no numeric base change".into());}Ok((bases,binding))
     }

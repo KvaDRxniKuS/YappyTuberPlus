@@ -56,7 +56,7 @@ pub fn inspector_base_snapshot(root:&Value,id:&str)->Result<[Option<String>;9],&
 /// Deliberately small allowlist: this isolated model is not wired to the UI,
 /// animation or saving. Unknown project data is preserved verbatim in memory.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)] pub enum Field {X,Y,Rotation,SizeX,SizeY,SkewX,SkewY,Opacity,Layer}
-impl Field {fn key(self)->&'static str {match self {Self::X=>"x",Self::Y=>"y",Self::Rotation=>"rotation",Self::SizeX=>"sizeX",Self::SizeY=>"sizeY",Self::SkewX=>"skewX",Self::SkewY=>"skewY",Self::Opacity=>"opacity",Self::Layer=>"layer"}}}
+impl Field {pub(crate) fn key(self)->&'static str {match self {Self::X=>"x",Self::Y=>"y",Self::Rotation=>"rotation",Self::SizeX=>"sizeX",Self::SizeY=>"sizeY",Self::SkewX=>"skewX",Self::SkewY=>"skewY",Self::Opacity=>"opacity",Self::Layer=>"layer"}}}
 /// Bindable inspector fields from BASE_BINDABLE_FIELDS in the original.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)] pub enum BindingField {X,Y,Rotation,SizeX,SizeY,SkewX,SkewY,Opacity,Layer}
 impl BindingField {
