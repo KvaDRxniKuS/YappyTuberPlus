@@ -13,7 +13,11 @@ pub(super) struct InspectorCoordinator {
     pointer:InspectorPointerBridge,focus:Focus,search:TextField,popup:bool,category:usize,
     grid_scroll:f32,popup_scroll:usize,generation:u64,click_info:Option<(bool,bool)>,drag:Option<TextDrag>,
 }
-fn measure_text(s:&str)->f32 {std::ffi::CString::new(s).ok().map(|s|unsafe{host_text_measure(s.as_ptr())} as f32).filter(|v|*v>=0.).unwrap_or(f32::NAN)}
+pub(super) fn measure_text(s:&str)->f32 {
+    let width=std::ffi::CString::new(s).ok().map(|s|unsafe{host_text_measure(s.as_ptr())} as f32).filter(|v|*v>=0.);
+    #[cfg(test)] let width=width.or_else(||Some(s.chars().count() as f32*8.)); // SDL dummy has no font
+    width.unwrap_or(f32::NAN)
+}
 impl InspectorCoordinator {
     pub(super) fn new(owner:u32)->Result<Self,String>{Ok(Self{pointer:InspectorPointerBridge::new(owner)?,focus:Focus::Field,search:TextField::new(""),popup:false,category:0,grid_scroll:0.,popup_scroll:0,generation:1,click_info:None,drag:None})}
     fn invalidate(&mut self)->Result<(),String>{self.generation=self.generation.checked_add(1).ok_or("inspector generation exhausted")?;Ok(())}
