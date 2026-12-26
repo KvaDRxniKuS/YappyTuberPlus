@@ -62,7 +62,7 @@ pub fn validate_literal_layer_scripts(before:&str,after:&str,value:f64)->Result<
 fn binding_target_expression(script:&str,field:&str)->Result<Option<crate::parser::Expr>, &'static str>{
     use crate::parser::{parse_script,AssignTarget,Statement};
     if script.len()>1_000_000{return Err("binding script too long");}
-    if !matches!(field,"x"|"y"|"rotation"|"sizeX"|"sizeY"){return Err("unsupported binding field");}
+    if !matches!(field,"x"|"y"|"rotation"|"sizeX"|"sizeY"|"skewX"|"skewY"|"opacity"){return Err("unsupported binding field");}
     for line in script.lines(){let code=line.split("//").next().unwrap_or("");
         if code.contains("/*")||code.contains("*/"){return Err("block comments not supported");}}
     let parsed=parse_script(script).map_err(|_|"invalid binding script")?;
@@ -95,10 +95,10 @@ pub fn validate_binding_script_shape(script:&str,field:&str)->Result<(), &'stati
 /// the candidate rig; this function does not publish or modify project data.
 pub fn compile_binding_script(script:&str,field:&str,source:&str,base:f64,parent:bool)->Result<(String,Option<crate::parser::Expr>), &'static str>{
     let old=binding_target_expression(script,field)?;
-    if !base.is_finite()||base.abs()>1_000_000.||((field=="sizeX"||field=="sizeY")&&base==0.){return Err("invalid binding base");}
-    let watch=format!("base_bound_{field}");let multiply=field=="sizeX"||field=="sizeY";
+    if !base.is_finite()||base.abs()>1_000_000.||(matches!(field,"sizeX"|"sizeY"|"opacity")&&base==0.){return Err("invalid binding base");}
+    let watch=format!("base_bound_{field}");let multiply=matches!(field,"sizeX"|"sizeY"|"opacity");let value=if field=="opacity"{format!("limit({watch}, 0, 1)")}else{watch.clone()};
     let fallback=if parent{"inherit"}else if multiply{"1"}else{"0"};
-    let expression=|rhs:&str|if multiply{format!("({rhs}) * (({watch}) / ({base}))")}else{format!("({rhs}) + (({watch}) - ({base}))")};
+    let expression=|rhs:&str|if multiply{format!("({rhs}) * (({value}) / ({base}))")}else{format!("({rhs}) + (({watch}) - ({base}))")};
     if old.is_none(){return Ok((format!("{script}\n{field} = {}\n{watch} = {source}",expression(fallback)),None));}
     let mut replaced=false;let mut lines=Vec::new();
     for line in script.split('\n') {
@@ -170,7 +170,7 @@ impl Instances {
             let b=&update.base;if [b.x,b.y,b.rotation,b.size_x,b.size_y,b.skew_x,b.skew_y,b.opacity,b.visible,b.layer].iter().any(|v|!v.is_finite()) {return Err(Error::InvalidBaseUpdate("nonfinite base".into()));}
             if let Some(origin)=item.input_binding_origins.get(&update.id) {
                 let current=&item.preset.objects[index].base;
-                let bound_value=|base:&BasePose|match origin.field.as_str(){"x"=>base.x,"y"=>base.y,"rotation"=>base.rotation,"sizeX"=>base.size_x,"sizeY"=>base.size_y,_=>f64::NAN};
+                let bound_value=|base:&BasePose|match origin.field.as_str(){"x"=>base.x,"y"=>base.y,"rotation"=>base.rotation,"sizeX"=>base.size_x,"sizeY"=>base.size_y,"skewX"=>base.skew_x,"skewY"=>base.skew_y,"opacity"=>base.opacity,_=>f64::NAN};
                 if *current!=origin.base || bound_value(current)!=bound_value(b){return Err(Error::InvalidBaseUpdate("bound field update requires recompilation".into()));}
             }
             targets.push(index);
@@ -506,6 +506,19 @@ mod tests {
         let mut fork=live.fork(id).unwrap();fork.compare_and_add_input_binding(id,"o","x",&base,script,"mouse.x").unwrap();
         let frame=fork.tick(id,0.1,input(13.)).unwrap().unwrap();assert!(frame.diagnostics.is_empty(),"{:?}",frame.diagnostics);assert_eq!(frame.objects["o"]["x"],3.);assert_eq!(frame.objects["o"]["y"],0.1);
         fork.compare_and_remove_input_binding(id,"o","x",&base,script,"mouse.x").unwrap();assert_eq!(fork.items[&id].preset.objects[0].script,script);
+    }
+    #[test]
+    fn skew_and_opacity_bindings_match_fresh_rig_and_reverse_without_reset(){
+        for field in ["skewX","skewY","opacity"] {
+            let script=format!("{field} = {}\ny = time",if field=="opacity"{"0.8"}else{"10"});
+            let mut cfg=preset();cfg.objects[0].script=script.clone();let base=cfg.objects[0].base.clone();let value=match field {"skewX"=>base.skew_x,"skewY"=>base.skew_y,_=>base.opacity};
+            let (compiled,_)=compile_binding_script(&script,field,"mouse.x",value,false).unwrap();let mut reference=cfg.clone();reference.objects[0].script=compiled;reference.objects[0].watch.push(format!("base_bound_{field}"));
+            let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();live.tick(id,0.,input(0.5)).unwrap();
+            let mut fresh=Instances::new();let fid=fresh.create(reference).unwrap();fresh.play(fid).unwrap();fresh.tick(fid,0.,input(0.5)).unwrap();
+            let mut fork=live.fork(id).unwrap();fork.compare_and_add_input_binding(id,"o",field,&base,&script,"mouse.x").unwrap();
+            for (time,value) in [(1.,0.5),(2.,2.),(3.,-1.)] {let changed=fork.tick(id,time,input(value)).unwrap().unwrap();let expected=fresh.tick(fid,time,input(value)).unwrap().unwrap();assert!(changed.diagnostics.is_empty(),"{field}: {:?}",changed.diagnostics);assert_eq!(changed.objects,expected.objects,"{field}");}
+            fork.compare_and_remove_input_binding(id,"o",field,&base,&script,"mouse.x").unwrap();let restored=fork.tick(id,4.,input(0.)).unwrap().unwrap();let baseline=live.tick(id,4.,input(0.)).unwrap().unwrap();assert_eq!(restored.objects,baseline.objects,"{field}");
+        }
     }
     #[test]
     fn literal_target_binding_keeps_expression_and_restores_it_after_stop(){

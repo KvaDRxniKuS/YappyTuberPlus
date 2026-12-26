@@ -893,6 +893,18 @@ impl ProjectPlayback {
     }
     assert_eq!(original.raw(),&raw);
  }
+ #[test] fn skew_and_opacity_sources_stage_undo_redo_and_reload(){
+    use crate::{draft_scene_stage::{self,DraftAction},project_properties::{Draft,BindingField}};
+    for field in [BindingField::SkewX,BindingField::SkewY,BindingField::Opacity] {
+        let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut child=raw["objects"][0].clone();child.as_object_mut().unwrap().remove("artMesh");child["id"]="child".into();child["script"]="skewX = 0\nskewY = 0\nopacity = 1\ny = time".into();raw["objects"]=serde_json::json!([child]);raw["modules"]=serde_json::json!([{"type":"manual","name":"manual","enabled":true,"config":{"mode":"number","min":0,"max":1}}]);
+        let bytes=serde_json::to_vec(&raw).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=ProjectPlayback::new(scene,inspect()).unwrap();live.prepare(0.,Default::default()).unwrap();live.set_manual("manual",0.5).unwrap();let mut draft=Draft::new(&raw).unwrap();
+        for (revision,action,present) in [(1,DraftAction::SetBinding{id:"child",field,source:"manual.value"},true),(2,DraftAction::Undo,false),(3,DraftAction::Redo,true)] {
+            let current=live.inspection.clone();let stage=draft_scene_stage::prepare_action(revision,&current,&draft,action,None).unwrap().unwrap();let candidate=live.begin_speculative_edit(revision,stage.scene()).unwrap().render(&live,revision,revision as f64,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,revision).unwrap();
+            let (_,frame)=apply_cpu_for_test(candidate,&mut live,revision).unwrap();draft=stage.into_draft(&draft,revision).unwrap();assert_eq!(draft.raw(),live.inspection.raw());assert_eq!(draft.raw()["objects"][0].get("baseBindings").is_some(),present);assert_eq!(frame.points.is_empty(),false);
+        }
+        let data=serde_json::to_vec(draft.raw()).unwrap();let inspection=crate::project_inspect::inspect_reader(data.as_slice()).unwrap();assert!(crate::project_motion::ProjectMotion::with_physics(&inspection).is_ok());assert_eq!(original.raw(),&raw);
+    }
+ }
  #[test] fn manual_binding_on_inherited_follow_target_undoes_and_reloads(){
     use crate::{draft_scene_stage::{self,DraftAction},project_properties::{Draft,BindingField}};
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();

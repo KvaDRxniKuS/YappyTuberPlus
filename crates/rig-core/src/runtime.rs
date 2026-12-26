@@ -1001,8 +1001,8 @@ impl Rig {
     pub(crate) fn prepare_input_binding(&self,id:&str,field:&str,before:&crate::BasePose,old_script:&str,source:&str,old_watch:&[String])->Result<PreparedInputBinding,String>{
         let index=*self.object_indices.get(id).ok_or("unknown object")?;let object=&self.preset.objects[index];
         if object.base!=*before || object.script!=old_script || object.watch!=old_watch{return Err("stale or unsupported rig state".into());}
-        let (param,base)=match field {"x"=>(Param::X,before.x),"y"=>(Param::Y,before.y),"rotation"=>(Param::Rotation,before.rotation),"sizeX"=>(Param::SizeX,before.size_x),"sizeY"=>(Param::SizeY,before.size_y),_=>return Err("unsupported binding field".into())};
-        if !base.is_finite() || base.abs()>1_000_000. || (matches!(field,"sizeX"|"sizeY") && base==0.) {return Err("unsupported binding target".into());}
+        let (param,base)=match field {"x"=>(Param::X,before.x),"y"=>(Param::Y,before.y),"rotation"=>(Param::Rotation,before.rotation),"sizeX"=>(Param::SizeX,before.size_x),"sizeY"=>(Param::SizeY,before.size_y),"skewX"=>(Param::SkewX,before.skew_x),"skewY"=>(Param::SkewY,before.skew_y),"opacity"=>(Param::Opacity,before.opacity),_=>return Err("unsupported binding field".into())};
+        if !base.is_finite() || base.abs()>1_000_000. || (matches!(field,"sizeX"|"sizeY"|"opacity") && base==0.) {return Err("unsupported binding target".into());}
         // Only one identifier (verified global) or one dotted provider input;
         // arbitrary expressions never enter the generated script.
         let ident=|s:&str|{let mut b=s.bytes();b.next().is_some_and(|c|c.is_ascii_alphabetic()||c==b'_')&&b.all(|c|c.is_ascii_alphanumeric()||c==b'_')};
@@ -1042,7 +1042,7 @@ impl Rig {
     pub(crate) fn prepare_remove_input_binding(&self,id:&str,field:&str,base:&crate::BasePose,script:&str,current_watch:&[String],old_script:&str,old_watch:&[String],old_param_expr:Option<Arc<Expr>>)->Result<PreparedRemoveInputBinding,String>{
         let index=*self.object_indices.get(id).ok_or("unknown object")?;let object=&self.preset.objects[index];
         if object.base!=*base || object.script!=script || object.watch!=current_watch{return Err("stale rig state".into());}
-        let param=match field {"x"=>Param::X,"y"=>Param::Y,"rotation"=>Param::Rotation,"sizeX"=>Param::SizeX,"sizeY"=>Param::SizeY,_=>return Err("unsupported binding field".into())};
+        let param=match field {"x"=>Param::X,"y"=>Param::Y,"rotation"=>Param::Rotation,"sizeX"=>Param::SizeX,"sizeY"=>Param::SizeY,"skewX"=>Param::SkewX,"skewY"=>Param::SkewY,"opacity"=>Param::Opacity,_=>return Err("unsupported binding field".into())};
         let param_key=NodeKey::Param(id.to_owned(),param);let local_key=NodeKey::Local(id.to_owned(),format!("base_bound_{field}"));
         if !self.expressions.contains_key(&param_key)||!self.expressions.contains_key(&local_key){return Err("binding not compiled".into());}
         Ok(PreparedRemoveInputBinding{index,param_key,local_key,watch:old_watch.to_vec(),old_script:old_script.to_owned(),old_param_expr})

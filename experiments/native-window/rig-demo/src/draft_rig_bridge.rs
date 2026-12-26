@@ -95,7 +95,7 @@ pub fn plan_input_binding(before:&Value,after:&Value)->Result<InputBindingChange
         let bindings=right.get("baseBindings").and_then(Value::as_object).ok_or("missing candidate binding")?;
         if bindings.len()!=1{return Err("only one binding is supported".into());}
         let (field,source)=bindings.iter().next().unwrap();let source=source.as_str().ok_or("missing binding source")?;
-        if !matches!(field.as_str(),"x"|"y"|"rotation"|"sizeX"|"sizeY"){return Err("unsupported transform input binding".into());}
+        if !matches!(field.as_str(),"x"|"y"|"rotation"|"sizeX"|"sizeY"|"skewX"|"skewY"|"opacity"){return Err("unsupported transform input binding".into());}
         // Numeric inspector commits may serialize an unchanged integer as a
         // float. Permit only that field's equivalent finite value; never hide
         // changes to any other base field or a real value change.
@@ -125,7 +125,7 @@ pub fn plan_input_binding(before:&Value,after:&Value)->Result<InputBindingChange
             }
         }
         let before:BasePose=serde_json::from_value(left.get("base").cloned().ok_or("missing base")?).map_err(|_|"invalid base")?;
-        let base=match field.as_str(){"x"=>before.x,"y"=>before.y,"rotation"=>before.rotation,"sizeX"=>before.size_x,"sizeY"=>before.size_y,_=>unreachable!()};if !base.is_finite()||base.abs()>1_000_000.||(matches!(field.as_str(),"sizeX"|"sizeY")&&base==0.){return Err("invalid binding base".into());}
+        let base=match field.as_str(){"x"=>before.x,"y"=>before.y,"rotation"=>before.rotation,"sizeX"=>before.size_x,"sizeY"=>before.size_y,"skewX"=>before.skew_x,"skewY"=>before.skew_y,"opacity"=>before.opacity,_=>unreachable!()};if !base.is_finite()||base.abs()>1_000_000.||(matches!(field.as_str(),"sizeX"|"sizeY"|"opacity")&&base==0.){return Err("invalid binding base".into());}
         let old_script=left.get("script").and_then(Value::as_str).ok_or("missing script")?.to_owned();
         result=Some(InputBindingChange{id:id.into(),field:field.clone(),before,old_script,source:source.into(),remove:false,replaces:None});
     }
@@ -173,7 +173,7 @@ pub fn plan_numeric_binding_transition(before:&Value,after:&Value)->Result<(Vec<
             if target.is_some(){return Err("multiple binding changes".into());}
             let map=crate::project_properties::canonical_bindings(a.get("baseBindings")).map_err(str::to_owned)?;
             if map.len()!=1 || !crate::project_properties::canonical_bindings(b.get("baseBindings")).map_err(str::to_owned)?.is_empty(){return Err("unsupported binding transition".into());}
-            let (key,_)=map.iter().next().unwrap();let field=match key.as_str(){"x"=>Field::X,"y"=>Field::Y,"rotation"=>Field::Rotation,"sizeX"=>Field::SizeX,"sizeY"=>Field::SizeY,_=>return Err("unsupported binding field".into())};
+            let (key,_)=map.iter().next().unwrap();let field=match key.as_str(){"x"=>Field::X,"y"=>Field::Y,"rotation"=>Field::Rotation,"sizeX"=>Field::SizeX,"sizeY"=>Field::SizeY,"skewX"=>Field::SkewX,"skewY"=>Field::SkewY,"opacity"=>Field::Opacity,_=>return Err("unsupported binding field".into())};
             let id=a.get("id").and_then(Value::as_str).ok_or("missing object id")?;
             let value=b.get("base").and_then(|v|v.get(key)).and_then(Value::as_f64).filter(|v|v.is_finite()).ok_or("invalid numeric target")?;
             target=Some((id.to_owned(),field,value));
