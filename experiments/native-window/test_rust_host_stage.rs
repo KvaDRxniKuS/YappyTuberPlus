@@ -63,7 +63,7 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
     // can return to identical JSON after undo while retaining different redo
     // history; such an ABA candidate must not reach or remain current on GPU.
     let source_draft=Draft::new(&raw).unwrap();let text_value=format!("{}",x+5.);
-    assert!(draft_scene_stage::prepare_action(3,&original,&source_draft,draft_scene_stage::DraftAction::SetText{id,field:BindingField::X,text:"1 + 2"},None).is_err());assert_eq!(source_draft.raw(),&raw);
+    assert!(draft_scene_stage::prepare_action(3,&original,&source_draft,draft_scene_stage::DraftAction::SetText{id,field:BindingField::X,text:"1 +"},None).is_err());assert_eq!(source_draft.raw(),&raw);
     // Feed synthetic events through SDL's real queue/translation into the
     // isolated session; this never wires it to the user-facing editor.
     let mut session=native_window_rig_demo::inspector_edit::InspectorEdit::begin(3,&original,&source_draft,id,BindingField::X,&format!("{}",x)).unwrap();

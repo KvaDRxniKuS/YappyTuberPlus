@@ -80,7 +80,7 @@ fn run()->Result<(),String>{
     // intervening edit/undo changed redo history. This remains cancel-only and
     // checks no coordinated publication or asynchronous GPU errors.
     let source=Draft::new(&raw)?;let text_value=format!("{}",x+5.);
-    if draft_scene_stage::prepare_action(3,&original,&source,draft_scene_stage::DraftAction::SetText{id,field:BindingField::X,text:"1 + 2"},None).is_ok(){return Err("invalid inspector text accepted".into());}
+    if draft_scene_stage::prepare_action(3,&original,&source,draft_scene_stage::DraftAction::SetText{id,field:BindingField::X,text:"1 +"},None).is_ok(){return Err("invalid inspector text accepted".into());}
     // Isolated field session; these are synthetic edits, not real keyboard or
     // IME input. The current display and selection are validated before stage.
     let mut field=native_window_rig_demo::inspector_edit::InspectorEdit::begin(3,&original,&source,id,BindingField::X,&format!("{}",x))?;
