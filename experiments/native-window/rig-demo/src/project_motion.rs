@@ -132,7 +132,7 @@ impl ProjectMotion {
         let mut bad=raw.clone();bad["objects"][0]["baseBindings"]["y"]="cursor.y".into();assert!(!accepts(&bad));
         let mut bad=raw.clone();bad["objects"][0]["baseBindings"]=serde_json::json!(["cursor.x"]);assert!(!accepts(&bad));
         let mut bad=raw.clone();bad["objects"][0]["baseBindings"]["x"]="cursor.left".into();assert!(!accepts(&bad));
-        let mut bad=raw.clone();bad["objects"][0]["script"]="x = time".into();assert!(!accepts(&bad));
+        let mut bad=raw.clone();bad["objects"][0]["script"]="x = smooth(mouse.x, 100)".into();assert!(!accepts(&bad));
         let mut bad=raw.clone();bad["objects"][0]["baseBindings"]=serde_json::json!({"sizeX":"cursor.x"});bad["objects"][0]["base"]["sizeX"]=0.into();assert!(!accepts(&bad));
     }
     #[test] fn real_fixture_scripts_and_state_weights_evaluate_once_per_tick() {
