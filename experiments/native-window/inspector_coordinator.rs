@@ -63,7 +63,7 @@ impl InspectorCoordinator {
             if e.kind==5 && !self.drag.as_ref().unwrap().active {self.drag=None;}else{
                 if !self.drag.as_ref().unwrap().active {
                     let d=self.drag.take().unwrap();let mut release=Event::default();release.window_id=e.window_id;release.kind=5;release.x=d.down_x;release.y=d.down_y;release.shift=d.shift;release.length=d.length;
-                    let result=self.event(&release,animation,owner,slot)?;
+                    let result=self.event(&release,animation,owner,slot,viewport,window)?;
                     if !matches!(result,Outcome::Consumed) || !self.active(){return Ok(result);}
                     self.drag=Some(TextDrag{active:true,..d});
                 }
