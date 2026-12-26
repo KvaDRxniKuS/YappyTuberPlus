@@ -531,6 +531,22 @@ impl ProjectPlayback {
     let mut input=InputValues::default();input.values.insert("mouse.x".into(),x+17.);let candidate=live.begin_speculative_edit(20,redo.scene()).unwrap().render(&live,20,4.,input).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,20).unwrap();
     let (_gpu,redone)=apply_cpu_for_test(candidate,&mut live,20).unwrap();draft=redo.into_draft(&draft,20).unwrap();assert_eq!(draft.raw(),live.inspection.raw());assert!((redone.points[0].x-first.points[0].x-17.).abs()<1e-5);assert_eq!(redone.selection.as_ref().unwrap().0,id);assert!((redone.points[0].y-first.points[0].y-4.).abs()<1e-5);assert_eq!(live.last_time,Some(4.));assert_eq!(original.raw(),&raw);
  }
+ #[test] fn stateful_target_keeps_smooth_state_through_binding_and_undo(){
+    use crate::{draft_scene_stage::{self,DraftAction},project_properties::{Draft,BindingField}};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="x = smooth(mouse.x, 100)\ny = time".into();sprite["base"]["x"]=0.into();raw["objects"]=serde_json::json!([sprite]);raw["globals"]="global_a = 0\nglobal_b = 0".into();
+    let inspect=|v:&serde_json::Value|crate::project_inspect::inspect_reader(serde_json::to_vec(v).unwrap().as_slice()).unwrap();let original=inspect(&raw);let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());
+    let mut live=ProjectPlayback::new(scene.clone(),inspect(&raw)).unwrap();let mut control=ProjectPlayback::new(scene,inspect(&raw)).unwrap();
+    let input=|value|{let mut v=InputValues::default();v.values.insert("mouse.x".into(),value);v};
+    live.prepare(0.,input(0.)).unwrap();control.prepare(0.,input(0.)).unwrap();live.prepare(0.05,input(100.)).unwrap();control.prepare(0.05,input(100.)).unwrap();
+    let id=raw["objects"][0]["id"].as_str().unwrap();let mut draft=Draft::new(&raw).unwrap();
+    for (rev,action,now) in [(191,DraftAction::SetTextAt{id,field:BindingField::X,text:"global_a",now_ms:1},0.10),(192,DraftAction::SetTextAt{id,field:BindingField::X,text:"global_b",now_ms:2},0.15),(193,DraftAction::Undo,0.20)] {
+        let stage=draft_scene_stage::prepare_action(rev,&inspect(draft.raw()),&draft,action,None).unwrap().unwrap();let expected=control.prepare(now,input(100.)).unwrap();
+        let ready=live.begin_speculative_edit(rev,stage.scene()).unwrap().render(&live,rev,now,input(100.)).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,rev).unwrap();
+        for (a,b) in ready.frame().points.iter().zip(expected.points.iter()){assert!((a.x-b.x).abs()<1e-5&&(a.y-b.y).abs()<1e-5);}
+        let (_gpu,_)=apply_cpu_for_test(ready,&mut live,rev).unwrap();draft=stage.into_draft(&draft,rev).unwrap();
+    }assert_eq!(draft.raw()["objects"][0]["baseBindings"]["x"],"global_a");assert_eq!(original.raw(),&raw);
+ }
  #[test] fn nonliteral_stateless_target_can_bind_replace_and_undo(){
     use crate::{draft_scene_stage::{self,DraftAction},project_properties::{Draft,BindingField}};
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();

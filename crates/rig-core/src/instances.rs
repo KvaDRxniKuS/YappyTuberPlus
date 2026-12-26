@@ -66,17 +66,20 @@ fn binding_target_expression(script:&str,field:&str)->Result<Option<crate::parse
     for line in script.lines(){let code=line.split("//").next().unwrap_or("");
         if code.contains("/*")||code.contains("*/"){return Err("block comments not supported");}}
     let parsed=parse_script(script).map_err(|_|"invalid binding script")?;
-    fn stateless(expr:&crate::parser::Expr)->bool {
+    // Function state is keyed by (parameter NodeKey, call id), both of
+    // which are checked when the new AST is compiled. `in` instead keys its
+    // timer by an expression address, so moving it is still unsafe.
+    fn relocatable(expr:&crate::parser::Expr)->bool {
         use crate::parser::Expr;
         match expr {Expr::Number(_)|Expr::Text(_)|Expr::Name(_)=>true,
-            Expr::Unary{expr,..}|Expr::Member{expr,..}=>stateless(expr),
-            Expr::Binary{left,right,..}=>stateless(left)&&stateless(right),
-            Expr::Ternary{condition,yes,no}=>stateless(condition)&&stateless(yes)&&stateless(no),
-            Expr::Call{..}|Expr::FieldCall{..}|Expr::In{..}=>false}
+            Expr::Unary{expr,..}|Expr::Member{expr,..}=>relocatable(expr),
+            Expr::Binary{left,right,..}=>relocatable(left)&&relocatable(right),
+            Expr::Ternary{condition,yes,no}=>relocatable(condition)&&relocatable(yes)&&relocatable(no),
+            Expr::Call{args,..}|Expr::FieldCall{args,..}=>args.iter().all(relocatable),Expr::In{..}=>false}
     }
     let watch=format!("base_bound_{field}");let mut target_expr=None;
     for (target,expr) in &parsed.assignments {match target {
-        AssignTarget::Local(name) if name==field=>{if target_expr.is_some(){return Err("multiple target assignments");}if !stateless(expr){return Err("stateful binding target not supported");}target_expr=Some((**expr).clone());},
+        AssignTarget::Local(name) if name==field=>{if target_expr.is_some(){return Err("multiple target assignments");}if !relocatable(expr){return Err("binding target contains address-keyed timer");}target_expr=Some((**expr).clone());},
         AssignTarget::Local(name) if name==&watch=>return Err("existing binding watch"),
         AssignTarget::Foreign{param,..} if param==field||param==&watch=>return Err("foreign binding assignment"),
         _=>{}
@@ -521,7 +524,7 @@ mod tests {
             fork.stop(id).unwrap();fork.play(id).unwrap();fork.tick(id,2.,input(13.)).unwrap();
             fork.compare_and_remove_input_binding(id,"o",field,&base,&script,"mouse.x").unwrap();let restored=fork.tick(id,3.,input(13.)).unwrap().unwrap();assert_eq!(restored.objects["o"][field],-2.);assert_eq!(fork.items[&id].preset.objects[0].script,script);
         }
-        assert!(compile_binding_script("x = time","x","mouse.x",1.,false).is_ok());assert!(compile_binding_script("x = smooth(mouse.x, 100)","x","mouse.x",1.,false).is_err());
+        assert!(compile_binding_script("x = time","x","mouse.x",1.,false).is_ok());assert!(compile_binding_script("x = smooth(mouse.x, 100)","x","mouse.x",1.,false).is_ok());
     }
     #[test]
     fn stateless_expression_binding_matches_fresh_rig_and_restores_original(){
@@ -532,7 +535,20 @@ mod tests {
         let mut fork=live.fork(id).unwrap();fork.compare_and_add_input_binding(id,"o","x",&base,script,"mouse.x").unwrap();
         let a=fork.tick(id,1.,input(15.)).unwrap().unwrap();let b=fresh.tick(rid,1.,input(15.)).unwrap().unwrap();assert_eq!(a.objects,b.objects);assert_eq!(a.objects["o"]["x"],10.);
         fork.compare_and_remove_input_binding(id,"o","x",&base,script,"mouse.x").unwrap();let a=fork.tick(id,2.,input(15.)).unwrap().unwrap();let b=live.tick(id,2.,input(15.)).unwrap().unwrap();assert_eq!(a.objects,b.objects);assert_eq!(a.objects["o"]["x"],7.);
-        for bad in ["x = smooth(mouse.x, 100)","x = mouse.x > 0 in 100", "x = random()"] {assert!(compile_binding_script(bad,"x","mouse.x",10.,false).is_err());}
+        for bad in ["x = mouse.x > 0 in 100", "x = smooth(mouse.x > 0 in 100, 20)"] {assert!(compile_binding_script(bad,"x","mouse.x",10.,false).is_err());}
+    }
+    #[test]
+    fn binding_and_replacement_preserve_smooth_call_state_and_ids(){
+        let script="y = smooth(mouse.y, 100)\nx = smooth(mouse.x, 100)";
+        let mut cfg=preset();cfg.globals="global_a = 10\nglobal_b = 10".into();cfg.objects[0].script=script.into();cfg.objects[0].base.x=10.;let base=cfg.objects[0].base.clone();
+        let values=|v:f64|{let mut inputs=input(v);inputs.values.insert("mouse.y".into(),v*2.);inputs};
+        let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();live.tick(id,0.,values(0.)).unwrap();let first=live.tick(id,0.05,values(100.)).unwrap().unwrap();assert!(first.objects["o"]["x"]<100.);
+        let mut fork=live.fork(id).unwrap();fork.compare_and_add_input_binding(id,"o","x",&base,script,"global_a").unwrap();
+        let actual=fork.tick(id,0.10,values(100.)).unwrap().unwrap();let expected=live.tick(id,0.10,values(100.)).unwrap().unwrap();assert_eq!(actual.objects,expected.objects);assert!(actual.objects["o"]["x"]<100.);
+        fork.compare_and_remove_input_binding(id,"o","x",&base,script,"global_a").unwrap();fork.compare_and_add_input_binding(id,"o","x",&base,script,"global_b").unwrap();
+        let actual=fork.tick(id,0.15,values(100.)).unwrap().unwrap();let expected=live.tick(id,0.15,values(100.)).unwrap().unwrap();assert_eq!(actual.objects,expected.objects);
+        fork.compare_and_remove_input_binding(id,"o","x",&base,script,"global_b").unwrap();let actual=fork.tick(id,0.20,values(100.)).unwrap().unwrap();let expected=live.tick(id,0.20,values(100.)).unwrap().unwrap();assert_eq!(actual.objects,expected.objects);
+        assert!(compile_binding_script("x = smooth(mouse.x > 0 in 100, 20)","x","global_a",10.,false).is_err());
     }
     #[test]
     fn global_binding_rejects_missing_shadowed_and_arbitrary_sources(){
@@ -575,7 +591,7 @@ mod tests {
     }
     #[test]
     fn simple_mouse_binding_rejects_unsupported_target_without_mutating_rig(){
-        for (script,parent) in [("x = smooth(mouse.x, 100)",None),("x = smooth(mouse.x, 100)",Some("other"))] {
+        for (script,parent) in [("x = mouse.x > 0 in 100",None),("x = mouse.x > 0 in 100",Some("other"))] {
             let mut cfg=preset();cfg.objects[0].script=script.into();cfg.objects[0].parent_id=parent.map(str::to_owned);
             if parent.is_some(){let mut parent=cfg.objects[0].clone();parent.id="other".into();parent.parent_id=None;parent.script="".into();cfg.objects.push(parent);}
             let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();

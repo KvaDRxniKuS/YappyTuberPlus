@@ -100,10 +100,10 @@ pub fn preview(revision:u64,current:&crate::project_inspect::Inspection,draft:&c
         }
     }
     #[test] fn append_rejects_existing_assignments_and_block_syntax(){
-        for script in ["x = smooth(mouse.x, 100)","base_bound_x = 4","on start { x = 1 }","y = 1 /* block */"] {
+        for script in ["x = mouse.x > 0 in 100","base_bound_x = 4","on start { x = 1 }","y = 1 /* block */"] {
             let mut obj=object("x",2.,"mouse.x");obj["script"]=script.into();assert!(compile_append_input(&obj).is_err(),"{script}");
         }
-        for script in ["y = smooth(mouse.y, 100)","base_bound_y = time"] {let mut obj=object("y",2.,"mouse.y");obj["script"]=script.into();assert!(compile_append_input(&obj).is_err());}
+        for script in ["y = mouse.y > 0 in 100","base_bound_y = time"] {let mut obj=object("y",2.,"mouse.y");obj["script"]=script.into();assert!(compile_append_input(&obj).is_err());}
         let mut obj=object("x",2.,"mouse.x");obj["script"]="// x = ignored\ny = time".into();let compiled=compile_append_input(&obj).unwrap();assert!(compiled.script.starts_with("// x = ignored\ny = time\n"));
     }
     #[test] fn restarted_binding_preview_stays_isolated_and_checks_draft_history(){

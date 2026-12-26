@@ -1024,6 +1024,12 @@ impl Rig {
         let mut candidate=self.preset.clone();candidate.objects[index].script=script.clone();candidate.objects[index].watch=watch.clone();
         let compiled=Rig::new(candidate)?;if !compiled.compile_diagnostics.is_empty(){return Err("binding compilation diagnostics".into());}
         let param_expr=compiled.expressions.get(&param_key).cloned().ok_or("missing compiled binding parameter")?;
+        // The wrapper must preserve the entire old target subtree, including
+        // parser call IDs. Stateful calls use (param_key, call_id); any ID
+        // renumbering would silently reset or alias their existing state.
+        if let Some(old)=expected_expr.as_ref(){
+            match param_expr.as_ref(){crate::parser::Expr::Binary{left,..} if left.as_ref()==old=>{},_=>return Err("binding changed target expression or call ids".into())}
+        }
         let local_expr=compiled.expressions.get(&local_key).cloned().ok_or("missing compiled binding source")?;
         Ok(PreparedInputBinding{index,param_key,param_expr,local_key,local_expr,script,watch,old_param_expr})
     }
