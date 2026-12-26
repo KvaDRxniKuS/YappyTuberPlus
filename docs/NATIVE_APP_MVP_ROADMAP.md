@@ -1678,3 +1678,7 @@ The native inspector now accepts a bounded parsed scalar expression as an in-mem
 ### User-confirmed expression behavior
 
 The user confirmed on their project that expressions work with numeric constants, values and multiple parameters, and that one input can drive several properties without errors. This does not establish arbitrary-language coverage or project-file persistence. Native source validation now also checks actual numeric mouse outputs, oscillator outputs and configured physics nodes; solver/frame and undo checks use synthetic data, not the attached project or physical GPU.
+
+### Additional sources and layer edits
+
+Windows CI 51960206990 covered live synthetic oscillator and physics-node expressions plus enabled mouse buttons; CI 51961951864 exercised numeric literal-layer changes while other fields are bound, including inspector dispatch, fake GPU, undo/redo and preserving binding origins. These cases supersede the earlier blanket statements that nested references and bound-object layer edits were unsupported. A layer binding itself being replaced by a number, dynamic/nonliteral layer scripts and inserting a new layer assignment alongside existing bindings remain unsupported. The attached project and physical GPU were not tested in these new cases. No project-file save or WebView migration is implemented.
