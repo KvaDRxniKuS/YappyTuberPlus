@@ -175,6 +175,33 @@ pub fn plan_numeric_binding_transition(before:&Value,after:&Value)->Result<(Vec<
     let (mut bases,mut binding)=removal(after,before)?;
     for change in &mut bases{std::mem::swap(&mut change.before,&mut change.after);}binding.remove=false;Ok((bases,binding))
 }
+/// Removing a layer binding and replacing the authored layer literal is one
+/// atomic history step. Plan both halves against an exact inspector edit.
+pub fn plan_numeric_layer_binding(before:&Value,after:&Value)->Result<(rig_core::instances::LiteralLayerChange,InputBindingChange),String>{
+    fn removal(bound:&Value,plain:&Value)->Result<(rig_core::instances::LiteralLayerChange,InputBindingChange),String>{
+        use crate::project_properties::{Draft,Field};
+        let old=bound.get("objects").and_then(Value::as_array).ok_or("missing objects")?;
+        let new=plain.get("objects").and_then(Value::as_array).ok_or("missing objects")?;
+        if old.len()!=new.len(){return Err("object count changed".into());}
+        let mut target=None;
+        for (a,b) in old.iter().zip(new){if a.get("baseBindings")==b.get("baseBindings"){continue;}
+            if target.is_some(){return Err("multiple binding changes".into());}
+            let bindings=crate::project_properties::canonical_bindings(a.get("baseBindings")).map_err(str::to_owned)?;
+            let remaining=crate::project_properties::canonical_bindings(b.get("baseBindings")).map_err(str::to_owned)?;
+            if !bindings.contains_key("layer")||bindings.len()!=remaining.len()+1||remaining.iter().any(|(k,v)|bindings.get(k)!=Some(v)){return Err("not a layer binding removal".into());}
+            let id=a.get("id").and_then(Value::as_str).ok_or("missing id")?;
+            let value=b.get("base").and_then(|v|v.get("layer")).and_then(Value::as_f64).filter(|v|v.is_finite()).ok_or("invalid layer")?;
+            target=Some((id.to_owned(),value));
+        }
+        let (id,value)=target.ok_or("no layer binding change")?;let mut expected=Draft::new(bound).map_err(str::to_owned)?;
+        if !expected.set(&id,Field::Layer,value).map_err(str::to_owned)?||expected.raw()!=plain{return Err("not a single numeric layer edit".into());}
+        let mut middle=bound.clone();let obj=middle.get_mut("objects").and_then(Value::as_array_mut).and_then(|xs|xs.iter_mut().find(|o|o.get("id").and_then(Value::as_str)==Some(id.as_str()))).and_then(Value::as_object_mut).ok_or("missing target")?;
+        let map=obj.get_mut("baseBindings").and_then(Value::as_object_mut).ok_or("missing bindings")?;map.remove("layer");if map.is_empty(){obj.remove("baseBindings");}
+        let binding=plan_remove_input_binding(bound,&middle)?;let layer=plan_literal_layer(&middle,plain)?;Ok((layer,binding))
+    }
+    if let Ok(plan)=removal(before,after){return Ok(plan);}
+    let (mut layer,mut binding)=removal(after,before)?;std::mem::swap(&mut layer.before,&mut layer.after);std::mem::swap(&mut layer.before_script,&mut layer.after_script);binding.remove=false;Ok((layer,binding))
+}
 #[cfg(test)] mod tests {
  use super::*;
  use crate::project_properties::{Draft,Field};
