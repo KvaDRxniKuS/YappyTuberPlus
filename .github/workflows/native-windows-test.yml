@@ -133,6 +133,7 @@ jobs:
           $updaterTestOutput=& out/updater-tests.exe 2>&1 | Out-String
           if ($LASTEXITCODE -ne 0) { Write-Output ('::error title=Updater test details::'+$updaterTestOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')); throw 'updater tests failed' }
           Write-Output $updaterTestOutput
+          & experiments/native-window/updater/test_manager_menu.ps1
           $launcherTest=Join-Path $env:RUNNER_TEMP 'native launcher test'
           New-Item -ItemType Directory -Force $launcherTest | Out-Null
           $stub='fn main(){use std::{env,fs,process};if env::var("NATIVE_WGPU_BACKEND").as_deref()!=Ok("dx12") || env::args().nth(1).as_deref()!=Some("run"){process::exit(3)}fs::write(env::var_os("YAPPY_LAUNCH_TEST_OUT").unwrap(),b"ok").unwrap();}'

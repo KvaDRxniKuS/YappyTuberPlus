@@ -19,7 +19,7 @@ New-Item -ItemType Directory -Force $version | Out-Null
 [IO.File]::WriteAllText("$store/current.txt",$tag)
 @'
 use std::{env,fs,process};
-fn main(){if env::args().nth(1).as_deref()!=Some("run"){process::exit(7)};fs::write(env::var_os("BOOT_TEST_ROOT").unwrap().into_string().unwrap()+"/manager-marker",env::current_dir().unwrap().to_string_lossy().as_bytes()).unwrap();}
+fn main(){if env::args().nth(1).is_some(){process::exit(7)};fs::write(env::var_os("BOOT_TEST_ROOT").unwrap().into_string().unwrap()+"/manager-marker",env::current_dir().unwrap().to_string_lossy().as_bytes()).unwrap();}
 '@ | Set-Content -Encoding ASCII "$dir/stub.rs"
 & rustc --edition=2021 --target x86_64-pc-windows-msvc "$dir/stub.rs" -o "$version/native-test-manager.exe"
 if ($LASTEXITCODE -ne 0) {throw 'manager stub compile failed'}

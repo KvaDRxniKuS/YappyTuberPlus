@@ -68,9 +68,58 @@ fn update(root:PathBuf)->Result<(),String>{
     }
     Ok(())
 }
+#[derive(Debug,PartialEq,Eq)]
+enum MenuChoice { Auto, Dx12, Inspector, ProbeSerial, ProbeParallel, GpuStage, GpuScope, GpuFault, StaticGpu, Exit }
+fn menu_choice(input:&str)->Option<MenuChoice>{
+    Some(match input.trim(){"1"=>MenuChoice::Auto,"2"=>MenuChoice::Dx12,"3"=>MenuChoice::Inspector,
+        "4"=>MenuChoice::ProbeSerial,"5"=>MenuChoice::ProbeParallel,"6"=>MenuChoice::GpuStage,
+        "7"=>MenuChoice::GpuScope,"8"=>MenuChoice::GpuFault,"9"=>MenuChoice::StaticGpu,"0"=>MenuChoice::Exit,_=>return None})
+}
+fn launch_ui(root:&Path,dx12:bool,inspector:bool)->Result<(),String>{
+    // Keep menu choices independent: experimental inspector must not leak into
+    // a subsequent ordinary launch, even if inherited from the environment.
+    let backend=env::var_os("NATIVE_WGPU_BACKEND");let experiment=env::var_os("NATIVE_INSPECTOR_EXPERIMENT");
+    if dx12 {env::set_var("NATIVE_WGPU_BACKEND","dx12");} else {env::remove_var("NATIVE_WGPU_BACKEND");}
+    if inspector {env::set_var("NATIVE_INSPECTOR_EXPERIMENT","1");} else {env::remove_var("NATIVE_INSPECTOR_EXPERIMENT");}
+    let result=start(root,None);
+    match backend {Some(v)=>env::set_var("NATIVE_WGPU_BACKEND",v),None=>env::remove_var("NATIVE_WGPU_BACKEND")};
+    match experiment {Some(v)=>env::set_var("NATIVE_INSPECTOR_EXPERIMENT",v),None=>env::remove_var("NATIVE_INSPECTOR_EXPERIMENT")};
+    result
+}
+fn diagnostic(root:&Path,name:&str,dx12:bool)->Result<(),String>{
+    let dir=selected_dir(root)?;let program=dir.join(name);
+    if !program.is_file(){return Err(format!("Diagnostic not found: {name}. Run UPDATE.bat."));}
+    let mut command=Command::new(program);command.current_dir(&dir);
+    if dx12 {command.env("NATIVE_WGPU_BACKEND","dx12");}
+    let status=command.status().map_err(|e|format!("Could not start diagnostic: {e}"))?;
+    println!("Diagnostic exit status: {status}");
+    if status.success(){Ok(())}else{Err("Diagnostic failed; share the output above.".into())}
+}
+fn menu(root:&Path)->Result<(),String>{
+    use std::io::{self,Write};
+    loop {
+        println!("\nYappyTuberPlus native test manager\nVersion folder: {}",selected_dir(root)?.display());
+        println!("1. Application (automatic GPU backend)\n2. Application (DX12)\n3. Experimental inspector (DX12; edits are not saved)\n4. Present probe: serial\n5. Present probe: parallel\n6. GPU staging diagnostic\n7. GPU scope diagnostic (injects a validation error)\n8. GPU fault diagnostic (injects validation errors)\n9. Static project GPU diagnostic\n0. Exit");
+        print!("Choose a mode: ");io::stdout().flush().map_err(|e|e.to_string())?;
+        let mut input=String::new();if io::stdin().read_line(&mut input).map_err(|e|e.to_string())?==0{return Ok(());}
+        let Some(choice)=menu_choice(&input) else {println!("Invalid choice.");continue};
+        let result=match choice {
+            MenuChoice::Exit=>return Ok(()),
+            MenuChoice::Auto=>launch_ui(root,false,false), MenuChoice::Dx12=>launch_ui(root,true,false),
+            MenuChoice::Inspector=>launch_ui(root,true,true),
+            MenuChoice::ProbeSerial=>start(root,Some("--serial 4")),MenuChoice::ProbeParallel=>start(root,Some("--parallel 4")),
+            MenuChoice::GpuStage=>diagnostic(root,"test-rust-gpu-stage.exe",false),
+            MenuChoice::GpuScope=>diagnostic(root,"test-gpu-scope-transaction.exe",true),
+            MenuChoice::GpuFault=>diagnostic(root,"test-gpu-fault-transaction.exe",true),
+            MenuChoice::StaticGpu=>diagnostic(root,"test-static-project-gpu.exe",true),
+        };
+        if let Err(e)=result {eprintln!("{e}");}
+    }
+}
 fn main()->ExitCode {
     let args:Vec<OsString>=env::args_os().skip(1).collect();
     let result=root().and_then(|root|match args.as_slice(){
+        []=>menu(&root),
         [action] if action=="update"=>update_latest(root),
         [action] if action=="update-delegated"=>delegated_update(),
         [action] if action=="run"=>start(&root,None),
@@ -82,6 +131,10 @@ fn main()->ExitCode {
 }
 #[cfg(test)] mod tests{
     use super::*;
+    #[test] fn menu_choices_are_explicit_and_reject_unrecognized_input(){
+        assert_eq!(menu_choice("2\r\n"),Some(MenuChoice::Dx12));assert_eq!(menu_choice("3"),Some(MenuChoice::Inspector));
+        assert_eq!(menu_choice("0"),Some(MenuChoice::Exit));assert_eq!(menu_choice("10"),None);assert_eq!(menu_choice(""),None);
+    }
     #[test] fn only_expected_release_tags_are_accepted(){
         assert!(valid_tag("native-test-e287965b-12345-1"));
         for s in ["native-test-e287965b-123-1\n","../native-test-e287965b-1-1","native-test-e287965b-1-1\\evil","native-test-e287965b-1-1-2","native-test-e287965b--1","native-test-e287965b-1-1 & calc"] {assert!(!valid_tag(s),"{s}");}
