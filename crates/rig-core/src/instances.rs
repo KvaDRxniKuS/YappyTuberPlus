@@ -220,17 +220,22 @@ impl Instances {
     /// unrelated expressions or resetting clock, events, inputs or physics.
     /// Stale or unsupported edits leave both current rig and stop preset intact.
     pub fn compare_and_update_literal_layer(&mut self,id:InstanceId,change:&LiteralLayerChange)->Result<(),Error>{
-        let item=self.items.get_mut(&id).ok_or(Error::MissingInstance)?;
+        let original=self.items.get(&id).ok_or(Error::MissingInstance)?;let mut item=original.clone();
         let index=item.preset.objects.iter().position(|o|o.id==change.id).ok_or_else(||Error::InvalidBaseUpdate("unknown object".into()))?;
-        let object=&item.preset.objects[index];
-        if item.input_binding_origins.contains_key(&change.id){return Err(Error::InvalidBaseUpdate("bound layer update requires rebase".into()));}
-        if object.base!=change.before || object.script!=change.before_script{return Err(Error::StaleBaseUpdate(change.id.clone()));}
-        let prepared=item.rig.prepare_literal_layer(&change.id,&change.before,&change.after,&change.before_script,&change.after_script).map_err(Error::InvalidBaseUpdate)?;
-        // All allocations/copies needed by the preset are made before the rig
-        // changes. Installation reserves its map before mutating anything.
-        let script=change.after_script.clone();let base=change.after.clone();
-        item.rig.install_literal_layer(prepared).map_err(Error::InvalidBaseUpdate)?;
-        item.preset.objects[index].script=script;item.preset.objects[index].base=base;Ok(())
+        let object=&item.preset.objects[index];let origins=item.input_binding_origins.get(&change.id);
+        let authored=origins.and_then(|s|s.first()).map(|o|o.old_script.as_str()).unwrap_or(&object.script);
+        if object.base!=change.before || authored!=change.before_script{return Err(Error::StaleBaseUpdate(change.id.clone()));}
+        if origins.is_some_and(|s|s.iter().any(|o|o.field=="layer")){return Err(Error::InvalidBaseUpdate("bound layer requires binding removal".into()));}
+        let old_script=object.script.clone();
+        let new_script=if origins.is_some(){crate::literal_layer::rebase_existing(&old_script,&change.before_script,&change.after_script,change.after.layer).map_err(|e|Error::InvalidBaseUpdate(e.into()))?}else{change.after_script.clone()};
+        let prepared=item.rig.prepare_literal_layer(&change.id,&change.before,&change.after,&old_script,&new_script).map_err(Error::InvalidBaseUpdate)?;
+        if let Some(origins)=item.input_binding_origins.get_mut(&change.id){for origin in origins {
+            origin.old_script=crate::literal_layer::rebase_existing(&origin.old_script,&change.before_script,&change.after_script,change.after.layer).map_err(|e|Error::InvalidBaseUpdate(e.into()))?;
+            origin.script=crate::literal_layer::rebase_existing(&origin.script,&change.before_script,&change.after_script,change.after.layer).map_err(|e|Error::InvalidBaseUpdate(e.into()))?;
+            origin.base=change.after.clone();
+        }}
+        item.rig.install_literal_layer(prepared).map_err(Error::InvalidBaseUpdate)?;item.preset.objects[index].script=new_script;item.preset.objects[index].base=change.after.clone();
+        *self.items.get_mut(&id).ok_or(Error::MissingInstance)?=item;Ok(())
     }
     /// Experimental rig-only update, not a general binding hot reload: only an
     /// script without conflicting target writes may bind a supported transform

@@ -46,6 +46,18 @@ pub(crate) fn prepare(before:&str,after:&str,expected:f64)->Result<LiteralLayerP
     if old_rest!=new_rest || old_index.map_or(new_index!=old_lines.len(),|i|i!=new_index){return Err("non-layer script changed");}
     Ok(LiteralLayerPatch{old:old.as_deref().and_then(literal),new})
 }
+/// Apply an already validated authored-layer replacement to a generated
+/// script. Existing binding wrappers may follow it, but the original line must
+/// still be present byte-for-byte at the original position. Appended layer
+/// lines remain unsupported here because wrappers change the insertion point.
+pub(crate) fn rebase_existing(generated:&str,before:&str,after:&str,value:f64)->Result<String,&'static str>{
+    if prepare(before,after,value)?.old.is_none(){return Err("new layer line requires rebase");}
+    let old:Vec<_>=before.split('\n').collect();let new:Vec<_>=after.split('\n').collect();
+    let index=old.iter().position(|s|is_layer_line(s)).ok_or("missing authored layer")?;
+    let mut lines:Vec<_>=generated.split('\n').collect();
+    if lines.get(index)!=old.get(index){return Err("generated layer differs from authored script");}
+    lines[index]=new[index];let candidate=lines.join("\n");prepare(generated,&candidate,value)?;Ok(candidate)
+}
 #[cfg(test)] mod tests {
  use super::*;
  #[test] fn accepts_only_one_replaced_or_appended_literal(){
