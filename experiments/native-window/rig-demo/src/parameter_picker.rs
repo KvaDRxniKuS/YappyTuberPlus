@@ -50,7 +50,12 @@ impl Picker {
     /// an empty field or unrelated fuzzy match must never select by accident.
     pub fn enter(&mut self,text:&str)->Result<String,&'static str>{
         let trimmed=text.trim_matches(parameter_search::js_space);
-        let prefix=!trimmed.is_empty() && trimmed.bytes().next().is_some_and(|c|c.is_ascii_alphabetic()||c==b'_') && trimmed.bytes().all(|c|c.is_ascii_alphanumeric()||matches!(c,b'_'|b'.'));
+        let first=trimmed.bytes().next();
+        // Generated object IDs may start with digits. Require an underscore
+        // and a letter before completing such prefixes, so ordinary numbers
+        // and unfinished scientific notation are never replaced by a choice.
+        let identifier_start=first.is_some_and(|c|c.is_ascii_alphabetic()||c==b'_') || first.is_some_and(|c|c.is_ascii_digit())&&trimmed.contains('_')&&trimmed.bytes().any(|c|c.is_ascii_alphabetic());
+        let prefix=identifier_start && trimmed.bytes().all(|c|c.is_ascii_alphanumeric()||matches!(c,b'_'|b'.'));
         let picked=if self.open {self.choices()?.get(self.active).and_then(|i| {
             if self.navigating || (prefix && i.name.starts_with(trimmed) && i.name!=trimmed) {Some(i.name.clone())}else{None}
         })}else{None};
@@ -122,6 +127,12 @@ impl GuardedPicker {
         let mut p=Picker::new(groups()).unwrap();p.show();p.input_changed(input).unwrap();assert_eq!(p.enter(input).unwrap(),expected,"{input:?}");
     }
     let mut p=Picker::new(groups()).unwrap();p.show();p.input_changed("mouse").unwrap();p.arrow(true).unwrap();assert_eq!(p.enter("mouse").unwrap(),"mouse.y");
+ }
+ #[test] fn generated_object_id_prefix_completes_without_stealing_numbers(){
+    let groups=vec![Group{title:"locals".into(),category:Some(Category::Locals),items:vec![Item{name:"0000s_0002.sway".into(),note:None}]}];
+    for (input,expected) in [("0000s_","0000s_0002.sway"),("0000s_0002.","0000s_0002.sway"),("0000","0000"),("1e","1e"),("1e3","1e3"),("0000s_0002.sway*2","0000s_0002.sway*2")] {
+        let mut p=Picker::new(groups.clone()).unwrap();p.show();p.input_changed(input).unwrap();assert_eq!(p.enter(input).unwrap(),expected,"{input}");
+    }
  }
  #[test] fn search_and_hover_do_not_change_main_enter_navigation(){
     let mut p=Picker::new(groups()).unwrap();assert!(p.search_arrow(true).is_err());assert!(p.search_enter().is_err());

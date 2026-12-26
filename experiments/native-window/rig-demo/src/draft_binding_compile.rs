@@ -37,7 +37,7 @@ pub(crate) fn validate_expression_sources(raw:&Value,object:&serde_json::Map<Str
                 if !crate::inspector_catalog::local_names(script).map_err(str::to_owned)?.iter().any(|name|name==member){return Err(format!("object variable unavailable: {dependency}"));}
                 let local=crate::inspector_catalog::local_names(object.get("script").and_then(Value::as_str).ok_or("missing object script")?).map_err(str::to_owned)?;
                 let global=crate::inspector_catalog::local_names(raw.get("globals").and_then(Value::as_str).unwrap_or("")).map_err(str::to_owned)?;
-                if local.iter().chain(global.iter()).any(|name|name==provider)||matches!(provider,"time"|"dt"|"state"|"parent"|"inherit"|"pi"|"e"|"x"|"y"|"rotation"|"sizeX"|"sizeY"|"skewX"|"skewY"|"opacity"|"layer"|"width"|"height"|"canvasWidth"|"canvasHeight") {return Err(format!("object source name is shadowed: {provider}"));}
+                if local.iter().chain(global.iter()).any(|name|name==provider)||matches!(provider,"time"|"dt"|"state"|"signal"|"offset"|"text"|"parent"|"inherit"|"pi"|"e"|"x"|"y"|"rotation"|"sizeX"|"sizeY"|"skewX"|"skewY"|"opacity"|"layer"|"width"|"height"|"canvasWidth"|"canvasHeight") {return Err(format!("object source name is shadowed: {provider}"));}
                 continue;
             }
             if allow_implicit_mouse && matches!(dependency.as_str(),"mouse.x"|"mouse.y") {continue;}

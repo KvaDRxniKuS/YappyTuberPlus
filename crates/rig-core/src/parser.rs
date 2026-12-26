@@ -1493,6 +1493,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn numeric_prefixed_object_ids_do_not_change_number_parsing(){
+        assert!(matches!(parse_expression("0000s_0002.sway").unwrap(),Expr::Member{expr,name} if name=="sway" && matches!(*expr,Expr::Name(ref n) if n=="0000s_0002")));
+        assert!(matches!(parse_expression("1e3").unwrap(),Expr::Number(n) if n==1000.));
+        assert!(matches!(parse_expression("123.5").unwrap(),Expr::Number(n) if n==123.5));
+        assert!(parse_expression("1e+").is_err());assert!(parse_expression("0000s_0002").is_err());
+    }
+
+    #[test]
     fn power_is_right_associative() {
         let expr = parse_expression("2 ^ 3 ^ 2").unwrap();
         match expr {

@@ -979,6 +979,14 @@ impl ProjectPlayback {
     let bytes=serde_json::to_vec(draft.raw()).unwrap();let inspection=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&inspection).unwrap());let mut reloaded=ProjectPlayback::new(scene,inspection).unwrap();reloaded.set_manual("manual",0.8).unwrap();let frame=reloaded.prepare(0.,Default::default()).unwrap();assert!((frame.points[point].x-changed.points[point].x).abs()<1e-4);
     assert!(raw["objects"][0].get("baseBindings").is_none());
  }
+ #[test] fn qualified_local_cycle_fails_before_publication(){
+    use crate::{draft_scene_stage::{self,DraftAction},project_properties::{Draft,BindingField}};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut a=raw["objects"][0].clone();let mut b=raw["objects"][1].clone();for obj in [&mut a,&mut b]{obj.as_object_mut().unwrap().remove("artMesh");obj["parentId"]=serde_json::Value::Null;obj["base"]["x"]=0.into();}
+    a["id"]="target".into();a["script"]="x = 0".into();b["id"]="source".into();b["script"]="value = target.x".into();raw["objects"]=serde_json::json!([a,b]);raw["modules"]=serde_json::json!([]);
+    let bytes=serde_json::to_vec(&raw).unwrap();let inspection=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&inspection).unwrap());let mut live=ProjectPlayback::new(scene,inspection).unwrap();live.prepare(0.,Default::default()).unwrap();let draft=Draft::new(&raw).unwrap();
+    let stage=draft_scene_stage::prepare_action(1,&live.inspection,&draft,DraftAction::SetText{id:"target",field:BindingField::X,text:"source.value"},None).unwrap().unwrap();
+    let candidate=live.begin_speculative_edit(1,stage.scene()).unwrap();assert!(candidate.render(&live,1,1.,Default::default()).is_err());assert_eq!(live.inspection.raw(),&raw);assert_eq!(draft.raw(),&raw);assert!(live.prepare(1.,Default::default()).is_ok());
+ }
  #[test] fn scalar_expression_changes_live_geometry_and_undo_redo_without_writing(){
     use crate::{draft_scene_stage::{self,DraftAction},project_properties::{Draft,BindingField}};
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["id"]="child".into();sprite["base"]["x"]=0.into();sprite["script"]="x = 0\ny = time".into();raw["objects"]=serde_json::json!([sprite]);raw["modules"]=serde_json::json!([{"type":"manual","name":"manual","enabled":true,"config":{"mode":"number","min":0,"max":1}}]);
