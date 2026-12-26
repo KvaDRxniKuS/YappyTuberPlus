@@ -14,9 +14,9 @@ if ($LASTEXITCODE -ne 0 -or !(Test-Path "$dir/update-marker")) {throw 'bootstrap
 & cmd.exe /d /c "call `"$dir/START-MANAGER.bat`" < NUL"
 if ($LASTEXITCODE -eq 0) {throw 'missing version was accepted'}
 $tag='native-test-e287965b-123-1'
-$home=Join-Path $dir '.yappytuber-native-test';$version=Join-Path $home "versions/$tag"
+$store=Join-Path $dir '.yappytuber-native-test';$version=Join-Path $store "versions/$tag"
 New-Item -ItemType Directory -Force $version | Out-Null
-[IO.File]::WriteAllText("$home/current.txt",$tag)
+[IO.File]::WriteAllText("$store/current.txt",$tag)
 @'
 use std::{env,fs,process};
 fn main(){if env::args().nth(1).as_deref()!=Some("run"){process::exit(7)};fs::write(env::var_os("BOOT_TEST_ROOT").unwrap().into_string().unwrap()+"/manager-marker",env::current_dir().unwrap().to_string_lossy().as_bytes()).unwrap();}
@@ -25,6 +25,6 @@ fn main(){if env::args().nth(1).as_deref()!=Some("run"){process::exit(7)};fs::wr
 if ($LASTEXITCODE -ne 0) {throw 'manager stub compile failed'}
 & cmd.exe /d /c "call `"$dir/START-MANAGER.bat`" < NUL"
 if ($LASTEXITCODE -ne 0 -or [IO.File]::ReadAllText("$dir/manager-marker") -ne $version) {throw 'wrong manager or working directory'}
-[IO.File]::WriteAllText("$home/current.txt",'../bad')
+[IO.File]::WriteAllText("$store/current.txt",'../bad')
 & cmd.exe /d /c "call `"$dir/START-MANAGER.bat`" < NUL"
 if ($LASTEXITCODE -eq 0) {throw 'invalid version was accepted'}
