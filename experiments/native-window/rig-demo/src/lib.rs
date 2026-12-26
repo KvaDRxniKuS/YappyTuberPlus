@@ -46,6 +46,7 @@ pub mod parameter_picker;
 pub mod inspector_catalog;
 pub mod inspector_module_inputs;
 pub mod draft_preview;
+pub mod draft_export;
 pub mod draft_rig_bridge;
 pub mod draft_scene_stage;
 pub mod draft_selection_history;

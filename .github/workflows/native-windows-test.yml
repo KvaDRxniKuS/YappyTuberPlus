@@ -18,6 +18,9 @@ on:
       - 'benchmarks/mesh-stress-100x100.yappy.json'
       - 'benchmarks/mesh-stress-100x100.rgba'
       - 'scripts/extract-native-fixture-textures.py'
+      - 'scripts/check-wasm-core.mjs'
+      - 'scripts/smoke-engine.mjs'
+      - 'public/rig_core.wasm'
       - '.github/workflows/native-windows-test.yml'
 permissions:
   contents: write
@@ -36,6 +39,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) {throw 'WebView binding reference mismatch'}
           node experiments/native-window/check-inspector-grid-reference.mjs
           if ($LASTEXITCODE -ne 0) {throw 'WebView inspector grid reference mismatch'}
+      - name: Check the unchanged legacy WASM contract
+        shell: pwsh
+        run: |
+          node scripts/check-wasm-core.mjs
+          if ($LASTEXITCODE -ne 0) {throw 'Legacy WASM artifact check failed'}
+          node scripts/smoke-engine.mjs
+          if ($LASTEXITCODE -ne 0) {throw 'Legacy WASM engine smoke test failed'}
       - name: Verify bundled fixture image bytes
         shell: pwsh
         run: |

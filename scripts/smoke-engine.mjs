@@ -128,7 +128,7 @@ call({ op: "dispose", handle: mouthEngine.handle });
 // кадрами); семантику `state` и удержаний стерегут тесты `cargo test -p rig-core`.
 const eventConfig = {
   canvas: { width: 1000, height: 600 },
-  globals: "on mouse.left.down {\n  a = !a\n}",
+  globals: "event click() { mouse.left.up }\non click {\n  a = !a\n}",
   objects: [
     {
       id: "flag", name: "Flag", kind: "sprite", image: null, parentId: null,
@@ -138,11 +138,8 @@ const eventConfig = {
   ],
 };
 const eventEngine = call({ op: "create", config: eventConfig });
-if (!eventEngine.ok) {
-  // Артефакт в public/ мог отстать от исходников: его пересобирает
-  // `npm run build:wasm` (и обычная сборка). Тесты Rust при этом строгие.
-  console.log("! события: public/rig_core.wasm собран до правки — пересоберите ядро (npm run build:wasm)");
-} else {
+assert(eventEngine.ok, "события: ядро создаёт сцену");
+{
   const step = (value, now, resetClock = false) => call({
     op: "tick", handle: eventEngine.handle, now,
     inputs: { values: { "mouse.left": value }, signals: {} },
@@ -151,26 +148,23 @@ if (!eventEngine.ok) {
   const idle = step(0, 0, true);
   assert(idle.frame.globals.a === 0, "события: до нажатия переменная нулевая");
   const pressed = step(1, 0.033);
-  assert(pressed.frame.globals.a === 1, "события: down переключает переменную");
+  assert(pressed.frame.globals.a === 1, "события: нажатие переключает переменную");
   const held = step(1, 0.066);
   assert(held.frame.globals.a === 1, "события: удержание не повторяет блок");
   const released = step(0, 0.099);
   assert(released.frame.globals.a === 1, "события: отпускание не переключает");
   const second = step(1, 0.132);
-  if (second.frame.globals.a === 1) {
-    console.log("! события: public/rig_core.wasm собран до правки — пересоберите ядро (npm run build:wasm)");
-  } else {
-    assert(second.frame.globals.a === 0, "события: второе нажатие переключает обратно");
-  }
+  assert(second.frame.globals.a === 0, "события: второе нажатие переключает обратно");
+  for(const result of [idle,pressed,held,released,second]) assert(result.ok && !result.frame.diagnostics.length, "события: кадр без диагностики");
   call({ op: "dispose", handle: eventEngine.handle });
 }
 
-// DSL v2: объявление события через `trigger`, подписка по имени, `on start` и
+// DSL v2: объявление события через `event`, подписка по имени, `on start` и
 // запись чужому объекту. Старое ядро этот скрипт не разберёт — тогда честно
 // предупреждаем, что артефакт в public/ отстал от исходников.
 const dslConfig = {
   canvas: { width: 1000, height: 600 },
-  globals: "trigger kick = mouse.left.down\non start {\n  a = 0\n}\non kick {\n  a = a + 1\n}\nflag.x = 77",
+  globals: "event kick() { mouse.left.up }\non start {\n  a = 0\n}\non kick {\n  a = a + 1\n}\nflag.x = 77",
   objects: [
     {
       id: "flag", name: "Flag", kind: "sprite", image: null, parentId: null,
@@ -180,9 +174,8 @@ const dslConfig = {
   ],
 };
 const dsl = call({ op: "create", config: dslConfig });
-if (!dsl.ok) {
-  console.log("! DSL v2: public/rig_core.wasm собран до правки — пересоберите ядро (npm run build:wasm)");
-} else {
+assert(dsl.ok, "DSL: ядро создаёт сцену");
+{
   const dslStep = (value, now, resetClock = false) => call({
     op: "tick", handle: dsl.handle, now,
     inputs: { values: { "mouse.left": value }, signals: {} },
@@ -192,14 +185,15 @@ if (!dsl.ok) {
   assert(boot.frame.globals.a === 0, "DSL: on start задаёт начальное значение");
   assert(boot.frame.objects.flag.x === 77, "DSL: запись чужому объекту перекрывает его формулу");
   const kick1 = dslStep(1, 0.033);
-  assert(kick1.frame.globals.a === 1, "DSL: именованное событие trigger срабатывает");
+  assert(kick1.frame.globals.a === 1, "DSL: именованное событие срабатывает");
   const kick2 = dslStep(0, 0.066);
   const kick3 = dslStep(1, 0.099);
   assert(kick3.frame.globals.a === 2, "DSL: подписка на имя живёт между кадрами");
   assert(kick2.frame.objects.flag.y === 1, "DSL: переменная события читается формулой объекта");
+  for(const result of [boot,kick1,kick2,kick3]) assert(result.ok && !result.frame.diagnostics.length, "DSL: кадр без диагностики");
   call({ op: "dispose", handle: dsl.handle });
 
-  const checked = call({ op: "check", source: "x = 1\non mouse.left.down {\n  y = 2\n" });
+  const checked = call({ op: "check", source: "x = 1\non start {\n  y = 2\n" });
   assert(checked.ok && checked.scriptError && checked.scriptError.line === 2, "DSL: check сообщает строку ошибки");
   assert(typeof checked.scriptError.column === "number" && checked.scriptError.length >= 1, "DSL: check сообщает столбец и длину");
   const valid = call({ op: "check", source: "on start {\n  a = 1\n}" });
