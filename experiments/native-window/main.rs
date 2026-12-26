@@ -484,7 +484,7 @@ impl ProjectAnimation {
         use native_window_rig_demo::{draft_gpu_transaction::HistoryBoundEdit,twitch_worker::WorkerEvent};
         use std::sync::mpsc::TryRecvError;
         if !self.running||self.failed{return Err("project animation is not available".into());}
-        for source in stage.scene().added_mouse_axes(){
+        for source in stage.scene().added_mouse_axes()?{
             if self.mouse.is_none() || !self.playback.provides_mouse_axis(&source){return Err("mouse binding source is not active or is ambiguous".into());}
         }
         let (revision,scene)=static_slot.as_ref().ok_or("project scene is unavailable")?;
