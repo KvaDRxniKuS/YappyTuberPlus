@@ -42,7 +42,7 @@ impl ProjectMotion {
                     if !mouse.as_ref().unwrap().provides_axis(source){return Err("animation: mouse axis unavailable".into());}
                 },
                 Some("twitch")=>if !crate::twitch_events::TwitchEvents::compile(candidates[0])?.provides_numeric_input(source){return Err("animation: Twitch input unavailable".into());},
-                _=>return Err("animation: unsupported binding provider".into()),
+                _=>if !crate::draft_binding_compile::adapter_provides(candidates[0],source)?{return Err("animation: input disabled or unavailable".into());},
             }
             }
             crate::draft_binding_compile::compile_append_input(object)?;

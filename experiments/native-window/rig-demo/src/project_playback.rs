@@ -893,6 +893,21 @@ impl ProjectPlayback {
     }
     assert_eq!(original.raw(),&raw);
  }
+ #[test] fn manual_binding_on_inherited_follow_target_undoes_and_reloads(){
+    use crate::{draft_scene_stage::{self,DraftAction},project_properties::{Draft,BindingField}};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut child=raw["objects"][0].clone();child.as_object_mut().unwrap().remove("artMesh");child["id"]="child".into();child["parentId"]="group".into();child["base"]["x"]=0.into();child["script"]="x = inherit + follow(offset, parent).x\ny = inherit + follow(offset, parent).y\nrotation = inherit\nsizeX = inherit\nsizeY = inherit".into();
+    let mut group=child.clone();group["id"]="group".into();group["parentId"]=serde_json::Value::Null;group["kind"]="group".into();group["script"]="y = time".into();
+    raw["objects"]=serde_json::json!([group,child]);raw["modules"]=serde_json::json!([{"type":"manual","name":"manual","enabled":true,"config":{"mode":"number","min":0,"max":20}}]);
+    let bytes=serde_json::to_vec(&raw).unwrap();let inspect=||crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();
+    let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=ProjectPlayback::new(scene,inspect()).unwrap();let initial=live.prepare(0.,Default::default()).unwrap();live.set_manual("manual",12.).unwrap();let mut draft=Draft::new(&raw).unwrap();
+    for (revision,action,offset) in [(1,DraftAction::SetBinding{id:"child",field:BindingField::X,source:"manual.value"},12.),(2,DraftAction::Undo,0.),(3,DraftAction::Redo,12.)] {
+        let current=live.inspection.clone();let stage=draft_scene_stage::prepare_action(revision,&current,&draft,action,None).unwrap().unwrap();
+        let frame=live.begin_speculative_edit(revision,stage.scene()).unwrap().render(&live,revision,revision as f64,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,revision).unwrap();
+        assert!((frame.frame().points[0].x-initial.points[0].x-offset).abs()<1e-4);let (_,_) = apply_cpu_for_test(frame,&mut live,revision).unwrap();draft=stage.into_draft(&draft,revision).unwrap();assert_eq!(draft.raw(),live.inspection.raw());
+    }
+    let data=serde_json::to_vec(draft.raw()).unwrap();let inspection=crate::project_inspect::inspect_reader(data.as_slice()).unwrap();assert!(crate::project_motion::ProjectMotion::with_physics(&inspection).is_ok());assert_eq!(original.raw(),&raw);
+ }
  #[test] fn existing_mouse_binding_loads_and_updates_geometry_without_changing_project(){
     use crate::mouse_input::{MouseSample,Rect,Screen};
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();

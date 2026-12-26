@@ -4,6 +4,22 @@
 //! remains limited to an empty root script. This is not general hot-reload.
 use serde_json::Value;
 
+/// Prove that a live adapter actually emits this exact input. Validation uses
+/// an isolated adapter instance, never the running capture, clock or network.
+/// The caller must separately check module enablement and name ambiguity.
+pub(crate) fn adapter_provides(module:&Value,source:&str)->Result<bool,String>{
+    let raw=serde_json::json!({"modules":[module]});let mut values=rig_core::InputValues::default();
+    match module.get("type").and_then(Value::as_str){
+        Some("manual")=>crate::manual_input::ManualInputs::compile(&raw)?.apply(&mut values),
+        Some("autoblink")=>crate::blink_input::BlinkInputs::compile(&raw,0.,1)?.apply(0.,&mut values)?,
+        Some("loudness")=>crate::loudness_input::LoudnessInputs::compile(&raw)?.apply(&mut values),
+        Some("viseme")=>crate::viseme_input::VisemeInputs::compile(&raw)?.apply(&mut values),
+        Some("vtuberstudio")=>crate::vtube_input::VtubeInput::compile(module)?.apply(0.,&mut values)?,
+        _=>return Err("unsupported input provider".into()),
+    }
+    Ok(values.values.contains_key(source))
+}
+
 pub struct CompiledBinding {pub script:String,pub watch:String}
 /// Mirrors the original fallback expression for an unparented object with an
 /// empty script. Reject unhandled cases rather than discarding authored content
@@ -156,4 +172,20 @@ pub fn preview(revision:u64,current:&crate::project_inspect::Inspection,draft:&c
         let mut o=object("sizeX",0.,"mouse.x");assert!(compile_empty_root(&o).is_err());o["base"]["sizeX"]=1.into();assert!(compile_empty_root(&o).is_ok());
         assert_eq!(original,object("x",2.,"mouse.x"));
     }
+}
+
+#[cfg(test)] mod adapter_binding_tests {
+ use super::*;
+ #[test] fn only_real_enabled_adapter_outputs_are_accepted(){
+    let cases=vec![
+      (serde_json::json!({"type":"manual","name":"manual","enabled":true,"config":{"mode":"number"}}),"manual.value"),
+      (serde_json::json!({"type":"autoblink","name":"auto","enabled":true,"config":{}}),"auto.blink"),
+      (serde_json::json!({"type":"loudness","name":"mic","enabled":true,"source":"live","config":{"deviceId":"default"}}),"mic.loudness"),
+      (serde_json::json!({"type":"viseme","name":"viseme","enabled":true,"source":"live","config":{"deviceId":"default"}}),"viseme.a"),
+      (serde_json::json!({"type":"vtuberstudio","name":"vts","enabled":true,"config":{"source":{"transport":"vtuberstudio","mapping":[{"input":"head_x","path":"$.head.rx"}]}}}),"vts.head_x"),
+    ];
+    for (module,source) in cases {assert!(adapter_provides(&module,source).unwrap(),"{source}");assert!(!adapter_provides(&module,"unknown.value").unwrap());
+      let mut disabled=module.clone();disabled["disabledInputs"]=serde_json::json!([source.split_once('.').unwrap().1]);assert!(!adapter_provides(&disabled,source).unwrap(),"{source}");}
+    assert!(adapter_provides(&serde_json::json!({"type":"future"}),"future.value").is_err());
+ }
 }

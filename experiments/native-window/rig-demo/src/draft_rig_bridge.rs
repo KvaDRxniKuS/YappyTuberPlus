@@ -121,7 +121,7 @@ pub fn plan_input_binding(before:&Value,after:&Value)->Result<InputBindingChange
                     let twitch=crate::twitch_events::TwitchEvents::compile(matching[0])?;
                     if !twitch.provides_numeric_input(source){return Err("Twitch input is disabled or unavailable".into());}
                 },
-                _=>return Err("unsupported input provider".into()),
+                _=>if !crate::draft_binding_compile::adapter_provides(matching[0],source)?{return Err("input is disabled or unavailable".into());},
             }
         }
         let before:BasePose=serde_json::from_value(left.get("base").cloned().ok_or("missing base")?).map_err(|_|"invalid base")?;
