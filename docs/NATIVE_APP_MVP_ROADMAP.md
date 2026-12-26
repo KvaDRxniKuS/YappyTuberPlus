@@ -1697,3 +1697,20 @@ Windows CI 52019459568 tests numeric parameters of other objects and previous-fr
 The event smoke failure mentioned above was caused by the test using obsolete event syntax, not by a demonstrated WASM defect. The smoke now uses `event` and `on` and verifies creation, event transitions and diagnostics. Windows CI 52022210564 passed the repaired WASM checks and both Rust core configurations. The existing WASM artifact was not replaced.
 
 A separate experimental preflight can prepare JSON bytes in memory for a potential legacy-compatible copy. It rejects formula strings, native object-local bindings, unsupported changes and stale history; its tests check preservation of unrelated data. It does not write files, copy assets, guarantee compatibility or enable Save/Save As. In particular, `asset:` references depend on a sidecar directory and need a separate safe portability design; build stamps and legacy loading must also be verified. Existing projects remain untouched. The CI uses synthetic projects, not the user's GUI/project or a physical GPU; Defender was disabled on the runner.
+
+### In-memory asset inventory for a prospective copy
+
+Windows CI 52023542298 and 52024245686 cover a conservative inventory of all
+`asset:` strings throughout candidate JSON, including unknown fields, and a
+bounded in-memory snapshot of every entry in a caller-supplied sidecar index.
+Duplicate IDs or case-colliding/unsafe filenames, missing references or indexed
+files, wrong sizes and extra supplied files fail closed. Unreferenced indexed
+entries are retained rather than treated as deletable. Tests use synthetic data;
+the original index bytes and resource bytes are retained exactly in memory.
+
+This is not a file reader, writer, migration or Save As: it cannot establish
+that the supplied bytes came from the current sidecar, find unindexed files,
+prevent races, reserve a destination, or prove WebView interoperability. It
+must not be used to delete anything. Project and sidecar writes remain disabled;
+GUI, physical GPU and the user's project were not tested for this preparation.
+Defender was disabled on the hosted CI runner.
