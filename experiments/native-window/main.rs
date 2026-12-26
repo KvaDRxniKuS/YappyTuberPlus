@@ -40,8 +40,8 @@ unsafe extern "C" {
     #[cfg(surface)] fn host_event_live(event:*mut Event,timeout:c_int,callback:extern "C" fn(*mut std::ffi::c_void,u32),userdata:*mut std::ffi::c_void)->c_int;
     #[cfg(not(surface))] fn host_test_live_watch()->c_int;
     fn host_capture(enabled:c_int)->c_int; fn host_window_position(id:u32,x:*mut c_int,y:*mut c_int)->c_int; fn host_tab_target(id:*mut u32,x:*mut c_int,y:*mut c_int)->c_int; fn host_text_focus(enabled:c_int);
-    #[cfg(surface)] fn host_clipboard_get(out:*mut i8,cap:c_int)->c_int;
-    #[cfg(surface)] fn host_clipboard_set(text:*const i8)->c_int;
+    fn host_clipboard_get(out:*mut i8,cap:c_int)->c_int;
+    fn host_clipboard_set(text:*const i8)->c_int;
     fn host_text_measure(text:*const i8)->c_int; fn host_ime_rect(x:c_int,y:c_int,w:c_int,h:c_int);
     fn host_begin(w:c_int,h:c_int)->c_int; fn host_rect(x:f32,y:f32,w:f32,h:f32,r:u8,g:u8,b:u8)->c_int;
     fn host_text(text:*const i8,x:c_int,y:c_int,w:c_int,h:c_int)->c_int;
@@ -664,6 +664,20 @@ impl View {
         if self.text_dragging && (e.kind==4 || e.kind==5) {
             self.text_cursor_at(e.x as f32,true);
             if e.kind==5 {self.text_dragging=false;unsafe{host_capture(0)};}
+            return true;
+        }
+        if matches!(e.kind,34|35) {
+            if self.active_tab!=Some(101) || !self.text.borrow().focused(){return false;}
+            let mut state=self.text.borrow_mut();
+            if state.composition().is_some(){return true;}
+            if e.kind==34 {
+                if let Some(value)=state.selected_text(){if let Ok(value)=std::ffi::CString::new(value){if unsafe{host_clipboard_set(value.as_ptr())}==0{eprintln!("text: clipboard copy failed");}}}
+            } else {
+                let mut data=vec![0u8;65537];let len=unsafe{host_clipboard_get(data.as_mut_ptr() as *mut i8,data.len() as i32)};
+                if len<0 {eprintln!("text: clipboard unavailable or exceeds 65536 bytes");}
+                else if let Ok(value)=std::str::from_utf8(&data[..len as usize]){state.commit(value);}
+                else {eprintln!("text: clipboard is not UTF-8");}
+            }
             return true;
         }
         if (10..=15).contains(&e.kind) || (27..=31).contains(&e.kind) {

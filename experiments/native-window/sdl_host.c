@@ -474,10 +474,8 @@ int host_event(HostEvent *out,int timeout) {
         else if(e.key.keysym.sym==SDLK_UP)out->kind=30;
         else if(e.key.keysym.sym==SDLK_DOWN)out->kind=31;
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_a && (e.key.keysym.mod & KMOD_CTRL))out->kind=29;
-#ifdef HOST_WGPU
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_c && (e.key.keysym.mod & KMOD_CTRL))out->kind=34;
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_v && (e.key.keysym.mod & KMOD_CTRL))out->kind=35;
-#endif
 #ifdef HOST_WGPU
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_z && (e.key.keysym.mod & KMOD_CTRL))out->kind=(e.key.keysym.mod & KMOD_SHIFT)?33:32;
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_y && (e.key.keysym.mod & KMOD_CTRL))out->kind=33;

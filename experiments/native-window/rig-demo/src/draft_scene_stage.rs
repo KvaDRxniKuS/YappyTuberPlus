@@ -62,18 +62,12 @@ impl StagedScene {
     }
 }
 fn plan_transition(current:&serde_json::Value,next:&serde_json::Value)->Result<(Vec<BaseChange>,Option<rig_core::instances::LiteralLayerChange>,Option<draft_rig_bridge::InputBindingChange>),String>{
-    match draft_rig_bridge::plan(current,next) {
-        Ok(changes)=>Ok((changes,None,None)),
-        Err(base_error)=>match draft_rig_bridge::plan_literal_layer(current,next) {
-            Ok(layer)=>Ok((Vec::new(),Some(layer),None)),Err(_)=>match draft_rig_bridge::plan_input_binding(current,next) {
-                Ok(binding)=>Ok((Vec::new(),None,Some(binding))),Err(_)=>match draft_rig_bridge::plan_remove_input_binding(current,next) {
-                    Ok(binding)=>Ok((Vec::new(),None,Some(binding))),Err(_)=>match draft_rig_bridge::plan_numeric_binding_transition(current,next){
-                        Ok((changes,binding))=>Ok((changes,None,Some(binding))),Err(_)=>Err(base_error),
-                    },
-                },
-            },
-        },
-    }
+    let base_error=match draft_rig_bridge::plan(current,next){Ok(changes)=>return Ok((changes,None,None)),Err(e)=>e};
+    let layer_error=match draft_rig_bridge::plan_literal_layer(current,next){Ok(layer)=>return Ok((Vec::new(),Some(layer),None)),Err(e)=>e};
+    let add_error=match draft_rig_bridge::plan_input_binding(current,next){Ok(binding)=>return Ok((Vec::new(),None,Some(binding))),Err(e)=>e};
+    let remove_error=match draft_rig_bridge::plan_remove_input_binding(current,next){Ok(binding)=>return Ok((Vec::new(),None,Some(binding))),Err(e)=>e};
+    let numeric_error=match draft_rig_bridge::plan_numeric_binding_transition(current,next){Ok((changes,binding))=>return Ok((changes,None,Some(binding))),Err(e)=>e};
+    Err(format!("base: {base_error}; layer: {layer_error}; add binding: {add_error}; remove binding: {remove_error}; numeric binding: {numeric_error}"))
 }
 fn check_timed_history_roundtrip(next:&Draft)->Result<(),String>{
     let mut reverse=next.clone();if !reverse.undo().map_err(str::to_owned)?{return Err("missing timed undo".into());}

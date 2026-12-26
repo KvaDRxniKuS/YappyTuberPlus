@@ -344,6 +344,18 @@ fn coordinator_numeric_commit_undo_and_gpu_failure_across_windows(){
 }
 
 #[test]
+fn ordinary_text_block_handles_clipboard_without_inspector_focus(){
+    assert_eq!(unsafe{test_rust_host_start()},1);let _host=Host;let id=unsafe{test_rust_selected_id()};
+    let field=Rc::new(std::cell::RefCell::new(native_window_rig_demo::text::TextField::new("Привет")));
+    let mut view=WindowView::new(id,field.clone());view.view.active_tab=Some(101);field.borrow_mut().focus();
+    let event=|kind|{let mut e=Event::default();e.window_id=id;e.kind=kind;e};
+    assert!(view.view.event(&event(29)));assert!(view.view.event(&event(34)));
+    let mut data=[0u8;128];let n=unsafe{host_clipboard_get(data.as_mut_ptr() as *mut i8,128)};assert_eq!(std::str::from_utf8(&data[..n as usize]).unwrap(),"Привет");
+    field.borrow_mut().commit("replacement");assert!(view.view.event(&event(29)));assert!(view.view.event(&event(35)));assert_eq!(field.borrow().text(),"Привет");
+    field.borrow_mut().select_all();field.borrow_mut().preedit("я",0,0);assert!(view.view.event(&event(35)));assert_eq!(field.borrow().text(),"Привет");assert!(field.borrow().composition().is_some());
+}
+
+#[test]
 fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     assert_eq!(unsafe{test_rust_host_start()},1);let _host=Host;assert_eq!(unsafe{test_rust_panel_spans()},1);
     let id=unsafe{test_rust_selected_id()};let old=std::env::var_os("NATIVE_INSPECTOR_EXPERIMENT");std::env::set_var("NATIVE_INSPECTOR_EXPERIMENT","1");
