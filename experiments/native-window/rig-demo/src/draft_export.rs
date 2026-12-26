@@ -92,6 +92,16 @@ pub fn prepare(original:&Inspection,draft:&Draft,revision:u64)->Result<PreparedD
             }
         }
         check_binding_map(b.get("baseBindings"),after)?;
+        // WebView's normalizeBindingBase silently replaces a zero bound
+        // multiplicative base with one during load. Preserve authored values
+        // by refusing such a candidate rather than changing it on reopen.
+        if let Some(bindings)=b.get("baseBindings").and_then(Value::as_object) {
+            for field in ["sizeX","sizeY","opacity"] {
+                if bindings.get(field).is_some_and(|v|!v.is_null()) && new_base.get(field).and_then(Value::as_f64)==Some(0.) {
+                    return Err(format!("legacy export: zero multiplicative base changes on load: {id}.{field}"));
+                }
+            }
+        }
         if a.get("script")!=b.get("script") {
             let old_script=a.get("script").and_then(Value::as_str).ok_or("legacy export: missing old script")?;
             let new_script=b.get("script").and_then(Value::as_str).ok_or("legacy export: missing new script")?;
@@ -131,6 +141,14 @@ pub fn prepare(original:&Inspection,draft:&Draft,revision:u64)->Result<PreparedD
     let mut raw=draft.raw().clone();raw["objects"][0]["image"]="asset:other".into();assert!(prepare(&original,&Draft::new(&raw).unwrap(),1).is_err());
     let mut raw=draft.raw().clone();raw["objects"].as_array_mut().unwrap().swap(0,1);assert!(prepare(&original,&Draft::new(&raw).unwrap(),1).is_err());
     assert!(prepare(&original,&draft,0).is_err());
+ }
+ #[test] fn refuses_legacy_normalization_of_zero_bound_multiplicative_bases(){
+    for field in ["sizeX","sizeY","opacity"] {
+        let (original,draft)=fixture();let mut raw=draft.raw().clone();raw["objects"][0]["base"][field]=0.into();raw["objects"][0]["baseBindings"]=serde_json::json!({(field):"mouse.x"});
+        // Use the same source and draft to isolate legacy load normalization.
+        let original_zero=crate::project_inspect::inspect_value(raw.clone()).unwrap();let zero=Draft::new(&raw).unwrap();
+        assert!(prepare(&original_zero,&zero,1).is_err(),"{field}");assert_eq!(original.raw(),draft.raw());
+    }
  }
  #[test] fn accepts_old_object_parameter_but_not_unknown_binding_fields(){
     let (original,draft)=fixture();let mut candidate=draft.clone();candidate.set_binding("a",BindingField::X,"other.x").unwrap();assert!(prepare(&original,&candidate,2).is_ok());
