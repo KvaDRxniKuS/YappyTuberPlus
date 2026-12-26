@@ -1020,7 +1020,7 @@ impl Rig {
         let (script,expected_expr)=crate::instances::compile_binding_script(old_script,field,source,base,object.parent_id.is_some())?;
         let old_param_expr=self.expressions.get(&param_key).cloned();
         if old_param_expr.as_deref()!=expected_expr.as_ref(){return Err("compiled binding target differs from script".into());}
-        let mut watch=old_watch.to_vec();if !watch.iter().any(|v|v==&watch_name){watch.push(watch_name);}
+        let mut watch=old_watch.to_vec();if !watch.iter().any(|v|v==&watch_name){watch.push(watch_name.clone());}
         let mut candidate=self.preset.clone();candidate.objects[index].script=script.clone();candidate.objects[index].watch=watch.clone();
         let compiled=Rig::new(candidate)?;if !compiled.compile_diagnostics.is_empty(){return Err("binding compilation diagnostics".into());}
         let param_expr=compiled.expressions.get(&param_key).cloned().ok_or("missing compiled binding parameter")?;
