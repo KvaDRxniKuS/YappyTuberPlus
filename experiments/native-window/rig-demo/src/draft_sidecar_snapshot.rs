@@ -89,7 +89,7 @@ pub fn capture(project:&Path,original:&Inspection,draft:&Draft,revision:u64,cand
  static NEXT:AtomicU64=AtomicU64::new(0);
  fn setup()->(std::path::PathBuf,Inspection,Draft,PreparedDraftCopy,Vec<u8>,Vec<u8>){
     let root=std::env::temp_dir().join(format!("yappy-copy-readonly-{}-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),NEXT.fetch_add(1,Ordering::Relaxed)));fs::create_dir(&root).unwrap();
-    let raw:Value=serde_json::json!({"version":9,"objects":[{"id":"a","image":"asset:one","base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"visible":1,"layer":0},"script":""}]});
+    let raw:Value=serde_json::json!({"version":9,"canvas":{"width":1000,"height":600},"objects":[{"id":"a","image":"asset:one","base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"visible":1,"layer":0},"script":""}]});
     let source=serde_json::to_vec(&raw).unwrap();let path=root.join("модель.yappy.json");fs::write(&path,&source).unwrap();
     let dir=root.join("модель.assets");fs::create_dir(&dir).unwrap();let index=serde_json::to_vec(&serde_json::json!({"version":1,"assets":[{"id":"one","file":"one.png","name":"one","mime":"image/png","size":3},{"id":"unused","file":"two.bin","name":"two","mime":"application/octet-stream","size":2}]})).unwrap();
     fs::write(dir.join("index.json"),&index).unwrap();fs::write(dir.join("one.png"),b"abc").unwrap();fs::write(dir.join("two.bin"),b"de").unwrap();

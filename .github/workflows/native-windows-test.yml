@@ -20,6 +20,7 @@ on:
       - 'scripts/extract-native-fixture-textures.py'
       - 'scripts/check-wasm-core.mjs'
       - 'scripts/smoke-engine.mjs'
+      - 'experiments/native-window/check-copy-webview.mjs'
       - 'public/rig_core.wasm'
       - '.github/workflows/native-windows-test.yml'
 permissions:
@@ -39,6 +40,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) {throw 'WebView binding reference mismatch'}
           node experiments/native-window/check-inspector-grid-reference.mjs
           if ($LASTEXITCODE -ne 0) {throw 'WebView inspector grid reference mismatch'}
+      - name: Compare copy preflight with the full WebView loader
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) {throw 'WebView dependency installation failed'}
+          node experiments/native-window/check-copy-webview.mjs --check
+          if ($LASTEXITCODE -ne 0) {throw 'WebView copy reference mismatch'}
       - name: Check the unchanged legacy WASM contract
         shell: pwsh
         run: |

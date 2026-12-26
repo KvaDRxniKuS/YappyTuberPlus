@@ -1,0 +1,935 @@
+{
+  "formats": [
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+  ],
+  "cases": [
+    {
+      "name": "numbers",
+      "original": {
+        "version": 10,
+        "name": "synthetic copy fixture",
+        "canvas": {
+          "width": 1000,
+          "height": 600
+        },
+        "globals": "",
+        "runtime": {
+          "fpsMode": "limited",
+          "fpsLimit": 60
+        },
+        "overlay": {
+          "followCanvas": true,
+          "width": 900,
+          "height": 620,
+          "scaleMode": "contain",
+          "background": "transparent",
+          "color": "#17191d",
+          "chromaColor": "#00ff00",
+          "clickThrough": false,
+          "alwaysOnTop": true,
+          "showGuide": false
+        },
+        "modules": [],
+        "objects": [
+          {
+            "id": "obj",
+            "name": "object",
+            "kind": "sprite",
+            "enabled": true,
+            "parentId": null,
+            "image": "asset:one",
+            "width": 5,
+            "height": 7,
+            "pivot": {
+              "x": 0.5,
+              "y": 0.5
+            },
+            "base": {
+              "x": 0,
+              "y": 0,
+              "rotation": 0,
+              "sizeX": 1,
+              "sizeY": 1,
+              "skewX": 0,
+              "skewY": 0,
+              "opacity": 1,
+              "visible": 1,
+              "layer": 0
+            },
+            "script": "x = 0\ny = 0\nlayer = 0"
+          }
+        ]
+      },
+      "candidate": {
+        "version": 10,
+        "name": "synthetic copy fixture",
+        "canvas": {
+          "width": 1000,
+          "height": 600
+        },
+        "globals": "",
+        "runtime": {
+          "fpsMode": "limited",
+          "fpsLimit": 60
+        },
+        "overlay": {
+          "followCanvas": true,
+          "width": 900,
+          "height": 620,
+          "scaleMode": "contain",
+          "background": "transparent",
+          "color": "#17191d",
+          "chromaColor": "#00ff00",
+          "clickThrough": false,
+          "alwaysOnTop": true,
+          "showGuide": false
+        },
+        "modules": [],
+        "objects": [
+          {
+            "id": "obj",
+            "name": "object",
+            "kind": "sprite",
+            "enabled": true,
+            "parentId": null,
+            "image": "asset:one",
+            "width": 5,
+            "height": 7,
+            "pivot": {
+              "x": 0.5,
+              "y": 0.5
+            },
+            "base": {
+              "x": 12.5,
+              "y": 0,
+              "rotation": 0,
+              "sizeX": 1,
+              "sizeY": 1,
+              "skewX": 0,
+              "skewY": 0,
+              "opacity": 0.25,
+              "visible": 1,
+              "layer": 0
+            },
+            "script": "x = 0\ny = 0\nlayer = 0"
+          }
+        ]
+      },
+      "accepted": true
+    },
+    {
+      "name": "several sources",
+      "original": {
+        "version": 10,
+        "name": "synthetic copy fixture",
+        "canvas": {
+          "width": 1000,
+          "height": 600
+        },
+        "globals": "",
+        "runtime": {
+          "fpsMode": "limited",
+          "fpsLimit": 60
+        },
+        "overlay": {
+          "followCanvas": true,
+          "width": 900,
+          "height": 620,
+          "scaleMode": "contain",
+          "background": "transparent",
+          "color": "#17191d",
+          "chromaColor": "#00ff00",
+          "clickThrough": false,
+          "alwaysOnTop": true,
+          "showGuide": false
+        },
+        "modules": [],
+        "objects": [
+          {
+            "id": "obj",
+            "name": "object",
+            "kind": "sprite",
+            "enabled": true,
+            "parentId": null,
+            "image": "asset:one",
+            "width": 5,
+            "height": 7,
+            "pivot": {
+              "x": 0.5,
+              "y": 0.5
+            },
+            "base": {
+              "x": 0,
+              "y": 0,
+              "rotation": 0,
+              "sizeX": 1,
+              "sizeY": 1,
+              "skewX": 0,
+              "skewY": 0,
+              "opacity": 1,
+              "visible": 1,
+              "layer": 0
+            },
+            "script": "x = 0\ny = 0\nlayer = 0"
+          }
+        ]
+      },
+      "candidate": {
+        "version": 10,
+        "name": "synthetic copy fixture",
+        "canvas": {
+          "width": 1000,
+          "height": 600
+        },
+        "globals": "",
+        "runtime": {
+          "fpsMode": "limited",
+          "fpsLimit": 60
+        },
+        "overlay": {
+          "followCanvas": true,
+          "width": 900,
+          "height": 620,
+          "scaleMode": "contain",
+          "background": "transparent",
+          "color": "#17191d",
+          "chromaColor": "#00ff00",
+          "clickThrough": false,
+          "alwaysOnTop": true,
+          "showGuide": false
+        },
+        "modules": [],
+        "objects": [
+          {
+            "id": "obj",
+            "name": "object",
+            "kind": "sprite",
+            "enabled": true,
+            "parentId": null,
+            "image": "asset:one",
+            "width": 5,
+            "height": 7,
+            "pivot": {
+              "x": 0.5,
+              "y": 0.5
+            },
+            "base": {
+              "x": 0,
+              "y": 0,
+              "rotation": 0,
+              "sizeX": 1,
+              "sizeY": 1,
+              "skewX": 0,
+              "skewY": 0,
+              "opacity": 1,
+              "visible": 1,
+              "layer": 0
+            },
+            "script": "x = 0\ny = 0\nlayer = 0",
+            "baseBindings": {
+              "x": "mouse.x",
+              "y": "manual.value"
+            }
+          }
+        ]
+      },
+      "accepted": true
+    },
+    {
+      "name": "source and number",
+      "original": {
+        "version": 10,
+        "name": "synthetic copy fixture",
+        "canvas": {
+          "width": 1000,
+          "height": 600
+        },
+        "globals": "",
+        "runtime": {
+          "fpsMode": "limited",
+          "fpsLimit": 60
+        },
+        "overlay": {
+          "followCanvas": true,
+          "width": 900,
+          "height": 620,
+          "scaleMode": "contain",
+          "background": "transparent",
+          "color": "#17191d",
+          "chromaColor": "#00ff00",
+          "clickThrough": false,
+          "alwaysOnTop": true,
+          "showGuide": false
+        },
+        "modules": [],
+        "objects": [
+          {
+            "id": "obj",
+            "name": "object",
+            "kind": "sprite",
+            "enabled": true,
+            "parentId": null,
+            "image": "asset:one",
+            "width": 5,
+            "height": 7,
+            "pivot": {
+              "x": 0.5,
+              "y": 0.5
+            },
+            "base": {
+              "x": 0,
+              "y": 0,
+              "rotation": 0,
+              "sizeX": 1,
+              "sizeY": 1,
+              "skewX": 0,
+              "skewY": 0,
+              "opacity": 1,
+              "visible": 1,
+              "layer": 0
+            },
+            "script": "x = 0\ny = 0\nlayer = 0"
+          }
+        ]
+      },
+      "candidate": {
+        "version": 10,
+        "name": "synthetic copy fixture",
+        "canvas": {
+          "width": 1000,
+          "height": 600
+        },
+        "globals": "",
+        "runtime": {
+          "fpsMode": "limited",
+          "fpsLimit": 60
+        },
+        "overlay": {
+          "followCanvas": true,
+          "width": 900,
+          "height": 620,
+          "scaleMode": "contain",
+          "background": "transparent",
+          "color": "#17191d",
+          "chromaColor": "#00ff00",
+          "clickThrough": false,
+          "alwaysOnTop": true,
+          "showGuide": false
+        },
+        "modules": [],
+        "objects": [
+          {
+            "id": "obj",
+            "name": "object",
+            "kind": "sprite",
+            "enabled": true,
+            "parentId": null,
+            "image": "asset:one",
+            "width": 5,
+            "height": 7,
+            "pivot": {
+              "x": 0.5,
+              "y": 0.5
+            },
+            "base": {
+              "x": 6,
+              "y": 0,
+              "rotation": 0,
+              "sizeX": 1,
+              "sizeY": 1,
+              "skewX": 0,
+              "skewY": 0,
+              "opacity": 1,
+              "visible": 1,
+              "layer": 0
+            },
+            "script": "x = 0\ny = 0\nlayer = 0",
+            "baseBindings": {
+              "y": "mouse.x"
+            }
+          }
+        ]
+      },
+      "accepted": true
+    },
+    {
+      "name": "literal layer",
+      "original": {
+        "version": 10,
+        "name": "synthetic copy fixture",
+        "canvas": {
+          "width": 1000,
+          "height": 600
+        },
+        "globals": "",
+        "runtime": {
+          "fpsMode": "limited",
+          "fpsLimit": 60
+        },
+        "overlay": {
+          "followCanvas": true,
+          "width": 900,
+          "height": 620,
+          "scaleMode": "contain",
+          "background": "transparent",
+          "color": "#17191d",
+          "chromaColor": "#00ff00",
+          "clickThrough": false,
+          "alwaysOnTop": true,
+          "showGuide": false
+        },
+        "modules": [],
+        "objects": [
+          {
+            "id": "obj",
+            "name": "object",
+            "kind": "sprite",
+            "enabled": true,
+            "parentId": null,
+            "image": "asset:one",
+            "width": 5,
+            "height": 7,
+            "pivot": {
+              "x": 0.5,
+              "y": 0.5
+            },
+            "base": {
+              "x": 0,
+              "y": 0,
+              "rotation": 0,
+              "sizeX": 1,
+              "sizeY": 1,
+              "skewX": 0,
+              "skewY": 0,
+              "opacity": 1,
+              "visible": 1,
+              "layer": 0
+            },
+            "script": "x = 0\ny = 0\nlayer = 0"
+          }
+        ]
+      },
+      "candidate": {
+        "version": 10,
+        "name": "synthetic copy fixture",
+        "canvas": {
+          "width": 1000,
+          "height": 600
+        },
+        "globals": "",
+        "runtime": {
+          "fpsMode": "limited",
+          "fpsLimit": 60
+        },
+        "overlay": {
+          "followCanvas": true,
+          "width": 900,
+          "height": 620,
+          "scaleMode": "contain",
+          "background": "transparent",
+          "color": "#17191d",
+          "chromaColor": "#00ff00",
+          "clickThrough": false,
+          "alwaysOnTop": true,
+          "showGuide": false
+        },
+        "modules": [],
+        "objects": [
+          {
+            "id": "obj",
+            "name": "object",
+            "kind": "sprite",
+            "enabled": true,
+            "parentId": null,
+            "image": "asset:one",
+            "width": 5,
+            "height": 7,
+            "pivot": {
+              "x": 0.5,
+              "y": 0.5
+            },
+            "base": {
+              "x": 0,
+              "y": 0,
+              "rotation": 0,
+              "sizeX": 1,
+              "sizeY": 1,
+              "skewX": 0,
+              "skewY": 0,
+              "opacity": 1,
+              "visible": 1,
+              "layer": 3
+            },
+            "script": "x = 0\ny = 0\nlayer = 3"
+          }
+        ]
+      },
+      "accepted": true
+    },
+    {
+      "name": "formula removed by WebView",
+      "original": {
+        "version": 10,
+        "name": "synthetic copy fixture",
+        "canvas": {
+          "width": 1000,
+          "height": 600
+        },
+        "globals": "",
+        "runtime": {
+          "fpsMode": "limited",
+          "fpsLimit": 60
+        },
+        "overlay": {
+          "followCanvas": true,
+          "width": 900,
+          "height": 620,
+          "scaleMode": "contain",
+          "background": "transparent",
+          "color": "#17191d",
+          "chromaColor": "#00ff00",
+          "clickThrough": false,
+          "alwaysOnTop": true,
+          "showGuide": false
+        },
+        "modules": [],
+        "objects": [
+          {
+            "id": "obj",
+            "name": "object",
+            "kind": "sprite",
+            "enabled": true,
+            "parentId": null,
+            "image": "asset:one",
+            "width": 5,
+            "height": 7,
+            "pivot": {
+              "x": 0.5,
+              "y": 0.5
+            },
+            "base": {
+              "x": 0,
+              "y": 0,
+              "rotation": 0,
+              "sizeX": 1,
+              "sizeY": 1,
+              "skewX": 0,
+              "skewY": 0,
+              "opacity": 1,
+              "visible": 1,
+              "layer": 0
+            },
+            "script": "x = 0\ny = 0\nlayer = 0"
+          }
+        ]
+      },
+      "candidate": {
+        "version": 10,
+        "name": "synthetic copy fixture",
+        "canvas": {
+          "width": 1000,
+          "height": 600
+        },
+        "globals": "",
+        "runtime": {
+          "fpsMode": "limited",
+          "fpsLimit": 60
+        },
+        "overlay": {
+          "followCanvas": true,
+          "width": 900,
+          "height": 620,
+          "scaleMode": "contain",
+          "background": "transparent",
+          "color": "#17191d",
+          "chromaColor": "#00ff00",
+          "clickThrough": false,
+          "alwaysOnTop": true,
+          "showGuide": false
+        },
+        "modules": [],
+        "objects": [
+          {
+            "id": "obj",
+            "name": "object",
+            "kind": "sprite",
+            "enabled": true,
+            "parentId": null,
+            "image": "asset:one",
+            "width": 5,
+            "height": 7,
+            "pivot": {
+              "x": 0.5,
+              "y": 0.5
+            },
+            "base": {
+              "x": 0,
+              "y": 0,
+              "rotation": 0,
+              "sizeX": 1,
+              "sizeY": 1,
+              "skewX": 0,
+              "skewY": 0,
+              "opacity": 1,
+              "visible": 1,
+              "layer": 0
+            },
+            "script": "x = 0\ny = 0\nlayer = 0",
+            "baseBindings": {
+              "x": "mouse.x*200"
+            }
+          }
+        ]
+      },
+      "accepted": false
+    },
+    {
+      "name": "zero bound scale rewritten",
+      "original": {
+        "version": 10,
+        "name": "synthetic copy fixture",
+        "canvas": {
+          "width": 1000,
+          "height": 600
+        },
+        "globals": "",
+        "runtime": {
+          "fpsMode": "limited",
+          "fpsLimit": 60
+        },
+        "overlay": {
+          "followCanvas": true,
+          "width": 900,
+          "height": 620,
+          "scaleMode": "contain",
+          "background": "transparent",
+          "color": "#17191d",
+          "chromaColor": "#00ff00",
+          "clickThrough": false,
+          "alwaysOnTop": true,
+          "showGuide": false
+        },
+        "modules": [],
+        "objects": [
+          {
+            "id": "obj",
+            "name": "object",
+            "kind": "sprite",
+            "enabled": true,
+            "parentId": null,
+            "image": "asset:one",
+            "width": 5,
+            "height": 7,
+            "pivot": {
+              "x": 0.5,
+              "y": 0.5
+            },
+            "base": {
+              "x": 0,
+              "y": 0,
+              "rotation": 0,
+              "sizeX": 0,
+              "sizeY": 1,
+              "skewX": 0,
+              "skewY": 0,
+              "opacity": 1,
+              "visible": 1,
+              "layer": 0
+            },
+            "script": "x = 0\ny = 0\nlayer = 0",
+            "baseBindings": {
+              "sizeX": "mouse.x"
+            }
+          }
+        ]
+      },
+      "candidate": {
+        "version": 10,
+        "name": "synthetic copy fixture",
+        "canvas": {
+          "width": 1000,
+          "height": 600
+        },
+        "globals": "",
+        "runtime": {
+          "fpsMode": "limited",
+          "fpsLimit": 60
+        },
+        "overlay": {
+          "followCanvas": true,
+          "width": 900,
+          "height": 620,
+          "scaleMode": "contain",
+          "background": "transparent",
+          "color": "#17191d",
+          "chromaColor": "#00ff00",
+          "clickThrough": false,
+          "alwaysOnTop": true,
+          "showGuide": false
+        },
+        "modules": [],
+        "objects": [
+          {
+            "id": "obj",
+            "name": "object",
+            "kind": "sprite",
+            "enabled": true,
+            "parentId": null,
+            "image": "asset:one",
+            "width": 5,
+            "height": 7,
+            "pivot": {
+              "x": 0.5,
+              "y": 0.5
+            },
+            "base": {
+              "x": 0,
+              "y": 0,
+              "rotation": 0,
+              "sizeX": 0,
+              "sizeY": 1,
+              "skewX": 0,
+              "skewY": 0,
+              "opacity": 1,
+              "visible": 1,
+              "layer": 0
+            },
+            "script": "x = 0\ny = 0\nlayer = 0",
+            "baseBindings": {
+              "sizeX": "mouse.x"
+            }
+          }
+        ]
+      },
+      "accepted": false
+    },
+    {
+      "name": "unreadable future format",
+      "original": {
+        "version": 999,
+        "name": "synthetic copy fixture",
+        "canvas": {
+          "width": 1000,
+          "height": 600
+        },
+        "globals": "",
+        "runtime": {
+          "fpsMode": "limited",
+          "fpsLimit": 60
+        },
+        "overlay": {
+          "followCanvas": true,
+          "width": 900,
+          "height": 620,
+          "scaleMode": "contain",
+          "background": "transparent",
+          "color": "#17191d",
+          "chromaColor": "#00ff00",
+          "clickThrough": false,
+          "alwaysOnTop": true,
+          "showGuide": false
+        },
+        "modules": [],
+        "objects": [
+          {
+            "id": "obj",
+            "name": "object",
+            "kind": "sprite",
+            "enabled": true,
+            "parentId": null,
+            "image": "asset:one",
+            "width": 5,
+            "height": 7,
+            "pivot": {
+              "x": 0.5,
+              "y": 0.5
+            },
+            "base": {
+              "x": 0,
+              "y": 0,
+              "rotation": 0,
+              "sizeX": 1,
+              "sizeY": 1,
+              "skewX": 0,
+              "skewY": 0,
+              "opacity": 1,
+              "visible": 1,
+              "layer": 0
+            },
+            "script": "x = 0\ny = 0\nlayer = 0"
+          }
+        ]
+      },
+      "candidate": {
+        "version": 999,
+        "name": "synthetic copy fixture",
+        "canvas": {
+          "width": 1000,
+          "height": 600
+        },
+        "globals": "",
+        "runtime": {
+          "fpsMode": "limited",
+          "fpsLimit": 60
+        },
+        "overlay": {
+          "followCanvas": true,
+          "width": 900,
+          "height": 620,
+          "scaleMode": "contain",
+          "background": "transparent",
+          "color": "#17191d",
+          "chromaColor": "#00ff00",
+          "clickThrough": false,
+          "alwaysOnTop": true,
+          "showGuide": false
+        },
+        "modules": [],
+        "objects": [
+          {
+            "id": "obj",
+            "name": "object",
+            "kind": "sprite",
+            "enabled": true,
+            "parentId": null,
+            "image": "asset:one",
+            "width": 5,
+            "height": 7,
+            "pivot": {
+              "x": 0.5,
+              "y": 0.5
+            },
+            "base": {
+              "x": 0,
+              "y": 0,
+              "rotation": 0,
+              "sizeX": 1,
+              "sizeY": 1,
+              "skewX": 0,
+              "skewY": 0,
+              "opacity": 1,
+              "visible": 1,
+              "layer": 0
+            },
+            "script": "x = 0\ny = 0\nlayer = 0"
+          }
+        ]
+      },
+      "accepted": false
+    },
+    {
+      "name": "missing canvas",
+      "original": {
+        "version": 10,
+        "name": "synthetic copy fixture",
+        "globals": "",
+        "runtime": {
+          "fpsMode": "limited",
+          "fpsLimit": 60
+        },
+        "overlay": {
+          "followCanvas": true,
+          "width": 900,
+          "height": 620,
+          "scaleMode": "contain",
+          "background": "transparent",
+          "color": "#17191d",
+          "chromaColor": "#00ff00",
+          "clickThrough": false,
+          "alwaysOnTop": true,
+          "showGuide": false
+        },
+        "modules": [],
+        "objects": [
+          {
+            "id": "obj",
+            "name": "object",
+            "kind": "sprite",
+            "enabled": true,
+            "parentId": null,
+            "image": "asset:one",
+            "width": 5,
+            "height": 7,
+            "pivot": {
+              "x": 0.5,
+              "y": 0.5
+            },
+            "base": {
+              "x": 0,
+              "y": 0,
+              "rotation": 0,
+              "sizeX": 1,
+              "sizeY": 1,
+              "skewX": 0,
+              "skewY": 0,
+              "opacity": 1,
+              "visible": 1,
+              "layer": 0
+            },
+            "script": "x = 0\ny = 0\nlayer = 0"
+          }
+        ]
+      },
+      "candidate": {
+        "version": 10,
+        "name": "synthetic copy fixture",
+        "globals": "",
+        "runtime": {
+          "fpsMode": "limited",
+          "fpsLimit": 60
+        },
+        "overlay": {
+          "followCanvas": true,
+          "width": 900,
+          "height": 620,
+          "scaleMode": "contain",
+          "background": "transparent",
+          "color": "#17191d",
+          "chromaColor": "#00ff00",
+          "clickThrough": false,
+          "alwaysOnTop": true,
+          "showGuide": false
+        },
+        "modules": [],
+        "objects": [
+          {
+            "id": "obj",
+            "name": "object",
+            "kind": "sprite",
+            "enabled": true,
+            "parentId": null,
+            "image": "asset:one",
+            "width": 5,
+            "height": 7,
+            "pivot": {
+              "x": 0.5,
+              "y": 0.5
+            },
+            "base": {
+              "x": 0,
+              "y": 0,
+              "rotation": 0,
+              "sizeX": 1,
+              "sizeY": 1,
+              "skewX": 0,
+              "skewY": 0,
+              "opacity": 1,
+              "visible": 1,
+              "layer": 0
+            },
+            "script": "x = 0\ny = 0\nlayer = 0"
+          }
+        ]
+      },
+      "accepted": false
+    }
+  ]
+}

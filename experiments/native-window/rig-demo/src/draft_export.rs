@@ -71,6 +71,10 @@ pub fn prepare(original:&Inspection,draft:&Draft,revision:u64)->Result<PreparedD
     if revision==0{return Err("legacy export: invalid revision".into());}
     let old=original.raw().as_object().ok_or("legacy export: invalid source")?;
     let new=draft.raw().as_object().ok_or("legacy export: invalid draft")?;
+    // Keep in sync with PRESET_FORMATS_READABLE; a reference test checks the
+    // actual WebView list. Never prepare an unknown future format as a copy.
+    if !new.get("version").and_then(Value::as_u64).is_some_and(|v|(2..=10).contains(&v)) {return Err("legacy export: unsupported project version".into());}
+    if !new.get("canvas").is_some_and(Value::is_object){return Err("legacy export: missing project canvas".into());}
     if !same_except(old,new,&["objects"]){return Err("legacy export: project metadata changed".into());}
     let before=old.get("objects").and_then(Value::as_array).ok_or("legacy export: missing objects")?;
     let after=new.get("objects").and_then(Value::as_array).ok_or("legacy export: missing objects")?;
@@ -120,7 +124,7 @@ pub fn prepare(original:&Inspection,draft:&Draft,revision:u64)->Result<PreparedD
 #[cfg(test)] mod tests {
  use super::*;use crate::project_properties::{Draft,Field,BindingField};
  fn fixture()->(Inspection,Draft){
-    let raw=serde_json::json!({"version":9,"future":{"nested":[1,"keep"]},"objects":[{"id":"a","script":"x = 0\nlayer = 0","base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"visible":1,"layer":0},"image":"asset:keep","extra":{"x":7}},{"id":"other","script":"v = 2","base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"visible":1,"layer":0}}]});
+    let raw=serde_json::json!({"version":9,"canvas":{"width":1000,"height":600},"future":{"nested":[1,"keep"]},"objects":[{"id":"a","script":"x = 0\nlayer = 0","base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"visible":1,"layer":0},"image":"asset:keep","extra":{"x":7}},{"id":"other","script":"v = 2","base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"visible":1,"layer":0}}]});
     (crate::project_inspect::inspect_value(raw.clone()).unwrap(),Draft::new(&raw).unwrap())
  }
  #[test] fn prepares_only_an_isolated_exact_candidate_and_guards_history(){
@@ -149,6 +153,20 @@ pub fn prepare(original:&Inspection,draft:&Draft,revision:u64)->Result<PreparedD
         let original_zero=crate::project_inspect::inspect_value(raw.clone()).unwrap();let zero=Draft::new(&raw).unwrap();
         assert!(prepare(&original_zero,&zero,1).is_err(),"{field}");assert_eq!(original.raw(),draft.raw());
     }
+ }
+ #[test] fn synthetic_candidates_match_actual_webview_reference(){
+    let fixture:Value=serde_json::from_str(include_str!("../tests/fixtures/copy_webview_reference.json")).unwrap();
+    assert_eq!(fixture["formats"],serde_json::json!([2,3,4,5,6,7,8,9,10]));
+    for case in fixture["cases"].as_array().unwrap(){
+        let name=case["name"].as_str().unwrap();let original=crate::project_inspect::inspect_value(case["original"].clone()).unwrap();let draft=Draft::new(&case["candidate"]).unwrap();
+        let prepared=prepare(&original,&draft,42);assert_eq!(prepared.is_ok(),case["accepted"].as_bool().unwrap(),"{name}");
+        if let Ok(prepared)=prepared {let copy:Value=serde_json::from_slice(prepared.bytes()).unwrap();assert_eq!(copy,case["candidate"],"{name}");assert!(prepared.is_current(&original,&draft,42));}
+    }
+ }
+ #[test] fn refuses_unreadable_versions_and_missing_canvas(){
+    let (_,draft)=fixture();
+    for version in [0,1,11,999] {let mut raw=draft.raw().clone();raw["version"]=version.into();let original=crate::project_inspect::inspect_value(raw.clone()).unwrap();assert!(prepare(&original,&Draft::new(&raw).unwrap(),1).is_err());}
+    let mut raw=draft.raw().clone();raw.as_object_mut().unwrap().remove("canvas");let original=crate::project_inspect::inspect_value(raw.clone()).unwrap();assert!(prepare(&original,&Draft::new(&raw).unwrap(),1).is_err());
  }
  #[test] fn accepts_old_object_parameter_but_not_unknown_binding_fields(){
     let (original,draft)=fixture();let mut candidate=draft.clone();candidate.set_binding("a",BindingField::X,"other.x").unwrap();assert!(prepare(&original,&candidate,2).is_ok());
