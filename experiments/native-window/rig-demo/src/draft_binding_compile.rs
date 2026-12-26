@@ -33,11 +33,15 @@ pub(crate) fn validate_expression_sources(raw:&Value,object:&serde_json::Map<Str
             let modules:Vec<_>=raw.get("modules").and_then(Value::as_array).into_iter().flatten().filter(|m|m.get("enabled").and_then(Value::as_bool)==Some(true)&&m.get("name").and_then(Value::as_str)==Some(provider)).collect();
             if modules.len()!=1{return Err("unavailable or ambiguous input provider".into());}
             let provides=match modules[0].get("type").and_then(Value::as_str){
-                Some("mouse")=>crate::mouse_input::MouseInputs::compile(raw)?.provides_axis(&dependency),
+                Some("mouse")=>crate::mouse_input::MouseInputs::compile(raw)?.provides_numeric_input(&dependency),
+                Some("oscillator")=>crate::module_pulse::extract(raw)?.iter().any(|pulse|format!("{}.value",pulse.name)==dependency),
+                Some("physics")=>crate::module_physics::extract(raw)?.iter().any(|chain|chain.nodes.iter().any(|node|format!("{}.{}",chain.name,node.name)==dependency)),
                 Some("twitch")=>crate::twitch_events::TwitchEvents::compile(modules[0])?.provides_numeric_input(&dependency),
                 _=>adapter_provides(modules[0],&dependency)?,
             };
-            if !provides{return Err(format!("input is disabled or unavailable: {dependency}"));}
+            let short=dependency.strip_prefix(provider).and_then(|s|s.strip_prefix('.')).unwrap_or("");
+            let disabled=modules[0].get("disabledInputs").and_then(Value::as_array).is_some_and(|xs|xs.iter().any(|v|v.as_str()==Some(short)));
+            if !provides||disabled{return Err(format!("input is disabled or unavailable: {dependency}"));}
         } else {
             if matches!(dependency.as_str(),"pi"|"e"|"time"|"dt"|"canvasWidth"|"canvasHeight"|"width"|"height"|"x"|"y"|"rotation"|"sizeX"|"sizeY"|"skewX"|"skewY"|"opacity"|"layer"){continue;}
             let globals=raw.get("globals").and_then(Value::as_str).unwrap_or("");let script=object.get("script").and_then(Value::as_str).ok_or("missing object script")?;

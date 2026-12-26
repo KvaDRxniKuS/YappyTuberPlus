@@ -473,7 +473,7 @@ mod tests {
         let mut cfg=preset();cfg.objects[0].script="y = time".into();cfg.objects[0].base.x=10.;let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();
         let before=BasePose{x:10.,..BasePose::default()};let values=|y|{let mut input=input(100.);input.values.insert("mouse.y".into(),y);input};
         live.tick(id,0.,values(10.)).unwrap();let mut fork=live.fork(id).unwrap();
-        assert!(fork.compare_and_add_input_binding(id,"o","x",&before,"y = time","mouse.left").is_err());
+        assert!(fork.compare_and_add_input_binding(id,"o","x",&before,"y = time","mouse..left").is_err());
         fork.compare_and_add_input_binding(id,"o","x",&before,"y = time","mouse.y").unwrap();
         assert!(fork.compare_and_remove_input_binding(id,"o","x",&before,"y = time","mouse.x").is_err());
         assert!(fork.compare_and_remove_input_binding(id,"o","x",&before,"wrong script","mouse.y").is_err());
@@ -729,7 +729,10 @@ pub fn binding_expression_references(source:&str)->Result<Vec<String>, &'static 
     fn walk(e:&Expr,refs:&mut Vec<String>)->Result<(),&'static str>{match e {
         Expr::Number(n) if n.is_finite()=>Ok(()),Expr::Number(_)|Expr::Text(_)=>Err("unsupported binding literal"),
         Expr::Name(name)=>{refs.push(name.clone());Ok(())},
-        Expr::Member{expr,name}=>if let Expr::Name(root)=expr.as_ref(){refs.push(format!("{root}.{name}"));Ok(())}else{Err("nested binding member unsupported")},
+        Expr::Member{..}=>{
+            fn path(e:&Expr)->Option<String>{match e {Expr::Name(name)=>Some(name.clone()),Expr::Member{expr,name}=>Some(format!("{}.{name}",path(expr)?)),_=>None}}
+            let value=path(e).ok_or("binding member requires a named source")?;refs.push(value);Ok(())
+        },
         Expr::Unary{expr,..}=>walk(expr,refs),Expr::Binary{left,right,..}=>{walk(left,refs)?;walk(right,refs)},
         Expr::Ternary{condition,yes,no}=>{walk(condition,refs)?;walk(yes,refs)?;walk(no,refs)},
         Expr::Call{args,..}=>{for arg in args{walk(arg,refs)?;}Ok(())},
@@ -743,7 +746,7 @@ pub fn binding_expression_references(source:&str)->Result<Vec<String>, &'static 
  #[test] fn bounded_expression_parser_collects_dependencies_without_script_injection(){
     assert_eq!(refs("mouse.x*200 + global_a").unwrap(),["global_a","mouse.x"]);
     assert_eq!(refs("smooth(mouse.x, 100) + mouse.y").unwrap(),["mouse.x","mouse.y"]);
-    assert_eq!(refs("1 + 2").unwrap(),Vec::<String>::new());
+    assert_eq!(refs("1 + 2").unwrap(),Vec::<String>::new());assert_eq!(refs("physics.tail.tip * 2").unwrap(),["physics.tail.tip"]);
     for text in ["", "mouse.x\nx = 2", "mouse.x; x = 2", "mouse.x // comment", "mouse.x > 0 in 100", "foo..x", "\"text\""] {assert!(refs(text).is_err(),"{text:?}");}
  }
 }

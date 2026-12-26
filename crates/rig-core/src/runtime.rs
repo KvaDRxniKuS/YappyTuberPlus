@@ -1006,8 +1006,8 @@ impl Rig {
         // The whole expression is parsed before embedding it in a script; the
         // project layer separately validates live providers and dependencies.
         for dependency in crate::instances::binding_expression_references(source).map_err(str::to_owned)? {
-            if let Some((provider,input))=dependency.split_once('.') {
-                if provider=="mouse"&&!matches!(input,"x"|"y"){return Err("unsupported binding source".into());}
+            if dependency.contains('.') {
+                // The project bridge validates the actual numeric provider.
             } else {
                 if matches!(dependency.as_str(),"pi"|"e"|"time"|"dt"|"canvasWidth"|"canvasHeight"|"width"|"height") || Param::parse(&dependency).is_some() {continue;}
                 let global=NodeKey::Global(dependency.clone());let local=NodeKey::Local(id.to_owned(),dependency.clone());

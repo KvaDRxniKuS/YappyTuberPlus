@@ -42,6 +42,12 @@ impl MouseInputs {
     let Some((provider,axis))=source.split_once('.') else{return false;};
     matches!(axis,"x"|"y") && self.modules.iter().any(|m|m.name==provider && !m.disabled.contains(axis))
  }
+ /// Validate against the exact set emitted by `apply`, including configured
+ /// buttons; a catalog entry alone does not prove an enabled live input.
+ pub fn provides_numeric_input(&self,source:&str)->bool {
+    let Some((provider,input))=source.split_once('.') else{return false;};
+    self.modules.iter().any(|m|m.name==provider && !m.disabled.contains(input) && (matches!(input,"x"|"y"|"dx"|"dy"|"wheel"|"left"|"right"|"middle") || m.buttons.iter().any(|(name,_)|name==input)))
+ }
  /// Writes one input snapshot. Only explicitly enabled channels are emitted.
  pub fn apply(&self,sample:Option<&MouseSample>,screen:Option<&Screen<'_>>,inputs:&mut InputValues) {
     for m in &self.modules {
