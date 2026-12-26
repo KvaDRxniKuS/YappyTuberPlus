@@ -61,6 +61,17 @@ fn count_refs(v:&Value,sidecar:&mut usize,inline:&mut usize) {
 pub fn inspect_reader<R:Read>(reader:R)->Result<Inspection,Error> {
     let bytes=read_bounded(reader,MAX_BYTES)?;
     let raw:Value=serde_json::from_slice(&bytes).map_err(|_|Error::InvalidJson)?;
+    inspect_value_unchecked_size(raw)
+}
+/// Validate a draft without a float-to-text-to-float conversion. JSON numbers
+/// computed during editing must remain bit-exact for history and stale guards.
+/// The serialized size limit still applies; this does not write project files.
+pub(crate) fn inspect_value(raw:Value)->Result<Inspection,Error> {
+    let bytes=serde_json::to_vec(&raw).map_err(|_|Error::InvalidJson)?;
+    if bytes.len() as u64>MAX_BYTES{return Err(Error::TooLarge);}
+    inspect_value_unchecked_size(raw)
+}
+fn inspect_value_unchecked_size(raw:Value)->Result<Inspection,Error>{
     let object=raw.as_object().ok_or(Error::InvalidProject("root must be an object"))?;
     let objects=object.get("objects").and_then(Value::as_array).ok_or(Error::InvalidProject("objects must be an array"))?;
     let version=match object.get("version") {None=>None,Some(v)=>Some(v.as_u64().ok_or(Error::InvalidProject("version must be a nonnegative integer"))?)};

@@ -95,8 +95,7 @@ pub fn prepare(revision:u64,current:&Inspection,draft:&Draft,path:Option<&Path>)
     if revision==0{return Err("invalid project revision".into());}
     let (changes,layer_change,input_binding)=plan_transition(current.raw(),draft.raw())?;
     if changes.is_empty() && layer_change.is_none() && input_binding.is_none(){return Ok(None);}
-    let json=serde_json::to_vec(draft.raw()).map_err(|e|format!("draft JSON: {e}"))?;
-    let inspection=crate::project_inspect::inspect_reader(json.as_slice()).map_err(|e|format!("draft inspection: {e:?}"))?;
+    let inspection=crate::project_inspect::inspect_value(draft.raw().clone()).map_err(|e|format!("draft inspection: {e:?}"))?;
     let scene=Rc::new(crate::static_project::from_inspection_at(&inspection,path)?);
     let meshes=AnimatedMeshes::compile(&inspection)?;
     let masks=AnimatedMasks::compile(&scene,&inspection)?;
@@ -198,6 +197,21 @@ pub fn prepare_action(revision:u64,current:&Inspection,draft:&Draft,action:Draft
     let x=bound["objects"][0]["base"]["x"].as_f64().unwrap();let proposed=prepare_action(4,&bound_inspection,&bound_draft,DraftAction::Set{id,field:Field::X,value:x+1.},None).unwrap().unwrap();
     assert_eq!(proposed.draft().raw()["objects"][0]["base"]["x"].as_f64(),Some(x+1.));assert!(proposed.draft().raw()["objects"][0].get("baseBindings").is_none());drop(proposed);
     assert_eq!(bound_draft.raw(),&bound);let mut check=bound_draft.clone();assert!(!check.undo().unwrap());
+ }
+ #[test] fn expression_to_original_number_preserves_exact_candidate_floats(){
+    use crate::project_properties::BindingField;
+    // Use several edge-case computed floats in unrelated project data and a
+    // child pose. Preparation must never round-trip any of them through JSON.
+    for bits in [0x3fbf9add3746f65fu64,0x3fd5555555555555,0x400921fb54442d18,0x40810fffffffffff,0x3ff0000000000001] {
+        let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+        let mut parent=p["objects"][0].clone();let mut child=p["objects"][1].clone();for obj in [&mut parent,&mut child]{obj.as_object_mut().unwrap().remove("artMesh");obj["script"]="".into();}
+        parent["id"]="a".into();parent["base"]["x"]=546.into();parent["baseBindings"]=serde_json::json!({"x":"546+mouse.x*200"});
+        child["id"]="b".into();child["parentId"]="a".into();child["base"]["x"]=serde_json::json!(f64::from_bits(bits));p["objects"]=serde_json::json!([parent,child]);p["future_float"]=serde_json::json!(f64::from_bits(bits));
+        let original=crate::project_inspect::inspect_value(p.clone()).unwrap();let draft=Draft::new(&p).unwrap();
+        let stage=prepare_action(42,&original,&draft,DraftAction::SetTextAt{id:"a",field:BindingField::X,text:"546",now_ms:10},None).unwrap().unwrap();
+        assert_eq!(stage.scene.inspection.raw(),stage.draft.raw());assert!(stage.scene.matches_source(42,&original),"{bits:x}");
+        let next=stage.into_draft(&draft,42).unwrap();let current=crate::project_inspect::inspect_value(next.raw().clone()).unwrap();let undo=prepare_action(43,&current,&next,DraftAction::Undo,None).unwrap().unwrap();assert!(undo.scene.matches_source(43,&current));assert_eq!(undo.draft.raw(),&p);
+    }
  }
  #[test] fn contradictory_internal_plans_are_never_current(){
     use crate::project_properties::BindingField;
