@@ -12,7 +12,7 @@ fn displayed_base(o:&Value,key:&str)->String {
     if let Some(bindings)=o.get("baseBindings").filter(|v|!v.is_null()) {
         let Some(map)=bindings.as_object() else{return "—".into()};
         if let Some(value)=map.get(key).filter(|v|!v.is_null()) {
-            return value.as_str().filter(|s|s.len()<=256&&rig_core::instances::binding_expression_references(s).is_ok()).map(clean).filter(|s|!s.is_empty()).unwrap_or_else(||"—".into());
+            return value.as_str().filter(|s|s.len()<=256&&(source_name(s)||rig_core::instances::binding_expression_references(s).is_ok())).map(clean).filter(|s|!s.is_empty()).unwrap_or_else(||"—".into());
         }
     }
     o.get("base").and_then(|b|b.get(key)).and_then(Value::as_f64).filter(|n|n.is_finite()).map(|n|n.to_string()).filter(|s|s.len()<=100).unwrap_or_else(||"—".into())
@@ -97,7 +97,7 @@ pub(crate) fn canonical_bindings(value:Option<&Value>)->Result<serde_json::Map<S
     let map=value.as_object().ok_or("invalid base bindings")?;
     for (key,v) in map {
         if !["x","y","rotation","sizeX","sizeY","skewX","skewY","opacity","layer"].contains(&key.as_str()){return Err("unsupported base binding");}
-        let source=v.as_str().ok_or("invalid base binding")?;if rig_core::instances::binding_expression_references(source).is_err(){return Err("unsupported base binding");}
+        let source=v.as_str().ok_or("invalid base binding")?;if !source_name(source)&&rig_core::instances::binding_expression_references(source).is_err(){return Err("unsupported base binding");}
     }
     Ok(map.clone())
 }
@@ -281,7 +281,7 @@ impl Draft {
     /// draft-only: live binding compilation and playback publication are not
     /// implemented. Unsupported existing data is preserved by rejecting it.
     pub fn set_binding(&mut self,id:&str,field:BindingField,source:&str)->Result<bool,&'static str>{
-        let source=source.trim();rig_core::instances::binding_expression_references(source).map_err(|_|"invalid binding source")?;
+        let source=source.trim();if !source_name(source){rig_core::instances::binding_expression_references(source).map_err(|_|"invalid binding source")?;}
         let target=object(&self.root,id).ok_or("missing object")?;
         let base=target.get("base").and_then(Value::as_object).ok_or("missing base")?;
         let value=base.get(field.key()).and_then(Value::as_f64).filter(|v|v.is_finite()).ok_or("invalid base")?;
@@ -306,6 +306,10 @@ impl Draft {
     let p=serde_json::json!({"objects":[{"id":"a","name":"A","kind":"sprite","base":{"x":1.23456789012345,"y":2,"rotation":3,"sizeX":1,"sizeY":1,"opacity":1},"baseBindings":{"y":"mouse.y","rotation":"twitch.cheer","sizeX":"mouse.x"}}]});
     let copy=p.clone();let summary=lines(&p,Some("a"));assert_eq!(summary[3],"X: 1.23456789012345  Y: mouse.y");assert!(summary[4].contains("twitch.cheer"));assert!(summary[5].contains("mouse.x"));assert_eq!(p,copy);
     let mut malformed=p.clone();malformed["objects"][0]["baseBindings"]["y"]=serde_json::json!("not valid\n");assert!(lines(&malformed,Some("a"))[3].contains("Y: —"));
+ }
+ #[test] fn legacy_nested_source_remains_visible_even_when_live_staging_cannot_resolve_it(){
+    let raw=serde_json::json!({"objects":[{"id":"a","name":"A","kind":"sprite","base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"layer":0},"baseBindings":{"x":"physics.tail.tip"},"script":""}]});
+    assert_eq!(inspector_base_snapshot(&raw,"a").unwrap()[0].as_deref(),Some("physics.tail.tip"));assert!(lines(&raw,Some("a"))[3].contains("physics.tail.tip"));let mut draft=Draft::new(&raw).unwrap();assert!(draft.set_binding("a",BindingField::Y,"mouse.x*200").unwrap());assert_eq!(draft.raw()["objects"][0]["baseBindings"]["x"],"physics.tail.tip");assert!(draft.undo().unwrap());assert_eq!(draft.raw(),&raw);
  }
  #[test] fn base_properties_are_explicit_sanitized_and_read_only(){let p=serde_json::json!({"objects":[{"id":"a","name":"A\nB","kind":"sprite","base":{"x":1,"y":2,"rotation":3},"future":{"x":99}}]});let copy=p.clone();let summary=lines(&p,Some("a"));assert_eq!(summary[1],"Имя: AB");assert!(summary[3].contains("1"));assert!(summary[5].contains('—'));assert_eq!(p,copy);assert_eq!(lines(&p,Some("missing"))[1],"Нет выбранного объекта");}
  #[test] fn draft_undo_redo_isolated_and_rejects_invalid_input(){let p=serde_json::json!({"objects":[{"id":"a","base":{"x":1,"y":2,"rotation":3},"future":{"x":99}}],"unknown":[1,2]});let mut d=Draft::new(&p).unwrap();assert!(d.set("a",Field::X,4.).unwrap());assert_eq!(d.raw()["objects"][0]["base"]["x"],4.);assert_eq!(p["objects"][0]["base"]["x"],1);assert!(d.set("a",Field::Y,f64::NAN).is_err());assert!(d.set("bad",Field::X,2.).is_err());assert!(d.undo().unwrap());assert_eq!(d.raw(),&p);assert!(d.redo().unwrap());assert_eq!(d.raw()["unknown"],p["unknown"]);assert!(d.undo().unwrap());assert!(d.set("a",Field::Rotation,5.).unwrap());assert!(!d.redo().unwrap());assert!(!d.set("a",Field::Rotation,5.).unwrap());}
