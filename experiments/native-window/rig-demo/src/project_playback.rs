@@ -531,6 +531,17 @@ impl ProjectPlayback {
     let mut input=InputValues::default();input.values.insert("mouse.x".into(),x+17.);let candidate=live.begin_speculative_edit(20,redo.scene()).unwrap().render(&live,20,4.,input).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,20).unwrap();
     let (_gpu,redone)=apply_cpu_for_test(candidate,&mut live,20).unwrap();draft=redo.into_draft(&draft,20).unwrap();assert_eq!(draft.raw(),live.inspection.raw());assert!((redone.points[0].x-first.points[0].x-17.).abs()<1e-5);assert_eq!(redone.selection.as_ref().unwrap().0,id);assert!((redone.points[0].y-first.points[0].y-4.).abs()<1e-5);assert_eq!(live.last_time,Some(4.));assert_eq!(original.raw(),&raw);
  }
+ #[test] fn nonliteral_stateless_target_can_bind_replace_and_undo(){
+    use crate::{draft_scene_stage::{self,DraftAction},project_properties::{Draft,BindingField}};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="x = time * 2 + 3\ny = time".into();sprite["base"]["x"]=0.into();raw["objects"]=serde_json::json!([sprite]);raw["globals"]="global_a = 10\nglobal_b = 20".into();
+    let inspect=|v:&serde_json::Value|crate::project_inspect::inspect_reader(serde_json::to_vec(v).unwrap().as_slice()).unwrap();let original=inspect(&raw);let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());
+    let mut live=ProjectPlayback::new(scene,inspect(&raw)).unwrap();let initial=live.prepare(0.,Default::default()).unwrap();let id=raw["objects"][0]["id"].as_str().unwrap();let mut draft=Draft::new(&raw).unwrap();
+    for (rev,action,expected) in [(181,DraftAction::SetTextAt{id,field:BindingField::X,text:"global_a",now_ms:1},12.),(182,DraftAction::SetTextAt{id,field:BindingField::X,text:"global_b",now_ms:2},24.),(183,DraftAction::Undo,16.)] {
+        let stage=draft_scene_stage::prepare_action(rev,&inspect(draft.raw()),&draft,action,None).unwrap().unwrap();let ready=live.begin_speculative_edit(rev,stage.scene()).unwrap().render(&live,rev,(rev-180) as f64,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,rev).unwrap();
+        assert!((ready.frame().points[0].x-initial.points[0].x-expected).abs()<1e-5);let (_gpu,_)=apply_cpu_for_test(ready,&mut live,rev).unwrap();draft=stage.into_draft(&draft,rev).unwrap();
+    }assert_eq!(draft.raw()["objects"][0]["script"],raw["objects"][0]["script"]);assert_eq!(original.raw(),&raw);
+ }
  #[test] fn replace_global_binding_is_transactional_and_history_reversible(){
     use crate::{draft_scene_stage::{self,DraftAction},project_properties::{Draft,BindingField}};
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();

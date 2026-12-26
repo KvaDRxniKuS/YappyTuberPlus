@@ -59,31 +59,39 @@ pub fn validate_literal_layer_scripts(before:&str,after:&str,value:f64)->Result<
 /// Validate one binding target. An existing top-level literal is safe to
 /// decorate: it has no retained call state. Nonliteral targets, conflicting
 /// event writes, watch assignments and block comments remain unsupported.
-fn binding_target_literal(script:&str,field:&str)->Result<Option<f64>, &'static str>{
+fn binding_target_expression(script:&str,field:&str)->Result<Option<crate::parser::Expr>, &'static str>{
     use crate::parser::{parse_script,AssignTarget,Statement};
     if script.len()>1_000_000{return Err("binding script too long");}
     if !matches!(field,"x"|"y"|"rotation"|"sizeX"|"sizeY"){return Err("unsupported binding field");}
     for line in script.lines(){let code=line.split("//").next().unwrap_or("");
         if code.contains("/*")||code.contains("*/"){return Err("block comments not supported");}}
     let parsed=parse_script(script).map_err(|_|"invalid binding script")?;
-    let watch=format!("base_bound_{field}");let mut literal=None;
+    fn stateless(expr:&crate::parser::Expr)->bool {
+        use crate::parser::Expr;
+        match expr {Expr::Number(_)|Expr::Text(_)|Expr::Name(_)=>true,
+            Expr::Unary{expr,..}|Expr::Member{expr,..}=>stateless(expr),
+            Expr::Binary{left,right,..}=>stateless(left)&&stateless(right),
+            Expr::Ternary{condition,yes,no}=>stateless(condition)&&stateless(yes)&&stateless(no),
+            Expr::Call{..}|Expr::FieldCall{..}|Expr::In{..}=>false}
+    }
+    let watch=format!("base_bound_{field}");let mut target_expr=None;
     for (target,expr) in &parsed.assignments {match target {
-        AssignTarget::Local(name) if name==field=>{if literal.is_some(){return Err("multiple target assignments");}literal=Some(crate::literal_layer::literal(expr).ok_or("nonliteral binding target")?);},
+        AssignTarget::Local(name) if name==field=>{if target_expr.is_some(){return Err("multiple target assignments");}if !stateless(expr){return Err("stateful binding target not supported");}target_expr=Some((**expr).clone());},
         AssignTarget::Local(name) if name==&watch=>return Err("existing binding watch"),
         AssignTarget::Foreign{param,..} if param==field||param==&watch=>return Err("foreign binding assignment"),
         _=>{}
     }}
     let conflicts=|target:&AssignTarget|match target {AssignTarget::Local(name)=>name==field||name==&watch,AssignTarget::Foreign{param,..}=>param==field||param==&watch};
     if parsed.events.iter().any(|event|event.body.iter().any(|statement|matches!(statement,Statement::Assign(target,_) if conflicts(target)))) {return Err("binding target assigned in event");}
-    Ok(literal)
+    Ok(target_expr)
 }
-pub fn validate_binding_script_shape(script:&str,field:&str)->Result<(), &'static str>{binding_target_literal(script,field).map(|_|())}
+pub fn validate_binding_script_shape(script:&str,field:&str)->Result<(), &'static str>{binding_target_expression(script,field).map(|_|())}
 
 /// Generate the same narrow formula as WebView, retaining all other script
 /// lines. The caller must separately validate source availability and compile
 /// the candidate rig; this function does not publish or modify project data.
-pub fn compile_binding_script(script:&str,field:&str,source:&str,base:f64,parent:bool)->Result<(String,Option<f64>), &'static str>{
-    let old=binding_target_literal(script,field)?;
+pub fn compile_binding_script(script:&str,field:&str,source:&str,base:f64,parent:bool)->Result<(String,Option<crate::parser::Expr>), &'static str>{
+    let old=binding_target_expression(script,field)?;
     if !base.is_finite()||base.abs()>1_000_000.||((field=="sizeX"||field=="sizeY")&&base==0.){return Err("invalid binding base");}
     let watch=format!("base_bound_{field}");let multiply=field=="sizeX"||field=="sizeY";
     let fallback=if parent{"inherit"}else if multiply{"1"}else{"0"};
@@ -504,7 +512,7 @@ mod tests {
             let script=if field=="y"{script.replace("y = 7","rotation = 7")}else{script};
             let mut cfg=preset();cfg.objects[0].script=script.clone();cfg.objects[0].base.x=10.;let base=cfg.objects[0].base.clone();
             let value=match field {"x"=>base.x,"y"=>base.y,"rotation"=>base.rotation,"sizeX"=>base.size_x,"sizeY"=>base.size_y,_=>unreachable!()};
-            let (compiled,old)=compile_binding_script(&script,field,"mouse.x",value,false).unwrap();assert_eq!(old,Some(-2.));
+            let (compiled,old)=compile_binding_script(&script,field,"mouse.x",value,false).unwrap();assert_eq!(old.as_ref().and_then(crate::literal_layer::literal),Some(-2.));
             let mut fresh_cfg=cfg.clone();fresh_cfg.objects[0].script=compiled;fresh_cfg.objects[0].watch.push(format!("base_bound_{field}"));
             let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();live.tick(id,0.,input(13.)).unwrap();
             let mut fresh=Instances::new();let fid=fresh.create(fresh_cfg).unwrap();fresh.play(fid).unwrap();fresh.tick(fid,0.,input(13.)).unwrap();
@@ -513,7 +521,18 @@ mod tests {
             fork.stop(id).unwrap();fork.play(id).unwrap();fork.tick(id,2.,input(13.)).unwrap();
             fork.compare_and_remove_input_binding(id,"o",field,&base,&script,"mouse.x").unwrap();let restored=fork.tick(id,3.,input(13.)).unwrap().unwrap();assert_eq!(restored.objects["o"][field],-2.);assert_eq!(fork.items[&id].preset.objects[0].script,script);
         }
-        assert!(compile_binding_script("x = time","x","mouse.x",1.,false).is_err());assert!(compile_binding_script("x = smooth(mouse.x, 100)","x","mouse.x",1.,false).is_err());
+        assert!(compile_binding_script("x = time","x","mouse.x",1.,false).is_ok());assert!(compile_binding_script("x = smooth(mouse.x, 100)","x","mouse.x",1.,false).is_err());
+    }
+    #[test]
+    fn stateless_expression_binding_matches_fresh_rig_and_restores_original(){
+        let script="x = time * 2 + 3\ny = time";let mut cfg=preset();cfg.objects[0].script=script.into();cfg.objects[0].base.x=10.;let base=cfg.objects[0].base.clone();
+        let (compiled,_)=compile_binding_script(script,"x","mouse.x",10.,false).unwrap();let mut reference=cfg.clone();reference.objects[0].script=compiled;reference.objects[0].watch.push("base_bound_x".into());
+        let mut live=Instances::new();let id=live.create(cfg).unwrap();live.play(id).unwrap();live.tick(id,0.,input(15.)).unwrap();
+        let mut fresh=Instances::new();let rid=fresh.create(reference).unwrap();fresh.play(rid).unwrap();fresh.tick(rid,0.,input(15.)).unwrap();
+        let mut fork=live.fork(id).unwrap();fork.compare_and_add_input_binding(id,"o","x",&base,script,"mouse.x").unwrap();
+        let a=fork.tick(id,1.,input(15.)).unwrap().unwrap();let b=fresh.tick(rid,1.,input(15.)).unwrap().unwrap();assert_eq!(a.objects,b.objects);assert_eq!(a.objects["o"]["x"],10.);
+        fork.compare_and_remove_input_binding(id,"o","x",&base,script,"mouse.x").unwrap();let a=fork.tick(id,2.,input(15.)).unwrap().unwrap();let b=live.tick(id,2.,input(15.)).unwrap().unwrap();assert_eq!(a.objects,b.objects);assert_eq!(a.objects["o"]["x"],7.);
+        for bad in ["x = smooth(mouse.x, 100)","x = mouse.x > 0 in 100", "x = random()"] {assert!(compile_binding_script(bad,"x","mouse.x",10.,false).is_err());}
     }
     #[test]
     fn global_binding_rejects_missing_shadowed_and_arbitrary_sources(){

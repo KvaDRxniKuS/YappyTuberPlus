@@ -25,7 +25,7 @@ pub enum BinaryOp {
     Or,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
     Number(f64),
     /// Строковый литерал: `"дождь"`. Числовые формулы строк не принимают —

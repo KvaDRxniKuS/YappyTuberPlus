@@ -1017,9 +1017,9 @@ impl Rig {
         if !self.compile_diagnostics.is_empty(){return Err("rig has compilation diagnostics".into());}
         let watch_name=format!("base_bound_{field}");let param_key=NodeKey::Param(id.to_owned(),param);let local_key=NodeKey::Local(id.to_owned(),watch_name.clone());
         if self.expressions.contains_key(&local_key){return Err("binding watch already compiled".into());}
-        let (script,expected_literal)=crate::instances::compile_binding_script(old_script,field,source,base,object.parent_id.is_some())?;
+        let (script,expected_expr)=crate::instances::compile_binding_script(old_script,field,source,base,object.parent_id.is_some())?;
         let old_param_expr=self.expressions.get(&param_key).cloned();
-        if old_param_expr.as_deref().map(crate::literal_layer::literal)!=expected_literal.map(Some){return Err("compiled binding target differs from script".into());}
+        if old_param_expr.as_deref()!=expected_expr.as_ref(){return Err("compiled binding target differs from script".into());}
         let mut watch=old_watch.to_vec();if !watch.iter().any(|v|v==&watch_name){watch.push(watch_name);}
         let mut candidate=self.preset.clone();candidate.objects[index].script=script.clone();candidate.objects[index].watch=watch.clone();
         let compiled=Rig::new(candidate)?;if !compiled.compile_diagnostics.is_empty(){return Err("binding compilation diagnostics".into());}
