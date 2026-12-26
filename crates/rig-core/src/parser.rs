@@ -265,11 +265,14 @@ fn lex(source: &str) -> Result<Vec<Token>, String> {
                 // example 0000s_0002). Recognize them only as the root of a
                 // qualified member; ordinary numeric and exponent literals
                 // retain their existing meaning.
-                let mut end=i;while end<chars.len()&&(chars[end].is_ascii_alphanumeric()||chars[end]=='_'){end+=1;}
-                if end<chars.len()&&chars[end]=='.' {
-                    let ident:String=chars[start..end].iter().collect();
-                    if ident.parse::<f64>().is_err() {
-                        tokens.push(Token{kind:TokenKind::Ident(ident),position:start});i=end;continue;
+                #[cfg(feature="native-inspector-extensions")]
+                {
+                    let mut end=i;while end<chars.len()&&(chars[end].is_ascii_alphanumeric()||chars[end]=='_'){end+=1;}
+                    if end<chars.len()&&chars[end]=='.' {
+                        let ident:String=chars[start..end].iter().collect();
+                        if ident.parse::<f64>().is_err() {
+                            tokens.push(Token{kind:TokenKind::Ident(ident),position:start});i=end;continue;
+                        }
                     }
                 }
                 i += 1;
@@ -1492,12 +1495,20 @@ impl CountCalls {
 mod tests {
     use super::*;
 
+    #[cfg(feature="native-inspector-extensions")]
     #[test]
     fn numeric_prefixed_object_ids_do_not_change_number_parsing(){
         assert!(matches!(parse_expression("0000s_0002.sway").unwrap(),Expr::Member{expr,name} if name=="sway" && matches!(*expr,Expr::Name(ref n) if n=="0000s_0002")));
         assert!(matches!(parse_expression("1e3").unwrap(),Expr::Number(n) if n==1000.));
         assert!(matches!(parse_expression("123.5").unwrap(),Expr::Number(n) if n==123.5));
         assert!(parse_expression("1e+").is_err());assert!(parse_expression("0000s_0002").is_err());
+    }
+
+    #[cfg(not(feature="native-inspector-extensions"))]
+    #[test]
+    fn legacy_parser_rejects_numeric_prefixed_identifiers(){
+        assert!(parse_expression("0000s_0002.sway").is_err());
+        assert!(matches!(parse_expression("1e3").unwrap(),Expr::Number(n) if n==1000.));
     }
 
     #[test]

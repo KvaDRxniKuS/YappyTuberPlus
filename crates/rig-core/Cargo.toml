@@ -7,6 +7,11 @@ description = "YappyTuberPlus sprite rig DSL and runtime"
 [lib]
 crate-type = ["rlib", "cdylib"]
 
+[features]
+# In-memory experimental inspector only. Do not alter the shipped WebView/WASM
+# DSL or its project compatibility contract until persistence is designed.
+native-inspector-extensions = []
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

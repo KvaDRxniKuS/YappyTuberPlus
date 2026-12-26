@@ -7,7 +7,7 @@ publish = false
 [workspace]
 
 [dependencies]
-rig-core = { path = "../../../crates/rig-core" }
+rig-core = { path = "../../../crates/rig-core", features = ["native-inspector-extensions"] }
 serde_json = "1"
 unicode-segmentation = "=1.12.0"
 base64 = "=0.22.1"

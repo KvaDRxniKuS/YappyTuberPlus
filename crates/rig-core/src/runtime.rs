@@ -2133,12 +2133,12 @@ impl Rig {
                             // compiled local, not a global or the caller's local.
                             // Resolve through eval_node so dependencies, cycles,
                             // caching and runtime diagnostics behave normally.
-                            let local=NodeKey::Local(id.clone(),name.to_string());
-                            if self.expressions.contains_key(&local) {
-                                Value::Number(self.eval_node(&local))
-                            } else {
-                                self.error_value(format!("у объекта '{}' нет числового параметра или переменной '{}'",id,name))
+                            #[cfg(feature="native-inspector-extensions")]
+                            {
+                                let local=NodeKey::Local(id.clone(),name.to_string());
+                                if self.expressions.contains_key(&local) {return Value::Number(self.eval_node(&local));}
                             }
+                            self.error_value(format!("у объекта нет числового параметра '{}'",name))
                         }
                     }
                     Value::Signals => {
@@ -5007,6 +5007,7 @@ mod tests {
         assert_eq!(lost.objects["o"]["x"], 10.0);
     }
 
+    #[cfg(feature="native-inspector-extensions")]
     #[test]
     fn qualified_local_variable_is_resolved_on_its_owner(){
         let owner=object("0000s_0002",None,"eye_target = mouse.x * 2");let other=object("b",None,"eye_target = 99\ny = 0000s_0002.eye_target + 1");
@@ -5018,6 +5019,13 @@ mod tests {
         let mut cycle=Rig::new(preset(vec![object("a",None,"v = b.w"),object("b",None,"w = a.v\ny = w")],"")).unwrap();
         assert!(!tick(&mut cycle,0.).diagnostics.is_empty());
     }
+    #[cfg(not(feature="native-inspector-extensions"))]
+    #[test]
+    fn legacy_runtime_does_not_read_another_objects_local(){
+        let mut rig=Rig::new(preset(vec![object("a",None,"sway = 5"),object("b",None,"x = a.sway")],"")).unwrap();
+        assert!(!tick(&mut rig,0.).diagnostics.is_empty());
+    }
+
     #[test]
     fn local_variable_is_invisible_outside_its_object() {
         // Своя переменная не вытекает ни в чужой объект, ни в глобальный скрипт:
