@@ -46,7 +46,7 @@ impl ProjectMotion {
             }
             let mut single=object.clone();let mut binding=serde_json::Map::new();binding.insert(field.clone(),value.clone());single["baseBindings"]=serde_json::Value::Object(binding);
             crate::draft_binding_compile::compile_append_input(&single)?;
-            let base=match field.as_str(){"x"=>rig_object.base.x,"y"=>rig_object.base.y,"rotation"=>rig_object.base.rotation,"sizeX"=>rig_object.base.size_x,"sizeY"=>rig_object.base.size_y,"skewX"=>rig_object.base.skew_x,"skewY"=>rig_object.base.skew_y,"opacity"=>rig_object.base.opacity,_=>return Err("animation: unsupported binding field".into())};
+            let base=match field.as_str(){"x"=>rig_object.base.x,"y"=>rig_object.base.y,"rotation"=>rig_object.base.rotation,"sizeX"=>rig_object.base.size_x,"sizeY"=>rig_object.base.size_y,"skewX"=>rig_object.base.skew_x,"skewY"=>rig_object.base.skew_y,"opacity"=>rig_object.base.opacity,"layer"=>rig_object.base.layer,_=>return Err("animation: unsupported binding field".into())};
             if !base.is_finite() || base.abs()>1_000_000. || (matches!(field.as_str(),"sizeX"|"sizeY"|"opacity") && base==0.) {return Err("animation: invalid binding base".into());}
             bindings_to_install.push((rig_object.id.clone(),field.clone(),rig_object.base.clone(),rig_object.script.clone(),source.to_owned()));
             }

@@ -50,7 +50,7 @@ pub fn compile_append_input(object:&Value)->Result<CompiledBinding,String>{
     let (field,value)=bindings.iter().next().unwrap();let value=value.as_str().ok_or("invalid binding source")?;
     let ident=|s:&str|{let mut b=s.bytes();b.next().is_some_and(|c|c.is_ascii_alphabetic()||c==b'_')&&b.all(|c|c.is_ascii_alphanumeric()||c==b'_')};
     let valid_source=value.len()<=256 && if let Some((provider,input))=value.split_once('.') {ident(provider) && ident(input) && (provider!="mouse" || matches!(input,"x"|"y"))}else{ident(value)};
-    if !matches!(field.as_str(),"x"|"y"|"rotation"|"sizeX"|"sizeY"|"skewX"|"skewY"|"opacity") || !valid_source{return Err("unsupported transform input binding".into());}
+    if !matches!(field.as_str(),"x"|"y"|"rotation"|"sizeX"|"sizeY"|"skewX"|"skewY"|"opacity"|"layer") || !valid_source{return Err("unsupported transform input binding".into());}
     let watch=format!("base_bound_{field}");
     let parent=match object.get("parentId") {None|Some(Value::Null)=>false,Some(Value::String(id)) if !id.is_empty()=>true,_=>return Err("invalid parent id".into())};
     let base=object.get("base").and_then(Value::as_object).and_then(|b|b.get(field)).and_then(Value::as_f64).filter(|v|v.is_finite()).ok_or("invalid bound base")?;

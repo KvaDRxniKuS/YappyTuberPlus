@@ -95,7 +95,7 @@ pub fn plan_input_binding(before:&Value,after:&Value)->Result<InputBindingChange
         let bindings=crate::project_properties::canonical_bindings(right.get("baseBindings")).map_err(str::to_owned)?;
         if bindings.len()!=previous.len()+1 || previous.iter().any(|(key,value)|bindings.get(key)!=Some(value)){return Err("expected one added binding without changing other bindings".into());}
         let (field,source)=bindings.iter().find(|(key,_)|!previous.contains_key(*key)).ok_or("missing added binding")?;let source=source.as_str().ok_or("missing binding source")?;
-        if !matches!(field.as_str(),"x"|"y"|"rotation"|"sizeX"|"sizeY"|"skewX"|"skewY"|"opacity"){return Err("unsupported transform input binding".into());}
+        if !matches!(field.as_str(),"x"|"y"|"rotation"|"sizeX"|"sizeY"|"skewX"|"skewY"|"opacity"|"layer"){return Err("unsupported transform input binding".into());}
         // Numeric inspector commits may serialize an unchanged integer as a
         // float. Permit only that field's equivalent finite value; never hide
         // changes to any other base field or a real value change.
@@ -126,7 +126,7 @@ pub fn plan_input_binding(before:&Value,after:&Value)->Result<InputBindingChange
             }
         }
         let before:BasePose=serde_json::from_value(left.get("base").cloned().ok_or("missing base")?).map_err(|_|"invalid base")?;
-        let base=match field.as_str(){"x"=>before.x,"y"=>before.y,"rotation"=>before.rotation,"sizeX"=>before.size_x,"sizeY"=>before.size_y,"skewX"=>before.skew_x,"skewY"=>before.skew_y,"opacity"=>before.opacity,_=>unreachable!()};if !base.is_finite()||base.abs()>1_000_000.||(matches!(field.as_str(),"sizeX"|"sizeY"|"opacity")&&base==0.){return Err("invalid binding base".into());}
+        let base=match field.as_str(){"x"=>before.x,"y"=>before.y,"rotation"=>before.rotation,"sizeX"=>before.size_x,"sizeY"=>before.size_y,"skewX"=>before.skew_x,"skewY"=>before.skew_y,"opacity"=>before.opacity,"layer"=>before.layer,_=>unreachable!()};if !base.is_finite()||base.abs()>1_000_000.||(matches!(field.as_str(),"sizeX"|"sizeY"|"opacity")&&base==0.){return Err("invalid binding base".into());}
         let old_script=left.get("script").and_then(Value::as_str).ok_or("missing script")?.to_owned();
         result=Some(InputBindingChange{id:id.into(),field:field.clone(),before,old_script,source:source.into(),remove:false,replaces:None});
     }

@@ -62,7 +62,7 @@ pub fn validate_literal_layer_scripts(before:&str,after:&str,value:f64)->Result<
 fn binding_target_expression(script:&str,field:&str)->Result<Option<crate::parser::Expr>, &'static str>{
     use crate::parser::{parse_script,AssignTarget,Statement};
     if script.len()>1_000_000{return Err("binding script too long");}
-    if !matches!(field,"x"|"y"|"rotation"|"sizeX"|"sizeY"|"skewX"|"skewY"|"opacity"){return Err("unsupported binding field");}
+    if !matches!(field,"x"|"y"|"rotation"|"sizeX"|"sizeY"|"skewX"|"skewY"|"opacity"|"layer"){return Err("unsupported binding field");}
     for line in script.lines(){let code=line.split("//").next().unwrap_or("");
         if code.contains("/*")||code.contains("*/"){return Err("block comments not supported");}}
     let parsed=parse_script(script).map_err(|_|"invalid binding script")?;
@@ -98,7 +98,7 @@ pub fn compile_binding_script(script:&str,field:&str,source:&str,base:f64,parent
     if !base.is_finite()||base.abs()>1_000_000.||(matches!(field,"sizeX"|"sizeY"|"opacity")&&base==0.){return Err("invalid binding base");}
     let watch=format!("base_bound_{field}");let multiply=matches!(field,"sizeX"|"sizeY"|"opacity");let value=if field=="opacity"{format!("limit({watch}, 0, 1)")}else{watch.clone()};
     let fallback=if parent{"inherit"}else if multiply{"1"}else{"0"};
-    let expression=|rhs:&str|if multiply{format!("({rhs}) * (({value}) / ({base}))")}else{format!("({rhs}) + (({watch}) - ({base}))")};
+    let expression=|rhs:&str|if field=="layer" {watch.clone()}else if multiply{format!("({rhs}) * (({value}) / ({base}))")}else{format!("({rhs}) + (({watch}) - ({base}))")};
     if old.is_none(){return Ok((format!("{script}\n{field} = {}\n{watch} = {source}",expression(fallback)),None));}
     let mut replaced=false;let mut lines=Vec::new();
     for line in script.split('\n') {
@@ -190,7 +190,7 @@ impl Instances {
             if let Some(origins)=item.input_binding_origins.get(&update.id) {
                 let current=&item.preset.objects[index].base;
                 for origin in origins {
-                let bound_value=|base:&BasePose|match origin.field.as_str(){"x"=>base.x,"y"=>base.y,"rotation"=>base.rotation,"sizeX"=>base.size_x,"sizeY"=>base.size_y,"skewX"=>base.skew_x,"skewY"=>base.skew_y,"opacity"=>base.opacity,_=>f64::NAN};
+                let bound_value=|base:&BasePose|match origin.field.as_str(){"x"=>base.x,"y"=>base.y,"rotation"=>base.rotation,"sizeX"=>base.size_x,"sizeY"=>base.size_y,"skewX"=>base.skew_x,"skewY"=>base.skew_y,"opacity"=>base.opacity,"layer"=>base.layer,_=>f64::NAN};
                 if *current!=origin.base || bound_value(current)!=bound_value(b){return Err(Error::InvalidBaseUpdate("bound field update requires recompilation".into()));}
                 }
             }
