@@ -426,8 +426,8 @@ impl ProjectPicker {
     assert_eq!(stage.draft().raw()["objects"][0]["base"]["x"],1.);assert_eq!(draft.raw(),&raw);
     // Typing a prefix in the field and pressing Enter selects the visible
     // suggestion through the same guarded staging path as search Enter.
-    let mut picker=ProjectPicker::begin(&source,3,id,&epoch).unwrap();picker.show(&source,3,Some(id),&epoch).unwrap();picker.input_changed("mouse.x",&source,3,Some(id),&epoch).unwrap();
-    let mut edit=InspectorEdit::begin(3,&source,&draft,id,BindingField::X,"0").unwrap();edit.text_mut().select_all();edit.text_mut().commit("mouse.x");
+    let mut picker=ProjectPicker::begin(&source,3,id,&epoch).unwrap();picker.show(&source,3,Some(id),&epoch).unwrap();picker.input_changed("mouse",&source,3,Some(id),&epoch).unwrap();
+    let mut edit=InspectorEdit::begin(3,&source,&draft,id,BindingField::X,"0").unwrap();edit.text_mut().select_all();edit.text_mut().commit("mouse");
     let stage=picker.stage_enter(&mut edit,&source,&draft,3,Some(id),&epoch,None).unwrap().unwrap();assert_eq!(stage.draft().raw()["objects"][0]["baseBindings"]["x"],"mouse.x");assert_eq!(draft.raw(),&raw);
     let mut picker=ProjectPicker::begin(&source,3,id,&epoch).unwrap();picker.show(&source,3,Some(id),&epoch).unwrap();picker.input_changed("mouse",&source,3,Some(id),&epoch).unwrap();picker.arrow(true,&source,3,Some(id),&epoch).unwrap();
     let mut edit=InspectorEdit::begin(3,&source,&draft,id,BindingField::X,"0").unwrap();
