@@ -1662,3 +1662,7 @@ Windows CI 51929206631 проверил историю текста и заме�
 Windows CI 51931343168 сравнил состояние `smooth` с неизменённой сценой при
 bind/replace/undo на CPU. Реальный проект, GUI и физический GPU этой новой
 ветки пока не проверены; Defender CI отключён.
+
+### Inspector feedback: suggestion, expressions and existing bindings
+
+User reports that Enter in the variable search selects a suggestion but Enter in the scalar field does not; expressions such as `mouse.x*200` do not commit. Their object `0000s_0002` also reports unsupported providers/fields and prior or multiple bindings. These are separate from numeric entry; a synthetic nine-field numeric coordinator/undo/redo test passed Windows CI 51932866515, but it does not reproduce that project or prove binding support. The current live-binding implementation intentionally restricts source providers, target fields and one binding per object. Expressions are not part of the existing WebView scalar binding format and are not supported by the live planner. Do not claim these cases fixed without preserving existing bindings, retained runtime state and undo/redo and testing the actual project.

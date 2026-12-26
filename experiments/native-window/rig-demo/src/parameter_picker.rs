@@ -44,12 +44,17 @@ impl Picker {
         let picked=self.choices()?.get(self.active).map(|i|i.name.clone());
         if picked.is_some(){self.open=false;}Ok(picked)
     }
-    /// Enter in the main field picks the active choice only after navigation;
-    /// otherwise it confirms the field's trimmed text. Empty/unsupported text
-    /// must subsequently be validated by the scalar/draft staging path.
+    /// Explicit navigation always selects the highlighted item. Without
+    /// navigation, complete a nonempty identifier prefix only if the active
+    /// choice actually starts with it. Numbers and expressions remain literal;
+    /// an empty field or unrelated fuzzy match must never select by accident.
     pub fn enter(&mut self,text:&str)->Result<String,&'static str>{
-        let picked=if self.open && self.navigating {self.choices()?.get(self.active).map(|i|i.name.clone())}else{None};
-        self.open=false;Ok(picked.unwrap_or_else(||text.trim_matches(parameter_search::js_space).to_owned()))
+        let trimmed=text.trim_matches(parameter_search::js_space);
+        let prefix=!trimmed.is_empty() && trimmed.bytes().next().is_some_and(|c|c.is_ascii_alphabetic()||c==b'_') && trimmed.bytes().all(|c|c.is_ascii_alphanumeric()||matches!(c,b'_'|b'.'));
+        let picked=if self.open {self.choices()?.get(self.active).and_then(|i| {
+            if self.navigating || (prefix && i.name.starts_with(trimmed) && i.name!=trimmed) {Some(i.name.clone())}else{None}
+        })}else{None};
+        self.open=false;Ok(picked.unwrap_or_else(||trimmed.to_owned()))
     }
     pub fn choose(&mut self,index:usize)->Result<String,&'static str>{
         let picked=self.choices()?.get(index).map(|i|i.name.clone()).ok_or("parameter choice no longer available")?;self.open=false;Ok(picked)
@@ -106,11 +111,17 @@ impl GuardedPicker {
  #[test] fn typing_navigation_category_and_selection_match_picker_contract(){
     let mut p=Picker::new(groups()).unwrap();assert!(p.choices().unwrap().is_empty());p.arrow(true).unwrap();assert!(p.is_open());assert_eq!(p.active(),0);
     p.arrow(true).unwrap();assert_eq!(p.active(),1);assert_eq!(p.enter("unused").unwrap(),"mouse.y");assert!(!p.is_open());
-    p.show();p.input_changed("mouse").unwrap();assert_eq!(p.choices().unwrap().len(),2);assert_eq!(p.enter(" mouse ").unwrap(),"mouse");
+    p.show();p.input_changed("mouse").unwrap();assert_eq!(p.choices().unwrap().len(),2);assert_eq!(p.enter(" mouse ").unwrap(),"mouse.x");
     p.show();p.search_changed("мышь").unwrap();assert_eq!(p.choices().unwrap().len(),2);p.arrow(false).unwrap();assert_eq!(p.active(),0);assert_eq!(p.enter("2").unwrap(),"mouse.x");
     p.show();p.set_category(Some(Category::Locals));assert_eq!(p.choices().unwrap()[0].name,"local_var");assert!(p.choose(1).is_err());assert!(p.is_open());assert_eq!(p.choose(0).unwrap(),"local_var");
     p.show();p.input_changed("none").unwrap();assert!(p.choices().unwrap().is_empty());p.arrow(true).unwrap();assert_eq!(p.active(),0);assert_eq!(p.enter(" 7 ").unwrap(),"7");
     p.show();let before=p.choices().unwrap().len();assert!(p.input_changed(&"a".repeat(513)).is_err());assert_eq!(p.choices().unwrap().len(),before);p.close();assert!(!p.is_open());
+ }
+ #[test] fn main_enter_completes_prefix_but_never_overwrites_number_expression_or_empty(){
+    for (input,expected) in [("mouse","mouse.x"),("mouse.x","mouse.x"),("mouse.x*200","mouse.x*200"),("1","1"),("",""),("unknown","unknown")] {
+        let mut p=Picker::new(groups()).unwrap();p.show();p.input_changed(input).unwrap();assert_eq!(p.enter(input).unwrap(),expected,"{input:?}");
+    }
+    let mut p=Picker::new(groups()).unwrap();p.show();p.input_changed("mouse").unwrap();p.arrow(true).unwrap();assert_eq!(p.enter("mouse").unwrap(),"mouse.y");
  }
  #[test] fn search_and_hover_do_not_change_main_enter_navigation(){
     let mut p=Picker::new(groups()).unwrap();assert!(p.search_arrow(true).is_err());assert!(p.search_enter().is_err());
@@ -413,6 +424,11 @@ impl ProjectPicker {
     assert!(!picker.choices(&source,3,Some(id),&epoch).unwrap().is_empty());
     edit.text_mut().commit("1");let stage=picker.stage_enter(&mut edit,&source,&draft,3,Some(id),&epoch,None).unwrap().unwrap();
     assert_eq!(stage.draft().raw()["objects"][0]["base"]["x"],1.);assert_eq!(draft.raw(),&raw);
+    // Typing a prefix in the field and pressing Enter selects the visible
+    // suggestion through the same guarded staging path as search Enter.
+    let mut picker=ProjectPicker::begin(&source,3,id,&epoch).unwrap();picker.show(&source,3,Some(id),&epoch).unwrap();picker.input_changed("mouse.x",&source,3,Some(id),&epoch).unwrap();
+    let mut edit=InspectorEdit::begin(3,&source,&draft,id,BindingField::X,"0").unwrap();edit.text_mut().select_all();edit.text_mut().commit("mouse.x");
+    let stage=picker.stage_enter(&mut edit,&source,&draft,3,Some(id),&epoch,None).unwrap().unwrap();assert_eq!(stage.draft().raw()["objects"][0]["baseBindings"]["x"],"mouse.x");assert_eq!(draft.raw(),&raw);
     let mut picker=ProjectPicker::begin(&source,3,id,&epoch).unwrap();picker.show(&source,3,Some(id),&epoch).unwrap();picker.input_changed("mouse",&source,3,Some(id),&epoch).unwrap();picker.arrow(true,&source,3,Some(id),&epoch).unwrap();
     let mut edit=InspectorEdit::begin(3,&source,&draft,id,BindingField::X,"0").unwrap();
     let chosen=picker.choices(&source,3,Some(id),&epoch).unwrap()[picker.active(&source,3,Some(id),&epoch).unwrap()].name.clone();
