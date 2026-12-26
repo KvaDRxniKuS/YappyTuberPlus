@@ -250,7 +250,7 @@ pub fn plan_numeric_binding_transition(before:&Value,after:&Value)->Result<(Vec<
     use crate::project_properties::BindingField;
     let p=serde_json::json!({"objects":[{"id":"a","parentId":null,"script":"y = time","base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1}}],"modules":[{"type":"mouse","name":"cursor","enabled":true,"config":{}}]});
     let stage=|p:&Value,source:&str|{let mut d=Draft::new(p).unwrap();d.set_binding("a",BindingField::X,source).unwrap();plan_input_binding(p,d.raw())};
-    assert!(stage(&p,"cursor.x").is_ok());assert!(stage(&p,"cursor.y").is_ok());assert!(stage(&p,"cursor.left").is_err());assert!(stage(&p,"missing.x").is_err());
+    assert!(stage(&p,"cursor.x").is_ok());assert!(stage(&p,"cursor.y").is_ok());assert!(stage(&p,"cursor.left").is_ok());assert!(stage(&p,"cursor.back").is_err());assert!(stage(&p,"missing.x").is_err());
     let mut bad=p.clone();bad["modules"][0]["enabled"]=false.into();assert!(stage(&bad,"cursor.x").is_err());
     let mut bad=p.clone();bad["modules"][0]["disabledInputs"]=serde_json::json!(["x"]);assert!(stage(&bad,"cursor.x").is_err());assert!(stage(&bad,"cursor.y").is_ok());
     let mut bad=p.clone();bad["modules"].as_array_mut().unwrap().push(serde_json::json!({"type":"twitch","name":"cursor","enabled":true,"config":{}}));assert!(stage(&bad,"cursor.x").is_err());

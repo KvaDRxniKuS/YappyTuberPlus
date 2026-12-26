@@ -110,7 +110,7 @@ impl ProjectMotion {
         let mut bad=raw.clone();bad["objects"][0]["id"]="cursor".into();assert!(!accepts(&bad));
         let mut bad=raw.clone();bad["objects"][0]["baseBindings"]["y"]="cursor.y".into();assert!(accepts(&bad));
         let mut bad=raw.clone();bad["objects"][0]["baseBindings"]=serde_json::json!(["cursor.x"]);assert!(!accepts(&bad));
-        let mut bad=raw.clone();bad["objects"][0]["baseBindings"]["x"]="cursor.left".into();assert!(!accepts(&bad));
+        let mut bad=raw.clone();bad["objects"][0]["baseBindings"]["x"]="cursor.left".into();assert!(accepts(&bad));bad["objects"][0]["baseBindings"]["x"]="cursor.back".into();assert!(!accepts(&bad));
         let mut bad=raw.clone();bad["objects"][0]["script"]="x = mouse.x > 0 in 100".into();assert!(!accepts(&bad));
         let mut bad=raw.clone();bad["objects"][0]["baseBindings"]=serde_json::json!({"sizeX":"cursor.x"});bad["objects"][0]["base"]["sizeX"]=0.into();assert!(!accepts(&bad));
     }
