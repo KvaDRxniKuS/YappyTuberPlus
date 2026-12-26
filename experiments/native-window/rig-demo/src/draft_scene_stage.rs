@@ -35,9 +35,9 @@ impl StagedScene {
             .any(|m|m.get("type").and_then(|v|v.as_str())==Some("mouse") && m.get("name").and_then(|v|v.as_str())==Some(name) && m.get("enabled").and_then(|v|v.as_bool())==Some(true))
             .then_some(binding.source.as_str())
     }
-    /// Every mouse axis referenced by an added expression must have a live
+    /// Every mouse input referenced by an added expression must have a live
     /// host adapter, not just expressions that are a single source name.
-    pub fn added_mouse_axes(&self)->Result<Vec<String>,String>{
+    pub fn added_mouse_inputs(&self)->Result<Vec<String>,String>{
         let Some(binding)=self.input_binding.as_ref().filter(|b|!b.remove) else{return Ok(Vec::new())};
         Ok(rig_core::instances::binding_expression_references(&binding.source).map_err(str::to_owned)?.into_iter().filter(|source|{
             if source.starts_with("mouse."){return true;}

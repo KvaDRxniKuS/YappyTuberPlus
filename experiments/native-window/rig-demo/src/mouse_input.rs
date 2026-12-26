@@ -74,6 +74,12 @@ impl MouseInputs {
     p["modules"][0]["disabledInputs"]=serde_json::json!(["x"]);let m=MouseInputs::compile(&p).unwrap();assert!(!m.provides_axis("mouse.x"));assert!(m.provides_axis("mouse.y"));
     p["modules"][0]["enabled"]=false.into();let m=MouseInputs::compile(&p).unwrap();assert!(!m.provides_axis("mouse.y"));
  }
+ #[test] fn binding_inputs_match_emitted_buttons_and_disabled_flags(){
+    let mut raw=serde_json::json!({"modules":[{"type":"mouse","name":"cursor","enabled":true,"config":{"buttons":[{"name":"side","button":"back"}]},"disabledInputs":["wheel"]}]});let mouse=MouseInputs::compile(&raw).unwrap();let mut values=InputValues::default();mouse.apply(None,None,&mut values);
+    for source in ["cursor.x","cursor.y","cursor.dx","cursor.dy","cursor.left","cursor.right","cursor.middle","cursor.side"] {assert!(mouse.provides_numeric_input(source),"{source}");assert!(values.values.contains_key(source),"{source}");}
+    for source in ["cursor.wheel","cursor.back","cursor.missing","other.x"] {assert!(!mouse.provides_numeric_input(source),"{source}");assert!(!values.values.contains_key(source));}
+    raw["modules"][0]["enabled"]=false.into();assert!(!MouseInputs::compile(&raw).unwrap().provides_numeric_input("cursor.left"));
+ }
  #[test] fn custom_names_cannot_overwrite_builtin_mouse_channels(){
     let p=serde_json::json!({"modules":[{"type":"mouse","name":"cursor","enabled":true,"config":{"space":"window","buttons":[
         {"button":"back","name":"x"},{"button":"forward","name":"y"},{"button":"middle","name":"dx"},

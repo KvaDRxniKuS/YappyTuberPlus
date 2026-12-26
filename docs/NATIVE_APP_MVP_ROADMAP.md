@@ -1674,3 +1674,7 @@ Windows CI 51946663241 passed guarded multiple-source binding edits, including c
 ### Experimental in-memory scalar expressions
 
 The native inspector now accepts a bounded parsed scalar expression as an in-memory binding, with dependency checks, staging, and undo/redo; this supersedes the earlier statement that expressions were entirely unsupported. CI 51950312898 covered arithmetic expressions through the inspector coordinator/fake GPU alongside other bindings; CI 51950839442 tested `mouse.x*200 + mouse.y` against sampled mouse input and undo; the following Windows run checked legacy nested-name display. No actual attached project, real GUI or physical GPU was tested. Nested members, `in` timers and field calls remain restricted, and available providers must still be implemented. The old WebView scalar contract does not support formula strings in `baseBindings`; expression-bearing drafts must not be saved to existing project files until an interoperable persistence/migration design is implemented. Current editor does not save any edits.
+
+### User-confirmed expression behavior
+
+The user confirmed on their project that expressions work with numeric constants, values and multiple parameters, and that one input can drive several properties without errors. This does not establish arbitrary-language coverage or project-file persistence. Native source validation now also checks actual numeric mouse outputs, oscillator outputs and configured physics nodes; solver/frame and undo checks use synthetic data, not the attached project or physical GPU.

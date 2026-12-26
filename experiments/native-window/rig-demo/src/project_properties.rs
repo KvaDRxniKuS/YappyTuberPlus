@@ -307,7 +307,7 @@ impl Draft {
     let copy=p.clone();let summary=lines(&p,Some("a"));assert_eq!(summary[3],"X: 1.23456789012345  Y: mouse.y");assert!(summary[4].contains("twitch.cheer"));assert!(summary[5].contains("mouse.x"));assert_eq!(p,copy);
     let mut malformed=p.clone();malformed["objects"][0]["baseBindings"]["y"]=serde_json::json!("not valid\n");assert!(lines(&malformed,Some("a"))[3].contains("Y: —"));
  }
- #[test] fn legacy_nested_source_remains_visible_even_when_live_staging_cannot_resolve_it(){
+ #[test] fn legacy_nested_source_remains_visible_and_preserved_in_draft(){
     let raw=serde_json::json!({"objects":[{"id":"a","name":"A","kind":"sprite","base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"layer":0},"baseBindings":{"x":"physics.tail.tip"},"script":""}]});
     assert_eq!(inspector_base_snapshot(&raw,"a").unwrap()[0].as_deref(),Some("physics.tail.tip"));assert!(lines(&raw,Some("a"))[3].contains("physics.tail.tip"));let mut draft=Draft::new(&raw).unwrap();assert!(draft.set_binding("a",BindingField::Y,"mouse.x*200").unwrap());assert_eq!(draft.raw()["objects"][0]["baseBindings"]["x"],"physics.tail.tip");assert!(draft.undo().unwrap());assert_eq!(draft.raw(),&raw);
  }
