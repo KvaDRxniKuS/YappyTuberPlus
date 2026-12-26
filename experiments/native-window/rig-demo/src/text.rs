@@ -4,12 +4,15 @@ use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Composition {pub text:String,pub start:i32,pub length:i32}
+#[derive(Debug,Clone)]
+struct Snapshot {text:String,caret:usize,anchor:usize}
 #[derive(Debug, Clone, Default)]
 pub struct TextField {
     text:String, caret:usize, anchor:usize, composition:Option<Composition>, focused:bool,
+    undo:Vec<Snapshot>,redo:Vec<Snapshot>,
 }
 impl TextField {
-    pub fn new(text:&str)->Self {let text=text.replace(['\r','\n','\0'],"");let end=text.len();Self{text,caret:end,anchor:end,composition:None,focused:false}}
+    pub fn new(text:&str)->Self {let text=text.replace(['\r','\n','\0'],"");let end=text.len();Self{text,caret:end,anchor:end,composition:None,focused:false,undo:Vec::new(),redo:Vec::new()}}
     pub fn text(&self)->&str {&self.text}
     pub fn composition(&self)->Option<&Composition> {self.composition.as_ref()}
     pub fn caret(&self)->usize {self.caret}
@@ -42,8 +45,25 @@ impl TextField {
         self.caret=self.text.grapheme_indices(true).map(|(i,_)|i).chain(std::iter::once(self.text.len())).find(|&i|i>=pos).unwrap_or(self.text.len());
         self.anchor=self.caret;
     }
+    fn snapshot(&self)->Snapshot{Snapshot{text:self.text.clone(),caret:self.caret,anchor:self.anchor}}
+    fn trim_history(history:&mut Vec<Snapshot>){
+        let mut bytes=history.iter().fold(0usize,|n,s|n.saturating_add(s.text.len()));
+        while history.len()>1 && (history.len()>100||bytes>4*1024*1024){bytes=bytes.saturating_sub(history.remove(0).text.len());}
+    }
     fn replace_selection(&mut self,value:&str) {
-        let (a,b)=self.selection();self.text.replace_range(a..b,value);self.caret=a+value.len();self.normalize();
+        let (a,b)=self.selection();if &self.text[a..b]==value {self.caret=a+value.len();self.normalize();return;}
+        let previous=self.snapshot();self.text.replace_range(a..b,value);self.caret=a+value.len();self.normalize();
+        self.undo.push(previous);Self::trim_history(&mut self.undo);self.redo.clear();
+    }
+    /// Local text history only; does not affect the project history. IME owns
+    /// preedit until it commits or cancels, so shortcuts cannot alter it.
+    pub fn undo(&mut self)->bool{
+        if !self.focused||self.composition.is_some(){return false;}let Some(previous)=self.undo.pop() else{return false};
+        let current=self.snapshot();self.text=previous.text;self.caret=previous.caret;self.anchor=previous.anchor;self.redo.push(current);Self::trim_history(&mut self.redo);true
+    }
+    pub fn redo(&mut self)->bool{
+        if !self.focused||self.composition.is_some(){return false;}let Some(next)=self.redo.pop() else{return false};
+        let current=self.snapshot();self.text=next.text;self.caret=next.caret;self.anchor=next.anchor;self.undo.push(current);Self::trim_history(&mut self.undo);true
     }
     pub fn commit(&mut self,value:&str) {
         if !self.focused{return;}
@@ -93,6 +113,12 @@ impl TextField {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn local_history_preserves_unicode_selection_and_rejects_ime(){
+        let mut t=TextField::new("ёж🙂");t.focus();t.left(true);t.commit("A");assert_eq!(t.text(),"ёжA");
+        assert!(t.undo());assert_eq!(t.text(),"ёж🙂");assert_eq!(t.selected_text(),Some("🙂"));assert!(t.redo());assert_eq!(t.text(),"ёжA");
+        t.preedit("я",0,0);assert!(!t.undo());assert_eq!(t.text(),"ёжA");t.preedit("",0,0);assert!(t.undo());t.commit("B");assert_eq!(t.text(),"ёжB");assert!(!t.redo());
+        t.blur();assert!(!t.undo());t.focus();assert!(t.undo());assert_eq!(t.text(),"ёж🙂");
+    }
     #[test] fn cyrillic_composition_does_not_corrupt_committed_text() {
         let mut t=TextField::new("Привет");t.focus();t.preedit("мир",1,0);
         assert_eq!(t.text(),"Привет");assert_eq!(t.display(),"Приветмир");t.backspace();assert_eq!(t.text(),"Привет");

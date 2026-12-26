@@ -168,6 +168,7 @@ impl ProjectPlayback {
         let mut motion=self.motion.fork()?;
         // Removal restores the original expression before its base changes;
         // addition reverses the order so its captured origin is the new base.
+        if let Some(binding)=stage.input_binding.as_ref().and_then(|b|b.replaces.as_deref()){motion.compare_and_update_input_binding(binding)?;}
         if let Some(binding)=stage.input_binding.as_ref().filter(|b|b.remove){motion.compare_and_update_input_binding(binding)?;}
         motion.compare_and_update_bases(&stage.changes)?;
         if let Some(layer)=&stage.layer_change {motion.compare_and_update_literal_layer(layer)?;}
@@ -529,6 +530,26 @@ impl ProjectPlayback {
     let source=live.inspection.clone();let redo=draft_scene_stage::prepare_action(20,&source,&draft,DraftAction::Redo,None).unwrap().unwrap();assert!(!redo.scene().input_binding.as_ref().unwrap().remove);
     let mut input=InputValues::default();input.values.insert("mouse.x".into(),x+17.);let candidate=live.begin_speculative_edit(20,redo.scene()).unwrap().render(&live,20,4.,input).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,20).unwrap();
     let (_gpu,redone)=apply_cpu_for_test(candidate,&mut live,20).unwrap();draft=redo.into_draft(&draft,20).unwrap();assert_eq!(draft.raw(),live.inspection.raw());assert!((redone.points[0].x-first.points[0].x-17.).abs()<1e-5);assert_eq!(redone.selection.as_ref().unwrap().0,id);assert!((redone.points[0].y-first.points[0].y-4.).abs()<1e-5);assert_eq!(live.last_time,Some(4.));assert_eq!(original.raw(),&raw);
+ }
+ #[test] fn replace_global_binding_is_transactional_and_history_reversible(){
+    use crate::{draft_scene_stage::{self,DraftAction},project_properties::{Draft,BindingField}};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="y = time".into();sprite["base"]["x"]=0.into();raw["objects"]=serde_json::json!([sprite]);raw["globals"]="global_a = 10 + time\nglobal_b = 20 + time".into();
+    let inspect=|v:&serde_json::Value|crate::project_inspect::inspect_reader(serde_json::to_vec(v).unwrap().as_slice()).unwrap();
+    let original=inspect(&raw);let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=ProjectPlayback::new(scene,inspect(&raw)).unwrap();let baseline=live.prepare(0.,Default::default()).unwrap();
+    let id=raw["objects"][0]["id"].as_str().unwrap();let mut draft=Draft::new(&raw).unwrap();
+    for (revision,source,expected) in [(151,"global_a",11.),(152,"global_b",22.)] {
+        let inspection=inspect(draft.raw());let stage=draft_scene_stage::prepare_action(revision,&inspection,&draft,DraftAction::SetTextAt{id,field:BindingField::X,text:source,now_ms:revision},None).unwrap().unwrap();
+        if revision==152 {assert!(stage.scene().input_binding.as_ref().unwrap().replaces.is_some());}
+        let ready=live.begin_speculative_edit(revision,stage.scene()).unwrap().render(&live,revision,(revision-150) as f64,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,revision).unwrap();
+        assert!((ready.frame().points[0].x-baseline.points[0].x-expected).abs()<1e-5);let (_gpu,_)=apply_cpu_for_test(ready,&mut live,revision).unwrap();draft=stage.into_draft(&draft,revision).unwrap();
+    }
+    let committed=draft.raw().clone();let inspection=inspect(&committed);assert!(draft_scene_stage::prepare_action(153,&inspection,&draft,DraftAction::SetBinding{id,field:BindingField::X,source:"missing"},None).is_err());assert_eq!(draft.raw(),&committed);
+    for (revision,action,expected,source) in [(153,DraftAction::Undo,13.,"global_a"),(154,DraftAction::Redo,24.,"global_b")] {
+        let stage=draft_scene_stage::prepare_action(revision,&inspect(draft.raw()),&draft,action,None).unwrap().unwrap();
+        let ready=live.begin_speculative_edit(revision,stage.scene()).unwrap().render(&live,revision,(revision-150) as f64,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,revision).unwrap();
+        assert!((ready.frame().points[0].x-baseline.points[0].x-expected).abs()<1e-5);let (_gpu,_)=apply_cpu_for_test(ready,&mut live,revision).unwrap();draft=stage.into_draft(&draft,revision).unwrap();assert_eq!(draft.raw()["objects"][0]["baseBindings"]["x"],source);
+    }assert_eq!(draft.raw(),&committed);assert_eq!(original.raw(),&raw);
  }
  #[test] fn global_binding_is_guarded_live_reversible_and_reopenable(){
     use crate::{draft_scene_stage::{self,DraftAction},project_properties::{Draft,BindingField}};

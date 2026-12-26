@@ -351,7 +351,9 @@ fn ordinary_text_block_handles_clipboard_without_inspector_focus(){
     let event=|kind|{let mut e=Event::default();e.window_id=id;e.kind=kind;e};
     assert!(view.view.event(&event(29)));assert!(view.view.event(&event(34)));
     let mut data=[0u8;128];let n=unsafe{host_clipboard_get(data.as_mut_ptr() as *mut i8,128)};assert_eq!(std::str::from_utf8(&data[..n as usize]).unwrap(),"Привет");
-    field.borrow_mut().commit("replacement");assert!(view.view.event(&event(29)));assert!(view.view.event(&event(35)));assert_eq!(field.borrow().text(),"Привет");
+    field.borrow_mut().commit("replacement");assert!(view.view.event(&event(32)));assert_eq!(field.borrow().text(),"Привет");
+    assert!(view.view.event(&event(33)));assert_eq!(field.borrow().text(),"replacement");
+    assert!(view.view.event(&event(29)));assert!(view.view.event(&event(35)));assert_eq!(field.borrow().text(),"Привет");
     field.borrow_mut().select_all();field.borrow_mut().preedit("я",0,0);assert!(view.view.event(&event(35)));assert_eq!(field.borrow().text(),"Привет");assert!(field.borrow().composition().is_some());
 }
 
@@ -374,6 +376,7 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     assert!(windows[0].view.inspector.borrow().as_ref().unwrap().active());assert!(windows[0].view.draw().unwrap());
     let key=|kind,text:&str|{let mut e=Event::default();e.window_id=id;e.kind=kind;e.text[..text.len()].copy_from_slice(text.as_bytes());e};
     assert!(dispatch(&mut windows,&mut workspace,id,&key(29,"")));assert!(dispatch(&mut windows,&mut workspace,id,&key(10,"123")));
+    assert!(dispatch(&mut windows,&mut workspace,id,&key(32,"")));assert!(dispatch(&mut windows,&mut workspace,id,&key(33,"")));
     // SDL shortcut translation, clipboard round trip, and replacement of the
     // selected scalar without truncating to SDL's 32-byte text event buffer.
     assert!(dispatch(&mut windows,&mut workspace,id,&key(29,"")));

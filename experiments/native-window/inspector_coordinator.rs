@@ -72,7 +72,7 @@ impl InspectorCoordinator {
             }
             self.invalidate()?;return Ok(Outcome::Consumed);
         }
-        if matches!(e.kind,10..=15|25..=31) {
+        if matches!(e.kind,10..=15|25..=33) {
             let Some((_,controller))=self.pointer.session.as_mut() else{return Ok(Outcome::Ignored);};
             let result=if self.focus==Focus::Field{controller.key(e,animation,owner,slot)}else{controller.search_key(e,&mut self.search,animation,owner,slot)};
             let closed=controller.session.is_none();

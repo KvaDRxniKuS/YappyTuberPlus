@@ -78,7 +78,7 @@ pub fn plan_literal_layer(before:&Value,after:&Value)->Result<rig_core::instance
 }
 /// One constrained binding addition. This plan is still speculative: only an
 /// object with no prior bindings or conflicting target assignment may bind a supported transform to a mouse axis or a configured Twitch input.
-#[derive(Clone,Debug,PartialEq)] pub struct InputBindingChange {pub id:String,pub field:String,pub before:BasePose,pub old_script:String,pub source:String,pub remove:bool}
+#[derive(Clone,Debug,PartialEq)] pub struct InputBindingChange {pub id:String,pub field:String,pub before:BasePose,pub old_script:String,pub source:String,pub remove:bool,pub replaces:Option<Box<InputBindingChange>>}
 pub fn plan_input_binding(before:&Value,after:&Value)->Result<InputBindingChange,String>{
     let a=before.as_object().ok_or("invalid previous project")?;let b=after.as_object().ok_or("invalid candidate project")?;
     if !same_except(a,b,"objects"){return Err("project metadata changed".into());}
@@ -127,7 +127,7 @@ pub fn plan_input_binding(before:&Value,after:&Value)->Result<InputBindingChange
         let before:BasePose=serde_json::from_value(left.get("base").cloned().ok_or("missing base")?).map_err(|_|"invalid base")?;
         let base=match field.as_str(){"x"=>before.x,"y"=>before.y,"rotation"=>before.rotation,"sizeX"=>before.size_x,"sizeY"=>before.size_y,_=>unreachable!()};if !base.is_finite()||base.abs()>1_000_000.||(matches!(field.as_str(),"sizeX"|"sizeY")&&base==0.){return Err("invalid binding base".into());}
         let old_script=left.get("script").and_then(Value::as_str).ok_or("missing script")?.to_owned();
-        result=Some(InputBindingChange{id:id.into(),field:field.clone(),before,old_script,source:source.into(),remove:false});
+        result=Some(InputBindingChange{id:id.into(),field:field.clone(),before,old_script,source:source.into(),remove:false,replaces:None});
     }
     result.ok_or_else(||"no binding change".into())
 }
@@ -135,6 +135,27 @@ pub fn plan_input_binding(before:&Value,after:&Value)->Result<InputBindingChange
 /// additionally require proof that this instance originally installed it.
 pub fn plan_remove_input_binding(before:&Value,after:&Value)->Result<InputBindingChange,String>{
     let mut change=plan_input_binding(after,before)?;change.remove=true;Ok(change)
+}
+/// Replace exactly one supported binding on the same field. Both halves must
+/// independently pass the original addition/removal guards; the temporary
+/// unbound JSON is never published. Playback executes removal then addition
+/// only on an isolated rig fork and checks the origin token again there.
+pub fn plan_replace_input_binding(before:&Value,after:&Value)->Result<InputBindingChange,String>{
+    let old=before.get("objects").and_then(Value::as_array).ok_or("missing objects")?;
+    let new=after.get("objects").and_then(Value::as_array).ok_or("missing objects")?;
+    if old.len()!=new.len(){return Err("object count changed".into());}
+    let mut index=None;
+    for (i,(a,b)) in old.iter().zip(new).enumerate(){if a!=b {if index.replace(i).is_some(){return Err("multiple objects changed".into());}}}
+    let index=index.ok_or("no replacement")?;
+    let a=old[index].get("baseBindings").and_then(Value::as_object).ok_or("missing prior binding")?;
+    let b=new[index].get("baseBindings").and_then(Value::as_object).ok_or("missing replacement binding")?;
+    if a.len()!=1||b.len()!=1{return Err("replacement requires exactly one binding per object".into());}
+    let (old_field,old_source)=a.iter().next().unwrap();let (new_field,new_source)=b.iter().next().unwrap();
+    if old_field!=new_field||old_source==new_source{return Err("replacement must change one field's source".into());}
+    let mut middle=before.clone();middle.get_mut("objects").and_then(Value::as_array_mut).and_then(|v|v.get_mut(index)).and_then(Value::as_object_mut).ok_or("invalid object")?.remove("baseBindings");
+    let removal=plan_remove_input_binding(before,&middle)?;let mut addition=plan_input_binding(&middle,after)?;
+    if !removal.remove || addition.remove || removal.id!=addition.id || removal.field!=addition.field || removal.before!=addition.before || removal.old_script!=addition.old_script {return Err("replacement guards disagree".into());}
+    addition.replaces=Some(Box::new(removal));Ok(addition)
 }
 /// An inspector numeric edit can remove an existing binding and propagate a
 /// new base through descendants in the same history entry. Only accept an

@@ -338,7 +338,7 @@ impl ProjectAnimation {
     #[allow(dead_code)]
     fn inspector_key(&mut self,session:&mut ProjectInspectorSession,e:&Event)->Result<InspectorKeyResult,String>{
         use InspectorKeyResult::*;
-        if !matches!(e.kind,10..=15|25..=31){return Ok(Ignored);}
+        if !matches!(e.kind,10..=15|25..=33){return Ok(Ignored);}
         // Check ownership/catalog before mutating the edit buffer, including
         // ABA selection changes. A caller discards this session on error.
         session.picker.choices(self.playback.inspection(),self.project_revision,self.playback.selected_id(),&self.catalog_epoch)?;
@@ -360,7 +360,9 @@ impl ProjectAnimation {
                 if e.kind==14{session.edit.text_mut().backspace();}else{session.edit.text_mut().delete();}
                 session.picker.input_changed(session.edit.text().text(),self.playback.inspection(),self.project_revision,self.playback.selected_id(),&self.catalog_epoch)?;
             },
-            27=>session.edit.text_mut().home(e.shift!=0),28=>session.edit.text_mut().end(e.shift!=0),29=>session.edit.text_mut().select_all(),_=>{}
+            27=>session.edit.text_mut().home(e.shift!=0),28=>session.edit.text_mut().end(e.shift!=0),29=>session.edit.text_mut().select_all(),
+            32|33=>{let before=session.edit.text().clone();let changed=if e.kind==32{session.edit.text_mut().undo()}else{session.edit.text_mut().redo()};
+                if changed {if let Err(error)=session.picker.input_changed(session.edit.text().text(),self.playback.inspection(),self.project_revision,self.playback.selected_id(),&self.catalog_epoch){*session.edit.text_mut()=before;return Err(error);}}},_=>{}
         }
         Ok(Updated)
     }
@@ -370,7 +372,7 @@ impl ProjectAnimation {
     #[allow(dead_code)]
     fn inspector_search_key(&mut self,session:&mut ProjectInspectorSession,search:&mut native_window_rig_demo::text::TextField,e:&Event)->Result<InspectorSearchResult,String>{
         use InspectorSearchResult::*;
-        if !matches!(e.kind,10..=15|25..=31){return Ok(Ignored);}
+        if !matches!(e.kind,10..=15|25..=33){return Ok(Ignored);}
         session.picker.choices(self.playback.inspection(),self.project_revision,self.playback.selected_id(),&self.catalog_epoch)?;
         if !search.focused(){return Err("inspector search is not focused".into());}
         if e.kind==26 {if search.composition().is_some(){return Err("inspector composition pending".into());}return Ok(ClosePopup);}
@@ -387,9 +389,9 @@ impl ProjectAnimation {
             10|11=>{let end=e.text.iter().position(|&b|b==0).unwrap_or(e.text.len());let value=std::str::from_utf8(&e.text[..end]).map_err(|_|"invalid SDL text")?;
                 if e.kind==10{search.commit(value);}else{search.preedit(value,e.start,e.length);}},
             12=>search.left(e.shift!=0),13=>search.right(e.shift!=0),14=>search.backspace(),15=>search.delete(),
-            27=>search.home(e.shift!=0),28=>search.end(e.shift!=0),29=>search.select_all(),_=>{}
+            27=>search.home(e.shift!=0),28=>search.end(e.shift!=0),29=>search.select_all(),32=>{search.undo();},33=>{search.redo();},_=>{}
         }
-        if matches!(e.kind,10|14|15) {
+        if matches!(e.kind,10|14|15|32|33) {
             if let Err(error)=session.picker.search_changed(search.text(),self.playback.inspection(),self.project_revision,self.playback.selected_id(),&self.catalog_epoch){*search=before;return Err(error);}
         }
         Ok(Updated)
@@ -680,7 +682,7 @@ impl View {
             }
             return true;
         }
-        if (10..=15).contains(&e.kind) || (27..=31).contains(&e.kind) {
+        if (10..=15).contains(&e.kind) || (27..=33).contains(&e.kind) {
             if self.active_tab!=Some(101) || !self.text.borrow().focused(){return false;}
             let mut text_state=self.text.borrow_mut();
             let end=e.text.iter().position(|&b|b==0).unwrap_or(e.text.len());
@@ -689,7 +691,7 @@ impl View {
                 11=>if let Ok(text)=std::str::from_utf8(&e.text[..end]){text_state.preedit(text,e.start,e.length)},
                 12=>text_state.left(e.shift!=0),13=>text_state.right(e.shift!=0),
                 14=>text_state.backspace(),15=>text_state.delete(),
-                27|30=>text_state.home(e.shift!=0),28|31=>text_state.end(e.shift!=0),29=>text_state.select_all(),_=>{}
+                27|30=>text_state.home(e.shift!=0),28|31=>text_state.end(e.shift!=0),29=>text_state.select_all(),32=>{text_state.undo();},33=>{text_state.redo();},_=>{}
             }
             return true;
         }
@@ -1348,6 +1350,10 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                 Err(error)=>{if e.kind==5{unsafe{host_capture(0)};}if !active{unsafe{host_text_focus(0)};}set_project_status(format!("Инспектор: {error}"));eprintln!("inspector: {error}");for w in windows.iter_mut(){w.dirty=true;}return true;}
             }
         }
+    }
+    #[cfg(surface)]
+    if matches!(e.kind,32|33) && windows[index].view.active_tab==Some(101) && windows[index].view.text.borrow().focused() {
+        windows[index].view.event(e);windows[index].dirty=true;return true;
     }
     #[cfg(surface)]
     if matches!(e.kind,32|33) && windows[index].view.inspector.borrow().is_some() {
