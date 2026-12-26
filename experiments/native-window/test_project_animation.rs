@@ -344,6 +344,34 @@ fn coordinator_numeric_commit_undo_and_gpu_failure_across_windows(){
 }
 
 #[test]
+fn all_nine_inspector_fields_accept_numeric_edits_and_undo_on_fake_gpu(){
+    use inspector_coordinator::{InspectorCoordinator,Outcome};
+    use native_ui_core::inspector_grid::BaseField;
+    assert_eq!(unsafe{test_rust_host_start()},1);let _host=Host;let window=unsafe{test_rust_selected_id()};
+    let owner=WindowView::new(window,Rc::new(std::cell::RefCell::new(native_window_rig_demo::text::TextField::new(""))));
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut object=raw["objects"][0].clone();object.as_object_mut().unwrap().remove("artMesh");object["script"]="layer = 0".into();object["base"]["layer"]=0.into();raw["objects"]=serde_json::json!([object]);
+    let bytes=serde_json::to_vec(&raw).unwrap();let inspection=native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&inspection).unwrap());
+    let mut playback=ProjectPlayback::new(scene.clone(),inspection).unwrap();assert!(playback.preview_visibility().select_index(0));let frame=playback.prepare(0.,Default::default()).unwrap();
+    PROJECT_REVISION.with(|r|r.set(81));let mut slot=Some((81,scene));
+    let mut animation=ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone:None,trackers:vec![],mouse:None,twitch:None,diagnostic_sample:None,costs:Default::default(),project_revision:81,project_path:std::path::PathBuf::new(),host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,selection_history:None,published_gpu:None};
+    let vp=rect(0.,0.,300.,180.);let win=rect(0.,0.,800.,600.);let mut ui=InspectorCoordinator::new(window).unwrap();
+    let key=|kind,text:&str|{let mut e=Event::default();e.window_id=window;e.kind=kind;e.text[..text.len()].copy_from_slice(text.as_bytes());e};
+    let cases=[(BaseField::X,"12",12.),(BaseField::Y,"7",7.),(BaseField::Rotation,"30",30.),(BaseField::SizeX,"2",2.),(BaseField::SizeY,"3",3.),(BaseField::Layer,"4",4.),(BaseField::SkewX,"15",15.),(BaseField::SkewY,"-15",-15.),(BaseField::Opacity,"0.5",0.5)];
+    for (field,text,expected) in cases {
+        let before=animation.playback.inspection().raw().clone();let layout=ui.frame(&animation,vp,win).unwrap().layout;let cell=layout.grid.cells.iter().find(|c|c.field==field).unwrap();let visible=cell.visible_input.unwrap();
+        let mut down=key(3,"");down.x=(visible.x+5.) as i32;down.y=(visible.y+5.) as i32;let mut up=key(5,"");up.x=down.x;up.y=down.y;
+        ui.event(&down,&mut animation,&owner,&mut slot,vp,win).unwrap();ui.event(&up,&mut animation,&owner,&mut slot,vp,win).unwrap();assert!(ui.active(),"{field:?}");
+        ui.event(&key(29,""),&mut animation,&owner,&mut slot,vp,win).unwrap();ui.event(&key(10,text),&mut animation,&owner,&mut slot,vp,win).unwrap();
+        assert_eq!(ui.event(&key(25,""),&mut animation,&owner,&mut slot,vp,win).unwrap(),Outcome::Closed{published:true},"{field:?}");
+        assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][0]["base"][field.key()].as_f64(),Some(expected),"{field:?}");
+        let undo=animation.stage_history(true).unwrap().unwrap();animation.publish_history(&undo,&owner,&mut slot).unwrap();assert_eq!(animation.editor_draft.as_ref().unwrap().raw(),&before,"{field:?}");
+        let redo=animation.stage_history(false).unwrap().unwrap();animation.publish_history(&redo,&owner,&mut slot).unwrap();assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][0]["base"][field.key()].as_f64(),Some(expected),"{field:?}");
+    }
+    assert_eq!(unsafe{test_rust_commit_count()},27);unsafe{host_forget_project_gpu()};drop(animation);
+}
+
+#[test]
 fn ordinary_text_block_handles_clipboard_without_inspector_focus(){
     assert_eq!(unsafe{test_rust_host_start()},1);let _host=Host;let id=unsafe{test_rust_selected_id()};
     let field=Rc::new(std::cell::RefCell::new(native_window_rig_demo::text::TextField::new("Привет")));
