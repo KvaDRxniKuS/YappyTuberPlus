@@ -103,7 +103,11 @@ pub fn plan_input_binding(before:&Value,after:&Value)->Result<InputBindingChange
         let new_base=right.get("base").and_then(Value::as_object).ok_or("missing base")?;
         if !same_except(old_base,new_base,field) || !old_base.get(field).and_then(Value::as_f64).filter(|x|x.is_finite()&&x.abs()<=1_000_000.).is_some_and(|x|new_base.get(field).and_then(Value::as_f64)==Some(x)){return Err("binding base changed".into());}
         crate::draft_binding_compile::compile_append_input(&Value::Object(right.clone()))?;
-        if !matches!(source,"mouse.x"|"mouse.y") {
+        if !source.contains('.') {
+            let globals=a.get("globals").and_then(Value::as_str).ok_or("missing global script")?;
+            let locals=left.get("script").and_then(Value::as_str).ok_or("missing object script")?;
+            if !crate::inspector_catalog::local_names(globals).map_err(str::to_owned)?.iter().any(|n|n==source) || crate::inspector_catalog::local_names(locals).map_err(str::to_owned)?.iter().any(|n|n==source){return Err("global binding source missing or shadowed".into());}
+        } else if !matches!(source,"mouse.x"|"mouse.y") {
             let (name,_)=source.split_once('.').ok_or("invalid input source")?;
             if old.iter().any(|v|v.get("id").and_then(Value::as_str)==Some(name)){return Err("input source conflicts with object".into());}
             let matching:Vec<_>=a.get("modules").and_then(Value::as_array).into_iter().flatten().filter(|m|m.get("enabled").and_then(Value::as_bool)==Some(true)&&m.get("name").and_then(Value::as_str)==Some(name)).collect();

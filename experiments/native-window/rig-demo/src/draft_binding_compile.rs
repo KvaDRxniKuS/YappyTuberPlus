@@ -32,10 +32,8 @@ pub fn compile_append_input(object:&Value)->Result<CompiledBinding,String>{
     let bindings=object.get("baseBindings").and_then(Value::as_object).ok_or("missing base binding")?;
     if bindings.len()!=1{return Err("only one binding is supported".into());}
     let (field,value)=bindings.iter().next().unwrap();let value=value.as_str().ok_or("invalid binding source")?;
-    let valid_source=if let Some((provider,input))=value.split_once('.') {
-        let ident=|s:&str|{let mut b=s.bytes();b.next().is_some_and(|c|c.is_ascii_lowercase()||c==b'_')&&b.all(|c|c.is_ascii_lowercase()||c.is_ascii_digit()||c==b'_')};
-        value.len()<=256 && ident(provider) && ident(input) && (provider!="mouse" || matches!(input,"x"|"y"))
-    }else{false};
+    let ident=|s:&str|{let mut b=s.bytes();b.next().is_some_and(|c|c.is_ascii_alphabetic()||c==b'_')&&b.all(|c|c.is_ascii_alphanumeric()||c==b'_')};
+    let valid_source=value.len()<=256 && if let Some((provider,input))=value.split_once('.') {ident(provider) && ident(input) && (provider!="mouse" || matches!(input,"x"|"y"))}else{ident(value)};
     if !matches!(field.as_str(),"x"|"y"|"rotation"|"sizeX"|"sizeY") || !valid_source{return Err("unsupported transform input binding".into());}
     let watch=format!("base_bound_{field}");
     let parent=match object.get("parentId") {None|Some(Value::Null)=>false,Some(Value::String(id)) if !id.is_empty()=>true,_=>return Err("invalid parent id".into())};

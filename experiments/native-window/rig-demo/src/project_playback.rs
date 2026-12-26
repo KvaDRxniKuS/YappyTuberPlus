@@ -530,6 +530,27 @@ impl ProjectPlayback {
     let mut input=InputValues::default();input.values.insert("mouse.x".into(),x+17.);let candidate=live.begin_speculative_edit(20,redo.scene()).unwrap().render(&live,20,4.,input).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,20).unwrap();
     let (_gpu,redone)=apply_cpu_for_test(candidate,&mut live,20).unwrap();draft=redo.into_draft(&draft,20).unwrap();assert_eq!(draft.raw(),live.inspection.raw());assert!((redone.points[0].x-first.points[0].x-17.).abs()<1e-5);assert_eq!(redone.selection.as_ref().unwrap().0,id);assert!((redone.points[0].y-first.points[0].y-4.).abs()<1e-5);assert_eq!(live.last_time,Some(4.));assert_eq!(original.raw(),&raw);
  }
+ #[test] fn global_binding_is_guarded_live_reversible_and_reopenable(){
+    use crate::{draft_scene_stage::{self,DraftAction},project_properties::{Draft,BindingField}};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="y = time".into();sprite["base"]["x"]=0.into();raw["objects"]=serde_json::json!([sprite]);raw["globals"]="global_move = 10 + time".into();
+    let inspect=|v:&serde_json::Value|crate::project_inspect::inspect_reader(serde_json::to_vec(v).unwrap().as_slice()).unwrap();
+    let original=inspect(&raw);let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut live=ProjectPlayback::new(scene,inspect(&raw)).unwrap();
+    let initial=live.prepare(0.,Default::default()).unwrap();let id=raw["objects"][0]["id"].as_str().unwrap();let mut draft=Draft::new(&raw).unwrap();
+    let edit=draft_scene_stage::prepare_action(101,&original,&draft,DraftAction::SetTextAt{id,field:BindingField::X,text:"global_move",now_ms:1},None).unwrap().unwrap();
+    let ready=live.begin_speculative_edit(101,edit.scene()).unwrap().render(&live,101,1.,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,101).unwrap();
+    assert!((ready.frame().points[0].x-initial.points[0].x-11.).abs()<1e-5);let (_gpu,_)=apply_cpu_for_test(ready,&mut live,101).unwrap();draft=edit.into_draft(&draft,101).unwrap();
+    let edited=draft.raw().clone();let current=inspect(&edited);let reopened_scene=Rc::new(crate::static_project::from_inspection(&current).unwrap());
+    let mut reopened=ProjectPlayback::new(reopened_scene,inspect(&edited)).unwrap();let reopened_frame=reopened.prepare(0.,Default::default()).unwrap();assert!((reopened_frame.points[0].x-initial.points[0].x-10.).abs()<1e-5);
+    let undo=draft_scene_stage::prepare_action(102,&current,&draft,DraftAction::Undo,None).unwrap().unwrap();
+    let ready=live.begin_speculative_edit(102,undo.scene()).unwrap().render(&live,102,2.,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,102).unwrap();
+    assert!((ready.frame().points[0].x-initial.points[0].x).abs()<1e-5);let (_gpu,_)=apply_cpu_for_test(ready,&mut live,102).unwrap();draft=undo.into_draft(&draft,102).unwrap();assert_eq!(draft.raw(),&raw);
+    let redo=draft_scene_stage::prepare_action(103,&inspect(&raw),&draft,DraftAction::Redo,None).unwrap().unwrap();
+    let ready=live.begin_speculative_edit(103,redo.scene()).unwrap().render(&live,103,3.,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,103).unwrap();
+    assert!((ready.frame().points[0].x-initial.points[0].x-13.).abs()<1e-5);let (_gpu,_)=apply_cpu_for_test(ready,&mut live,103).unwrap();draft=redo.into_draft(&draft,103).unwrap();assert_eq!(draft.raw(),&edited);assert_eq!(original.raw(),&raw);
+    let mut shadow=raw.clone();shadow["objects"][0]["script"]="global_move = 30".into();let inspection=inspect(&shadow);let draft=Draft::new(&shadow).unwrap();
+    assert!(draft_scene_stage::prepare_action(104,&inspection,&draft,DraftAction::SetBinding{id,field:BindingField::X,source:"global_move"},None).is_err());assert_eq!(draft.raw(),&shadow);
+ }
  #[test] fn speculative_x_binding_uses_mouse_y_not_mouse_x(){
     use crate::{draft_scene_stage::{self,DraftAction},project_properties::{Draft,BindingField}};
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="y = time".into();raw["objects"]=serde_json::json!([sprite]);
