@@ -47,6 +47,37 @@ fn directory_names(dir:&Path)->Result<BTreeSet<String>,SnapshotError>{
     }
     Ok(names)
 }
+/// An isolated JSON candidate for a project with no `asset:` references and
+/// no existing sidecar. Its bytes are not permission to write to any path.
+pub struct EmbeddedSnapshot {bytes:Vec<u8>}
+impl EmbeddedSnapshot {pub fn bytes(&self)->&[u8]{&self.bytes}}
+fn require_no_sidecar(project:&Path)->Result<(),SnapshotError>{
+    let dir=project_inspect::sidecar_dir(project).map_err(|_|SnapshotError::InvalidPath)?;
+    match fs::symlink_metadata(dir) {
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok(()),
+        Err(e)=>Err(SnapshotError::Io(e.kind())),
+        // Even an empty or unindexed sidecar may contain user data; do not
+        // decide it is disposable merely because JSON has no references.
+        Ok(_)=>Err(SnapshotError::UnexpectedEntry),
+    }
+}
+/// Separate, conservative read-only path for entirely embedded projects.
+/// Both source bytes and absence of a sidecar are checked twice, but this is
+/// not an atomic filesystem snapshot and cannot guarantee later freshness.
+pub fn capture_embedded(project:&Path,original:&Inspection,draft:&Draft,revision:u64,candidate:&PreparedDraftCopy)->Result<EmbeddedSnapshot,SnapshotError>{
+    if !candidate.is_current(original,draft,revision){return Err(SnapshotError::StaleDraft);}
+    let refs=candidate.asset_inventory(None).map_err(SnapshotError::Inventory)?;
+    if !refs.missing_ids.is_empty(){return Err(SnapshotError::Bundle(BundleError::MissingReferences));}
+    require_no_sidecar(project)?;
+    let source=read_file(project,PROJECT_LIMIT)?;
+    let inspection=project_inspect::inspect_reader(source.as_slice()).map_err(|_|SnapshotError::InvalidProject)?;
+    if inspection.raw()!=original.raw(){return Err(SnapshotError::SourceChanged);}
+    if read_file(project,PROJECT_LIMIT)?!=source{return Err(SnapshotError::ChangedDuringRead);}
+    require_no_sidecar(project)?;
+    if !candidate.is_current(original,draft,revision){return Err(SnapshotError::StaleDraft);}
+    Ok(EmbeddedSnapshot{bytes:candidate.bytes().to_vec()})
+}
+
 /// Read the source project, sidecar index and *every* indexed file twice,
 /// checking byte-for-byte stability and a matching directory listing. Source
 /// project JSON must still equal the inspection from which the draft arose.
@@ -102,6 +133,16 @@ pub fn capture(project:&Path,original:&Inspection,draft:&Draft,revision:u64,cand
     assert!(matches!(capture(&project,&original,&draft,6,&candidate),Err(SnapshotError::StaleDraft)));
     draft.undo().unwrap();draft.redo().unwrap();assert!(matches!(capture(&project,&original,&draft,5,&candidate),Err(SnapshotError::StaleDraft)));
     fs::remove_dir_all(root).unwrap();
+ }
+ #[test] fn embedded_project_snapshot_rejects_assets_and_existing_sidecar(){
+    let (root,_,_,_,_,_)=setup();let project=root.join("inline.yappy.json");
+    let raw=serde_json::json!({"version":10,"canvas":{"width":1000,"height":600},"objects":[{"id":"a","image":"data:image/png;base64,AA==","base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"visible":1,"layer":0},"script":""}]});
+    let source=serde_json::to_vec(&raw).unwrap();fs::write(&project,&source).unwrap();let original=project_inspect::inspect_reader(source.as_slice()).unwrap();let mut draft=Draft::new(&raw).unwrap();draft.set("a",crate::project_properties::Field::X,5.).unwrap();let candidate=crate::draft_export::prepare(&original,&draft,1).unwrap();
+    let snapshot=capture_embedded(&project,&original,&draft,1,&candidate).unwrap();assert_eq!(serde_json::from_slice::<Value>(snapshot.bytes()).unwrap(),*draft.raw());assert_eq!(fs::read(&project).unwrap(),source);
+    fs::create_dir(root.join("inline.assets")).unwrap();assert!(matches!(capture_embedded(&project,&original,&draft,1,&candidate),Err(SnapshotError::UnexpectedEntry)));fs::remove_dir(root.join("inline.assets")).unwrap();
+    let mut with_ref=raw.clone();with_ref["objects"][0]["image"]="asset:one".into();let referenced=project_inspect::inspect_value(with_ref.clone()).unwrap();let referenced_draft=Draft::new(&with_ref).unwrap();let referenced_candidate=crate::draft_export::prepare(&referenced,&referenced_draft,2).unwrap();
+    assert!(matches!(capture_embedded(&project,&referenced,&referenced_draft,2,&referenced_candidate),Err(SnapshotError::Bundle(BundleError::MissingReferences))));
+    draft.undo().unwrap();assert!(matches!(capture_embedded(&project,&original,&draft,1,&candidate),Err(SnapshotError::StaleDraft)));assert_eq!(fs::read(&project).unwrap(),source);fs::remove_dir_all(root).unwrap();
  }
  #[test] fn refuses_missing_changed_extra_and_unsafe_inputs_without_writing(){
     let (root,original,draft,candidate,source,index)=setup();let project=root.join("модель.yappy.json");let dir=root.join("модель.assets");
