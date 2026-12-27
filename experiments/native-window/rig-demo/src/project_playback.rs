@@ -795,6 +795,15 @@ impl ProjectPlayback {
     let b=playback.prepare(10.,Default::default()).unwrap();assert!((b.points[0].x-a.points[0].x-10.).abs()<1e-5);assert_eq!(b.points[0].color[2],2.5);assert_eq!(b.masks.len(),1);
     assert_eq!(first.rgba[(10*100+5)*4+3],255);assert_eq!(b.masks[0].image.rgba[(10*100+5)*4+3],0);
  }
+ #[test] fn visual_test_projects_open_animate_and_keep_their_source_files(){
+    let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/scene-visual");
+    for filename in ["01_embedded.yappy.json","02_sidecar.yappy.json","03_visibility.yappy.json"] {
+        let path=root.join(filename);let before=std::fs::read(&path).unwrap();let inspection=crate::project_inspect::inspect_reader(before.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection_at(&inspection,Some(&path)).unwrap());
+        assert_eq!(scene.draws.len(),if filename.starts_with("03_"){2}else{5});let mut live=ProjectPlayback::new(scene,inspection).unwrap();let frame=live.prepare(0.,Default::default()).unwrap();
+        if filename.starts_with("03_"){let index=live.scene.draw_ids.iter().position(|id|id=="hidden").unwrap();let point=live.scene.draws[index].first as usize;assert_eq!(frame.points[point].color[3],0.);live.set_manual("manual",1.).unwrap();assert!(live.prepare(1.,Default::default()).unwrap().points[point].color[3]>0.);}
+        assert_eq!(std::fs::read(&path).unwrap(),before);
+    }
+ }
  #[test] fn jpeg_and_webp_sprites_reach_real_scene_and_live_frames_without_rewriting_project(){
     use base64::{engine::general_purpose::STANDARD,Engine as _};
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["id"]="jpeg_sprite".into();a["image"]=format!("data:image/jpeg;base64,{}",STANDARD.encode(include_bytes!("../tests/fixtures/scene-oriented.jpg"))).into();a["script"]="x = time".into();

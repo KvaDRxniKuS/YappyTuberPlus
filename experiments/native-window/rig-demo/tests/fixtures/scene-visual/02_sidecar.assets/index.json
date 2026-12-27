@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "assets": [
+    {
+      "id": "sample_0",
+      "name": "sample0.png",
+      "file": "sample0.png",
+      "mime": "image/png",
+      "size": 82
+    },
+    {
+      "id": "sample_1",
+      "name": "sample1.jpg",
+      "file": "sample1.jpg",
+      "mime": "image/jpeg",
+      "size": 835
+    },
+    {
+      "id": "sample_2",
+      "name": "sample2.jpg",
+      "file": "sample2.jpg",
+      "mime": "image/jpeg",
+      "size": 871
+    },
+    {
+      "id": "sample_3",
+      "name": "sample3.webp",
+      "file": "sample3.webp",
+      "mime": "image/webp",
+      "size": 60
+    },
+    {
+      "id": "sample_4",
+      "name": "sample4.bmp",
+      "file": "sample4.bmp",
+      "mime": "image/bmp",
+      "size": 70
+    }
+  ]
+}

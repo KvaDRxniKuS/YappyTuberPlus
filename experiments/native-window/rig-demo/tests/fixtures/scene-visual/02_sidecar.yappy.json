@@ -1,0 +1,168 @@
+{
+  "version": 9,
+  "name": "Проверка файлов изображений",
+  "canvas": {
+    "width": 1000,
+    "height": 400
+  },
+  "globals": "",
+  "runtime": {
+    "fpsMode": "limited",
+    "fpsLimit": 60
+  },
+  "overlay": {
+    "followCanvas": true,
+    "width": 900,
+    "height": 620,
+    "scaleMode": "contain",
+    "background": "transparent",
+    "color": "#17191d",
+    "chromaColor": "#00ff00",
+    "clickThrough": false,
+    "alwaysOnTop": true,
+    "showGuide": false
+  },
+  "modules": [],
+  "objects": [
+    {
+      "id": "sample_0",
+      "name": "PNG",
+      "enabled": true,
+      "kind": "sprite",
+      "parentId": null,
+      "image": "asset:sample_0",
+      "width": 160,
+      "height": 200,
+      "pivot": {
+        "x": 0.5,
+        "y": 0.5
+      },
+      "base": {
+        "x": 100,
+        "y": 200,
+        "rotation": 0,
+        "sizeX": 1,
+        "sizeY": 1,
+        "skewX": 0,
+        "skewY": 0,
+        "opacity": 1,
+        "visible": 1,
+        "layer": 0
+      },
+      "script": "",
+      "artPose": {}
+    },
+    {
+      "id": "sample_1",
+      "name": "JPEG",
+      "enabled": true,
+      "kind": "sprite",
+      "parentId": null,
+      "image": "asset:sample_1",
+      "width": 160,
+      "height": 200,
+      "pivot": {
+        "x": 0.5,
+        "y": 0.5
+      },
+      "base": {
+        "x": 300,
+        "y": 200,
+        "rotation": 0,
+        "sizeX": 1,
+        "sizeY": 1,
+        "skewX": 0,
+        "skewY": 0,
+        "opacity": 1,
+        "visible": 1,
+        "layer": 1
+      },
+      "script": "",
+      "artPose": {}
+    },
+    {
+      "id": "sample_2",
+      "name": "JPEG EXIF",
+      "enabled": true,
+      "kind": "sprite",
+      "parentId": null,
+      "image": "asset:sample_2",
+      "width": 160,
+      "height": 200,
+      "pivot": {
+        "x": 0.5,
+        "y": 0.5
+      },
+      "base": {
+        "x": 500,
+        "y": 200,
+        "rotation": 0,
+        "sizeX": 1,
+        "sizeY": 1,
+        "skewX": 0,
+        "skewY": 0,
+        "opacity": 1,
+        "visible": 1,
+        "layer": 2
+      },
+      "script": "",
+      "artPose": {}
+    },
+    {
+      "id": "sample_3",
+      "name": "WebP alpha",
+      "enabled": true,
+      "kind": "sprite",
+      "parentId": null,
+      "image": "asset:sample_3",
+      "width": 160,
+      "height": 200,
+      "pivot": {
+        "x": 0.5,
+        "y": 0.5
+      },
+      "base": {
+        "x": 700,
+        "y": 200,
+        "rotation": 0,
+        "sizeX": 1,
+        "sizeY": 1,
+        "skewX": 0,
+        "skewY": 0,
+        "opacity": 1,
+        "visible": 1,
+        "layer": 3
+      },
+      "script": "",
+      "artPose": {}
+    },
+    {
+      "id": "sample_4",
+      "name": "BMP",
+      "enabled": true,
+      "kind": "sprite",
+      "parentId": null,
+      "image": "asset:sample_4",
+      "width": 160,
+      "height": 200,
+      "pivot": {
+        "x": 0.5,
+        "y": 0.5
+      },
+      "base": {
+        "x": 900,
+        "y": 200,
+        "rotation": 0,
+        "sizeX": 1,
+        "sizeY": 1,
+        "skewX": 0,
+        "skewY": 0,
+        "opacity": 1,
+        "visible": 1,
+        "layer": 4
+      },
+      "script": "",
+      "artPose": {}
+    }
+  ]
+}

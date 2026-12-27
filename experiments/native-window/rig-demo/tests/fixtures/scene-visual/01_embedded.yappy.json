@@ -1,0 +1,168 @@
+{
+  "version": 9,
+  "name": "Проверка форматов изображений",
+  "canvas": {
+    "width": 1000,
+    "height": 400
+  },
+  "globals": "",
+  "runtime": {
+    "fpsMode": "limited",
+    "fpsLimit": 60
+  },
+  "overlay": {
+    "followCanvas": true,
+    "width": 900,
+    "height": 620,
+    "scaleMode": "contain",
+    "background": "transparent",
+    "color": "#17191d",
+    "chromaColor": "#00ff00",
+    "clickThrough": false,
+    "alwaysOnTop": true,
+    "showGuide": false
+  },
+  "modules": [],
+  "objects": [
+    {
+      "id": "sample_0",
+      "name": "PNG",
+      "enabled": true,
+      "kind": "sprite",
+      "parentId": null,
+      "image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAGUlEQVR4nAXBAQ0AAAzDIJbcv+UeRNJNwgM+/wYAhdCTnAAAAABJRU5ErkJggg==",
+      "width": 160,
+      "height": 200,
+      "pivot": {
+        "x": 0.5,
+        "y": 0.5
+      },
+      "base": {
+        "x": 100,
+        "y": 200,
+        "rotation": 0,
+        "sizeX": 1,
+        "sizeY": 1,
+        "skewX": 0,
+        "skewY": 0,
+        "opacity": 1,
+        "visible": 1,
+        "layer": 0
+      },
+      "script": "",
+      "artPose": {}
+    },
+    {
+      "id": "sample_1",
+      "name": "JPEG",
+      "enabled": true,
+      "kind": "sprite",
+      "parentId": null,
+      "image": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAEBAQEBAQEBAQEBAQEBAQIBAQEBAQIBAQECAgICAgICAgIDAwQDAwMDAwICAwQDAwQEBAQEAgMFBQQEBQQEBAT/2wBDAQEBAQEBAQIBAQIEAwIDBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAT/wAARCAACAAMDAREAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD7/n/ZR/Zb8UeI/iLqXib9mv4A+ItRtvjD418O22oa78HPDur3tvp+keLda0nSbFJZbNmW3srGysrK3hB2QW9pDFGqpGij/Qv6DviT4i8GfQl8Gco4Pz/G4HCVOEuGsXOlhsVXoU54rH5LgcdjsTKFKpCMsRjcbicRjMXWadTE4qvWxFaU61Wc5f8AOF+208XfFfw9/aWce5DwDxPmOWYGrg+GcdUo4PG4nDUp43M+E8jzLMsZOnRqwhLFZhmOLxWPx2IcXVxeNxOIxWInUr1qlSX/2Q==",
+      "width": 160,
+      "height": 200,
+      "pivot": {
+        "x": 0.5,
+        "y": 0.5
+      },
+      "base": {
+        "x": 300,
+        "y": 200,
+        "rotation": 0,
+        "sizeX": 1,
+        "sizeY": 1,
+        "skewX": 0,
+        "skewY": 0,
+        "opacity": 1,
+        "visible": 1,
+        "layer": 1
+      },
+      "script": "",
+      "artPose": {}
+    },
+    {
+      "id": "sample_2",
+      "name": "JPEG EXIF",
+      "enabled": true,
+      "kind": "sprite",
+      "parentId": null,
+      "image": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/4QAiRXhpZgAATU0AKgAAAAgAAQESAAMAAAABAAYAAAAAAAD/2wBDAAEBAQEBAQEBAQEBAQEBAQIBAQEBAQIBAQECAgICAgICAgIDAwQDAwMDAwICAwQDAwQEBAQEAgMFBQQEBQQEBAT/2wBDAQEBAQEBAQIBAQIEAwIDBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAT/wAARCAACAAMDAREAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD7/n/ZR/Zb8UeI/iLqXib9mv4A+ItRtvjD418O22oa78HPDur3tvp+keLda0nSbFJZbNmW3srGysrK3hB2QW9pDFGqpGij/Qv6DviT4i8GfQl8Gco4Pz/G4HCVOEuGsXOlhsVXoU54rH5LgcdjsTKFKpCMsRjcbicRjMXWadTE4qvWxFaU61Wc5f8AOF+208XfFfw9/aWce5DwDxPmOWYGrg+GcdUo4PG4nDUp43M+E8jzLMsZOnRqwhLFZhmOLxWPx2IcXVxeNxOIxWInUr1qlSX/2Q==",
+      "width": 160,
+      "height": 200,
+      "pivot": {
+        "x": 0.5,
+        "y": 0.5
+      },
+      "base": {
+        "x": 500,
+        "y": 200,
+        "rotation": 0,
+        "sizeX": 1,
+        "sizeY": 1,
+        "skewX": 0,
+        "skewY": 0,
+        "opacity": 1,
+        "visible": 1,
+        "layer": 2
+      },
+      "script": "",
+      "artPose": {}
+    },
+    {
+      "id": "sample_3",
+      "name": "WebP alpha",
+      "enabled": true,
+      "kind": "sprite",
+      "parentId": null,
+      "image": "data:image/webp;base64,UklGRjQAAABXRUJQVlA4TCcAAAAvAUAAEB8w/wKCIv9HExAU+T+agKDouuUC7KaCmrYNWPwmHRH9jwMA",
+      "width": 160,
+      "height": 200,
+      "pivot": {
+        "x": 0.5,
+        "y": 0.5
+      },
+      "base": {
+        "x": 700,
+        "y": 200,
+        "rotation": 0,
+        "sizeX": 1,
+        "sizeY": 1,
+        "skewX": 0,
+        "skewY": 0,
+        "opacity": 1,
+        "visible": 1,
+        "layer": 3
+      },
+      "script": "",
+      "artPose": {}
+    },
+    {
+      "id": "sample_4",
+      "name": "BMP",
+      "enabled": true,
+      "kind": "sprite",
+      "parentId": null,
+      "image": "data:image/bmp;base64,Qk1GAAAAAAAAADYAAAAoAAAAAgAAAAIAAAABABgAAAAAABAAAADEDgAAxA4AAAAAAAAAAAAA/wAA////AAAAAP8A/wAAAA==",
+      "width": 160,
+      "height": 200,
+      "pivot": {
+        "x": 0.5,
+        "y": 0.5
+      },
+      "base": {
+        "x": 900,
+        "y": 200,
+        "rotation": 0,
+        "sizeX": 1,
+        "sizeY": 1,
+        "skewX": 0,
+        "skewY": 0,
+        "opacity": 1,
+        "visible": 1,
+        "layer": 4
+      },
+      "script": "",
+      "artPose": {}
+    }
+  ]
+}
