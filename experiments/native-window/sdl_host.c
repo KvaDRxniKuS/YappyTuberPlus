@@ -55,9 +55,10 @@ int host_choose_project(char *out,int cap) {
 #endif
 }
 #ifdef HOST_STAGE_RUST_TEST
-static int copy_test_mode,copy_test_last_failed,copy_test_notices;
+static int copy_test_mode,copy_test_last_failed,copy_test_notices,copy_test_native_choice;
 static char copy_test_path[32768];
 void test_copy_dialog(const char *path){copy_test_mode=path!=NULL;copy_test_notices=0;copy_test_last_failed=-1;if(path)SDL_strlcpy(copy_test_path,path,sizeof(copy_test_path));}
+void test_copy_native_choice(int choice){copy_test_native_choice=choice;}
 int test_copy_last_failed(void){return copy_test_last_failed;}
 int test_copy_notice_count(void){return copy_test_notices;}
 #endif
@@ -79,6 +80,22 @@ int host_choose_copy_directory(char *out,int cap) {
 #else
     (void)cap;return -1;
 #endif
+}
+int host_confirm_native_copy(void) {
+#ifdef HOST_STAGE_RUST_TEST
+    if(copy_test_mode)return copy_test_native_choice;
+#endif
+    if(!selected)return 0;
+    const SDL_MessageBoxButtonData buttons[]={
+        {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT,0,"Отмена"},
+        {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT,1,"Создать native-копию"}
+    };
+    const SDL_MessageBoxData data={SDL_MESSAGEBOX_WARNING,selected->window,
+        "Формулы: отдельный экспериментальный формат",
+        "Формулы несовместимы с прежним приложением. Создать отдельную native-копию? "
+        "Старая версия WebView НЕ ОТКРОЕТ эту копию. Исходный файл не перезаписывается. "
+        "Формат экспериментальный: сохраняйте исходный проект и проверяйте копию после повторного открытия.",2,buttons,NULL};
+    int choice=0;return SDL_ShowMessageBox(&data,&choice)==0&&choice==1;
 }
 void host_copy_notice(int failed,const char *message) {
 #ifdef HOST_STAGE_RUST_TEST

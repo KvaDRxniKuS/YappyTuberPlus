@@ -15,7 +15,7 @@ unsafe extern "C" {
     fn test_rust_push_inspector_history(redo:i32,shift:i32)->i32;
     fn test_rust_push_inspector_clipboard(paste:i32)->i32;
     fn test_rust_panel_spans()->i32;
-    fn test_copy_dialog(path:*const i8);fn test_copy_last_failed()->i32;fn test_copy_notice_count()->i32;
+    fn test_copy_dialog(path:*const i8);fn test_copy_native_choice(choice:i32);fn test_copy_last_failed()->i32;fn test_copy_notice_count()->i32;
 }
 #[test]
 fn application_editor_publication_handles_success_and_gpu_commit_failure(){
@@ -550,5 +550,12 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     assert!(dispatch(&mut windows,&mut workspace,id,&key(33,"")));PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().editor_draft.as_ref().unwrap().raw()["objects"][0]["baseBindings"]["x"],"global_move"));assert_eq!(unsafe{test_rust_commit_count()},6);
     let bound_target=copy_root.join("bound-copy");let bound_text=std::ffi::CString::new(bound_target.to_str().unwrap()).unwrap();unsafe{test_copy_dialog(bound_text.as_ptr())};assert!(dispatch(&mut windows,&mut workspace,id,&key(36,"")));assert_eq!(unsafe{test_copy_last_failed()},0);
     let bound_copy:serde_json::Value=serde_json::from_slice(&std::fs::read(bound_target.join("copy.yappy.json")).unwrap()).unwrap();assert_eq!(bound_copy["objects"][0]["baseBindings"]["x"],"global_move");assert_eq!(std::fs::read(&source_path).unwrap(),bytes);
+    // Formula requires explicit native-only confirmation. Cancellation cannot
+    // create files; acceptance can be reopened by native playback, not WebView.
+    assert!(dispatch(&mut windows,&mut workspace,id,&mouse(3)));assert!(dispatch(&mut windows,&mut workspace,id,&mouse(5)));assert!(dispatch(&mut windows,&mut workspace,id,&key(29,"")));assert!(dispatch(&mut windows,&mut workspace,id,&key(10,"global_move*2")));assert!(dispatch(&mut windows,&mut workspace,id,&key(25,"")));
+    PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().editor_draft.as_ref().unwrap().raw()["objects"][0]["baseBindings"]["x"],"global_move*2"));
+    let native_target=copy_root.join("native-copy");let native_text=std::ffi::CString::new(native_target.to_str().unwrap()).unwrap();unsafe{test_copy_dialog(native_text.as_ptr());test_copy_native_choice(0)};assert!(dispatch(&mut windows,&mut workspace,id,&key(36,"")));assert!(!native_target.exists());
+    unsafe{test_copy_native_choice(1)};assert!(dispatch(&mut windows,&mut workspace,id,&key(36,"")));assert_eq!(unsafe{test_copy_last_failed()},0);let native_path=native_target.join("copy.yappy.json");let native=native_window_rig_demo::project_inspect::inspect_file(&native_path).unwrap();assert_eq!(native.raw()["version"],native_window_rig_demo::draft_export::NATIVE_COPY_VERSION);assert_eq!(native.raw()["objects"][0]["baseBindings"]["x"],"global_move*2");
+    let scene=Rc::new(native_window_rig_demo::static_project::from_inspection_at(&native,Some(&native_path)).unwrap());let mut reopened=ProjectPlayback::new(scene,native).unwrap();assert!(reopened.prepare(0.,Default::default()).is_ok());assert_eq!(std::fs::read(&source_path).unwrap(),bytes);
     unsafe{host_forget_project_gpu();test_copy_dialog(std::ptr::null())};PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);PROJECT_STATIC.with(|s|*s.borrow_mut()=None);PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);std::env::remove_var("NATIVE_INSPECTOR_EXPERIMENT");assert_eq!(std::fs::read(&source_path).unwrap(),bytes);std::fs::remove_dir_all(copy_root).unwrap();
 }

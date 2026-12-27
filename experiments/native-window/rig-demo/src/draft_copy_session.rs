@@ -1,5 +1,5 @@
 //! Internal coordinator binding copy preparation to the originally opened
-//! project and the current draft. Not wired to the host or UI.
+//! project and the current draft. Native-only mode requires explicit opt-in.
 use std::{io,path::{Path,PathBuf}};
 use crate::{draft_copy_create::{self,CreatedCopy,Failure},draft_export::{self,PreparedDraftCopy},draft_sidecar_snapshot::{self,SnapshotError},project_inspect::{self,Inspection},project_properties::Draft};
 
@@ -15,9 +15,17 @@ impl CopyOrigin {
     /// No writes. The displayed inspection must match the draft exactly; a
     /// different revision, undo/redo or source modification invalidates a plan.
     pub fn prepare(&self,current:&Inspection,draft:&Draft,revision:u64)->Result<CopyPlan,CopyError>{
+        self.prepare_format(current,draft,revision,draft_export::CopyFormat::Legacy)
+    }
+    /// This format is deliberately unreadable by the old WebView. Callers
+    /// must obtain explicit user consent before choosing it or writing a copy.
+    pub fn prepare_native(&self,current:&Inspection,draft:&Draft,revision:u64)->Result<CopyPlan,CopyError>{
+        self.prepare_format(current,draft,revision,draft_export::CopyFormat::NativeExperimental)
+    }
+    fn prepare_format(&self,current:&Inspection,draft:&Draft,revision:u64,format:draft_export::CopyFormat)->Result<CopyPlan,CopyError>{
         if revision==0{return Err(CopyError::InvalidRevision);}
         if current.raw()!=draft.raw(){return Err(CopyError::StaleView);}
-        let candidate=draft_export::prepare(&self.inspection,draft,revision).map_err(CopyError::Preflight)?;
+        let candidate=match format {draft_export::CopyFormat::Legacy=>draft_export::prepare(&self.inspection,draft,revision),draft_export::CopyFormat::NativeExperimental=>draft_export::prepare_native(&self.inspection,draft,revision)}.map_err(CopyError::Preflight)?;
         let sidecar=project_inspect::sidecar_dir(&self.source).map_err(|_|CopyError::Path(io::ErrorKind::InvalidInput))?;
         let mode=match std::fs::symlink_metadata(sidecar){Ok(_)=>Mode::Sidecar,Err(e) if e.kind()==io::ErrorKind::NotFound=>Mode::Embedded,Err(e)=>return Err(CopyError::Path(e.kind()))};
         match mode {
@@ -28,6 +36,7 @@ impl CopyOrigin {
     }
 }
 impl CopyPlan {
+    pub fn format(&self)->draft_export::CopyFormat{self.candidate.format()}
     /// Execute only into an exclusively new directory, rechecking view, draft,
     /// source and resources. This remains experimental; see writer limitations.
     pub fn create(&self,current:&Inspection,draft:&Draft,revision:u64,new_directory:&Path)->Result<CreatedCopy,CopyError>{
@@ -60,6 +69,15 @@ impl CopyPlan {
     let index=serde_json::to_vec(&serde_json::json!({"version":1,"assets":[{"id":"one","file":"one.png","name":"one","mime":"image/png","size":3},{"id":"unused","file":"unused.bin","name":"unused","mime":"application/octet-stream","size":2}]})).unwrap();std::fs::write(dir.join("index.json"),&index).unwrap();std::fs::write(dir.join("one.png"),b"abc").unwrap();std::fs::write(dir.join("unused.bin"),b"de").unwrap();
     let original=inspect(&raw);let origin=CopyOrigin::new(&source,&original);let mut draft=Draft::new(&raw).unwrap();draft.set("a",crate::project_properties::Field::X,3.).unwrap();let current=inspect(draft.raw());let plan=origin.prepare(&current,&draft,1).unwrap();let result=plan.create(&current,&draft,1,&root.join("copy")).unwrap();
     assert_eq!(std::fs::read(result.path().parent().unwrap().join("copy.assets/index.json")).unwrap(),index);assert_eq!(std::fs::read(result.path().parent().unwrap().join("copy.assets/unused.bin")).unwrap(),b"de");assert_eq!(std::fs::read(dir.join("one.png")).unwrap(),b"abc");std::fs::remove_dir_all(root).unwrap();
+ }
+ #[test] fn native_formula_copy_is_explicit_reopens_and_is_reeditable(){
+    use std::rc::Rc;
+    let(root,source,_,_,_)=setup();let mut raw:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["id"]="target".into();sprite["parentId"]=Value::Null;sprite["base"]["x"]=0.into();sprite["script"]="x = 0\ny = 0".into();raw["objects"]=serde_json::json!([sprite]);raw["modules"]=serde_json::json!([{"type":"manual","name":"manual","enabled":true,"config":{"mode":"number","min":0,"max":1}}]);let bytes=serde_json::to_vec(&raw).unwrap();std::fs::write(&source,&bytes).unwrap();
+    let original=inspect(&raw);let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut base=crate::project_playback::ProjectPlayback::new(scene,original.clone()).unwrap();let initial=base.prepare(0.,Default::default()).unwrap();let origin=CopyOrigin::new(&source,&original);let mut draft=Draft::new(&raw).unwrap();draft.set_binding("target",crate::project_properties::BindingField::X,"manual.value*200 + 3").unwrap();let current=inspect(draft.raw());
+    assert!(matches!(origin.prepare(&current,&draft,4),Err(CopyError::Preflight(_))));let plan=origin.prepare_native(&current,&draft,4).unwrap();assert_eq!(plan.format(),draft_export::CopyFormat::NativeExperimental);
+    let path=root.join("native-copy");let created=plan.create(&current,&draft,4,&path).unwrap();assert_eq!(std::fs::read(&source).unwrap(),bytes);let reopened=project_inspect::inspect_file(created.path()).unwrap();assert_eq!(reopened.raw()["version"],draft_export::NATIVE_COPY_VERSION);assert_eq!(reopened.raw()["objects"][0]["baseBindings"]["x"],"manual.value*200 + 3");
+    let scene=Rc::new(crate::static_project::from_inspection_at(&reopened,Some(created.path())).unwrap());let mut live=crate::project_playback::ProjectPlayback::new(scene,reopened.clone()).unwrap();live.set_manual("manual",0.5).unwrap();let frame=live.prepare(0.,Default::default()).unwrap();assert!((frame.points[0].x-initial.points[0].x-103.).abs()<1e-4);
+    let origin2=CopyOrigin::new(created.path(),&reopened);let mut again=Draft::new(reopened.raw()).unwrap();again.set_binding("target",crate::project_properties::BindingField::Y,"manual.value*2").unwrap();let display=inspect(again.raw());let next=origin2.prepare_native(&display,&again,5).unwrap();let next_file=next.create(&display,&again,5,&root.join("second-copy")).unwrap();let reread=project_inspect::inspect_file(next_file.path()).unwrap();assert_eq!(reread.raw()["objects"][0]["baseBindings"]["y"],"manual.value*2");assert_eq!(reread.raw()["nativeExperimentalCopy"]["sourceFormat"],9);assert_eq!(std::fs::read(&source).unwrap(),bytes);std::fs::remove_dir_all(root).unwrap();
  }
  #[test] fn rejects_native_formula_without_touching_disk(){
     let(root,source,raw,original,mut draft)=setup();let origin=CopyOrigin::new(&source,&original);draft.set_binding("a",crate::project_properties::BindingField::X,"mouse.x*200").unwrap();let current=inspect(draft.raw());assert!(matches!(origin.prepare(&current,&draft,7),Err(CopyError::Preflight(_))));assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(&source).unwrap()).unwrap(),raw);assert_eq!(std::fs::read_dir(&root).unwrap().count(),1);std::fs::remove_dir_all(root).unwrap();

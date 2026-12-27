@@ -21,6 +21,7 @@ unsafe extern "C" {
     #[cfg(surface)] fn host_choose_project(out:*mut i8,cap:c_int)->c_int;
     #[cfg(surface)] fn host_choose_copy_directory(out:*mut i8,cap:c_int)->c_int;
     #[cfg(surface)] fn host_copy_notice(failed:c_int,message:*const i8);
+    #[cfg(surface)] fn host_confirm_native_copy()->c_int;
     #[cfg(surface)] fn host_preview_notice(failed:c_int,message:*const i8);
     #[cfg(surface)] fn host_panel_text(text:*const i8,x:c_int,y:c_int,w:c_int,h:c_int,line_height:c_int)->c_int;
     #[cfg(surface)] fn host_panel_hide();
@@ -151,7 +152,7 @@ struct ProjectAnimation {playback:native_window_rig_demo::project_playback::Proj
 fn copy_error_text(error:native_window_rig_demo::draft_copy_session::CopyError)->String{
     use native_window_rig_demo::draft_copy_session::CopyError;
     match error {
-        CopyError::Preflight(detail)=>format!("Копия несовместима со старым форматом. Формулы и локальные переменные других объектов пока нельзя сохранить.\n\n{detail}"),
+        CopyError::Preflight(detail)=>format!("Проверка формата копии не пройдена.\n\n{detail}"),
         CopyError::InvalidRevision|CopyError::StaleView=>"Черновик изменился. Повторите создание копии.".into(),
         CopyError::Path(kind)=>format!("Не удалось проверить папку ресурсов: {kind:?}"),
         CopyError::Snapshot(reason)=>format!("Исходный проект или ресурсы недоступны, изменились либо не поддерживаются: {reason:?}"),
@@ -428,6 +429,12 @@ impl ProjectAnimation {
         let origin=self.copy_origin.as_ref().ok_or("Сначала измените параметр инспектора")?;
         let draft=self.editor_draft.as_ref().ok_or("Нет черновика инспектора")?;
         origin.prepare(self.playback.inspection(),draft,self.project_revision).map_err(copy_error_text)
+    }
+    fn prepare_native_copy(&self)->Result<native_window_rig_demo::draft_copy_session::CopyPlan,String>{
+        if !self.running||self.failed{return Err("Анимация проекта недоступна".into());}
+        let origin=self.copy_origin.as_ref().ok_or("Сначала измените параметр инспектора")?;
+        let draft=self.editor_draft.as_ref().ok_or("Нет черновика инспектора")?;
+        origin.prepare_native(self.playback.inspection(),draft,self.project_revision).map_err(copy_error_text)
     }
     fn begin_inspector(&mut self,field:native_window_rig_demo::project_properties::BindingField)->Result<ProjectInspectorSession,String>{
         use native_window_rig_demo::{inspector_edit::InspectorEdit,parameter_picker::ProjectPicker,project_properties::Draft};
@@ -1341,9 +1348,19 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         if windows.iter().any(|w|w.view.inspector.borrow().as_ref().is_some_and(|c|c.active())) {
             copy_notice(true,"Сначала завершите ввод в инспекторе клавишей Enter или отмените его клавишей Escape.");return true;
         }
-        let plan=PROJECT_ANIMATION.with(|slot|slot.borrow().as_ref().ok_or_else(||"Сначала откройте проект".to_owned()).and_then(|a|a.prepare_copy()));
-        let plan=match plan {Ok(p)=>p,Err(error)=>{copy_notice(true,&format!("{error}\n\nИсходный проект не изменён."));return true;}};
-        copy_notice(false,"Будет создана отдельная копия в НОВОЙ папке. Исходный проект не перезаписывается. Поддерживаются только значения и привязки, совместимые со старым форматом; формулы пока не сохраняются. Далее укажите расположение и имя новой папки.");
+        let (legacy,native)=PROJECT_ANIMATION.with(|slot|{
+            let slot=slot.borrow();let Some(a)=slot.as_ref() else{return (Err("Сначала откройте проект".to_owned()),None)};
+            let legacy=a.prepare_copy();let native=if legacy.is_err(){Some(a.prepare_native_copy())}else{None};(legacy,native)
+        });
+        let plan=match (legacy,native) {
+            (Ok(plan),_)=>plan,
+            (Err(_),Some(Ok(plan)))=>{if unsafe{host_confirm_native_copy()}==0{return true;}plan},
+            (Err(error),Some(Err(native_error)))=>{copy_notice(true,&format!("{error}\n\nNative-копия тоже недоступна: {native_error}\n\nИсходный проект не изменён."));return true;},
+            (Err(error),None)=>{copy_notice(true,&format!("{error}\n\nИсходный проект не изменён."));return true;},
+        };
+        let native=plan.format()==native_window_rig_demo::draft_export::CopyFormat::NativeExperimental;
+        let notice=if native {"Будет создана native-копия в НОВОЙ папке. Прежний WebView её не откроет. Исходный проект не перезаписывается. Далее укажите расположение и имя новой папки."}else{"Будет создана отдельная копия в НОВОЙ папке. Исходный проект не перезаписывается. Далее укажите расположение и имя новой папки."};
+        copy_notice(false,notice);
         let mut path=vec![0u8;131072];let chosen=unsafe{host_choose_copy_directory(path.as_mut_ptr().cast(),path.len() as c_int)};
         if chosen==0{return true;}if chosen<0 {copy_notice(true,"Не удалось открыть выбор новой папки. Исходный проект не изменён.");return true;}
         let path=match std::ffi::CStr::from_bytes_until_nul(&path).ok().and_then(|p|p.to_str().ok()){Some(path)=>std::path::PathBuf::from(path),None=>{copy_notice(true,"Невозможно прочитать выбранный путь.");return true;}};
@@ -1353,7 +1370,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
             plan.create(a.playback.inspection(),draft,a.project_revision,&path).map_err(copy_error_text)
         });
         match result {
-            Ok(copy)=>{let extra=if copy.leftover_staging().is_some(){"\nВ папке также остался временный файл .partial."}else{""};copy_notice(false,&format!("Копия создана:\n{}\n\nИсходный проект не перезаписан. Откройте копию в прежнем приложении для проверки.{extra}",copy.path().display()));},
+            Ok(copy)=>{let extra=if copy.leftover_staging().is_some(){"\nВ папке также остался временный файл .partial."}else{""};let next=if native {"Откройте копию повторно в экспериментальном инспекторе. Прежний WebView её не откроет."}else{"Откройте копию в прежнем приложении для проверки."};copy_notice(false,&format!("Копия создана:\n{}\n\nИсходный проект не перезаписан. {next}{extra}",copy.path().display()));},
             Err(error)=>copy_notice(true,&format!("{error}\n\nИсходный проект не перезаписан.")),
         }
         return true;
