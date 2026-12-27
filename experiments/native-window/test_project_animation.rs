@@ -595,7 +595,8 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     assert!(dispatch(&mut windows,&mut workspace,id,&key(35,"")));
     let frame=PROJECT_ANIMATION.with(|s|windows[0].view.inspector.borrow().as_ref().unwrap().frame(s.borrow().as_ref().unwrap(),viewport,win).unwrap());
     let row=frame.layout.popup.unwrap().rows[0];assert!(dispatch(&mut windows,&mut workspace,id,&click_at(3,row.bounds.x,row.bounds.y)));assert!(dispatch(&mut windows,&mut workspace,id,&click_at(5,row.bounds.x,row.bounds.y)));
-    assert!(!windows[0].view.inspector.borrow().as_ref().unwrap().active());assert_eq!(unsafe{test_rust_commit_count()},3);
+    {let inspector=windows[0].view.inspector.borrow();assert_eq!(inspector.as_ref().unwrap().active_text_for_test(),Some(("cursor.x",false)));}assert_eq!(unsafe{test_rust_commit_count()},3);
+    assert!(dispatch(&mut windows,&mut workspace,id,&key(26,"")));assert!(!windows[0].view.inspector.borrow().as_ref().unwrap().active());
     PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],9123.));
     // Real UI dispatch and fake GPU handoff for a global binding, including
     // project undo/redo. This is synthetic, not a real project/GPU test.

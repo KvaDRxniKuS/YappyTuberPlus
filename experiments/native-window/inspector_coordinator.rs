@@ -181,7 +181,7 @@ impl InspectorCoordinator {
         let click=if e.kind==3 {self.click_info=Some((e.shift!=0,e.length>=2));None}else{self.click_info.take()};
         let was_active=self.active();
         let result=self.pointer.pointer(e,self.generation,&frame.layout,animation,owner,slot);
-        let result=match result {Ok(value)=>value,Err(error)=>{if self.pointer.session.is_none(){self.popup=false;self.search.blur();self.focus=Focus::Field;}self.invalidate()?;return Err(error);}};
+        let result=match result {Ok(value)=>value,Err(error)=>{if self.pointer.session.is_none(){self.popup=false;}self.search.blur();self.focus=Focus::Field;self.invalidate()?;return Err(error);}};
         match result {
             InspectorPointerResult::Ignored=>Ok(Outcome::Ignored),InspectorPointerResult::Pressed=>Ok(Outcome::Consumed),
             InspectorPointerResult::Closed{published}=>{self.popup=false;self.search.blur();self.focus=Focus::Field;self.invalidate()?;Ok(Outcome::Closed{published})},
