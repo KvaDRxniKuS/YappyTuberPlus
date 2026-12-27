@@ -126,6 +126,28 @@ pub fn bundle(project:&Value,index:&[u8],files:&[(&str,&[u8])])->Result<IndexedA
     Ok(IndexedAssetBundle{index:index.to_vec(),files:copied})
 }
 
+/// Consume already-owned snapshots instead of duplicating potentially large
+/// sidecars. Same complete-index and size checks as `bundle`; no filesystem IO.
+pub(crate) fn bundle_owned(project:&Value,index:Vec<u8>,files:Vec<(String,Vec<u8>)>)->Result<IndexedAssetBundle,BundleError>{
+    let audit=inventory(project,Some(&index)).map_err(BundleError::Inventory)?;
+    if !audit.missing_ids.is_empty(){return Err(BundleError::MissingReferences);}
+    if files.len()>MAX_ENTRIES{return Err(BundleError::TooLarge);}
+    let mut provided=BTreeMap::new();let mut total=index.len();
+    for (name,bytes) in files {
+        total=total.checked_add(bytes.len()).filter(|n|*n<=MAX_BUNDLE_BYTES).ok_or(BundleError::TooLarge)?;
+        if provided.insert(name,bytes).is_some(){return Err(BundleError::DuplicateFile);}
+    }
+    let expected:BTreeSet<&str>=audit.indexed.iter().map(|entry|entry.file.as_str()).collect();
+    if provided.keys().any(|name|!expected.contains(name.as_str())){return Err(BundleError::UnexpectedFile);}
+    let mut accepted=Vec::with_capacity(audit.indexed.len());
+    for entry in &audit.indexed {
+        let bytes=provided.remove(&entry.file).ok_or(BundleError::MissingFile)?;
+        if u64::try_from(bytes.len()).ok()!=Some(entry.size){return Err(BundleError::WrongSize);}
+        accepted.push((entry.file.clone(),bytes));
+    }
+    Ok(IndexedAssetBundle{index,files:accepted})
+}
+
 #[cfg(test)] mod bundle_tests {
  use super::*;
  fn index()->Vec<u8>{serde_json::to_vec(&serde_json::json!({"version":1,"future":{"keep":true},"assets":[{"id":"used","file":"a.png","name":"a","mime":"image/png","size":3},{"id":"unused","file":"b.png","name":"b","mime":"image/png","size":2}]})).unwrap()}
@@ -133,6 +155,17 @@ pub fn bundle(project:&Value,index:&[u8],files:&[(&str,&[u8])])->Result<IndexedA
     let project=serde_json::json!({"objects":[{"image":"asset:used"}]});let mut index=index();let original=index.clone();let(mut a,mut b)=(b"abc".to_vec(),b"de".to_vec());
     let result=bundle(&project,&index,&[("a.png",&a),("b.png",&b)]).unwrap();index[0]=b' ';a[0]=0;b[0]=0;
     assert_eq!(result.index(),original);assert_eq!(result.files(),&[("b.png".into(),b"de".to_vec()),("a.png".into(),b"abc".to_vec())]);
+ }
+ #[test] fn consumed_bundle_matches_borrowed_and_rejects_invalid_data(){
+    let project=serde_json::json!({"objects":[{"image":"asset:used"}]});let index=index();
+    let bytes_a=b"abc".to_vec();let bytes_b=b"de".to_vec();let a_ptr=bytes_a.as_ptr();let b_ptr=bytes_b.as_ptr();
+    let owned=bundle_owned(&project,index.clone(),vec![("a.png".into(),bytes_a),("b.png".into(),bytes_b)]).unwrap();
+    let borrowed=bundle(&project,&index,&[("a.png",b"abc"),("b.png",b"de")]).unwrap();assert_eq!(owned.index(),borrowed.index());assert_eq!(owned.files(),borrowed.files());
+    assert_eq!(owned.files()[0].1.as_ptr(),b_ptr);assert_eq!(owned.files()[1].1.as_ptr(),a_ptr);
+    assert!(matches!(bundle_owned(&project,index.clone(),vec![("a.png".into(),b"abc".to_vec())]),Err(BundleError::MissingFile)));
+    assert!(matches!(bundle_owned(&project,index.clone(),vec![("a.png".into(),b"abc".to_vec()),("a.png".into(),b"abc".to_vec())]),Err(BundleError::DuplicateFile)));
+    assert!(matches!(bundle_owned(&project,index.clone(),vec![("a.png".into(),b"ab".to_vec()),("b.png".into(),b"de".to_vec())]),Err(BundleError::WrongSize)));
+    assert!(matches!(bundle_owned(&project,index,vec![("other".into(),b"abc".to_vec())]),Err(BundleError::UnexpectedFile)));
  }
  #[test] fn fails_closed_for_missing_mismatched_duplicate_or_extra_files(){
     let project=serde_json::json!({"objects":[{"image":"asset:used"}]});let index=index();

@@ -46,6 +46,10 @@ impl PreparedDraftCopy {
         let value:Value=serde_json::from_slice(&self.bytes).map_err(|_|crate::draft_asset_inventory::BundleError::Inventory(crate::draft_asset_inventory::InventoryError::InvalidIndex))?;
         crate::draft_asset_inventory::bundle(&value,index,files)
     }
+    pub(crate) fn indexed_asset_bundle_owned(&self,index:Vec<u8>,files:Vec<(String,Vec<u8>)>)->Result<crate::draft_asset_inventory::IndexedAssetBundle,crate::draft_asset_inventory::BundleError>{
+        let value:Value=serde_json::from_slice(&self.bytes).map_err(|_|crate::draft_asset_inventory::BundleError::Inventory(crate::draft_asset_inventory::InventoryError::InvalidIndex))?;
+        crate::draft_asset_inventory::bundle_owned(&value,index,files)
+    }
     /// A project revision and history identity are both required: identical
     /// JSON after an undo/redo is still a different editing history.
     pub fn is_current(&self,original:&Inspection,draft:&Draft,revision:u64)->bool {

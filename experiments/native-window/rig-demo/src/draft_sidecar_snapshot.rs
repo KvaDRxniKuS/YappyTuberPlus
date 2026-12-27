@@ -36,6 +36,24 @@ fn read_file(path:&Path,limit:usize)->Result<Vec<u8>,SnapshotError>{
     if bytes.len() as u64!=opened.len()||before.len()!=opened.len(){return Err(SnapshotError::ChangedDuringRead);}
     Ok(bytes)
 }
+// Compare a second read in bounded chunks rather than allocating another copy
+// of a potentially large image. This detects ordinary changes, not path races.
+fn file_matches(path:&Path,expected:&[u8])->Result<bool,SnapshotError>{
+    let before=metadata(path,false)?;if before.len()!=expected.len() as u64{return Ok(false);}
+    let mut opts=fs::OpenOptions::new();opts.read(true);
+    #[cfg(windows)] {use std::os::windows::fs::OpenOptionsExt;opts.custom_flags(0x0020_0000);}
+    let mut file=opts.open(path).map_err(|e|SnapshotError::Io(e.kind()))?;let opened=file.metadata().map_err(|e|SnapshotError::Io(e.kind()))?;
+    if project_inspect::is_link(&opened){return Err(SnapshotError::LinkRejected);}
+    if !opened.is_file(){return Err(SnapshotError::InvalidPath);}
+    if opened.len()!=expected.len() as u64{return Ok(false);}
+    let mut buffer=[0u8;64*1024];let mut offset=0usize;
+    while offset<expected.len(){
+        let count=file.read(&mut buffer).map_err(|e|SnapshotError::Io(e.kind()))?;
+        if count==0||count>expected.len()-offset||buffer[..count]!=expected[offset..offset+count]{return Ok(false);}
+        offset+=count;
+    }
+    let mut extra=[0u8;1];Ok(file.read(&mut extra).map_err(|e|SnapshotError::Io(e.kind()))?==0)
+}
 fn directory_names(dir:&Path)->Result<BTreeSet<String>,SnapshotError>{
     metadata(dir,true)?;let mut names=BTreeSet::new();
     for entry in fs::read_dir(dir).map_err(|e|SnapshotError::Io(e.kind()))? {
@@ -72,7 +90,7 @@ pub fn capture_embedded(project:&Path,original:&Inspection,draft:&Draft,revision
     let source=read_file(project,PROJECT_LIMIT)?;
     let inspection=project_inspect::inspect_reader(source.as_slice()).map_err(|_|SnapshotError::InvalidProject)?;
     if inspection.raw()!=original.raw(){return Err(SnapshotError::SourceChanged);}
-    if read_file(project,PROJECT_LIMIT)?!=source{return Err(SnapshotError::ChangedDuringRead);}
+    if !file_matches(project,&source)?{return Err(SnapshotError::ChangedDuringRead);}
     require_no_sidecar(project)?;
     if !candidate.is_current(original,draft,revision){return Err(SnapshotError::StaleDraft);}
     Ok(EmbeddedSnapshot{bytes:candidate.bytes().to_vec(),source_bytes:source})
@@ -117,11 +135,10 @@ fn capture_inner<F:FnOnce()>(project:&Path,original:&Inspection,draft:&Draft,rev
     }
     // A second read provides evidence of stability, not an atomic snapshot.
     before_recheck();
-    if read_file(project,PROJECT_LIMIT)?!=source || read_file(&dir.join("index.json"),INDEX_LIMIT)?!=index || directory_names(&dir)?!=names {return Err(SnapshotError::ChangedDuringRead);}
-    for (name,bytes) in &owned {if read_file(&dir.join(name),bytes.len())?!=*bytes{return Err(SnapshotError::ChangedDuringRead);}}
+    if !file_matches(project,&source)? || !file_matches(&dir.join("index.json"),&index)? || directory_names(&dir)?!=names {return Err(SnapshotError::ChangedDuringRead);}
+    for (name,bytes) in &owned {if !file_matches(&dir.join(name),bytes)?{return Err(SnapshotError::ChangedDuringRead);}}
     if !candidate.is_current(original,draft,revision){return Err(SnapshotError::StaleDraft);}
-    let refs:Vec<(&str,&[u8])>=owned.iter().map(|(n,b)|(n.as_str(),b.as_slice())).collect();
-    let bundle=candidate.indexed_asset_bundle(&index,&refs).map_err(SnapshotError::Bundle)?;
+    let bundle=candidate.indexed_asset_bundle_owned(index,owned).map_err(SnapshotError::Bundle)?;
     Ok(SidecarSnapshot{bundle,source_bytes:source})
 }
 
@@ -144,6 +161,11 @@ fn capture_inner<F:FnOnce()>(project:&Path,original:&Inspection,draft:&Draft,rev
     assert!(matches!(capture(&project,&original,&draft,6,&candidate),Err(SnapshotError::StaleDraft)));
     draft.undo().unwrap();draft.redo().unwrap();assert!(matches!(capture(&project,&original,&draft,5,&candidate),Err(SnapshotError::StaleDraft)));
     fs::remove_dir_all(root).unwrap();
+ }
+ #[test] fn streamed_recheck_detects_equal_length_and_boundary_changes(){
+    let(root,_,_,_,_,_)=setup();let path=root.join("large.bin");let bytes=vec![42u8;131_073];fs::write(&path,&bytes).unwrap();assert!(file_matches(&path,&bytes).unwrap());
+    for position in [0,65_535,65_536,131_072] {let mut changed=bytes.clone();changed[position]=43;fs::write(&path,&changed).unwrap();assert!(!file_matches(&path,&bytes).unwrap());}
+    fs::write(&path,&bytes[..65_536]).unwrap();assert!(!file_matches(&path,&bytes).unwrap());fs::write(&path,[]).unwrap();assert!(file_matches(&path,&[]).unwrap());fs::remove_dir_all(root).unwrap();
  }
  #[test] fn detects_source_index_asset_and_directory_changes_during_capture(){
     for scenario in ["source","index","asset","extra"] {
