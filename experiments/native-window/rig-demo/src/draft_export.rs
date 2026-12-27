@@ -13,12 +13,14 @@ pub const NATIVE_COPY_MARKER:&str="yappytuber.native-experimental-copy/1";
 const MARKER_KEY:&str="nativeExperimentalCopy";
 #[derive(Clone,Copy,Debug,PartialEq,Eq)] pub enum CopyFormat {Legacy,NativeExperimental}
 /// Reserved versions and markers are never interpreted without an exact match.
-pub(crate) fn validate_native_discriminator(root:&Value)->Result<(),String>{
+pub(crate) fn validate_native_discriminator(root:&Value)->Result<Option<u64>,String>{
     let version=root.get("version").and_then(Value::as_u64);
     if version==Some(NATIVE_COPY_VERSION) {
-        if root.get(MARKER_KEY).and_then(Value::as_str)!=Some(NATIVE_COPY_MARKER){return Err("native copy: unsupported or missing format marker".into());}
-    } else if root.get(MARKER_KEY).is_some(){return Err("native copy: marker requires experimental format version".into());}
-    Ok(())
+        let marker=root.get(MARKER_KEY).and_then(Value::as_object).ok_or("native copy: missing format marker")?;
+        let source=marker.get("sourceFormat").and_then(Value::as_u64).filter(|v|matches!(*v,6|9)).ok_or("native copy: unsupported source schema")?;
+        if marker.len()!=2||marker.get("kind").and_then(Value::as_str)!=Some(NATIVE_COPY_MARKER){return Err("native copy: unsupported format marker".into());}
+        Ok(Some(source))
+    } else if root.get(MARKER_KEY).is_some(){Err("native copy: marker requires experimental format version".into())}else{Ok(None)}
 }
 
 pub struct PreparedDraftCopy {
@@ -100,13 +102,14 @@ fn prepare_format(original:&Inspection,draft:&Draft,revision:u64,format:CopyForm
     // Keep in sync with PRESET_FORMATS_READABLE; a reference test checks the
     // actual WebView list. Never prepare an unknown future format as a copy.
     let source_version=new.get("version").and_then(Value::as_u64).ok_or("copy: missing version")?;
-    match format {
-        CopyFormat::Legacy=>if !(2..=10).contains(&source_version){return Err("legacy export: unsupported project version".into());},
+    let native_source_format=match format {
+        CopyFormat::Legacy=>{if !(2..=10).contains(&source_version){return Err("legacy export: unsupported project version".into());}None},
         CopyFormat::NativeExperimental=>{
-            validate_native_discriminator(draft.raw())?;
-            if !(2..=10).contains(&source_version)&&source_version!=NATIVE_COPY_VERSION{return Err("native copy: unsupported source version".into());}
+            let marked=validate_native_discriminator(draft.raw())?;
+            let schema=marked.or_else(||if matches!(source_version,6|9){Some(source_version)}else{None}).ok_or("native copy: unsupported source version")?;
+            Some(schema)
         }
-    }
+    };
     if !new.get("canvas").is_some_and(Value::is_object){return Err("legacy export: missing project canvas".into());}
     if !same_except(old,new,&["objects"]){return Err("legacy export: project metadata changed".into());}
     let before=old.get("objects").and_then(Value::as_array).ok_or("legacy export: missing objects")?;
@@ -154,7 +157,7 @@ fn prepare_format(original:&Inspection,draft:&Draft,revision:u64,format:CopyForm
     }
     let mut payload=draft.raw().clone();
     if format==CopyFormat::NativeExperimental {
-        payload["version"]=NATIVE_COPY_VERSION.into();payload[MARKER_KEY]=NATIVE_COPY_MARKER.into();
+        payload["version"]=NATIVE_COPY_VERSION.into();payload[MARKER_KEY]=serde_json::json!({"kind":NATIVE_COPY_MARKER,"sourceFormat":native_source_format.expect("native schema validated")});
     }
     let bytes=serde_json::to_vec(&payload).map_err(|_|"copy: JSON serialization failed")?;
     // Validate size, project structure and numeric round trip. If conversion
@@ -207,7 +210,7 @@ fn prepare_format(original:&Inspection,draft:&Draft,revision:u64,format:CopyForm
     raw["objects"]=serde_json::json!([sprite]);raw["modules"]=serde_json::json!([{"type":"manual","name":"manual","enabled":true,"config":{"mode":"number","min":0,"max":1}}]);raw["untouchedFuture"]=serde_json::json!({"data":[1,2,3]});
     let original=crate::project_inspect::inspect_value(raw.clone()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&original).unwrap());let mut baseline=crate::project_playback::ProjectPlayback::new(scene,original.clone()).unwrap();let initial=baseline.prepare(0.,Default::default()).unwrap();
     let mut draft=Draft::new(&raw).unwrap();draft.set_binding("target",BindingField::X,"manual.value*200 + 3").unwrap();assert!(prepare(&original,&draft,1).is_err());let candidate=prepare_native(&original,&draft,1).unwrap();assert_eq!(candidate.format(),CopyFormat::NativeExperimental);assert!(candidate.is_current(&original,&draft,1));
-    let reloaded=crate::project_inspect::inspect_reader(candidate.bytes()).unwrap();assert_eq!(reloaded.raw()["version"],NATIVE_COPY_VERSION);assert_eq!(reloaded.raw()[MARKER_KEY],NATIVE_COPY_MARKER);assert_eq!(reloaded.raw()["untouchedFuture"],raw["untouchedFuture"]);assert_eq!(reloaded.raw()["objects"][0]["baseBindings"]["x"],"manual.value*200 + 3");
+    let reloaded=crate::project_inspect::inspect_reader(candidate.bytes()).unwrap();assert_eq!(reloaded.raw()["version"],NATIVE_COPY_VERSION);assert_eq!(reloaded.raw()[MARKER_KEY],serde_json::json!({"kind":NATIVE_COPY_MARKER,"sourceFormat":9}));assert_eq!(reloaded.raw()["untouchedFuture"],raw["untouchedFuture"]);assert_eq!(reloaded.raw()["objects"][0]["baseBindings"]["x"],"manual.value*200 + 3");
     let scene=Rc::new(crate::static_project::from_inspection(&reloaded).unwrap());let mut playback=crate::project_playback::ProjectPlayback::new(scene,reloaded.clone()).unwrap();playback.set_manual("manual",0.5).unwrap();let frame=playback.prepare(0.,Default::default()).unwrap();assert!((frame.points[0].x-initial.points[0].x-103.).abs()<1e-4);
     let mut again=Draft::new(reloaded.raw()).unwrap();again.set_binding("target",BindingField::Y,"manual.value*2").unwrap();let next=prepare_native(&reloaded,&again,2).unwrap();let decoded:Value=serde_json::from_slice(next.bytes()).unwrap();assert_eq!(decoded["objects"][0]["baseBindings"]["x"],"manual.value*200 + 3");assert_eq!(decoded["objects"][0]["baseBindings"]["y"],"manual.value*2");assert_eq!(original.raw(),&raw);
  }

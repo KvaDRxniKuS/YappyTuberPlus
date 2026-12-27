@@ -13,7 +13,7 @@ try {
   if(!isDeepStrictEqual(PRESET_FORMATS_READABLE,formats))throw Error('Update native copy preflight version guard');
   const original=createEmptyPreset('synthetic copy fixture');
   original.objects=[{id:'obj',name:'object',kind:'sprite',enabled:true,parentId:null,image:'asset:one',width:5,height:7,pivot:{x:.5,y:.5},base:{x:0,y:0,rotation:0,sizeX:1,sizeY:1,skewX:0,skewY:0,opacity:1,visible:1,layer:0},script:'x = 0\ny = 0\nlayer = 0'}];
-  const nativeOnly=structuredClone(original);nativeOnly.version=2147483647;nativeOnly.nativeExperimentalCopy='yappytuber.native-experimental-copy/1';
+  const nativeOnly=structuredClone(original);nativeOnly.version=2147483647;nativeOnly.nativeExperimentalCopy={kind:'yappytuber.native-experimental-copy/1',sourceFormat:9};
   if(normalizePreset(nativeOnly)!==null)throw Error('WebView must reject the native-only copy discriminator');
   const clone=v=>structuredClone(v);
   const cases=[];

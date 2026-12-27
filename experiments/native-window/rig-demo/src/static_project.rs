@@ -51,7 +51,10 @@ fn frontness(a:&[usize],b:&[usize])->Ordering{
 }
 pub fn from_inspection(inspection:&Inspection)->Result<StaticProject,String>{from_inspection_at(inspection,None)}
 pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path>)->Result<StaticProject,String>{
-    if !matches!(inspection.summary().version,Some(6|9)){return Err("static preview supports project format 6 or 9".into());}
+    let schema=if inspection.summary().version==Some(crate::draft_export::NATIVE_COPY_VERSION){
+        crate::draft_export::validate_native_discriminator(inspection.raw())?
+    }else{inspection.summary().version};
+    if !matches!(schema,Some(6|9)){return Err("static preview supports project format 6 or 9".into());}
     let raw=inspection.raw();let cw=num(&raw["canvas"],"width")?;let ch=num(&raw["canvas"],"height")?;
     if cw<=0.||ch<=0.||cw>f32::MAX as f64||ch>f32::MAX as f64{return Err("invalid canvas".into());}
     let objects=raw["objects"].as_array().ok_or("missing objects")?;
