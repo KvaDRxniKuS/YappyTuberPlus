@@ -1878,3 +1878,23 @@ including retry after staged GPU failure, both picker paths, secondary-window
 confirmation and native-copy preflight after preview failure. Real Windows
 focus, IME, hardware GPU and actual user projects still require manual tests;
 Defender was disabled on the runner. This is not crash recovery.
+
+### Experimental live manual controls
+
+The opt-in inspector now offers a keyboard-only runtime control for enabled,
+unambiguous manual modules: F3/Shift+F3 cycles modules, Page Up/Down adjusts
+numeric values by their configured positive step (Shift uses ten steps), flags
+select range endpoints, enums move through states, and F4 restores the runtime
+initial value. The title and F8 report the selection. Controls are unavailable
+while text is being edited, the preview is stopped, the output is disabled, the
+step is invalid, or enabled modules have conflicting names. These values are
+shared by the live playback and all views, but are not authored configuration,
+project history, or serialized data; reopening resets them.
+
+CI 52103630168 covers range boundaries, reversed ranges, flag/enum selection,
+disabled and ambiguous inputs, SDL shortcut dispatch, input-focus guard, live
+formula geometry, and native copy/reopen on synthetic fixtures with fake GPU.
+No real GUI, hardware GPU, project or hardware keyboard has yet verified this
+interaction. It is an experimental temporary control, not the full WebView
+manual panel, and does not establish complete parity of module configuration.
+Defender was disabled on the CI runner.
