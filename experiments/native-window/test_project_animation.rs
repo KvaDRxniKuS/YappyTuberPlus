@@ -15,6 +15,7 @@ unsafe extern "C" {
     fn test_rust_push_inspector_history(redo:i32,shift:i32)->i32;
     fn test_rust_push_inspector_clipboard(paste:i32)->i32;
     fn test_rust_panel_spans()->i32;
+    fn test_copy_dialog(path:*const i8);fn test_copy_last_failed()->i32;fn test_copy_notice_count()->i32;
 }
 #[test]
 fn application_editor_publication_handles_success_and_gpu_commit_failure(){
@@ -480,15 +481,18 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     if let Some(old)=old{std::env::set_var("NATIVE_INSPECTOR_EXPERIMENT",old)}else{std::env::remove_var("NATIVE_INSPECTOR_EXPERIMENT")};
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut object=raw["objects"][0].clone();object.as_object_mut().unwrap().remove("artMesh");object["base"]["x"]=0.into();object["script"]="y = time".into();object["baseBindings"]=serde_json::json!({});raw["objects"]=serde_json::json!([object]);raw["modules"]=serde_json::json!([{"type":"mouse","name":"cursor","enabled":true,"config":{}}]);raw["globals"]="global_move = 10 + time".into();
     let bytes=serde_json::to_vec(&raw).unwrap();let inspection=native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&inspection).unwrap());
+    let copy_root=std::env::temp_dir().join(format!("yappy-dispatch-copy-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));std::fs::create_dir(&copy_root).unwrap();let source_path=copy_root.join("source.yappy.json");std::fs::write(&source_path,&bytes).unwrap();
     let mut playback=ProjectPlayback::new(scene.clone(),inspection).unwrap();assert!(playback.preview_visibility().select_index(0));let frame=playback.prepare(0.,Default::default()).unwrap();
     PROJECT_REVISION.with(|r|r.set(71));PROJECT_STATIC.with(|s|*s.borrow_mut()=Some((71,scene)));PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
-    PROJECT_ANIMATION.with(|s|*s.borrow_mut()=Some(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone:None,trackers:vec![],mouse:None,twitch:None,diagnostic_sample:None,costs:Default::default(),project_revision:71,project_path:std::path::PathBuf::new(),host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,copy_origin:None,selection_history:None,published_gpu:None}));
+    PROJECT_ANIMATION.with(|s|*s.borrow_mut()=Some(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone:None,trackers:vec![],mouse:None,twitch:None,diagnostic_sample:None,costs:Default::default(),project_revision:71,project_path:source_path.clone(),host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,copy_origin:None,selection_history:None,published_gpu:None}));
     assert!(windows[0].view.draw().unwrap());
     let (panel,_)=project_list(&windows[0].view).unwrap();let full=project_panel_bounds(&windows[0].view);let viewport=inspector_surface_plan::viewport(full,panel,rect(0.,0.,800.,600.)).unwrap();
     let mouse=|kind|{let mut e=Event::default();e.window_id=id;e.kind=kind;e.x=(viewport.x+10.) as i32;e.y=(viewport.y+20.) as i32;e};
     assert!(dispatch(&mut windows,&mut workspace,id,&mouse(3)));assert!(dispatch(&mut windows,&mut workspace,id,&mouse(5)));
     assert!(windows[0].view.inspector.borrow().as_ref().unwrap().active());assert!(windows[0].view.draw().unwrap());
     let key=|kind,text:&str|{let mut e=Event::default();e.window_id=id;e.kind=kind;e.text[..text.len()].copy_from_slice(text.as_bytes());e};
+    let target=copy_root.join("new-copy");let target_text=std::ffi::CString::new(target.to_str().unwrap()).unwrap();unsafe{test_copy_dialog(target_text.as_ptr())};std::env::set_var("NATIVE_INSPECTOR_EXPERIMENT","1");
+    assert!(dispatch(&mut windows,&mut workspace,id,&key(36,"")));assert_eq!(unsafe{test_copy_last_failed()},1);assert!(!target.exists());
     assert!(dispatch(&mut windows,&mut workspace,id,&key(29,"")));assert!(dispatch(&mut windows,&mut workspace,id,&key(10,"123")));
     assert!(dispatch(&mut windows,&mut workspace,id,&key(32,"")));assert!(dispatch(&mut windows,&mut workspace,id,&key(33,"")));
     // SDL shortcut translation, clipboard round trip, and replacement of the
@@ -507,6 +511,11 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     assert!(!windows[0].view.inspector.borrow().as_ref().unwrap().active());
     PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],9123.));
     assert_eq!(raw["objects"][0]["base"]["x"],0);assert_eq!(unsafe{test_rust_commit_count()},1);assert!(windows[0].view.draw().unwrap());
+    // Whole event route with mocked dialog and SDL dummy/fake GPU: the real
+    // save dialog and actual GUI still require a manual Windows test.
+    assert!(dispatch(&mut windows,&mut workspace,id,&key(36,"")));assert_eq!(unsafe{test_copy_last_failed()},0);assert!(unsafe{test_copy_notice_count()}>=3);
+    let copied:serde_json::Value=serde_json::from_slice(&std::fs::read(target.join("copy.yappy.json")).unwrap()).unwrap();assert_eq!(copied["objects"][0]["base"]["x"],9123.);assert_eq!(std::fs::read(&source_path).unwrap(),bytes);
+    assert!(dispatch(&mut windows,&mut workspace,id,&key(36,"")));assert_eq!(unsafe{test_copy_last_failed()},1);assert_eq!(std::fs::read(&source_path).unwrap(),bytes);
     // Translate real SDL Ctrl+Z, then exercise project redo and the guard
     // preventing global undo while a text edit is active.
     assert_eq!(unsafe{test_rust_push_inspector_history(0,0)},1);
@@ -539,5 +548,7 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().editor_draft.as_ref().unwrap().raw()["objects"][0]["baseBindings"]["x"],"global_move"));assert_eq!(unsafe{test_rust_commit_count()},4);
     assert!(dispatch(&mut windows,&mut workspace,id,&key(32,"")));PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],9123.));
     assert!(dispatch(&mut windows,&mut workspace,id,&key(33,"")));PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().editor_draft.as_ref().unwrap().raw()["objects"][0]["baseBindings"]["x"],"global_move"));assert_eq!(unsafe{test_rust_commit_count()},6);
-    unsafe{host_forget_project_gpu()};PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);PROJECT_STATIC.with(|s|*s.borrow_mut()=None);PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);
+    let bound_target=copy_root.join("bound-copy");let bound_text=std::ffi::CString::new(bound_target.to_str().unwrap()).unwrap();unsafe{test_copy_dialog(bound_text.as_ptr())};assert!(dispatch(&mut windows,&mut workspace,id,&key(36,"")));assert_eq!(unsafe{test_copy_last_failed()},0);
+    let bound_copy:serde_json::Value=serde_json::from_slice(&std::fs::read(bound_target.join("copy.yappy.json")).unwrap()).unwrap();assert_eq!(bound_copy["objects"][0]["baseBindings"]["x"],"global_move");assert_eq!(std::fs::read(&source_path).unwrap(),bytes);
+    unsafe{host_forget_project_gpu();test_copy_dialog(std::ptr::null())};PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);PROJECT_STATIC.with(|s|*s.borrow_mut()=None);PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);std::env::remove_var("NATIVE_INSPECTOR_EXPERIMENT");assert_eq!(std::fs::read(&source_path).unwrap(),bytes);std::fs::remove_dir_all(copy_root).unwrap();
 }

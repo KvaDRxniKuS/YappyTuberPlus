@@ -54,9 +54,19 @@ int host_choose_project(char *out,int cap) {
     (void)cap;return -1;
 #endif
 }
+#ifdef HOST_STAGE_RUST_TEST
+static int copy_test_mode,copy_test_last_failed,copy_test_notices;
+static char copy_test_path[32768];
+void test_copy_dialog(const char *path){copy_test_mode=path!=NULL;copy_test_notices=0;copy_test_last_failed=-1;if(path)SDL_strlcpy(copy_test_path,path,sizeof(copy_test_path));}
+int test_copy_last_failed(void){return copy_test_last_failed;}
+int test_copy_notice_count(void){return copy_test_notices;}
+#endif
 /* Choose a name for a NEW copy directory; no file is opened or created here. */
 int host_choose_copy_directory(char *out,int cap) {
     if(!out || cap<=0 || !selected)return -1;
+#ifdef HOST_STAGE_RUST_TEST
+    if(copy_test_mode){if(SDL_strlen(copy_test_path)>=(size_t)cap)return -1;SDL_strlcpy(out,copy_test_path,(size_t)cap);return 1;}
+#endif
 #ifdef _WIN32
     WCHAR path[32768]=L"Yappy-copy";SDL_SysWMinfo info;SDL_VERSION(&info.version);
     if(!SDL_GetWindowWMInfo(selected->window,&info) || info.subsystem!=SDL_SYSWM_WINDOWS)return -1;
@@ -71,6 +81,9 @@ int host_choose_copy_directory(char *out,int cap) {
 #endif
 }
 void host_copy_notice(int failed,const char *message) {
+#ifdef HOST_STAGE_RUST_TEST
+    if(copy_test_mode){copy_test_last_failed=failed;copy_test_notices++;return;}
+#endif
     if(selected && message)SDL_ShowSimpleMessageBox(failed?SDL_MESSAGEBOX_ERROR:SDL_MESSAGEBOX_INFORMATION,
         failed?"Копия не создана":"Экспериментальная копия",message,selected->window);
 }
