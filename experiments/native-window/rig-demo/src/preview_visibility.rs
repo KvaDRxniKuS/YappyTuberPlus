@@ -159,11 +159,11 @@ impl PreviewVisibility {
     #[test] fn reorders_overrides_and_selection_by_id_and_rejects_layout_changes(){
         let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
         let mut a=p["objects"][0].clone();let mut b=p["objects"][1].clone();a.as_object_mut().unwrap().remove("artMesh");b.as_object_mut().unwrap().remove("artMesh");
-        a["base"]["layer"]=0.into();b["base"]["layer"]=1.into();p["objects"]=serde_json::json!([a,b]);
+        a["base"]["layer"]=0.into();b["base"]["layer"]=1.into();a["script"]="layer = 0".into();b["script"]="layer = 1".into();p["objects"]=serde_json::json!([a,b]);
         let inspect=|v:&serde_json::Value|crate::project_inspect::inspect_reader(serde_json::to_vec(v).unwrap().as_slice()).unwrap();let original=inspect(&p);
         let source=crate::static_project::from_inspection(&original).unwrap();let a_id=p["objects"][0]["id"].as_str().unwrap();let b_id=p["objects"][1]["id"].as_str().unwrap();
         let mut old=PreviewVisibility::new(&source,&original).unwrap();let ai=source.draw_ids.iter().position(|v|v==a_id).unwrap();let bi=source.draw_ids.iter().position(|v|v==b_id).unwrap();
-        assert!(old.select_index(ai));assert!(old.toggle_index(bi));let revision=old.rows_revision();let mut edited=p.clone();edited["objects"][0]["base"]["layer"]=2.into();let candidate=inspect(&edited);
+        assert!(old.select_index(ai));assert!(old.toggle_index(bi));let revision=old.rows_revision();let mut edited=p.clone();edited["objects"][0]["base"]["layer"]=2.into();edited["objects"][0]["script"]="layer = 2".into();let candidate=inspect(&edited);
         let mut target=crate::static_project::from_inspection(&candidate).unwrap();assert_ne!(source.draw_ids,target.draw_ids);
         let mapped=old.remap(&source,&target,&candidate).unwrap();let ai2=target.draw_ids.iter().position(|v|v==a_id).unwrap();let bi2=target.draw_ids.iter().position(|v|v==b_id).unwrap();
         assert_eq!(mapped.selected_index(),Some(ai2));assert_eq!(mapped.selected_id(&target),Some(a_id));assert!(!mapped.item(ai2).unwrap().1);assert!(mapped.item(bi2).unwrap().1);assert_eq!(mapped.rows_revision(),revision.wrapping_add(1));
@@ -199,12 +199,12 @@ impl PreviewVisibility {
     #[test] fn remap_retains_collapsed_group_and_non_drawable_selection(){
         let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
         let mut a=p["objects"][0].clone();let mut b=p["objects"][1].clone();a.as_object_mut().unwrap().remove("artMesh");b.as_object_mut().unwrap().remove("artMesh");
-        a["parentId"]="group".into();a["base"]["layer"]=0.into();b["base"]["layer"]=1.into();
+        a["parentId"]="group".into();a["base"]["layer"]=0.into();b["base"]["layer"]=1.into();a["script"]="layer = 0".into();b["script"]="layer = 1".into();
         let mut group=a.clone();group["id"]="group".into();group["kind"]="group".into();group["parentId"]=serde_json::Value::Null;group["image"]=serde_json::Value::Null;
         p["objects"]=serde_json::json!([group,a,b]);let inspect=|v:&serde_json::Value|crate::project_inspect::inspect_reader(serde_json::to_vec(v).unwrap().as_slice()).unwrap();
         let original=inspect(&p);let source=crate::static_project::from_inspection(&original).unwrap();let mut old=PreviewVisibility::new(&source,&original).unwrap();
         assert!(old.has_tree());assert!(old.select_row(0));assert_eq!(old.selected_id(&source),Some("group"));assert!(old.expand_row(0));assert_eq!(old.row_count(),2);assert_eq!(old.row_item(0).unwrap().4,'>');
-        let mut changed=p.clone();changed["objects"][1]["base"]["layer"]=2.into();let next_inspection=inspect(&changed);let target=crate::static_project::from_inspection(&next_inspection).unwrap();assert_ne!(source.draw_ids,target.draw_ids);
+        let mut changed=p.clone();changed["objects"][1]["base"]["layer"]=2.into();changed["objects"][1]["script"]="layer = 2".into();let next_inspection=inspect(&changed);let target=crate::static_project::from_inspection(&next_inspection).unwrap();assert_ne!(source.draw_ids,target.draw_ids);
         let mut mapped=old.remap(&source,&target,&next_inspection).unwrap();assert_eq!(mapped.selected_id(&target),Some("group"));assert_eq!(mapped.selected_index(),None);assert_eq!(mapped.row_count(),2);assert_eq!(mapped.row_item(0).unwrap().4,'>');
         assert!(mapped.expand_row(0));assert_eq!(mapped.row_count(),3);assert_eq!(mapped.selected_id(&target),Some("group"));assert_eq!(old.row_count(),2);assert_eq!(old.row_item(0).unwrap().4,'>');
     }
