@@ -19,6 +19,16 @@ unsafe extern "C" {
     fn test_discard_choice(choice:i32);fn test_discard_count()->i32;
     fn test_rust_queue_duplicate_close()->i32;fn test_rust_close_queue_filtered()->i32;
 }
+
+#[test]
+fn copy_failures_report_source_changes_and_unfinished_output(){
+    use native_window_rig_demo::{draft_copy_session::CopyError,draft_copy_create::{Failure,Reason},draft_sidecar_snapshot::SnapshotError,draft_asset_inventory::BundleError};
+    let error=CopyError::Write(Failure{reason:Reason::Snapshot(SnapshotError::Bundle(BundleError::MissingReferences)),created_directory:true});
+    let text=copy_error_text(error);assert!(text.contains("Не найдены некоторые ресурсы"));assert!(text.contains("не удалена автоматически"));
+    let error=CopyError::Write(Failure{reason:Reason::SourceChanged,created_directory:true});assert!(copy_error_text(error).contains("изменились во время записи"));
+    let error=CopyError::Write(Failure{reason:Reason::Verification,created_directory:true});assert!(copy_error_text(error).contains("не прошли повторную проверку"));
+    let error=CopyError::Write(Failure{reason:Reason::Destination(std::io::ErrorKind::AlreadyExists),created_directory:false});assert!(copy_error_text(error).contains("папка уже существует"));
+}
 #[test]
 fn application_editor_publication_handles_success_and_gpu_commit_failure(){
     assert_eq!(unsafe{test_rust_host_start()},1);

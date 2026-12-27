@@ -151,17 +151,35 @@ struct ProjectAnimation {playback:native_window_rig_demo::project_playback::Proj
     published_gpu:Option<native_window_rig_demo::draft_gpu_payload::GpuPayload>,
 }
 #[cfg(surface)]
+fn snapshot_error_text(reason:native_window_rig_demo::draft_sidecar_snapshot::SnapshotError)->String {
+    use native_window_rig_demo::{draft_sidecar_snapshot::SnapshotError as S,draft_asset_inventory::BundleError as B};
+    match reason {
+        S::Bundle(B::MissingReferences)=>"Не найдены некоторые ресурсы открытого проекта. Возможно, удалена или изменена его папка .assets. Восстановите исходную папку ресурсов из корзины или резервной копии и повторите. Не закрывайте редактор, пока изменения не сохранены.".into(),
+        S::Io(std::io::ErrorKind::NotFound)=>"Не найден файл открытого проекта или его ресурсы. Если они удалены, восстановите их на прежнее место из корзины или резервной копии и повторите. Не закрывайте редактор, пока изменения не сохранены.".into(),
+        S::SourceChanged|S::ChangedDuringRead=>"Открытый проект или его ресурсы изменились на диске во время проверки. Копия не опубликована; проверьте исходные файлы и сохраните изменения другим способом.".into(),
+        other=>format!("Исходный проект или ресурсы недоступны, изменились либо не поддерживаются: {other:?}"),
+    }
+}
+#[cfg(surface)]
 fn copy_error_text(error:native_window_rig_demo::draft_copy_session::CopyError)->String{
-    use native_window_rig_demo::draft_copy_session::CopyError;
+    use native_window_rig_demo::{draft_copy_session::CopyError,draft_copy_create::{Failure,Reason}};
     match error {
         CopyError::Preflight(detail)=>format!("Проверка формата копии не пройдена.\n\n{detail}"),
         CopyError::InvalidRevision|CopyError::StaleView=>"Черновик изменился. Повторите создание копии.".into(),
         CopyError::Path(kind)=>format!("Не удалось проверить папку ресурсов: {kind:?}"),
-        CopyError::Snapshot(native_window_rig_demo::draft_sidecar_snapshot::SnapshotError::Bundle(native_window_rig_demo::draft_asset_inventory::BundleError::MissingReferences))=>"Не найдены некоторые ресурсы открытого проекта. Возможно, удалена или изменена его папка .assets. Восстановите исходную папку ресурсов из корзины или резервной копии и повторите. Не закрывайте редактор, пока изменения не сохранены.".into(),
-        CopyError::Snapshot(native_window_rig_demo::draft_sidecar_snapshot::SnapshotError::Io(std::io::ErrorKind::NotFound))=>"Не найден файл открытого проекта или его ресурсы. Если они удалены, восстановите их на прежнее место из корзины или резервной копии и повторите. Не закрывайте редактор, пока изменения не сохранены.".into(),
-        CopyError::Snapshot(reason)=>format!("Исходный проект или ресурсы недоступны, изменились либо не поддерживаются: {reason:?}"),
-        CopyError::Write(native_window_rig_demo::draft_copy_create::Failure{reason:native_window_rig_demo::draft_copy_create::Reason::Destination(std::io::ErrorKind::AlreadyExists),created_directory:false})=>"Выбранная папка уже существует. Создание копии требует НОВУЮ папку, даже если файл предыдущей копии удалён: в папке могли остаться ресурсы. Выберите другое имя папки. Существующие файлы не перезаписаны.".into(),
-        CopyError::Write(failure)=>format!("Не удалось создать копию: {:?}. {}",failure.reason,if failure.created_directory {"Новая папка может содержать незавершённые файлы; исходный проект не перезаписан."} else {"Новая папка не создана; исходный проект не перезаписан."}),
+        CopyError::Snapshot(reason)=>snapshot_error_text(reason),
+        CopyError::Write(Failure{reason:Reason::Destination(std::io::ErrorKind::AlreadyExists),created_directory:false})=>"Выбранная папка уже существует. Создание копии требует НОВУЮ папку, даже если файл предыдущей копии удалён: в папке могли остаться ресурсы. Выберите другое имя папки. Существующие файлы не перезаписаны.".into(),
+        CopyError::Write(failure)=>{
+            let detail=match failure.reason {
+                Reason::Snapshot(reason)=>snapshot_error_text(reason),
+                Reason::SourceChanged=>"Открытый проект или ресурсы изменились во время записи. Копия не опубликована.".into(),
+                Reason::Verification=>"Записанные файлы не прошли повторную проверку. Копия не опубликована.".into(),
+                Reason::Publish(kind)=>format!("Не удалось опубликовать файл копии ({kind:?}). Для публикации нужна поддержка жёстких ссылок и свободное имя файла."),
+                Reason::Destination(kind)=>format!("Не удалось создать папку или временный файл ({kind:?})."),
+                Reason::Write(kind)=>format!("Не удалось записать или сбросить данные на диск ({kind:?})."),
+            };
+            format!("{detail}\n\n{}",if failure.created_directory {"Новая папка может содержать незавершённые файлы; она не удалена автоматически."} else {"Новая папка не создана."})
+        },
     }
 }
 #[cfg(surface)]
@@ -1395,7 +1413,15 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         let result=PROJECT_ANIMATION.with(|slot|{
             let slot=slot.borrow();let a=slot.as_ref().ok_or_else(||"Проект больше не открыт".to_owned())?;
             let draft=a.editor_draft.as_ref().ok_or_else(||"Черновик больше недоступен".to_owned())?;
-            plan.create(a.playback.inspection(),draft,a.project_revision,&path).map_err(copy_error_text)
+            plan.create(a.playback.inspection(),draft,a.project_revision,&path).map_err(|error|{
+                use native_window_rig_demo::{draft_copy_session::CopyError,draft_copy_create::Reason};
+                let source_issue=matches!(&error,CopyError::Snapshot(_)|CopyError::Path(_)|CopyError::Write(native_window_rig_demo::draft_copy_create::Failure{reason:Reason::Snapshot(_)|Reason::SourceChanged,..}));
+                let created=matches!(&error,CopyError::Write(native_window_rig_demo::draft_copy_create::Failure{created_directory:true,..}));
+                let mut message=copy_error_text(error);
+                if source_issue {message.push_str(&format!("\n\nОткрытый проект (источник ресурсов):\n{}",a.project_path.display()));}
+                if created {message.push_str(&format!("\n\nНезавершённая папка:\n{}",path.display()));}
+                message
+            })
         });
         match result {
             Ok(copy)=>{let extra=if copy.leftover_staging().is_some(){"\nВ папке остался .partial — это ссылка на тот же файл копии, не редактируйте его."}else{""};let next=if native {"Откройте копию повторно в экспериментальном инспекторе. Прежний WebView её не откроет."}else{"Откройте копию в прежнем приложении для проверки."};copy_notice(false,&format!("Копия создана:\n{}\n\nИсходный проект не перезаписан. {next}{extra}",copy.path().display()));},
