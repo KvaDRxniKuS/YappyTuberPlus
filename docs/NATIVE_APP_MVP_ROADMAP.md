@@ -1770,3 +1770,25 @@ directory. Interrupted operations can leave staged files; cleanup and path-race
 hardening are incomplete, directory metadata durability is not guaranteed, and
 full WebView interoperability is not established. GUI/GPU and the user's own
 project were not tested. Defender was disabled on the runner.
+
+### Experimental inspector: create a compatible copy
+
+Windows CI 52035051795 passed the optional inspector copy shortcut, including
+SDL key translation, actual inspector publication and full event dispatch with
+a **mocked** dialog and fake GPU. `Ctrl+Shift+S` rejects an active text edit,
+prepares a plan against the initially opened project and current draft, then
+asks for the name of a **new directory**. It creates `copy.yappy.json` there,
+with `copy.assets` when needed; it never intentionally overwrites the original
+or an existing destination. The source is checked again after the dialog and
+before publication. Undo/redo or changed source invalidates the plan. Existing
+inspector draft/history remains in memory; making a copy does not mark it saved.
+
+This is an experimental compatible-copy operation, not general Save As. Native
+formula expressions and object-local sources not supported by WebView are
+rejected rather than silently lost. The index must be complete, extra sidecar
+entries are rejected, hard-link support is required, and interrupted writes
+may leave a new directory with `.partial` files. Path-race hardening, filesystem
+metadata durability and full WebView round-trip compatibility remain unproven.
+No actual Windows save dialog, GUI, hardware GPU or user's project was tested
+in CI. Defender/real-time protection was disabled on the runner. Manual testing
+should use a disposable duplicate, and must verify both original and copy.
