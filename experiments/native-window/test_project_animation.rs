@@ -610,7 +610,7 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     assert!(dispatch(&mut windows,&mut workspace,id,&key(45,"")));assert!(!windows[0].view.manual_panel);assert!(windows[0].view.draw().unwrap());
 
     // Reserved user keys must not trigger any native manual-control command.
-    for which in [3,4] {assert_ne!(unsafe{host_select(id)},0);assert_eq!(unsafe{test_rust_push_manual_key(which,0,0,0)},1);let mut found=false;for _ in 0..100 {let mut event=Event::default();if unsafe{host_event(&mut event,100)}!=0 && event.window_id==id && event.kind==0 {assert!(dispatch(&mut windows,&mut workspace,id,&event));found=true;break;}}assert!(found);assert!(manual_status().unwrap().contains("toggle = 1"));}
+    for which in [3,4] {assert_ne!(unsafe{host_select(id)},0);assert_eq!(unsafe{test_rust_push_manual_key(which,0,0,0)},1);let mut found=false;for _ in 0..100 {let mut event=Event::default();if unsafe{host_event(&mut event,100)}!=0 && event.window_id==id && event.kind==0 {assert!(dispatch(&mut windows,&mut workspace,id,&event));found=true;break;}}assert!(found);assert!(manual_status().unwrap().contains("toggle = 0"));}
     PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],9123.));assert_eq!(unsafe{test_rust_commit_count()},1);
     // Whole event route with mocked dialog and SDL dummy/fake GPU: the real
     // save dialog and actual GUI still require a manual Windows test.
