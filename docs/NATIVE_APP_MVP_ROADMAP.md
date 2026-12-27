@@ -1751,3 +1751,22 @@ these are detected by the second read. These checks are still best-effort, not
 race-free or durable, and the snapshot routines are not wired to Save or UI.
 No source project is written; no real GUI/GPU, user project, atomic copy, or
 Defender scan (disabled on CI) was tested. Save/Save As remains unavailable.
+
+### Prototype copy writer (not connected to UI)
+
+Windows CI 52030524241, 52031202919, 52031744835, 52032419730 and 52033201735
+cover an experimental writer and coordinator on synthetic projects. It requires
+an exclusively new output directory, stages JSON as `.partial`, writes every
+indexed resource including unused entries, rechecks the original/draft and
+sidecar, and publishes the final JSON using a no-replace hard link. Existing
+projects are not intentionally overwritten. A real PNG sidecar was reopened
+through the native reader with identical decoded pixels. Tests cover stale
+history, changed sources, collisions and simulated partial writes.
+
+This is not a released Save As feature and is not connected to the inspector or
+manager. Only legacy-compatible bindings pass; native formulas are rejected.
+A filesystem without hard-link support fails safely and may leave a partial new
+directory. Interrupted operations can leave staged files; cleanup and path-race
+hardening are incomplete, directory metadata durability is not guaranteed, and
+full WebView interoperability is not established. GUI/GPU and the user's own
+project were not tested. Defender was disabled on the runner.
