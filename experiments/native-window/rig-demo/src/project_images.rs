@@ -1,5 +1,5 @@
-//! Read-only decoding of embedded and sidecar PNG resources for the native preview.
-//! This is not general project playback or support for other image formats.
+//! Read-only decoding of bounded, static embedded and sidecar sprite images.
+//! Animated media and color-managed image parity are not implemented.
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use std::{collections::{HashMap,HashSet},io::{Cursor,Read},path::{Path,PathBuf},rc::Rc};
 use crate::project_inspect::Inspection;
@@ -15,10 +15,32 @@ pub struct ProjectImages {pub images:Vec<Option<Rc<Image>>>,pub unique:usize,pub
 #[derive(Debug,PartialEq,Eq)]
 pub struct ImageError {pub object:usize,pub reason:&'static str}
 fn decode(source:&str)->Result<Image,&'static str> {
-    let encoded=source.strip_prefix("data:image/png;base64,").ok_or("only embedded PNG images are supported")?;
+    let (header,encoded)=source.split_once(',').ok_or("invalid image data URL")?;
+    let mime=match header {"data:image/png;base64"=>"image/png","data:image/jpeg;base64"=>"image/jpeg","data:image/webp;base64"=>"image/webp",_=>return Err("unsupported embedded image type")};
     if encoded.len()>MAX_ENCODED{return Err("encoded image exceeds preview memory budget");}
     let bytes=STANDARD.decode(encoded).map_err(|_|"invalid base64 image")?;
-    decode_png(bytes)
+    decode_by_mime(mime,bytes)
+}
+fn decode_by_mime(mime:&str,bytes:Vec<u8>)->Result<Image,&'static str>{
+    use image::{ImageDecoder,DynamicImage};
+    fn pixels<D:ImageDecoder>(mut decoder:D)->Result<Image,&'static str>{
+        let (width,height)=decoder.dimensions();
+        if width==0||height==0||width>MAX_DIMENSION||height>MAX_DIMENSION{return Err("image dimensions exceed preview memory budget");}
+        let len=(width as usize).checked_mul(height as usize).and_then(|n|n.checked_mul(4)).filter(|&n|n<=MAX_IMAGE_BYTES).ok_or("image exceeds preview memory budget")?;
+        let mut limits=image::Limits::default();limits.max_image_width=Some(MAX_DIMENSION);limits.max_image_height=Some(MAX_DIMENSION);limits.max_alloc=Some(MAX_IMAGE_BYTES as u64);
+        decoder.set_limits(limits).map_err(|_|"image exceeds preview memory budget")?;
+        let orientation=decoder.orientation().map_err(|_|"invalid image metadata")?;
+        let mut image=DynamicImage::from_decoder(decoder).map_err(|_|"invalid image pixels")?;
+        image.apply_orientation(orientation);
+        let rgba=image.into_rgba8();let (width,height)=rgba.dimensions();let rgba=rgba.into_raw();
+        if rgba.len()!=len{return Err("invalid image pixel data");}Ok(Image{width,height,rgba})
+    }
+    match mime {
+        "image/png"=>decode_png(bytes),
+        "image/jpeg"=>pixels(image::codecs::jpeg::JpegDecoder::new(Cursor::new(bytes)).map_err(|_|"invalid JPEG image")?),
+        "image/webp"=>{let decoder=image::codecs::webp::WebPDecoder::new(Cursor::new(bytes)).map_err(|_|"invalid WebP image")?;if decoder.has_animation(){return Err("animated WebP is not supported");}pixels(decoder)},
+        _=>Err("unsupported image type")
+    }
 }
 fn decode_png(bytes:Vec<u8>)->Result<Image,&'static str>{
     let mut decoder=png::Decoder::new_with_limits(Cursor::new(bytes),png::Limits{bytes:MAX_IMAGE_BYTES});
@@ -79,10 +101,10 @@ impl Sidecar {
     }
     fn image(&self,id:&str)->Result<Image,&'static str>{
         let e=self.entries.get(id).ok_or("ресурс отсутствует в index.json")?;
-        if e.mime!="image/png" {return Err("пока поддерживаются только PNG изображения");}
-        if e.size>MAX_ENCODED as u64{return Err("файл PNG превышает бюджет памяти");}
+        if !matches!(e.mime.as_str(),"image/png"|"image/jpeg"|"image/webp") {return Err("неподдерживаемый тип изображения");}
+        if e.size>MAX_ENCODED as u64{return Err("файл изображения превышает бюджет памяти");}
         ordinary(&self.dir,true)?;let bytes=read_file(&self.dir.join(&e.file),MAX_ENCODED)?;
-        if bytes.len() as u64!=e.size{return Err("размер файла ресурса не совпадает с index.json");}decode_png(bytes)
+        if bytes.len() as u64!=e.size{return Err("размер файла ресурса не совпадает с index.json");}decode_by_mime(&e.mime,bytes)
     }
 }
 /// No partial result on failure. The caller retains ownership of the source file.
@@ -109,6 +131,27 @@ pub fn project_pngs(inspection:&Inspection,project:Option<&Path>)->Result<Projec
 
 #[cfg(test)] mod tests {
     use super::*;
+    #[test] fn static_jpeg_and_webp_embedded_decode_orientation_alpha_and_cache(){
+        let jpeg=include_bytes!("../tests/fixtures/scene-basic.jpg");let oriented=include_bytes!("../tests/fixtures/scene-oriented.jpg");let webp=include_bytes!("../tests/fixtures/scene-static.webp");
+        let url=|mime:&str,bytes:&[u8]|format!("data:{mime};base64,{}",STANDARD.encode(bytes));
+        let jp=url("image/jpeg",jpeg);let rotated=url("image/jpeg",oriented);let wp=url("image/webp",webp);
+        let raw=serde_json::json!({"objects":[{"image":jp},{"image":rotated},{"image":wp},{"image":wp}]});let source=serde_json::to_vec(&raw).unwrap();let inspection=crate::project_inspect::inspect_reader(source.as_slice()).unwrap();let images=embedded_pngs(&inspection).unwrap();
+        assert_eq!(images.unique,3);assert_eq!((images.images[0].as_ref().unwrap().width,images.images[0].as_ref().unwrap().height),(3,2));assert_eq!((images.images[1].as_ref().unwrap().width,images.images[1].as_ref().unwrap().height),(2,3));
+        let im=images.images[2].as_ref().unwrap();assert_eq!((im.width,im.height),(2,2));assert_eq!(&im.rgba[0..8],&[255,0,0,255,0,255,0,128]);assert_eq!(im.rgba[11],0);assert!(Rc::ptr_eq(im,images.images[3].as_ref().unwrap()));assert_eq!(inspection.raw(),&raw);
+    }
+    #[test] fn malformed_wrong_type_and_animated_webp_fail_closed(){
+        let animated=include_bytes!("../tests/fixtures/scene-animated.webp");let webp=include_bytes!("../tests/fixtures/scene-static.webp");
+        assert_eq!(decode_by_mime("image/webp",animated.to_vec()).unwrap_err(),"animated WebP is not supported");assert_eq!(decode_by_mime("image/jpeg",webp.to_vec()).unwrap_err(),"invalid JPEG image");assert_eq!(decode_by_mime("image/webp",vec![0,1,2]).unwrap_err(),"invalid WebP image");assert_eq!(decode_by_mime("image/gif",vec![]).unwrap_err(),"unsupported image type");
+        assert_eq!(decode("data:image/gif;base64,AAAA").unwrap_err(),"unsupported embedded image type");assert_eq!(decode("data:image/webp;base64,!!").unwrap_err(),"invalid base64 image");
+    }
+    #[test] fn static_jpeg_and_webp_sidecar_decode_without_modifying_source(){
+        use std::sync::atomic::{AtomicU64,Ordering};static NEXT:AtomicU64=AtomicU64::new(0);
+        let root=std::env::temp_dir().join(format!("yappy-static-images-{}-{}",std::process::id(),NEXT.fetch_add(1,Ordering::Relaxed)));std::fs::create_dir(&root).unwrap();let path=root.join("model.yappy.json");let dir=root.join("model.assets");std::fs::create_dir(&dir).unwrap();
+        let jpeg=include_bytes!("../tests/fixtures/scene-basic.jpg");let webp=include_bytes!("../tests/fixtures/scene-static.webp");std::fs::write(dir.join("photo.jpg"),jpeg).unwrap();std::fs::write(dir.join("sprite.webp"),webp).unwrap();
+        let index=serde_json::json!({"version":1,"assets":[{"id":"jpg","file":"photo.jpg","mime":"image/jpeg","size":jpeg.len()},{"id":"webp","file":"sprite.webp","mime":"image/webp","size":webp.len()}]});let index_bytes=serde_json::to_vec(&index).unwrap();std::fs::write(dir.join("index.json"),&index_bytes).unwrap();
+        let raw=serde_json::json!({"objects":[{"image":"asset:jpg"},{"image":"asset:webp"},{"image":"asset:webp"}]});let bytes=serde_json::to_vec(&raw).unwrap();std::fs::write(&path,&bytes).unwrap();let inspection=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let result=project_pngs(&inspection,Some(&path)).unwrap();assert_eq!(result.unique,2);assert_eq!(result.images[0].as_ref().unwrap().width,3);assert_eq!(result.images[1].as_ref().unwrap().rgba[7],128);assert_eq!(std::fs::read(&path).unwrap(),bytes);assert_eq!(std::fs::read(dir.join("index.json")).unwrap(),index_bytes);assert_eq!(std::fs::read(dir.join("photo.jpg")).unwrap(),jpeg);
+        let mut bad=index.clone();bad["assets"][1]["mime"]="image/jpeg".into();std::fs::write(dir.join("index.json"),serde_json::to_vec(&bad).unwrap()).unwrap();assert_eq!(project_pngs(&inspection,Some(&path)).unwrap_err().reason,"invalid JPEG image");std::fs::remove_dir_all(root).unwrap();
+    }
     #[test] fn fixture_pngs_decode_to_original_straight_rgba() {
         let input=include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json");
         let inspection=crate::project_inspect::inspect_reader(&input[..]).unwrap();let result=embedded_pngs(&inspection).unwrap();
