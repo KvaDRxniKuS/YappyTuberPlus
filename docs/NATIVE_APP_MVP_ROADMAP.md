@@ -1733,3 +1733,21 @@ the real WebView normalizer would silently load these as one. CI checks that
 behavior against the actual TypeScript implementation. Saving is still disabled;
 these tests do not establish full format interoperability, verify the user's
 project, exercise real GUI/GPU, or scan the build with Defender (disabled).
+
+### WebView loader comparison and embedded-only preparation
+
+Windows CI 52027520600 compares eight synthetic candidate cases with the actual
+WebView `normalizePreset` loader, and runs those same cases through the native
+copy preflight. Numeric edits, multiple legacy sources and literal layers are
+covered; native formulas, unknown future project formats, missing canvas and
+bound zero scales fail closed. CI also checks the actual readable format list
+against the native guard. This compares the edited base/binding/script fields,
+not every normalized project field or a complete old-editor save/reopen cycle.
+
+CI 52028120388 adds read-only preparation for entirely embedded projects that
+have no `asset:` strings and no sidecar directory. CI 52028710639 simulates
+changes during sidecar reads, including same-size asset changes and extra files;
+these are detected by the second read. These checks are still best-effort, not
+race-free or durable, and the snapshot routines are not wired to Save or UI.
+No source project is written; no real GUI/GPU, user project, atomic copy, or
+Defender scan (disabled on CI) was tested. Save/Save As remains unavailable.
