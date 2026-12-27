@@ -1911,3 +1911,27 @@ animation with Page Up/Down and that the name/value appears in the title; the
 other modes, disabled outputs, keyboard guards, and persistence were not
 manually confirmed. Windows CI used synthetic SDL/fake GPU, not a real GUI or
 Defender.
+
+### Experimental nonmodal manual-input panel
+
+In the opt-in inspector, Ctrl+M switches the current window's left panel between
+objects/inspector and live manual inputs. This does not pause playback. Each
+selectable module has a row with current value (and enum state name), selection,
+minus/plus and R (restore initial runtime value). Number buttons use the module's
+step, flags use endpoints, and enums use adjacent states. The wheel scrolls the
+list; each window has its own panel visibility and scroll, while playback values
+and selection are shared. Existing keyboard controls and F8 diagnostics remain
+available. F3/F4 are not assigned to this interface. Modules with disabled
+outputs, ambiguous names or invalid numeric step remain unavailable as described
+in F8. This does not edit a project's manual-module configuration or save live
+values.
+
+Panel actions require a matching press and release on the same row and button,
+current project revision and unchanged value, with running playback and no
+active text edit. Focus loss, resize, scrolling, project change, or leaving the
+button cancels a pending click. Small windows may need a wider left panel.
+Names and visible rows are bounded. CI 52145454937 passed geometry, scrolling,
+SDL shortcut, dummy-window rendering and synthetic pointer/keyboard tests for
+number/flag/enum, cancellation, stale value, reset and unchanged draft. Actual
+Windows GUI, DPI, hardware GPU, long real-world lists and user interaction are
+not yet verified; hosted Defender was disabled.
