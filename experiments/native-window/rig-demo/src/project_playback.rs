@@ -795,6 +795,14 @@ impl ProjectPlayback {
     let b=playback.prepare(10.,Default::default()).unwrap();assert!((b.points[0].x-a.points[0].x-10.).abs()<1e-5);assert_eq!(b.points[0].color[2],2.5);assert_eq!(b.masks.len(),1);
     assert_eq!(first.rgba[(10*100+5)*4+3],255);assert_eq!(b.masks[0].image.rgba[(10*100+5)*4+3],0);
  }
+ #[test] fn jpeg_and_webp_sprites_reach_real_scene_and_live_frames_without_rewriting_project(){
+    use base64::{engine::general_purpose::STANDARD,Engine as _};
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["id"]="jpeg_sprite".into();a["image"]=format!("data:image/jpeg;base64,{}",STANDARD.encode(include_bytes!("../tests/fixtures/scene-oriented.jpg"))).into();a["script"]="x = time".into();
+    let mut b=a.clone();b["id"]="webp_sprite".into();b["image"]=format!("data:image/webp;base64,{}",STANDARD.encode(include_bytes!("../tests/fixtures/scene-static.webp"))).into();b["script"]="".into();p["objects"]=serde_json::json!([a,b]);p["modules"]=serde_json::json!([]);
+    let bytes=serde_json::to_vec(&p).unwrap();let inspection=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&inspection).unwrap());
+    let index=scene.draw_ids.iter().position(|id|id=="jpeg_sprite").unwrap();let draw=scene.draws[index];let image=&scene.images[draw.image as usize];assert_eq!((image.width,image.height),(2,3));let webp=scene.draws[scene.draw_ids.iter().position(|id|id=="webp_sprite").unwrap()];assert_eq!(scene.images[webp.image as usize].rgba[7],128);
+    let mut live=ProjectPlayback::new(scene,inspection).unwrap();let first=live.prepare(0.,Default::default()).unwrap();let second=live.prepare(1.,Default::default()).unwrap();let i=draw.first as usize;assert!((second.points[i].x-first.points[i].x-1.).abs()<1e-5);assert_eq!(live.inspection().raw(),&p);
+ }
  #[test] fn initially_hidden_sprite_can_be_revealed_by_live_script_but_static_preview_stays_hidden(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["id"]="hidden".into();a["base"]["visible"]=0.into();a["script"]="visible = manual.value".into();
     let mut b=a.clone();b["id"]="disabled".into();b["enabled"]=false.into();p["objects"]=serde_json::json!([a,b]);p["modules"]=serde_json::json!([{"type":"manual","name":"manual","enabled":true,"config":{"mode":"flag"}}]);

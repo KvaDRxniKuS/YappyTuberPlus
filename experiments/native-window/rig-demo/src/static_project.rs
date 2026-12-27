@@ -96,7 +96,7 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
         let angle=num(base,"rotation")?.to_radians();let(skx,sky)=(num(base,"skewX")?.to_radians().tan(),num(base,"skewY")?.to_radians().tan());
         let (sx,sy)=(num(base,"sizeX")?,num(base,"sizeY")?);let (co,si)=(angle.cos(),angle.sin());
         let(a,b,c,d)=(co*sx-si*sy*sky,si*sx+co*sy*sky,co*sx*skx-si*sy,si*sx*skx+co*sy);
-        let(x,y)=(num(base,"x")?,num(base,"y")?);let(left,top)=(-num(pivot,"x")?*w,-num(pivot,"y")?*h);let alpha=if num(base,"visible")?==0. {0.}else{num(base,"opacity")?.clamp(0.,1.) as f32};
+        let(x,y)=(num(base,"x")?,num(base,"y")?);let(left,top)=(-num(pivot,"x")?*w,-num(pivot,"y")?*h);let opacity=num(base,"opacity")?.clamp(0.,1.) as f32;let alpha=if num(base,"visible")?==0. {0.}else{opacity};
         let image=images.images[i].as_ref().unwrap();let image_index=if let Some(j)=unique.iter().position(|im|Rc::ptr_eq(im,image)){j}else{unique.push(image.clone());unique.len()-1};
         let (mask_index,mode)=if let Some(mask)=o.get("mask").filter(|m|!m.is_null()) {
             if mask.get("kind").and_then(|v|v.as_str())!=Some("shape") {return Err(format!("object {i}: only shape masks supported"));}

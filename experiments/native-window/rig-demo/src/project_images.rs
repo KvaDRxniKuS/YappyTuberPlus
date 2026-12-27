@@ -137,6 +137,7 @@ pub fn project_pngs(inspection:&Inspection,project:Option<&Path>)->Result<Projec
         let jp=url("image/jpeg",jpeg);let rotated=url("image/jpeg",oriented);let wp=url("image/webp",webp);
         let raw=serde_json::json!({"objects":[{"image":jp},{"image":rotated},{"image":wp},{"image":wp}]});let source=serde_json::to_vec(&raw).unwrap();let inspection=crate::project_inspect::inspect_reader(source.as_slice()).unwrap();let images=embedded_pngs(&inspection).unwrap();
         assert_eq!(images.unique,3);assert_eq!((images.images[0].as_ref().unwrap().width,images.images[0].as_ref().unwrap().height),(3,2));assert_eq!((images.images[1].as_ref().unwrap().width,images.images[1].as_ref().unwrap().height),(2,3));
+        let source=images.images[0].as_ref().unwrap();let dest=images.images[1].as_ref().unwrap();for y in 0..2usize {for x in 0..3usize {let before=(y*3+x)*4;let after=(x*2+(1-y))*4;assert_eq!(&source.rgba[before..before+4],&dest.rgba[after..after+4]);}}
         let im=images.images[2].as_ref().unwrap();assert_eq!((im.width,im.height),(2,2));assert_eq!(&im.rgba[0..8],&[255,0,0,255,0,255,0,128]);assert_eq!(im.rgba[11],0);assert!(Rc::ptr_eq(im,images.images[3].as_ref().unwrap()));assert_eq!(inspection.raw(),&raw);
     }
     #[test] fn malformed_wrong_type_and_animated_webp_fail_closed(){
