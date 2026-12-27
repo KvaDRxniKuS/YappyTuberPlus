@@ -197,6 +197,7 @@ impl ProjectPlayback {
     pub fn mask_image(&self,index:u32)->Option<&crate::project_images::Image>{self.masks.image(index)}
     pub fn preview_visibility(&mut self)->&mut crate::preview_visibility::PreviewVisibility {self.invalidate_speculation();&mut self.visibility}
     pub fn manual_controls(&self)->Vec<crate::manual_input::ManualControl>{self.manual.controls()}
+    pub fn manual_diagnostics(&self)->Vec<String>{self.manual.diagnostic_lines()}
     pub fn set_manual(&mut self,name:&str,value:f64)->Result<(),String>{self.invalidate_speculation();self.manual.set(name,value)}
     pub fn vtube_endpoints(&self)->Vec<Endpoint>{self.vtube.iter().map(VtubeInput::endpoint).collect()}
     pub fn ingest_vtube(&mut self,index:usize,packet:&[u8],now:f64)->Result<(),String>{self.invalidate_speculation();self.vtube.get_mut(index).ok_or("VTube Studio: unknown input")?.ingest(packet,now)}

@@ -585,6 +585,7 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     assert!(dispatch(&mut windows,&mut workspace,id,&pump_manual(0,0,0,40)));assert!(manual_status().unwrap().contains("mode = 0 (idle)"));
     assert!(dispatch(&mut windows,&mut workspace,id,&pump_manual(1,0,0,41)));assert!(manual_status().unwrap().contains("mode = 1 (walk)"));
     assert!(dispatch(&mut windows,&mut workspace,id,&pump_manual(2,0,0,44)));assert!(manual_status().unwrap().contains("toggle = 1"));
+    let status=project_status();for expected in ["Ручные входы: доступны 3", "manual: число", "toggle: флаг", "mode: состояние 1: walk", "не сохраняются", "toggle = 1"] {assert!(status.contains(expected),"missing {expected}: {status}");}
     // Reserved user keys must not trigger any native manual-control command.
     for which in [3,4] {assert_ne!(unsafe{host_select(id)},0);assert_eq!(unsafe{test_rust_push_manual_key(which,0,0,0)},1);let mut found=false;for _ in 0..100 {let mut event=Event::default();if unsafe{host_event(&mut event,100)}!=0 && event.window_id==id && event.kind==0 {assert!(dispatch(&mut windows,&mut workspace,id,&event));found=true;break;}}assert!(found);assert!(manual_status().unwrap().contains("toggle = 1"));}
     PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],9123.));assert_eq!(unsafe{test_rust_commit_count()},1);

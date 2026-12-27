@@ -17,17 +17,17 @@ impl ManualControl {
         if !next.is_finite(){return if up{self.max}else{self.min};}next.clamp(self.min,self.max)
     }
 }
-pub struct ManualInputs {modules:Vec<Manual>,constants:BTreeMap<String,f64>}
+pub struct ManualInputs {modules:Vec<Manual>,constants:BTreeMap<String,f64>,disabled_modules:Vec<String>}
 fn number(v:Option<&Value>,default:f64)->f64 {v.and_then(|v|v.as_f64().or_else(||v.as_str().and_then(|s|s.parse().ok()))).filter(|v|v.is_finite()).unwrap_or(default)}
 fn ident(s:&str)->bool {let mut b=s.bytes();b.next().is_some_and(|c|c.is_ascii_lowercase()||c==b'_')&&b.all(|c|c.is_ascii_lowercase()||c.is_ascii_digit()||c==b'_')}
 impl ManualInputs {
  pub fn compile(raw:&Value)->Result<Self,String>{
-    let mut modules=Vec::new();let mut constants=BTreeMap::new();let mut names=HashSet::new();let empty=Vec::new();
+    let mut modules=Vec::new();let mut constants=BTreeMap::new();let mut names=HashSet::new();let mut disabled_modules=Vec::new();let empty=Vec::new();
     let all=raw.get("modules").and_then(Value::as_array).unwrap_or(&empty);let mut owners=BTreeMap::<&str,usize>::new();
     for m in all {if m.get("enabled").and_then(Value::as_bool)==Some(true){if let Some(name)=m.get("name").and_then(Value::as_str){*owners.entry(name).or_default()+=1;}}}
     for module in all{
         if module.get("type").and_then(Value::as_str)!=Some("manual"){continue;}
-        if !module.get("enabled").and_then(Value::as_bool).ok_or("manual: missing enabled flag")?{continue;}
+        if !module.get("enabled").and_then(Value::as_bool).ok_or("manual: missing enabled flag")?{disabled_modules.push(module.get("name").and_then(Value::as_str).unwrap_or("?").to_owned());continue;}
         let name=module.get("name").and_then(Value::as_str).filter(|s|ident(s)).ok_or("manual: invalid name")?.to_string();if !names.insert(name.clone()){return Err("manual: duplicate module name".into());}
         let config=module.get("config").filter(|v|v.is_object()).ok_or("manual: invalid config")?;
         let mode=match config.get("mode").and_then(Value::as_str){Some("flag")=>"flag",Some("enum")=>"enum",_=>"number"}.to_string();
@@ -42,7 +42,7 @@ impl ManualInputs {
         // Other enabled modules with the same name may overwrite these values.
         let ambiguous=owners.get(name.as_str()).copied()!=Some(1);
         modules.push(Manual{name,mode,states,value,disabled,min,max,step,ambiguous});
-    }Ok(Self{modules,constants})
+    }Ok(Self{modules,constants,disabled_modules})
  }
  /// Only controls with an unambiguous enabled output and a usable step are
  /// offered. Invalid metadata is not silently written back to the project.
@@ -50,6 +50,32 @@ impl ManualInputs {
     let output=!m.disabled.contains("value") || (m.mode=="enum" && m.states.iter().any(|s|!m.disabled.contains(s)));
     output && !m.ambiguous && (m.mode!="number" || (m.step.is_finite() && m.step>0.))
  }).map(|m|ManualControl{name:m.name.clone(),mode:m.mode.clone(),states:m.states.clone(),value:m.value,min:m.min,max:m.max,step:m.step}).collect()}
+ /// Bounded, read-only diagnostics for the temporary controls. Module names
+ /// originate in projects, so strip control characters and cap displayed text.
+ pub fn diagnostic_lines(&self)->Vec<String>{
+    fn safe(s:&str)->String {let mut t:String=s.chars().filter(|c|!c.is_control()).take(80).collect();if s.chars().count()>80{t.push_str("…");}t}
+    let mut lines=Vec::new();
+    let available=self.controls();
+    lines.push(format!("Ручные входы: доступны {}, включены {}, выключены {}",available.len(),self.modules.len(),self.disabled_modules.len()));
+    for m in self.modules.iter().take(32){
+        let reason=if m.ambiguous {Some("имя совпадает с другим включённым модулем")}
+        else if m.disabled.contains("value") && (m.mode!="enum" || m.states.iter().all(|s|m.disabled.contains(s))){Some("все выходы выключены")}
+        else if m.mode=="number" && m.step<=0. {Some("шаг должен быть больше нуля")}
+        else {None};
+        let name=safe(&m.name);
+        if let Some(reason)=reason {lines.push(format!("  {name}: недоступен — {reason}"));continue;}
+        let detail=match m.mode.as_str(){
+            "enum"=>{let index=m.value.round().clamp(0.,m.states.len().saturating_sub(1) as f64) as usize;format!("состояние {index}: {} (всего {})",safe(m.states.get(index).map(String::as_str).unwrap_or("?")),m.states.len())},
+            "flag"=>format!("флаг: {} (значения {} / {})",m.value,m.min,m.max),
+            _=>format!("число: {} (диапазон {}…{}, шаг {})",m.value,m.min,m.max,m.step),
+        };
+        let disabled=m.disabled.len();let suffix=if disabled>0 {format!("; отключённых выходов: {disabled}")}else{String::new()};
+        lines.push(format!("  {name}: {detail}{suffix}"));
+    }
+    for name in self.disabled_modules.iter().take(32usize.saturating_sub(self.modules.len().min(32))){lines.push(format!("  {}: модуль выключен",safe(name)));}
+    let total=self.modules.len()+self.disabled_modules.len();if total>32{lines.push(format!("  Ещё модулей не показано: {}",total-32));}
+    lines.push("Значения временные: не сохраняются в проект и не входят в историю.".into());lines
+ }
  pub fn constants(&self)->&BTreeMap<String,f64>{&self.constants}
  pub fn set(&mut self,name:&str,value:f64)->Result<(),String>{if !value.is_finite(){return Err("manual: nonfinite value".into());}let m=self.modules.iter_mut().find(|m|m.name==name).ok_or("manual: missing module")?;m.value=value;Ok(())}
  pub fn apply(&self,inputs:&mut InputValues){for m in &self.modules {
@@ -74,10 +100,15 @@ impl ManualInputs {
     assert_eq!((c[0].min,c[0].max,c[0].step,c[0].value),(-1.,2.,0.25,-1.));assert_eq!(c[0].adjusted(true,false),-0.75);assert_eq!(c[0].adjusted(true,true),1.5);assert_eq!(c[0].adjusted(false,true),-1.);
     assert_eq!(c[0].initial(),-1.);assert_eq!(c[1].initial(),0.);assert_eq!(c[2].initial(),0.);assert_eq!(c[1].adjusted(true,false),1.);assert_eq!(c[1].adjusted(false,false),0.);assert_eq!(c[2].adjusted(true,true),1.);assert_eq!(c[2].adjusted(false,false),0.);
     m.set("mode",2.).unwrap();let c=m.controls();assert_eq!(c[2].adjusted(true,false),2.);assert_eq!(c[2].adjusted(false,false),1.);let mut inputs=InputValues::default();m.apply(&mut inputs);assert_eq!(inputs.values["mode.run"],1.);assert!(!inputs.values.contains_key("mode.value"));
+    let report=m.diagnostic_lines().join("\n");for expected in ["доступны 3", "включены 6", "выключены 1", "num: число", "flag: флаг", "mode: состояние 2: run", "отключённых выходов: 2", "hidden: недоступен", "off: модуль выключен", "шаг должен быть больше нуля", "имя совпадает", "не сохраняются"] {assert!(report.contains(expected),"missing {expected}: {report}");}
     assert!(m.set("num",f64::NAN).is_err());assert_eq!(p,original);
  }
  #[test] fn finite_overflow_and_bad_steps_do_not_escape_runtime_range(){
     let p=serde_json::json!({"modules":[{"type":"manual","name":"large","enabled":true,"config":{"min":-1e300,"max":1e300,"step":1e300}},{"type":"manual","name":"bad","enabled":true,"config":{"step":-1}}]});let mut m=ManualInputs::compile(&p).unwrap();assert_eq!(m.controls().len(),1);m.set("large",1e300).unwrap();assert_eq!(m.controls()[0].adjusted(true,true),1e300);assert_eq!(m.controls()[0].adjusted(false,true),-1e300);
+ }
+ #[test] fn diagnostics_are_bounded_and_do_not_change_values(){
+    let modules=(0..40).map(|i|serde_json::json!({"type":"manual","name":format!("m{i}"),"enabled":i!=39,"config":{"mode":"number","step":0.5}})).collect::<Vec<_>>();
+    let raw=serde_json::json!({"modules":modules});let mut m=ManualInputs::compile(&raw).unwrap();m.set("m0",0.5).unwrap();let before=m.controls();let report=m.diagnostic_lines().join("\n");assert!(report.contains("доступны 39"));assert!(report.contains("Ещё модулей не показано: 8"));assert!(!report.contains("m39:"));assert_eq!(m.controls(),before);
  }
  #[test] fn enum_flags_constants_and_explicit_updates(){
     let p=serde_json::json!({"modules":[{"type":"manual","name":"mode","enabled":true,"config":{"mode":"enum","states":[{"name":"idle"},{"name":"walk"}]},"disabledInputs":["idle"]}]});

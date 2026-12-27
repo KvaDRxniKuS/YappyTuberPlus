@@ -1157,7 +1157,10 @@ fn project_status()->String {
     });
     if let Some(active)=active{text.push_str(&active);}else if PROJECT_PENDING.with(|slot|slot.borrow().is_some()){text.push_str("Анимация: ожидание входа и подписки Twitch; показана статическая сцена.\n");}
     else if PROJECT_STATIC.with(|slot|slot.borrow().is_some()){text.push_str("Анимация: статический просмотр.\n");}else{text.push_str("Пользовательский проект не открыт как анимированная сцена.\n");}
-    if let Some(manual)=manual_status(){text.push_str(&manual);text.push('\n');}
+    if std::env::var("NATIVE_INSPECTOR_EXPERIMENT").as_deref()==Ok("1") {
+        PROJECT_ANIMATION.with(|slot|{if let Some(a)=slot.borrow().as_ref(){for line in a.playback.manual_diagnostics(){text.push_str(&line);text.push('\n');}}});
+        if let Some(manual)=manual_status(){text.push_str(&manual);text.push('\n');}
+    }
     PROJECT_STATUS.with(|status|{let status=status.borrow();if !status.is_empty(){text.push_str("Последний статус: ");text.push_str(&status);text.push('\n');}});
     text.push_str("\nВремя CPU включает ожидание планировщика и не является GPU time или FPS. Выборка с запуска или предыдущего F8; Twitch-очередь и загрузка на GPU вне измерения. Не пересылайте код входа или токен.");text
 }
@@ -1236,7 +1239,7 @@ fn manual_shortcut(kind:i32,shift:bool)->Result<String,String>{
     PROJECT_ANIMATION.with(|slot|->Result<(),String>{
         let mut slot=slot.borrow_mut();let a=slot.as_mut().ok_or("Сначала откройте анимированный проект")?;
         if a.failed || !a.running{return Err("Анимация остановлена; изменение временного входа недоступно".into());}
-        let controls=a.playback.manual_controls();if controls.is_empty(){MANUAL_SELECTION.with(|s|*s.borrow_mut()=None);return Err("Нет доступных ручных входов. Проверьте модули и их настройки.".into());}
+        let controls=a.playback.manual_controls();if controls.is_empty(){MANUAL_SELECTION.with(|s|*s.borrow_mut()=None);return Err("Нет доступных ручных входов. Подробности о модулях и причинах недоступности — в F8.".into());}
         let name=MANUAL_SELECTION.with(|s|s.borrow().clone());
         let current=name.as_ref().and_then(|name|controls.iter().position(|c|&c.name==name));
         if kind==40 || kind==44 {
