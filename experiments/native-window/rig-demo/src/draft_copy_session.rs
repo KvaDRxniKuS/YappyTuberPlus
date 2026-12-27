@@ -12,6 +12,9 @@ pub struct CopyOrigin {source:PathBuf,inspection:Inspection}
 pub struct CopyPlan {source:PathBuf,original:Inspection,candidate:PreparedDraftCopy,revision:u64,mode:Mode}
 impl CopyOrigin {
     pub fn new(source:&Path,original:&Inspection)->Self{Self{source:source.to_path_buf(),inspection:original.clone()}}
+    /// Compare authored JSON, not the undo stack: undo can return to the
+    /// original state and a copied file does not replace the open source.
+    pub fn differs_from(&self,draft:&Draft)->bool{self.inspection.raw()!=draft.raw()}
     /// No writes. The displayed inspection must match the draft exactly; a
     /// different revision, undo/redo or source modification invalidates a plan.
     pub fn prepare(&self,current:&Inspection,draft:&Draft,revision:u64)->Result<CopyPlan,CopyError>{
@@ -58,7 +61,7 @@ impl CopyPlan {
  }
  fn inspect(raw:&Value)->Inspection{project_inspect::inspect_value(raw.clone()).unwrap()}
  #[test] fn binds_original_current_history_and_source_before_any_creation(){
-    let(root,source,raw,original,mut draft)=setup();let origin=CopyOrigin::new(&source,&original);draft.set("a",crate::project_properties::Field::X,5.).unwrap();let current=inspect(draft.raw());
+    let(root,source,raw,original,mut draft)=setup();let origin=CopyOrigin::new(&source,&original);assert!(!origin.differs_from(&draft));draft.set("a",crate::project_properties::Field::X,5.).unwrap();assert!(origin.differs_from(&draft));draft.undo().unwrap();assert!(!origin.differs_from(&draft));draft.redo().unwrap();assert!(origin.differs_from(&draft));let current=inspect(draft.raw());
     assert!(matches!(origin.prepare(&original,&draft,1),Err(CopyError::StaleView)));assert!(matches!(origin.prepare(&current,&draft,0),Err(CopyError::InvalidRevision)));
     let plan=origin.prepare(&current,&draft,1).unwrap();draft.undo().unwrap();draft.redo().unwrap();let stale=root.join("stale");assert!(matches!(plan.create(&current,&draft,1,&stale),Err(CopyError::StaleView)));assert!(!stale.exists());
     let plan=origin.prepare(&current,&draft,2).unwrap();let created=plan.create(&current,&draft,2,&root.join("copy")).unwrap();assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(created.path()).unwrap()).unwrap(),*draft.raw());assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(&source).unwrap()).unwrap(),raw);

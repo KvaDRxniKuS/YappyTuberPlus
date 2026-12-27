@@ -22,6 +22,7 @@ unsafe extern "C" {
     #[cfg(surface)] fn host_choose_copy_directory(out:*mut i8,cap:c_int)->c_int;
     #[cfg(surface)] fn host_copy_notice(failed:c_int,message:*const i8);
     #[cfg(surface)] fn host_confirm_native_copy()->c_int;
+    #[cfg(surface)] fn host_confirm_discard_draft()->c_int;
     #[cfg(surface)] fn host_preview_notice(failed:c_int,message:*const i8);
     #[cfg(surface)] fn host_panel_text(text:*const i8,x:c_int,y:c_int,w:c_int,h:c_int,line_height:c_int)->c_int;
     #[cfg(surface)] fn host_panel_hide();
@@ -1157,6 +1158,19 @@ fn poll_pending_twitch(windows:&mut [WindowView])->Option<(bool,String)> {
     }
 }
 
+// A saved copy is deliberately not treated as replacing the open source.
+// Include active text edits even before they become part of the draft.
+#[cfg(surface)]
+fn confirm_discard_session(windows:&[WindowView],window_id:u32)->bool {
+    let editing=windows.iter().any(|w|w.view.inspector.borrow().as_ref().is_some_and(|c|c.active()));
+    let changed=PROJECT_ANIMATION.with(|slot|slot.borrow().as_ref().is_some_and(|a|{
+        match (&a.copy_origin,&a.editor_draft){(Some(origin),Some(draft))=>origin.differs_from(draft),(None,None)=>false,_=>true}
+    }));
+    if !editing&&!changed{return true;}
+    if unsafe{host_select(window_id)}==0{return false;}
+    unsafe{host_confirm_discard_draft()!=0}
+}
+
 // Returns false only when the owner window or the application closes.
 fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:&Event)->bool {
     // Host events may affect windows, visibility or pending external state.
@@ -1166,7 +1180,11 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
     PRIMARY_MOUSE_WINDOW.with(|primary|primary.set(windows.first().map(mouse_window)));
     #[cfg(surface)]
     PROJECT_ANIMATION.with(|slot|{if let Some(a)=slot.borrow_mut().as_mut(){a.host_epoch.invalidate();}});
-    if e.kind==1 && (e.window_id==0 || e.window_id==main_id) {workspace.cancel();return false;}
+    if e.kind==1 && (e.window_id==0 || e.window_id==main_id) {
+        #[cfg(surface)]
+        if !confirm_discard_session(windows,main_id){return true;}
+        workspace.cancel();return false;
+    }
     #[cfg(surface)]
     if (21..=23).contains(&e.kind) {
         if !windows.iter().any(|w|w.id==e.window_id && w.visible && w.view.fixture_mode) {return true;}
@@ -1204,6 +1222,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
     if e.kind==17 || e.kind==18 {
         if !windows.iter().any(|w|w.id==e.window_id && w.visible) {return true;}
         if e.kind==18 {
+            if !confirm_discard_session(windows,e.window_id){return true;}
             // Surfaces borrow the old scene/order: clear all window pointers
             // before releasing any active playback or scene owners.
             unsafe{host_forget_project_gpu()};
@@ -1218,6 +1237,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         let mut path=vec![0u8;131072];
         let chosen=unsafe{host_choose_project(path.as_mut_ptr().cast(),path.len() as c_int)};
         if chosen==0 {return true;}
+        if chosen>0 && !confirm_discard_session(windows,e.window_id){return true;}
         enum Loaded {Fixture,Static(native_window_rig_demo::static_project::StaticProject,native_window_rig_demo::project_inspect::Inspection,std::path::PathBuf),Legacy(native_window_rig_demo::fixture_preview::FixtureGeometry)}
         let result=if chosen<0 {Err("Не удалось открыть системный выбор файла.".to_string())} else {
             let cpath=unsafe{std::ffi::CStr::from_ptr(path.as_ptr().cast())};

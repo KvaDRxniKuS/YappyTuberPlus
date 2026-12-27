@@ -55,10 +55,12 @@ int host_choose_project(char *out,int cap) {
 #endif
 }
 #ifdef HOST_STAGE_RUST_TEST
-static int copy_test_mode,copy_test_last_failed,copy_test_notices,copy_test_native_choice;
+static int copy_test_mode,copy_test_last_failed,copy_test_notices,copy_test_native_choice,discard_test_choice,discard_test_count;
 static char copy_test_path[32768];
 void test_copy_dialog(const char *path){copy_test_mode=path!=NULL;copy_test_notices=0;copy_test_last_failed=-1;if(path)SDL_strlcpy(copy_test_path,path,sizeof(copy_test_path));}
 void test_copy_native_choice(int choice){copy_test_native_choice=choice;}
+void test_discard_choice(int choice){discard_test_choice=choice;discard_test_count=0;}
+int test_discard_count(void){return discard_test_count;}
 int test_copy_last_failed(void){return copy_test_last_failed;}
 int test_copy_notice_count(void){return copy_test_notices;}
 #endif
@@ -95,6 +97,22 @@ int host_confirm_native_copy(void) {
         "Формулы несовместимы с прежним приложением. Создать отдельную native-копию? "
         "Старая версия WebView НЕ ОТКРОЕТ эту копию. Исходный файл не перезаписывается. "
         "Формат экспериментальный: сохраняйте исходный проект и проверяйте копию после повторного открытия.",2,buttons,NULL};
+    int choice=0;return SDL_ShowMessageBox(&data,&choice)==0&&choice==1;
+}
+/* A copied project is separate; this confirms discarding the current session,
+   not deletion of any file. Failure or closing the dialog always cancels. */
+int host_confirm_discard_draft(void) {
+#ifdef HOST_STAGE_RUST_TEST
+    if(copy_test_mode){discard_test_count++;return discard_test_choice;}
+#endif
+    if(!selected)return 0;
+    const SDL_MessageBoxButtonData buttons[]={
+        {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT|SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT,0,"Вернуться к проекту"},
+        {0,1,"Закрыть без текущего черновика"}
+    };
+    const SDL_MessageBoxData data={SDL_MESSAGEBOX_WARNING,selected->window,
+        "Изменения экспериментального инспектора",
+        "Текущий ввод или изменения в открытом проекте будут потеряны. Исходный файл не изменялся; ранее созданные копии останутся на месте. Вернитесь и создайте копию через Ctrl+Shift+S, если изменения нужны.",2,buttons,NULL};
     int choice=0;return SDL_ShowMessageBox(&data,&choice)==0&&choice==1;
 }
 void host_copy_notice(int failed,const char *message) {

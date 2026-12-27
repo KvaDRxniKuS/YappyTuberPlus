@@ -16,6 +16,7 @@ unsafe extern "C" {
     fn test_rust_push_inspector_clipboard(paste:i32)->i32;
     fn test_rust_panel_spans()->i32;
     fn test_copy_dialog(path:*const i8);fn test_copy_native_choice(choice:i32);fn test_copy_last_failed()->i32;fn test_copy_notice_count()->i32;
+    fn test_discard_choice(choice:i32);fn test_discard_count()->i32;
 }
 #[test]
 fn application_editor_publication_handles_success_and_gpu_commit_failure(){
@@ -493,6 +494,9 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     let key=|kind,text:&str|{let mut e=Event::default();e.window_id=id;e.kind=kind;e.text[..text.len()].copy_from_slice(text.as_bytes());e};
     let target=copy_root.join("new-copy");let target_text=std::ffi::CString::new(target.to_str().unwrap()).unwrap();unsafe{test_copy_dialog(target_text.as_ptr())};std::env::set_var("NATIVE_INSPECTOR_EXPERIMENT","1");
     assert!(dispatch(&mut windows,&mut workspace,id,&key(36,"")));assert_eq!(unsafe{test_copy_last_failed()},1);assert!(!target.exists());
+    // Even an active edit with an unchanged draft must not disappear silently.
+    unsafe{test_discard_choice(0)};assert!(dispatch(&mut windows,&mut workspace,id,&key(18,"")));assert_eq!(unsafe{test_discard_count()},1);assert!(windows[0].view.inspector.borrow().as_ref().unwrap().active());
+    assert!(dispatch(&mut windows,&mut workspace,id,&key(1,"")));assert_eq!(unsafe{test_discard_count()},2);assert!(windows[0].view.inspector.borrow().as_ref().unwrap().active());
     assert!(dispatch(&mut windows,&mut workspace,id,&key(29,"")));assert!(dispatch(&mut windows,&mut workspace,id,&key(10,"123")));
     assert!(dispatch(&mut windows,&mut workspace,id,&key(32,"")));assert!(dispatch(&mut windows,&mut workspace,id,&key(33,"")));
     // SDL shortcut translation, clipboard round trip, and replacement of the
@@ -562,6 +566,10 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     std::fs::remove_file(&native_path).unwrap();assert!(dispatch(&mut windows,&mut workspace,id,&key(36,"")));assert_eq!(unsafe{test_copy_last_failed()},1);
     let fresh=copy_root.join("native-again");let fresh_text=std::ffi::CString::new(fresh.to_str().unwrap()).unwrap();unsafe{test_copy_dialog(fresh_text.as_ptr())};assert!(dispatch(&mut windows,&mut workspace,id,&key(36,"")));assert_eq!(unsafe{test_copy_last_failed()},0);
     assert_eq!(native_window_rig_demo::project_inspect::inspect_file(&fresh.join("copy.yappy.json")).unwrap().raw()["objects"][0]["baseBindings"]["x"],"global_move*2");assert_eq!(std::fs::read(&source_path).unwrap(),bytes);
+    // Creating a copy does not mark the opened source as saved. Cancel retains
+    // the session; explicit confirmation discards it without deleting copies.
+    unsafe{test_discard_choice(0)};assert!(dispatch(&mut windows,&mut workspace,id,&key(18,"")));assert_eq!(unsafe{test_discard_count()},1);PROJECT_ANIMATION.with(|s|assert!(s.borrow().is_some()));
+    unsafe{test_discard_choice(1)};assert!(dispatch(&mut windows,&mut workspace,id,&key(18,"")));assert_eq!(unsafe{test_discard_count()},1);PROJECT_ANIMATION.with(|s|assert!(s.borrow().is_none()));assert!(fresh.join("copy.yappy.json").exists());
     unsafe{host_forget_project_gpu();test_copy_dialog(std::ptr::null())};PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);PROJECT_STATIC.with(|s|*s.borrow_mut()=None);PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);std::env::remove_var("NATIVE_INSPECTOR_EXPERIMENT");assert_eq!(std::fs::read(&source_path).unwrap(),bytes);std::fs::remove_dir_all(copy_root).unwrap();
 }
 
