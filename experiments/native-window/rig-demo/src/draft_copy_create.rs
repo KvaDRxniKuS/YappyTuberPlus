@@ -1,4 +1,4 @@
-//! Internal experiment: create an embedded-only copy inside an exclusively new
+//! Internal experiment: create a copy inside an exclusively new
 //! directory. Not exposed in the UI. Never replaces an existing file; only
 //! the newly created staging filename is removed after successful publication.
 //! This is not a complete Save As implementation: incomplete staging files
@@ -53,6 +53,38 @@ fn create_inner<H:FnOnce(),W:FnOnce(&mut fs::File,&[u8])->io::Result<()>>(source
     Ok(CreatedCopy{path,leftover_staging})
 }
 
+/// Experimental sidecar path: all indexed files (including unreferenced
+/// entries) are written into a fresh directory before the JSON final name is
+/// published. Unindexed files, missing resources and native-only bindings are
+/// rejected by the preflight/snapshot. Never overwrites an existing path.
+/// Not connected to the UI; path-race and durability limitations still apply.
+pub fn create_sidecar_copy(source:&Path,original:&Inspection,draft:&Draft,revision:u64,candidate:&PreparedDraftCopy,new_directory:&Path)->Result<CreatedCopy,Failure>{
+    create_sidecar_inner(source,original,draft,revision,candidate,new_directory,||{})
+}
+fn write_verified(path:&Path,bytes:&[u8])->Result<(),Failure>{
+    let mut file=fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e|fail(Reason::Destination(e.kind()),true))?;
+    file.write_all(bytes).and_then(|_|file.sync_all()).map_err(|e|fail(Reason::Write(e.kind()),true))?;drop(file);
+    let input=fs::File::open(path).map_err(|e|fail(Reason::Write(e.kind()),true))?;let mut actual=Vec::new();
+    input.take(bytes.len() as u64+1).read_to_end(&mut actual).map_err(|e|fail(Reason::Write(e.kind()),true))?;
+    if actual!=bytes{return Err(fail(Reason::Verification,true));}Ok(())
+}
+fn create_sidecar_inner<H:FnOnce()>(source:&Path,original:&Inspection,draft:&Draft,revision:u64,candidate:&PreparedDraftCopy,new_directory:&Path,before_recheck:H)->Result<CreatedCopy,Failure>{
+    let snapshot=draft_sidecar_snapshot::capture_full(source,original,draft,revision,candidate).map_err(|e|fail(Reason::Snapshot(e),false))?;
+    fs::create_dir(new_directory).map_err(|e|fail(Reason::Destination(e.kind()),false))?;
+    let sidecar=new_directory.join("copy.assets");fs::create_dir(&sidecar).map_err(|e|fail(Reason::Destination(e.kind()),true))?;
+    // Filenames and collisions are validated by snapshot inventory before any
+    // directory is created. create_new prevents accidental truncation.
+    for (name,bytes) in snapshot.bundle.files(){write_verified(&sidecar.join(name),bytes)?;}
+    write_verified(&sidecar.join("index.json"),snapshot.bundle.index())?;
+    let stage=new_directory.join(STAGE_NAME);write_verified(&stage,candidate.bytes())?;
+    before_recheck();
+    let latest=draft_sidecar_snapshot::capture_full(source,original,draft,revision,candidate).map_err(|e|fail(Reason::Snapshot(e),true))?;
+    if latest.source_bytes!=snapshot.source_bytes||latest.bundle.index()!=snapshot.bundle.index()||latest.bundle.files()!=snapshot.bundle.files(){return Err(fail(Reason::SourceChanged,true));}
+    let path=new_directory.join(COPY_NAME);fs::hard_link(&stage,&path).map_err(|e|fail(Reason::Publish(e.kind()),true))?;
+    let leftover_staging=if fs::remove_file(&stage).is_err(){Some(stage)}else{None};
+    Ok(CreatedCopy{path,leftover_staging})
+}
+
 #[cfg(test)] mod tests {
  use super::*;use serde_json::Value;use std::sync::atomic::{AtomicU64,Ordering};
  static NEXT:AtomicU64=AtomicU64::new(0);
@@ -73,6 +105,24 @@ fn create_inner<H:FnOnce(),W:FnOnce(&mut fs::File,&[u8])->io::Result<()>>(source
     let result=create_inner(&source,&original,&draft,5,&candidate,&target,||{let mut changed=bytes.clone();changed.push(b' ');fs::write(&source,changed).unwrap();},|f,b|f.write_all(b));
     assert!(matches!(result,Err(Failure{reason:Reason::SourceChanged,created_directory:true})));assert!(!target.join(COPY_NAME).exists());assert_eq!(fs::read(&source).unwrap().len(),bytes.len()+1);
     fs::write(&source,&bytes).unwrap();draft.undo().unwrap();let stale=root.join("stale");let err=create_embedded_copy(&source,&original,&draft,5,&candidate,&stale).err().unwrap();assert!(!err.created_directory);assert!(!stale.exists());assert_eq!(fs::read(&source).unwrap(),bytes);fs::remove_dir_all(root).unwrap();
+ }
+ fn with_sidecar()->(PathBuf,PathBuf,Inspection,Draft,PreparedDraftCopy,Vec<u8>,Vec<u8>){
+    let(root,source,_,_,_,_)=setup();let mut raw:Value=serde_json::from_slice(&fs::read(&source).unwrap()).unwrap();raw["objects"][0]["image"]="asset:one".into();let bytes=serde_json::to_vec(&raw).unwrap();fs::write(&source,&bytes).unwrap();
+    let dir=root.join("оригинал.assets");fs::create_dir(&dir).unwrap();let index=serde_json::to_vec(&serde_json::json!({"version":1,"assets":[{"id":"one","file":"one.png","name":"one","mime":"image/png","size":3},{"id":"unused","file":"unused.bin","name":"unused","mime":"application/octet-stream","size":2}]})).unwrap();fs::write(dir.join("index.json"),&index).unwrap();fs::write(dir.join("one.png"),b"abc").unwrap();fs::write(dir.join("unused.bin"),b"de").unwrap();
+    let original=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let mut draft=Draft::new(&raw).unwrap();draft.set("a",crate::project_properties::Field::X,7.).unwrap();let candidate=crate::draft_export::prepare(&original,&draft,5).unwrap();(root,source,original,draft,candidate,bytes,index)
+ }
+ #[test] fn sidecar_copy_preserves_all_indexed_files_and_never_changes_source(){
+    let(root,source,original,draft,candidate,bytes,index)=with_sidecar();let target=root.join("копия с ресурсами");
+    let copy=create_sidecar_copy(&source,&original,&draft,5,&candidate,&target).unwrap();assert_eq!(copy.path(),target.join(COPY_NAME));assert!(copy.leftover_staging().is_none());
+    assert_eq!(fs::read(&source).unwrap(),bytes);assert_eq!(fs::read(target.join("copy.assets/index.json")).unwrap(),index);assert_eq!(fs::read(target.join("copy.assets/one.png")).unwrap(),b"abc");assert_eq!(fs::read(target.join("copy.assets/unused.bin")).unwrap(),b"de");
+    assert_eq!(fs::read(root.join("оригинал.assets/one.png")).unwrap(),b"abc");let decoded:Value=serde_json::from_slice(&fs::read(copy.path()).unwrap()).unwrap();assert_eq!(decoded,*draft.raw());
+    assert!(create_sidecar_copy(&source,&original,&draft,5,&candidate,&target).is_err());assert_eq!(fs::read(&source).unwrap(),bytes);fs::remove_dir_all(root).unwrap();
+ }
+ #[test] fn changed_or_missing_sidecar_never_publishes_a_project(){
+    let(root,source,original,draft,candidate,bytes,_)=with_sidecar();let target=root.join("target");let asset=root.join("оригинал.assets/one.png");
+    let result=create_sidecar_inner(&source,&original,&draft,5,&candidate,&target,||fs::write(&asset,b"xyz").unwrap());
+    assert!(matches!(result,Err(Failure{reason:Reason::SourceChanged,created_directory:true})));assert!(!target.join(COPY_NAME).exists());assert!(target.join(STAGE_NAME).exists());assert_eq!(fs::read(&source).unwrap(),bytes);
+    fs::remove_file(&asset).unwrap();let absent=root.join("absent");let result=create_sidecar_copy(&source,&original,&draft,5,&candidate,&absent);assert!(matches!(result,Err(Failure{reason:Reason::Snapshot(_),created_directory:false})));assert!(!absent.exists());assert_eq!(fs::read(&source).unwrap(),bytes);fs::remove_dir_all(root).unwrap();
  }
  #[test] fn file_collision_and_partial_write_never_remove_or_truncate_other_files(){
     let(root,source,original,draft,candidate,bytes)=setup();let target=root.join("collision");

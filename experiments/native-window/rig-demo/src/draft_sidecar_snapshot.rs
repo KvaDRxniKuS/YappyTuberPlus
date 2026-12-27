@@ -86,11 +86,15 @@ pub fn capture_embedded(project:&Path,original:&Inspection,draft:&Draft,revision
 /// future writer must establish stronger identity/atomicity separately.
 /// An existing sidecar and valid index are required, even for an empty project.
 pub fn capture(project:&Path,original:&Inspection,draft:&Draft,revision:u64,candidate:&PreparedDraftCopy)->Result<IndexedAssetBundle,SnapshotError>{
+    capture_full(project,original,draft,revision,candidate).map(|snapshot|snapshot.bundle)
+}
+pub(crate) struct SidecarSnapshot {pub(crate) bundle:IndexedAssetBundle,pub(crate) source_bytes:Vec<u8>}
+pub(crate) fn capture_full(project:&Path,original:&Inspection,draft:&Draft,revision:u64,candidate:&PreparedDraftCopy)->Result<SidecarSnapshot,SnapshotError>{
     capture_inner(project,original,draft,revision,candidate,||{})
 }
 // Hook enables deterministic concurrent-change regression tests; production
 // uses an empty closure and does not yield an externally callable callback.
-fn capture_inner<F:FnOnce()>(project:&Path,original:&Inspection,draft:&Draft,revision:u64,candidate:&PreparedDraftCopy,before_recheck:F)->Result<IndexedAssetBundle,SnapshotError>{
+fn capture_inner<F:FnOnce()>(project:&Path,original:&Inspection,draft:&Draft,revision:u64,candidate:&PreparedDraftCopy,before_recheck:F)->Result<SidecarSnapshot,SnapshotError>{
     if !candidate.is_current(original,draft,revision){return Err(SnapshotError::StaleDraft);}
     let source=read_file(project,PROJECT_LIMIT)?;
     let inspected=project_inspect::inspect_reader(source.as_slice()).map_err(|_|SnapshotError::InvalidProject)?;
@@ -117,7 +121,8 @@ fn capture_inner<F:FnOnce()>(project:&Path,original:&Inspection,draft:&Draft,rev
     for (name,bytes) in &owned {if read_file(&dir.join(name),bytes.len())?!=*bytes{return Err(SnapshotError::ChangedDuringRead);}}
     if !candidate.is_current(original,draft,revision){return Err(SnapshotError::StaleDraft);}
     let refs:Vec<(&str,&[u8])>=owned.iter().map(|(n,b)|(n.as_str(),b.as_slice())).collect();
-    candidate.indexed_asset_bundle(&index,&refs).map_err(SnapshotError::Bundle)
+    let bundle=candidate.indexed_asset_bundle(&index,&refs).map_err(SnapshotError::Bundle)?;
+    Ok(SidecarSnapshot{bundle,source_bytes:source})
 }
 
 #[cfg(test)] mod tests {
