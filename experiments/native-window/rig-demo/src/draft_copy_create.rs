@@ -17,6 +17,14 @@ pub struct Failure {pub reason:Reason,/// An exclusively created directory may c
 pub struct CreatedCopy {path:PathBuf,leftover_staging:Option<PathBuf>}
 impl CreatedCopy {pub fn path(&self)->&Path{&self.path} pub fn leftover_staging(&self)->Option<&Path>{self.leftover_staging.as_deref()}}
 fn fail(reason:Reason,created_directory:bool)->Failure{Failure{reason,created_directory}}
+// Once linked, both names refer to the same data until the staging name is
+// removed. A cleanup failure is reported as a successful copy with a warning,
+// never as an operation that can safely be retried into the same directory.
+fn publish_staged<F:FnOnce(&Path)->io::Result<()>>(stage:&Path,path:&Path,cleanup:F)->Result<CreatedCopy,Failure>{
+    fs::hard_link(stage,path).map_err(|e|fail(Reason::Publish(e.kind()),true))?;
+    let leftover_staging=if cleanup(stage).is_err(){Some(stage.to_path_buf())}else{None};
+    Ok(CreatedCopy{path:path.to_path_buf(),leftover_staging})
+}
 
 /// Create only in a previously nonexistent directory. A successful result
 /// means the bytes were written, flushed, read back and linked to a previously
@@ -46,9 +54,7 @@ fn create_inner<H:FnOnce(),W:FnOnce(&mut fs::File,&[u8])->io::Result<()>>(source
     // A hard link is a no-replace operation: it cannot overwrite an existing
     // final file. If unsupported, keep .partial and report failure. Both paths
     // are inside the just-created directory; no source path is removed.
-    fs::hard_link(&stage,&path).map_err(|e|fail(Reason::Publish(e.kind()),true))?;
-    let leftover_staging=if fs::remove_file(&stage).is_err(){Some(stage)}else{None};
-    Ok(CreatedCopy{path,leftover_staging})
+    publish_staged(&stage,&path,|p|fs::remove_file(p))
 }
 
 /// Experimental sidecar path: all indexed files (including unreferenced
@@ -75,9 +81,7 @@ fn create_sidecar_inner<H:FnOnce()>(source:&Path,original:&Inspection,draft:&Dra
     let stage=new_directory.join(STAGE_NAME);write_verified(&stage,candidate.bytes())?;
     before_recheck();
     draft_sidecar_snapshot::verify_against(source,original,draft,revision,candidate,&snapshot).map_err(|e|fail(if e==SnapshotError::ChangedDuringRead{Reason::SourceChanged}else{Reason::Snapshot(e)},true))?;
-    let path=new_directory.join(COPY_NAME);fs::hard_link(&stage,&path).map_err(|e|fail(Reason::Publish(e.kind()),true))?;
-    let leftover_staging=if fs::remove_file(&stage).is_err(){Some(stage)}else{None};
-    Ok(CreatedCopy{path,leftover_staging})
+    let path=new_directory.join(COPY_NAME);publish_staged(&stage,&path,|p|fs::remove_file(p))
 }
 
 #[cfg(test)] mod tests {
@@ -87,6 +91,11 @@ fn create_sidecar_inner<H:FnOnce()>(source:&Path,original:&Inspection,draft:&Dra
     let root=std::env::temp_dir().join(format!("yappy-copy-experiment-{}-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),NEXT.fetch_add(1,Ordering::Relaxed)));fs::create_dir(&root).unwrap();
     let raw=serde_json::json!({"version":10,"canvas":{"width":1000,"height":600},"objects":[{"id":"a","image":"data:image/png;base64,AA==","base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"visible":1,"layer":0},"script":"x = 0"}]});
     let source=root.join("оригинал.yappy.json");let bytes=serde_json::to_vec(&raw).unwrap();fs::write(&source,&bytes).unwrap();let original=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let mut draft=Draft::new(&raw).unwrap();draft.set("a",crate::project_properties::Field::X,7.).unwrap();let candidate=crate::draft_export::prepare(&original,&draft,5).unwrap();(root,source,original,draft,candidate,bytes)
+ }
+ #[test] fn cleanup_failure_reports_remaining_hard_link_without_removing_the_copy(){
+    let(root,source,_,_,_,bytes)=setup();let stage=root.join("temporary.partial");let target=root.join("temporary.yappy.json");fs::write(&stage,b"prepared data").unwrap();
+    let copy=publish_staged(&stage,&target,|_|Err(io::Error::new(io::ErrorKind::PermissionDenied,"simulated cleanup failure"))).unwrap();
+    assert_eq!(copy.path(),target);assert_eq!(copy.leftover_staging(),Some(stage.as_path()));assert_eq!(fs::read(&stage).unwrap(),b"prepared data");assert_eq!(fs::read(&target).unwrap(),b"prepared data");assert_eq!(fs::read(&source).unwrap(),bytes);fs::remove_dir_all(root).unwrap();
  }
  #[test] fn creates_a_separate_copy_without_touching_the_original(){
     let(root,source,original,draft,candidate,bytes)=setup();let target=root.join("новая копия");

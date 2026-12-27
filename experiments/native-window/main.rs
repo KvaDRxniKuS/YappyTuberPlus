@@ -1370,7 +1370,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
             plan.create(a.playback.inspection(),draft,a.project_revision,&path).map_err(copy_error_text)
         });
         match result {
-            Ok(copy)=>{let extra=if copy.leftover_staging().is_some(){"\nВ папке также остался временный файл .partial."}else{""};let next=if native {"Откройте копию повторно в экспериментальном инспекторе. Прежний WebView её не откроет."}else{"Откройте копию в прежнем приложении для проверки."};copy_notice(false,&format!("Копия создана:\n{}\n\nИсходный проект не перезаписан. {next}{extra}",copy.path().display()));},
+            Ok(copy)=>{let extra=if copy.leftover_staging().is_some(){"\nВ папке остался .partial — это ссылка на тот же файл копии, не редактируйте его."}else{""};let next=if native {"Откройте копию повторно в экспериментальном инспекторе. Прежний WebView её не откроет."}else{"Откройте копию в прежнем приложении для проверки."};copy_notice(false,&format!("Копия создана:\n{}\n\nИсходный проект не перезаписан. {next}{extra}",copy.path().display()));},
             Err(error)=>copy_notice(true,&format!("{error}\n\nИсходный проект не перезаписан.")),
         }
         return true;
