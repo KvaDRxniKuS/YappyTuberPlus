@@ -4,9 +4,10 @@ use rig_core::Frame;
 use serde_json::Value;
 use std::{cmp::Ordering,collections::HashMap};
 /// Matches the relevant WebView scriptLayer/Number semantics for numeric
-/// literals, including unsigned radix forms. Empty assignments are ignored.
+/// literals, including unsigned radix forms. A whitespace-only expression
+/// selects the base layer as in WebView.
 pub(crate) fn layer_expression(script:&str)->Option<&str>{
-    script.lines().find_map(|line|{let line=line.trim_start_matches([' ', '\t']);let (left,right)=line.split_once('=')?;if left.trim_end_matches([' ', '\t'])!="layer"{return None;}let value=right.trim();if value.is_empty(){None}else{Some(value)}})
+    script.lines().find_map(|line|{let line=line.trim_start_matches([' ', '\t']);let (left,right)=line.split_once('=')?;if left.trim_end_matches([' ', '\t'])!="layer"{return None;}if right.is_empty(){None}else{Some(right.trim())}})
 }
 pub(crate) fn numeric_layer(expr:&str)->Option<f64>{
     let radix=if expr.starts_with("0x")||expr.starts_with("0X"){Some(16)}else if expr.starts_with("0b")||expr.starts_with("0B"){Some(2)}else if expr.starts_with("0o")||expr.starts_with("0O"){Some(8)}else{None};
@@ -29,6 +30,7 @@ impl AnimatedOrder {
         let expression=o.get("script").and_then(Value::as_str).and_then(layer_expression);
         let rule=if binding {Layer::Frame(base)} else if let Some(expr)=expression {
             if expr=="inherit" {parent.map_or(Layer::Base(base),|i|Layer::Inherit(i))}
+            else if expr.is_empty(){Layer::Base(base)}
             else if let Some(n)=numeric_layer(expr) {Layer::Base(n)}else{Layer::Frame(base)}
         }else{Layer::Base(base)};
         layers.push(rule);
@@ -59,7 +61,7 @@ impl AnimatedOrder {
  #[test] fn layer_literal_matches_javascript_number_for_supported_forms(){
     for (s,n) in [("12",12.),("-2.5",-2.5),("1e2",100.),("0xff",255.),("0b101",5.),("0o17",15.)] {assert_eq!(numeric_layer(s),Some(n));}
     for s in ["", "0x", "0xzz", "-0x1", "Infinity", "NaN", "1+2"] {assert_eq!(numeric_layer(s),None);}
-    assert_eq!(layer_expression("layer =  \nlayer = -2.5"),Some("-2.5"));assert_eq!(layer_expression("layer =  "),None);assert_eq!(layer_expression("layer_extra = 2"),None);
+    assert_eq!(layer_expression("layer =  \nlayer = -2.5"),Some(""));assert_eq!(layer_expression("layer ="),None);assert_eq!(layer_expression("layer_extra = 2"),None);
  }
  #[test] fn inherited_layer_tracks_parent_formula(){
     let mut p:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
