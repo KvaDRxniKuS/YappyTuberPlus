@@ -1935,3 +1935,31 @@ SDL shortcut, dummy-window rendering and synthetic pointer/keyboard tests for
 number/flag/enum, cancellation, stale value, reset and unchanged draft. Actual
 Windows GUI, DPI, hardware GPU, long real-world lists and user interaction are
 not yet verified; hosted Defender was disabled.
+
+### Scene parity: static image resources, hidden sprites and layer literals
+
+CI 52172373557 passed bounded experimental decoding for static PNG, JPEG,
+WebP and BMP from embedded data URLs and indexed sidecars. JPEG/WebP EXIF
+orientation is applied, WebP alpha is retained, repeated references share a
+texture, and animated WebP is rejected rather than silently frozen. Tests cover
+malformed/mismatched formats, sidecar size checks, project/asset immutability,
+image limits, frame preparation and the three scene-visual test projects. The
+new decoders are not a claim of browser-equivalent ICC color management, all
+image formats or animated media; actual Windows rendering needs comparison.
+
+Base-hidden sprites remain in the draw set with transparent static geometry so
+live scripts may reveal them; disabled objects and descendants remain excluded.
+Synthetic playback tests cover hide/reveal/hide and untouched project data.
+Static layer ordering now handles numeric script literals and inheritance; 13
+narrow cases are compared against the real WebView resolver in CI. This is not
+proof of complete ordering, hierarchy, blend or frame parity.
+
+User confirmed the manual panel shows its one input, +/-/R work, playback
+continues, value is bounded, and the old shortcuts and two-window behavior
+work. Flag/enum modes and several input selection remain unconfirmed manually.
+The user also requested word wrapping in all text/expression input blocks; that
+is future UI work, not implemented by these rendering changes. The full scene
+parity block remains open: feather/file masks, inherited deformations, drawable
+shapes, media, color handling, frame timing, real GPU/GUI and further project
+compatibility still need implementation and verification. Defender was disabled
+on the hosted runner.
