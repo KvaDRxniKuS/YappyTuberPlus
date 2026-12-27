@@ -1855,3 +1855,14 @@ is still active. Windows CI 52092203678 exercises cancellation and confirmation
 through the synthetic event route and fake GPU; the actual Windows dialog and
 user project still require manual verification. It is not crash recovery and
 does not protect against process termination, power loss, or all host errors.
+
+### Retry a rejected inspector expression
+
+A validation/staging error no longer automatically discards the typed field
+while its exact source inspection, object selection, revision, catalog and draft
+history remain current. The field stays editable, with a compact error heading;
+Escape still cancels. Stale sessions are still closed rather than retried.
+Publication failures after a stage has already been accepted may still close
+the editor; focus loss and interruption recovery are separate limitations. CI
+52097271568 checks invalid input and correction through synthetic dispatch with
+fake GPU. This does not establish actual Windows rendering or IME behaviour.
