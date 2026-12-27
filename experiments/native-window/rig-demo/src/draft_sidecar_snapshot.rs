@@ -86,6 +86,11 @@ pub fn capture_embedded(project:&Path,original:&Inspection,draft:&Draft,revision
 /// future writer must establish stronger identity/atomicity separately.
 /// An existing sidecar and valid index are required, even for an empty project.
 pub fn capture(project:&Path,original:&Inspection,draft:&Draft,revision:u64,candidate:&PreparedDraftCopy)->Result<IndexedAssetBundle,SnapshotError>{
+    capture_inner(project,original,draft,revision,candidate,||{})
+}
+// Hook enables deterministic concurrent-change regression tests; production
+// uses an empty closure and does not yield an externally callable callback.
+fn capture_inner<F:FnOnce()>(project:&Path,original:&Inspection,draft:&Draft,revision:u64,candidate:&PreparedDraftCopy,before_recheck:F)->Result<IndexedAssetBundle,SnapshotError>{
     if !candidate.is_current(original,draft,revision){return Err(SnapshotError::StaleDraft);}
     let source=read_file(project,PROJECT_LIMIT)?;
     let inspected=project_inspect::inspect_reader(source.as_slice()).map_err(|_|SnapshotError::InvalidProject)?;
@@ -107,6 +112,7 @@ pub fn capture(project:&Path,original:&Inspection,draft:&Draft,revision:u64,cand
         owned.push((asset.file.clone(),bytes));
     }
     // A second read provides evidence of stability, not an atomic snapshot.
+    before_recheck();
     if read_file(project,PROJECT_LIMIT)?!=source || read_file(&dir.join("index.json"),INDEX_LIMIT)?!=index || directory_names(&dir)?!=names {return Err(SnapshotError::ChangedDuringRead);}
     for (name,bytes) in &owned {if read_file(&dir.join(name),bytes.len())?!=*bytes{return Err(SnapshotError::ChangedDuringRead);}}
     if !candidate.is_current(original,draft,revision){return Err(SnapshotError::StaleDraft);}
@@ -133,6 +139,19 @@ pub fn capture(project:&Path,original:&Inspection,draft:&Draft,revision:u64,cand
     assert!(matches!(capture(&project,&original,&draft,6,&candidate),Err(SnapshotError::StaleDraft)));
     draft.undo().unwrap();draft.redo().unwrap();assert!(matches!(capture(&project,&original,&draft,5,&candidate),Err(SnapshotError::StaleDraft)));
     fs::remove_dir_all(root).unwrap();
+ }
+ #[test] fn detects_source_index_asset_and_directory_changes_during_capture(){
+    for scenario in ["source","index","asset","extra"] {
+        let (root,original,draft,candidate,source,index)=setup();let project=root.join("модель.yappy.json");let dir=root.join("модель.assets");
+        let result=capture_inner(&project,&original,&draft,5,&candidate,||match scenario {
+            "source"=>{let mut changed=source.clone();changed.push(b' ');fs::write(&project,changed).unwrap();},
+            "index"=>{let mut changed=index.clone();changed[0]=b' ';fs::write(dir.join("index.json"),changed).unwrap();},
+            "asset"=>fs::write(dir.join("one.png"),b"xyz").unwrap(),
+            "extra"=>fs::write(dir.join("extra.bin"),b"?").unwrap(),
+            _=>unreachable!(),
+        });
+        assert!(matches!(result,Err(SnapshotError::ChangedDuringRead)),"{scenario}");fs::remove_dir_all(root).unwrap();
+    }
  }
  #[test] fn embedded_project_snapshot_rejects_assets_and_existing_sidecar(){
     let (root,_,_,_,_,_)=setup();let project=root.join("inline.yappy.json");
