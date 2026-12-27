@@ -593,6 +593,12 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     assert!(dispatch(&mut windows,&mut workspace,id,&click_at(3,popup.search.x,popup.search.y)));assert!(dispatch(&mut windows,&mut workspace,id,&click_at(5,popup.search.x,popup.search.y)));
     let source=std::ffi::CString::new("cursor.x").unwrap();assert_eq!(unsafe{host_clipboard_set(source.as_ptr())},1);
     assert!(dispatch(&mut windows,&mut workspace,id,&key(35,"")));
+    // Search Enter failure restores the selected source in the field, rather
+    // than discarding it or leaving focus trapped in a closed popup.
+    assert!(dispatch(&mut windows,&mut workspace,id,&key(25,"")));{let inspector=windows[0].view.inspector.borrow();assert_eq!(inspector.as_ref().unwrap().active_text_for_test(),Some(("cursor.x",false)));}
+    assert!(dispatch(&mut windows,&mut workspace,id,&key(26,"")));assert!(dispatch(&mut windows,&mut workspace,id,&mouse(3)));assert!(dispatch(&mut windows,&mut workspace,id,&mouse(5)));
+    let frame=PROJECT_ANIMATION.with(|s|windows[0].view.inspector.borrow().as_ref().unwrap().frame(s.borrow().as_ref().unwrap(),viewport,win).unwrap());let popup=frame.layout.popup.unwrap();
+    assert!(dispatch(&mut windows,&mut workspace,id,&click_at(3,popup.search.x,popup.search.y)));assert!(dispatch(&mut windows,&mut workspace,id,&click_at(5,popup.search.x,popup.search.y)));assert!(dispatch(&mut windows,&mut workspace,id,&key(35,"")));
     let frame=PROJECT_ANIMATION.with(|s|windows[0].view.inspector.borrow().as_ref().unwrap().frame(s.borrow().as_ref().unwrap(),viewport,win).unwrap());
     let row=frame.layout.popup.unwrap().rows[0];assert!(dispatch(&mut windows,&mut workspace,id,&click_at(3,row.bounds.x,row.bounds.y)));assert!(dispatch(&mut windows,&mut workspace,id,&click_at(5,row.bounds.x,row.bounds.y)));
     {let inspector=windows[0].view.inspector.borrow();assert_eq!(inspector.as_ref().unwrap().active_text_for_test(),Some(("cursor.x",false)));}assert_eq!(unsafe{test_rust_commit_count()},3);

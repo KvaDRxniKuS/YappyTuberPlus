@@ -273,6 +273,7 @@ impl InspectorController {
     fn search_key(&mut self,event:&Event,search:&mut native_window_rig_demo::text::TextField,animation:&mut ProjectAnimation,owner:&WindowView,slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>)->Result<InspectorDispatch,String>{
         if event.window_id!=self.owner||owner.id!=self.owner{return Ok(InspectorDispatch::Ignored);}
         let Some(session)=self.session.as_mut() else{return Ok(InspectorDispatch::Ignored);};
+        let selected=if event.kind==25 {session.picker.active(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).ok().and_then(|index|session.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).ok().and_then(|items|items.get(index).map(|item|item.name.clone())))}else{None};
         let result=animation.inspector_search_key(session,search,event);
         let result=match result {Ok(value)=>value,Err(error)=>{
             let current=session.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).is_ok() && animation.editor_draft.as_ref().is_some_and(|draft|session.edit.can_retry(animation.playback.inspection(),draft,animation.project_revision,animation.playback.selected_id()));
@@ -284,7 +285,7 @@ impl InspectorController {
         match result {
             InspectorSearchResult::Ignored=>Ok(InspectorDispatch::Ignored),InspectorSearchResult::Updated=>Ok(InspectorDispatch::Editing),
             InspectorSearchResult::ClosePopup=>{session.picker.close();search.blur();Ok(InspectorDispatch::Editing)},
-            InspectorSearchResult::Confirmed(stage)=>{self.session=None;search.blur();if let Some(stage)=stage {animation.publish_staged(&stage,owner,slot)?;Ok(InspectorDispatch::Closed{published:true})}else{Ok(InspectorDispatch::Closed{published:false})}},
+            InspectorSearchResult::Confirmed(stage)=>{if let Some(stage)=stage {if let Err(error)=animation.publish_staged(&stage,owner,slot){self.restore_after_failed_publish(animation,selected.as_deref());search.blur();return Err(error);}self.session=None;search.blur();Ok(InspectorDispatch::Closed{published:true})}else{self.session=None;search.blur();Ok(InspectorDispatch::Closed{published:false})}},
         }
     }
     fn category(&mut self,index:usize,search:&native_window_rig_demo::text::TextField,animation:&mut ProjectAnimation,owner:&WindowView)->Result<InspectorDispatch,String>{

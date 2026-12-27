@@ -132,6 +132,7 @@ impl InspectorCoordinator {
             let result=if self.focus==Focus::Field{controller.key(e,animation,owner,slot)}else{controller.search_key(e,&mut self.search,animation,owner,slot)};
             let closed=controller.session.is_none();
             if closed{self.pointer.session=None;self.popup=false;self.search.blur();self.focus=Focus::Field;}
+            else if result.is_err() && self.focus==Focus::Search && !self.search.focused(){self.focus=Focus::Field;}
             let result=result?;
             match result {
                 InspectorDispatch::Ignored=>return Ok(Outcome::Ignored),
