@@ -1825,3 +1825,20 @@ Defender was disabled on the runner. Original projects and the compatible copy
 path remain separate. Unsupported providers, expressions and ambiguous data
 still fail closed. This reserved discriminator is experimental, not a public
 or WebView-compatible format migration.
+
+### Continued native-copy and resource checks
+
+Windows CI 52074766689 reopens an experimental native-only formula copy, edits
+the formula through the real inspector staging path with fake GPU, runs project
+undo/redo, creates a second copy and reopens it; the first file remains intact.
+This is synthetic and does not replace the ongoing user GUI test.
+
+Windows CI 52075208198, 52075845392 and 52076494554 cover sidecar snapshot
+rechecks and staged-copy verification without cloning an entire second asset
+bundle. Resource bytes are moved into the snapshot and rereads are compared in
+bounded chunks. Tests cover equal-size content changes, chunk boundaries,
+missing/extra files and simulated corruption; this is not a measured overall
+memory limit or a race-free filesystem transaction. CI 52077097689 also covers
+failure to remove a staging hard link after publication; the UI warns not to
+edit the leftover `.partial` because it aliases the copy. GUI and hardware GPU
+remain untested for these changes, and Defender was disabled on the runner.
