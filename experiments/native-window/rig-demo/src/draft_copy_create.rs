@@ -81,6 +81,17 @@ fn create_sidecar_inner<H:FnOnce()>(source:&Path,original:&Inspection,draft:&Dra
     let stage=new_directory.join(STAGE_NAME);write_verified(&stage,candidate.bytes())?;
     before_recheck();
     draft_sidecar_snapshot::verify_against(source,original,draft,revision,candidate,&snapshot).map_err(|e|fail(if e==SnapshotError::ChangedDuringRead{Reason::SourceChanged}else{Reason::Snapshot(e)},true))?;
+    // Recheck *all* staged bytes and the sidecar listing together just before
+    // publishing. Earlier per-file checks alone miss later accidental changes.
+    // This narrows the window but cannot prevent concurrent path replacement.
+    let mut names=std::collections::BTreeSet::new();names.insert("index.json".to_owned());
+    for (name,_) in snapshot.bundle.files(){names.insert(name.clone());}
+    let valid=||->Result<bool,SnapshotError>{
+        if draft_sidecar_snapshot::directory_names(&sidecar)?!=names || !draft_sidecar_snapshot::file_matches(&sidecar.join("index.json"),snapshot.bundle.index())? || !draft_sidecar_snapshot::file_matches(&stage,candidate.bytes())? {return Ok(false);}
+        for (name,bytes) in snapshot.bundle.files(){if !draft_sidecar_snapshot::file_matches(&sidecar.join(name),bytes)?{return Ok(false);}}
+        Ok(true)
+    };
+    if !valid().unwrap_or(false){return Err(fail(Reason::Verification,true));}
     let path=new_directory.join(COPY_NAME);publish_staged(&stage,&path,|p|fs::remove_file(p))
 }
 
@@ -138,6 +149,22 @@ fn create_sidecar_inner<H:FnOnce()>(source:&Path,original:&Inspection,draft:&Dra
     let result=create_sidecar_inner(&source,&original,&draft,5,&candidate,&target,||fs::write(&asset,b"xyz").unwrap());
     assert!(matches!(result,Err(Failure{reason:Reason::SourceChanged,created_directory:true})));assert!(!target.join(COPY_NAME).exists());assert!(target.join(STAGE_NAME).exists());assert_eq!(fs::read(&source).unwrap(),bytes);
     fs::remove_file(&asset).unwrap();let absent=root.join("absent");let result=create_sidecar_copy(&source,&original,&draft,5,&candidate,&absent);assert!(matches!(result,Err(Failure{reason:Reason::Snapshot(_),created_directory:false})));assert!(!absent.exists());assert_eq!(fs::read(&source).unwrap(),bytes);fs::remove_dir_all(root).unwrap();
+ }
+ #[test] fn refuses_changed_staged_sidecar_and_json_before_publication(){
+    for scenario in ["asset","index","json","extra","missing"] {
+        let(root,source,original,draft,candidate,bytes,_)=with_sidecar();let target=root.join("target");
+        let result=create_sidecar_inner(&source,&original,&draft,5,&candidate,&target,||{
+            let dir=target.join("copy.assets");match scenario {
+                "asset"=>fs::write(dir.join("one.png"),b"xyz").unwrap(),
+                "index"=>fs::write(dir.join("index.json"),b"{}").unwrap(),
+                "json"=>fs::write(target.join(STAGE_NAME),b"{}").unwrap(),
+                "extra"=>fs::write(dir.join("extra.bin"),b"?").unwrap(),
+                "missing"=>fs::remove_file(dir.join("one.png")).unwrap(),_=>unreachable!(),
+            }
+        });
+        assert!(matches!(result,Err(Failure{reason:Reason::Verification,created_directory:true})),"{scenario}");
+        assert!(!target.join(COPY_NAME).exists());assert_eq!(fs::read(&source).unwrap(),bytes);fs::remove_dir_all(root).unwrap();
+    }
  }
  #[test] fn file_collision_and_partial_write_never_remove_or_truncate_other_files(){
     let(root,source,original,draft,candidate,bytes)=setup();let target=root.join("collision");

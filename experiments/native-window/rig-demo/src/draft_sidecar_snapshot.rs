@@ -54,7 +54,7 @@ pub(crate) fn file_matches(path:&Path,expected:&[u8])->Result<bool,SnapshotError
     }
     let mut extra=[0u8;1];Ok(file.read(&mut extra).map_err(|e|SnapshotError::Io(e.kind()))?==0)
 }
-fn directory_names(dir:&Path)->Result<BTreeSet<String>,SnapshotError>{
+pub(crate) fn directory_names(dir:&Path)->Result<BTreeSet<String>,SnapshotError>{
     metadata(dir,true)?;let mut names=BTreeSet::new();
     for entry in fs::read_dir(dir).map_err(|e|SnapshotError::Io(e.kind()))? {
         let entry=entry.map_err(|e|SnapshotError::Io(e.kind()))?;
