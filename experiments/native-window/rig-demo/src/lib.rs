@@ -50,6 +50,7 @@ pub mod draft_export;
 pub mod draft_asset_inventory;
 pub mod draft_sidecar_snapshot;
 pub mod draft_copy_create;
+pub mod draft_copy_session;
 pub mod draft_rig_bridge;
 pub mod draft_scene_stage;
 pub mod draft_selection_history;
