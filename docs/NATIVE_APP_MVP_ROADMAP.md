@@ -1802,3 +1802,26 @@ reserved format discriminator is deliberately rejected by the current WebView;
 it is not a general format upgrade, is not connected to the copy UI, and must
 not be confused with interoperability. Existing compatible-copy behavior and
 original project files remain unchanged.
+
+### Opt-in native-only formula copies
+
+The user confirmed the legacy-compatible copy with a manual parameter opens and
+works in the previous application. This does not establish formula persistence.
+
+Windows CI 52072891715 and 52073558473 cover a distinct experimental native-only
+copy for expressions. `Ctrl+Shift+S` first attempts the existing compatible
+copy; if that is impossible but the native candidate passes, the user must
+explicitly confirm a warning that the old WebView will not open it. The native
+copy has a reserved version and exact schema marker; the current WebView loader
+is tested to reject it rather than silently dropping formulas. The native
+loader accepts the marker only with supported source schemas (6 or 9).
+
+Synthetic tests cover an expression-driven manual input, editing and copying a
+reopened native copy, a PNG sidecar, multiple bindings, digit-leading object
+locals, previous-frame `state` and three frames of equivalent playback. Event
+dispatch uses a mocked confirmation/dialog and fake GPU. Actual Windows dialog,
+GUI, hardware GPU and the user's project were not tested for this format;
+Defender was disabled on the runner. Original projects and the compatible copy
+path remain separate. Unsupported providers, expressions and ambiguous data
+still fail closed. This reserved discriminator is experimental, not a public
+or WebView-compatible format migration.
