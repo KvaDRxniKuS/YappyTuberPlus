@@ -162,5 +162,8 @@ int test_rust_queue_duplicate_close(void){
     SDL_zero(e);e.type=SDL_USEREVENT;return SDL_PushEvent(&e)==1;
 }
 int test_rust_close_queue_filtered(void){
-    int ok=!SDL_HasEvent(SDL_QUIT)&&SDL_HasEvent(SDL_USEREVENT);SDL_FlushEvent(SDL_USEREVENT);return ok;
+    SDL_Event events[128];int n=SDL_PeepEvents(events,128,SDL_PEEKEVENT,SDL_WINDOWEVENT,SDL_WINDOWEVENT);
+    int ok=n>=0&&!SDL_HasEvent(SDL_QUIT)&&SDL_HasEvent(SDL_USEREVENT);
+    for(int i=0;i<n;i++)if(events[i].window.event==SDL_WINDOWEVENT_CLOSE&&events[i].window.windowID==selected->id)ok=0;
+    SDL_FlushEvent(SDL_USEREVENT);return ok;
 }
