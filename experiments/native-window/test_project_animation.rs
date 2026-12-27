@@ -35,6 +35,18 @@ fn copy_failures_report_source_changes_and_unfinished_output(){
     assert!(copy_error_text(CopyError::Snapshot(SnapshotError::Bundle(BundleError::WrongSize))).contains("одной версии"));
 }
 #[test]
+fn inspector_diagnostics_distinguish_common_errors_without_echoing_input(){
+    use inspector_coordinator::error_label;
+    assert!(error_label("stale project picker").contains("изменился"));
+    assert!(error_label("mouse binding source is not active or is unavailable").contains("Источник"));
+    assert!(error_label("inspector composition pending").contains("IME"));
+    assert!(error_label("clipboard unavailable or exceeds 512 bytes").contains("буфер"));
+    assert!(error_label("GPU surface lost").contains("изображения"));
+    assert!(error_label("other window editing").contains("другом окне"));
+    assert!(error_label("some secret user text").contains("F8"));
+}
+
+#[test]
 fn application_editor_publication_handles_success_and_gpu_commit_failure(){
     assert_eq!(unsafe{test_rust_host_start()},1);
     let _host=Host;assert_eq!(unsafe{test_rust_panel_spans()},1);
@@ -218,7 +230,8 @@ fn application_editor_publication_handles_success_and_gpu_commit_failure(){
     animation.catalog_epoch.invalidate();assert!(controller.choose(index,&mut animation,&owner,&mut slot).is_err());assert!(controller.session.is_none());
     let mut controller=InspectorController::begin(window,&mut animation,BindingField::X).unwrap();
     let index=controller.session.as_ref().unwrap().picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).unwrap().iter().position(|item|item.name=="cursor.x").unwrap();
-    assert!(controller.choose(index,&mut animation,&owner,&mut slot).is_err());assert!(controller.session.is_none()); // no OS hook
+    assert!(controller.choose(index,&mut animation,&owner,&mut slot).is_err());assert_eq!(controller.session.as_ref().unwrap().edit.text().text(),"cursor.x"); // no OS hook
+    controller.cancel();
     assert_eq!(unsafe{test_rust_commit_count()},4);
     let mut choice=animation.begin_inspector(BindingField::X).unwrap();
     let index=choice.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).unwrap().iter().position(|item|item.name=="cursor.x").unwrap();

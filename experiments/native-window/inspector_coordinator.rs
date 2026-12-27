@@ -11,17 +11,29 @@ pub(super) enum Outcome {Ignored,Consumed,Closed{published:bool},Outside{publish
 struct TextDrag {target:Target,down_x:i32,down_y:i32,shift:i32,length:i32,generation:u64,revision:u64,selected:String,active:bool}
 pub(super) struct InspectorCoordinator {
     pointer:InspectorPointerBridge,focus:Focus,search:TextField,popup:bool,category:usize,
-    grid_scroll:f32,popup_scroll:usize,generation:u64,click_info:Option<(bool,bool)>,drag:Option<TextDrag>,error:bool,
+    grid_scroll:f32,popup_scroll:usize,generation:u64,click_info:Option<(bool,bool)>,drag:Option<TextDrag>,error:Option<&'static str>,
 }
 pub(super) fn measure_text(s:&str)->f32 {
     let width=std::ffi::CString::new(s).ok().map(|s|unsafe{host_text_measure(s.as_ptr())} as f32).filter(|v|*v>=0.);
     #[cfg(test)] let width=width.or_else(||Some(s.chars().count() as f32*8.)); // SDL dummy has no font
     width.unwrap_or(f32::NAN)
 }
+// Short, bounded headings only; the unmodified technical diagnostic remains
+// in the explicit F8 status. Unknown errors never claim a specific cause.
+pub(super) fn error_label(detail:&str)->&'static str {
+    if detail=="other window editing" {"Сначала завершите ввод в другом окне"}
+    else if detail.contains("composition pending") {"Завершите ввод IME"}
+    else if detail.contains("stale") {"Проект изменился — откройте поле снова"}
+    else if detail.contains("GPU") || detail.contains("gpu") || detail.contains("surface") {"Ошибка изображения — повторите ввод"}
+    else if detail.contains("clipboard") {"Проверьте буфер обмена и длину"}
+    else if detail.contains("too long") || detail.contains("exceeds") {"Превышен предел длины"}
+    else if detail.contains("unavailable") || detail.contains("disabled") || detail.contains("ambiguous") {"Источник недоступен или неоднозначен"}
+    else {"Ошибка инспектора — F8: детали"}
+}
 impl InspectorCoordinator {
-    pub(super) fn new(owner:u32)->Result<Self,String>{Ok(Self{pointer:InspectorPointerBridge::new(owner)?,focus:Focus::Field,search:TextField::new(""),popup:false,category:0,grid_scroll:0.,popup_scroll:0,generation:1,click_info:None,drag:None,error:false})}
+    pub(super) fn new(owner:u32)->Result<Self,String>{Ok(Self{pointer:InspectorPointerBridge::new(owner)?,focus:Focus::Field,search:TextField::new(""),popup:false,category:0,grid_scroll:0.,popup_scroll:0,generation:1,click_info:None,drag:None,error:None})}
     fn invalidate(&mut self)->Result<(),String>{self.generation=self.generation.checked_add(1).ok_or("inspector generation exhausted")?;Ok(())}
-    pub(super) fn cancel(&mut self){self.pointer.cancel();self.search=TextField::new("");self.popup=false;self.focus=Focus::Field;self.category=0;self.popup_scroll=0;self.click_info=None;self.drag=None;self.error=false;}
+    pub(super) fn cancel(&mut self){self.pointer.cancel();self.search=TextField::new("");self.popup=false;self.focus=Focus::Field;self.category=0;self.popup_scroll=0;self.click_info=None;self.drag=None;self.error=None;}
     /// Focus loss cancels only uncommitted IME preedit and pointer capture;
     /// authored text stays in the guarded session until Enter/Escape or stale.
     pub(super) fn suspend(&mut self)->Result<(),String>{
@@ -32,8 +44,9 @@ impl InspectorCoordinator {
     }
     pub(super) fn geometry_changed(&mut self)->Result<(),String>{self.pointer.capture.cancel();self.pointer.pressed_source=None;self.click_info=None;self.drag=None;self.invalidate()}
     pub(super) fn active(&self)->bool{self.pointer.session.as_ref().is_some_and(|(_,c)|c.session.is_some())}
-    pub(super) fn note_error(&mut self){self.error=true;}
-    pub(super) fn has_error(&self)->bool{self.error}
+    pub(super) fn note_error(&mut self,detail:&str){self.error=Some(error_label(detail));}
+    pub(super) fn error_label(&self)->Option<&'static str>{self.error}
+    pub(super) fn has_error(&self)->bool{self.error.is_some()}
     #[cfg(test)]
     pub(super) fn active_text_for_test(&self)->Option<(&str,bool)>{self.pointer.session.as_ref().and_then(|(_,c)|c.session.as_ref()).map(|s|(s.edit.text().text(),s.edit.text().composition().is_some()))}
     /// Attach caret/selection using actual font measurements. If a field is
@@ -67,7 +80,7 @@ impl InspectorCoordinator {
     }
     pub(super) fn event(&mut self,e:&Event,animation:&mut ProjectAnimation,owner:&WindowView,slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>,viewport:Rect,window:Rect)->Result<Outcome,String>{
         if e.window_id!=self.pointer.owner||owner.id!=self.pointer.owner{return Ok(Outcome::Ignored);}
-        if matches!(e.kind,3|10|14|15|25|26|34|35){self.error=false;}
+        if matches!(e.kind,3|10|14|15|25|26|34|35){self.error=None;}
         if e.kind==2{self.geometry_changed()?;return Ok(Outcome::Ignored);}
         if e.kind==1{self.cancel();self.invalidate()?;return Ok(Outcome::Consumed);}
         if matches!(e.kind,6|7|38){self.suspend()?;return Ok(Outcome::Consumed);}

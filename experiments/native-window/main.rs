@@ -229,10 +229,11 @@ impl InspectorController {
     // Publication may invalidate the catalog even if GPU staging fails. Start
     // a fresh guarded picker only when the exact authored source is unchanged;
     // retain the text buffer and its selection/undo history, never the stage.
-    fn restore_after_failed_publish(&mut self,animation:&mut ProjectAnimation){
+    fn restore_after_failed_publish(&mut self,animation:&mut ProjectAnimation,replacement:Option<&str>){
         let saved=self.session.as_ref().and_then(|s|animation.editor_draft.as_ref().filter(|draft|s.edit.source_current(animation.playback.inspection(),draft,animation.project_revision,animation.playback.selected_id())).map(|_|(s.edit.field(),s.edit.text().clone())));
         self.session=None;
-        if let Some((field,text))=saved {if let Ok(mut session)=animation.begin_inspector(field){
+        if let Some((field,mut text))=saved {if let Ok(mut session)=animation.begin_inspector(field){
+            if let Some(value)=replacement {text.select_all();text.commit(value);}
             let valid=session.picker.input_changed(text.text(),animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).is_ok();
             if valid {*session.edit.text_mut()=text;self.session=Some(session);}
         }}
@@ -246,12 +247,14 @@ impl InspectorController {
             // valid. A stale picker must never survive merely because the user
             // happened to be composing when the selection or catalog changed.
             let current=session.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).is_ok() && animation.editor_draft.as_ref().is_some_and(|draft|session.edit.can_retry(animation.playback.inspection(),draft,animation.project_revision,animation.playback.selected_id()));
-            if !current {self.session=None;}return Err(error);
+            if !current {self.session=None;} else if event.kind==25 && session.edit.text().composition().is_none() {
+                let _=session.picker.input_changed(session.edit.text().text(),animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch);
+            }return Err(error);
         }};
         match result {
             InspectorKeyResult::Ignored=>Ok(InspectorDispatch::Ignored),InspectorKeyResult::Updated=>Ok(InspectorDispatch::Editing),
             InspectorKeyResult::Cancel=>{self.session=None;Ok(InspectorDispatch::Closed{published:false})},
-            InspectorKeyResult::Confirmed(stage)=>{if let Some(stage)=stage {if let Err(error)=animation.publish_staged(&stage,owner,slot){self.restore_after_failed_publish(animation);return Err(error);}self.session=None;Ok(InspectorDispatch::Closed{published:true})}else{self.session=None;Ok(InspectorDispatch::Closed{published:false})}},
+            InspectorKeyResult::Confirmed(stage)=>{if let Some(stage)=stage {if let Err(error)=animation.publish_staged(&stage,owner,slot){self.restore_after_failed_publish(animation,None);return Err(error);}self.session=None;Ok(InspectorDispatch::Closed{published:true})}else{self.session=None;Ok(InspectorDispatch::Closed{published:false})}},
         }
     }
     fn blur(&mut self,origin:native_window_rig_demo::parameter_picker::PickerBlur,destination:native_window_rig_demo::parameter_picker::PickerFocus,animation:&mut ProjectAnimation,owner:&WindowView,slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>)->Result<InspectorDispatch,String>{
@@ -263,7 +266,7 @@ impl InspectorController {
         if destination==PickerFocus::Outside && session.edit.text().composition().is_some(){return Err("inspector composition pending".into());}
         let stage=match animation.stage_inspector_blur(session,origin,destination){Ok(stage)=>stage,Err(error)=>{let current=session.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).is_ok() && animation.editor_draft.as_ref().is_some_and(|draft|session.edit.can_retry(animation.playback.inspection(),draft,animation.project_revision,animation.playback.selected_id()));if !current{self.session=None;}return Err(error);}};
         if destination!=PickerFocus::Outside{return Ok(InspectorDispatch::Editing);}
-        if let Some(stage)=stage {if let Err(error)=animation.publish_staged(&stage,owner,slot){self.restore_after_failed_publish(animation);return Err(error);}self.session=None;Ok(InspectorDispatch::Closed{published:true})}else{self.session=None;Ok(InspectorDispatch::Closed{published:false})}
+        if let Some(stage)=stage {if let Err(error)=animation.publish_staged(&stage,owner,slot){self.restore_after_failed_publish(animation,None);return Err(error);}self.session=None;Ok(InspectorDispatch::Closed{published:true})}else{self.session=None;Ok(InspectorDispatch::Closed{published:false})}
     }
     /// Dispatch a key to the popup search, never to the main scalar field.
     /// Search and field are closed only after a guarded choice is resolved.
@@ -273,7 +276,10 @@ impl InspectorController {
         let result=animation.inspector_search_key(session,search,event);
         let result=match result {Ok(value)=>value,Err(error)=>{
             let current=session.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).is_ok() && animation.editor_draft.as_ref().is_some_and(|draft|session.edit.can_retry(animation.playback.inspection(),draft,animation.project_revision,animation.playback.selected_id()));
-            if !current {self.session=None;}return Err(error);
+            if !current {self.session=None;}else if event.kind==25 && search.composition().is_none() {
+                let _=session.picker.show(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch);
+                let _=session.picker.search_changed(search.text(),animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch);
+            }return Err(error);
         }};
         match result {
             InspectorSearchResult::Ignored=>Ok(InspectorDispatch::Ignored),InspectorSearchResult::Updated=>Ok(InspectorDispatch::Editing),
@@ -297,12 +303,15 @@ impl InspectorController {
     fn choose(&mut self,index:usize,animation:&mut ProjectAnimation,owner:&WindowView,slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>)->Result<InspectorDispatch,String>{
         if owner.id!=self.owner{return Ok(InspectorDispatch::Ignored);}
         let Some(session)=self.session.as_mut() else{return Ok(InspectorDispatch::Ignored);};
+        let selected=session.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).ok().and_then(|items|items.get(index).map(|item|item.name.clone()));
         let result=animation.stage_inspector_choice(session,index);
         let stage=match result {Ok(stage)=>stage,Err(error)=>{
             let current=session.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).is_ok() && animation.editor_draft.as_ref().is_some_and(|draft|session.edit.can_retry(animation.playback.inspection(),draft,animation.project_revision,animation.playback.selected_id()));
-            if !current {self.session=None;}return Err(error);
+            if !current {self.session=None;}else if session.edit.text().composition().is_none() {
+                let _=session.picker.input_changed(session.edit.text().text(),animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch);
+            }return Err(error);
         }};
-        self.session=None;if let Some(stage)=stage {animation.publish_staged(&stage,owner,slot)?;Ok(InspectorDispatch::Closed{published:true})}else{Ok(InspectorDispatch::Closed{published:false})}
+        if let Some(stage)=stage {if let Err(error)=animation.publish_staged(&stage,owner,slot){self.restore_after_failed_publish(animation,selected.as_deref());return Err(error);}self.session=None;Ok(InspectorDispatch::Closed{published:true})}else{self.session=None;Ok(InspectorDispatch::Closed{published:false})}
     }
     fn cancel(&mut self){self.session=None;}
 }
@@ -1463,8 +1472,13 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         });
         // Never silently discard another window's in-progress text merely
         // because the user clicks a second inspector. Finish or cancel it first.
-        if matches!(e.kind,3|5) && geometry.is_some_and(|(viewport,_)|viewport.contains(e.x as f32,e.y as f32)) && windows.iter().any(|w|w.id!=e.window_id && w.view.inspector.borrow().as_ref().is_some_and(|c|c.active())) {
-            if let Some(c)=windows[index].view.inspector.borrow_mut().as_mut(){c.note_error();}
+        let other_edit=windows.iter().any(|w|w.id!=e.window_id && w.view.inspector.borrow().as_ref().is_some_and(|c|c.active()));
+        let project_click=matches!(e.kind,3|5) && windows[index].view.fixture_mode && {
+            let view=&windows[index].view;let x=e.x as f32;let y=e.y as f32;
+            project_panel_bounds(view).contains(x,y) || view.layout().0.clip(2).is_some_and(|scene|scene.contains(x,y))
+        };
+        if other_edit && (project_click || matches!(e.kind,30|31)) {
+            if let Some(c)=windows[index].view.inspector.borrow_mut().as_mut(){c.note_error("other window editing");}
             set_project_status("Завершите ввод в другом окне: Enter применяет, Esc отменяет.");windows[index].dirty=true;return true;
         }
         let outcome={let owner=&windows[index];let mut state=owner.view.inspector.borrow_mut();
@@ -1497,7 +1511,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                     if !active {unsafe{host_text_focus(0)};}
                     for w in windows.iter_mut(){w.dirty=true;}return true;
                 },
-                Err(error)=>{if e.kind==5{unsafe{host_capture(0)};}if !active{unsafe{host_text_focus(0)};}if let Some(c)=windows[index].view.inspector.borrow_mut().as_mut(){c.note_error();}set_project_status(format!("Инспектор: {error}"));eprintln!("inspector: {error}");for w in windows.iter_mut(){w.dirty=true;}return true;}
+                Err(error)=>{if e.kind==5{unsafe{host_capture(0)};}if !active{unsafe{host_text_focus(0)};}if let Some(c)=windows[index].view.inspector.borrow_mut().as_mut(){c.note_error(&error);}set_project_status(format!("Инспектор: {error}"));eprintln!("inspector: {error}");for w in windows.iter_mut(){w.dirty=true;}return true;}
             }
         }
     }

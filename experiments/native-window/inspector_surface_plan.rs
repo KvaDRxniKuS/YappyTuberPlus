@@ -30,7 +30,7 @@ pub(super) fn plan(coordinator:&InspectorCoordinator,animation:&ProjectAnimation
         let line_rect=rect(full.x+4.,full.y+4.+i as f32*26.,(full.width-4.).max(0.),26.);
         if let Some(clip)=line_rect.intersect(panel_clip) {spans.push(Span{text:line.into(),origin:[line_rect.x,line_rect.y],clip,color:[245,245,245,255]});}
     }
-    let heading=if coordinator.has_error()&&coordinator.active(){"Ошибка: исправьте ввод или Esc"}else if coordinator.has_error(){"Ошибка инспектора — F8: детали"}else if frame.omitted_modules.is_empty(){"База — несохранённый черновик"}else{"База — не все источники доступны"};
+    let heading=coordinator.error_label().unwrap_or(if frame.omitted_modules.is_empty(){"База — несохранённый черновик"}else{"База — не все источники доступны"});
     let title=rect(panel_region.x,y,panel_region.width,26.);
     if let Some(clip)=title.intersect(panel_region){spans.push(Span{text:heading.into(),origin:[title.x+4.,title.y+4.],clip,color:[235,235,235,255]});}
     spans.extend(frame.paint.base_text);
