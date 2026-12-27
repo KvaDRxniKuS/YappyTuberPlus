@@ -1532,7 +1532,8 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
     if e.kind==45 && std::env::var("NATIVE_INSPECTOR_EXPERIMENT").as_deref()==Ok("1") && windows[index].view.fixture_mode {
         if windows.iter().any(|w|w.view.inspector.borrow().as_ref().is_some_and(|c|c.active()) || (w.view.active_tab==Some(101)&&w.view.text.borrow().focused())) {set_project_status("Сначала завершите ввод в текстовом поле.");return true;}
         if PROJECT_ANIMATION.with(|s|s.borrow().is_none()) {set_project_status("Панель ручных входов доступна для анимированного проекта.");return true;}
-        let view=&mut windows[index].view;view.manual_panel=!view.manual_panel;view.manual_press=None;unsafe{host_capture(0)};windows[index].dirty=true;return true;
+        if workspace.dragging().is_some() {set_project_status("Сначала завершите перетаскивание вкладки.");return true;}
+        let view=&mut windows[index].view;view.manual_panel=!view.manual_panel;view.manual_press=None;view.list_press=None;view.canvas_press=None;unsafe{host_capture(0)};windows[index].dirty=true;return true;
     }
     #[cfg(surface)]
     if windows[index].view.manual_panel && windows[index].view.fixture_mode {

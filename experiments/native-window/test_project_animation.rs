@@ -530,6 +530,7 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     MANUAL_SELECTION.with(|s|*s.borrow_mut()=None);
     // Manual hotkeys never mutate runtime inputs during an active field edit.
     assert!(dispatch(&mut windows,&mut workspace,id,&key(40,"")));assert!(dispatch(&mut windows,&mut workspace,id,&key(41,"")));MANUAL_SELECTION.with(|s|assert!(s.borrow().is_none()));
+    assert!(dispatch(&mut windows,&mut workspace,id,&key(45,"")));assert!(!windows[0].view.manual_panel);assert!(windows[0].view.inspector.borrow().as_ref().unwrap().active());
     PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().playback.manual_controls()[0].value,-1.));
     let target=copy_root.join("new-copy");let target_text=std::ffi::CString::new(target.to_str().unwrap()).unwrap();unsafe{test_copy_dialog(target_text.as_ptr())};std::env::set_var("NATIVE_INSPECTOR_EXPERIMENT","1");
     assert!(dispatch(&mut windows,&mut workspace,id,&key(36,"")));assert_eq!(unsafe{test_copy_last_failed()},1);assert!(!target.exists());
@@ -598,6 +599,14 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(3,up_x,row_y)));assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(5,bounds.x+5.,row_y)));assert!(manual_status().unwrap().contains("manual = -0.75"));
     assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(3,up_x,row_y)));PROJECT_ANIMATION.with(|s|s.borrow_mut().as_mut().unwrap().playback.set_manual("manual",0.).unwrap());assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(5,up_x,row_y)));assert!(manual_status().unwrap().contains("manual = 0"));
     let reset_x=bounds.x+bounds.width-16.;assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(3,reset_x,row_y)));assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(5,reset_x,row_y)));assert!(manual_status().unwrap().contains("manual = -1"));
+    // A focus loss cancels a held button, including when the pointer returns.
+    assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(3,up_x,row_y)));assert!(dispatch(&mut windows,&mut workspace,id,&key(6,"")));assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(5,up_x,row_y)));assert!(manual_status().unwrap().contains("manual = -1"));
+    // Mouse buttons support the discrete flag and enum modes as well.
+    let flag_y=row_y+52.;let mode_y=row_y+104.;
+    assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(3,up_x,flag_y)));assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(5,up_x,flag_y)));assert!(manual_status().unwrap().contains("toggle = 1"));
+    let down_x=bounds.x+bounds.width-80.;assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(3,down_x,mode_y)));assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(5,down_x,mode_y)));assert!(manual_status().unwrap().contains("mode = 0 (idle)"));
+    assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(3,reset_x,flag_y)));assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(5,reset_x,flag_y)));assert!(manual_status().unwrap().contains("toggle = 0"));
+
     assert!(dispatch(&mut windows,&mut workspace,id,&key(45,"")));assert!(!windows[0].view.manual_panel);assert!(windows[0].view.draw().unwrap());
 
     // Reserved user keys must not trigger any native manual-control command.
