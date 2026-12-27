@@ -1862,7 +1862,19 @@ A validation/staging error no longer automatically discards the typed field
 while its exact source inspection, object selection, revision, catalog and draft
 history remain current. The field stays editable, with a compact error heading;
 Escape still cancels. Stale sessions are still closed rather than retried.
-Publication failures after a stage has already been accepted may still close
-the editor; focus loss and interruption recovery are separate limitations. CI
-52097271568 checks invalid input and correction through synthetic dispatch with
-fake GPU. This does not establish actual Windows rendering or IME behaviour.
+For synchronous publication failures, Enter, blur, popup choice and search
+choice now rebuild the picker against the unchanged source before offering a
+retry. Stale history/selection is never revived; asynchronous device loss and
+process failures remain outside this guarantee.
+
+Focus loss, minimization and pointer leave retain committed field text and
+cancel only IME preedit/capture; focus restoration restarts text input. Another
+window cannot change the project selection while a field is active, and closing
+an editing secondary window requires confirmation. Compact diagnostics identify
+common categories and F8 retains the detailed status. An accepted draft can be
+copied after the preview stops, still subject to source and resource checks.
+CI 52100999719 exercises these paths with synthetic SDL events and fake GPU,
+including retry after staged GPU failure, both picker paths, secondary-window
+confirmation and native-copy preflight after preview failure. Real Windows
+focus, IME, hardware GPU and actual user projects still require manual tests;
+Defender was disabled on the runner. This is not crash recovery.
