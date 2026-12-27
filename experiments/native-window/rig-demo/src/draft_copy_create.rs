@@ -1,26 +1,29 @@
 //! Internal experiment: create an embedded-only copy inside an exclusively new
-//! directory. Not exposed in the UI. Never replaces a file or removes anything.
-//! This is not a complete Save As implementation: writes are not atomic,
-//! partial new directories/files remain on failure, and path traversal is not
-//! hardened against adversarial concurrent replacement of parent directories.
+//! directory. Not exposed in the UI. Never replaces an existing file; only
+//! the newly created staging filename is removed after successful publication.
+//! This is not a complete Save As implementation: incomplete staging files
+//! can remain on failure, directory metadata is not durably committed, and
+//! path traversal is not hardened against concurrent replacement of parents.
 use std::{fs,io::{self,Read,Write},path::{Path,PathBuf}};
 use crate::{draft_export::PreparedDraftCopy,draft_sidecar_snapshot::{self,SnapshotError},project_inspect::Inspection,project_properties::Draft};
 
 const COPY_NAME:&str="copy.yappy.json";
+const STAGE_NAME:&str="copy.yappy.json.partial";
 #[derive(Debug,PartialEq,Eq)]
-pub enum Reason {Snapshot(SnapshotError),Destination(io::ErrorKind),Write(io::ErrorKind),Verification,SourceChanged}
+pub enum Reason {Snapshot(SnapshotError),Destination(io::ErrorKind),Write(io::ErrorKind),Publish(io::ErrorKind),Verification,SourceChanged}
 #[derive(Debug,PartialEq,Eq)]
 pub struct Failure {pub reason:Reason,/// An exclusively created directory may contain incomplete new files; never remove automatically.
     pub created_directory:bool}
-pub struct CreatedCopy {path:PathBuf}
-impl CreatedCopy {pub fn path(&self)->&Path{&self.path}}
+pub struct CreatedCopy {path:PathBuf,leftover_staging:Option<PathBuf>}
+impl CreatedCopy {pub fn path(&self)->&Path{&self.path} pub fn leftover_staging(&self)->Option<&Path>{self.leftover_staging.as_deref()}}
 fn fail(reason:Reason,created_directory:bool)->Failure{Failure{reason,created_directory}}
 
 /// Create only in a previously nonexistent directory. A successful result
-/// means the bytes were written, flushed and read back; it does NOT establish
-/// full WebView interoperability, durable directory metadata, an atomic copy,
-/// or immunity to path races. On failure, inspect/remove the new directory only
-/// manually; no existing project or resource is intentionally changed.
+/// means the bytes were written, flushed, read back and linked to a previously
+/// nonexistent final name. This does NOT establish full WebView compatibility,
+/// durable directory metadata, or immunity to path races. Publication requires
+/// hard-link support. On failure, inspect the new directory manually; no
+/// existing project or resource is intentionally changed.
 pub fn create_embedded_copy(source:&Path,original:&Inspection,draft:&Draft,revision:u64,candidate:&PreparedDraftCopy,new_directory:&Path)->Result<CreatedCopy,Failure>{
     create_inner(source,original,draft,revision,candidate,new_directory,||{},|file,bytes|file.write_all(bytes))
 }
@@ -31,16 +34,23 @@ fn create_inner<H:FnOnce(),W:FnOnce(&mut fs::File,&[u8])->io::Result<()>>(source
     after_reservation();
     let again=draft_sidecar_snapshot::capture_embedded(source,original,draft,revision,candidate).map_err(|e|fail(Reason::Snapshot(e),true))?;
     if snapshot.bytes()!=again.bytes()||snapshot.source_bytes()!=again.source_bytes(){return Err(fail(Reason::SourceChanged,true));}
-    let path=new_directory.join(COPY_NAME);
-    // create_new never truncates an existing project even if the directory
-    // was unexpectedly populated between reservation and file creation.
-    let mut file=fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e|fail(Reason::Destination(e.kind()),true))?;
+    let path=new_directory.join(COPY_NAME);let stage=new_directory.join(STAGE_NAME);
+    // A failed write remains a .partial file, not an apparently valid project.
+    // create_new never truncates an existing file, even if unexpectedly present.
+    let mut file=fs::OpenOptions::new().write(true).create_new(true).open(&stage).map_err(|e|fail(Reason::Destination(e.kind()),true))?;
     write(&mut file,snapshot.bytes()).and_then(|_|file.sync_all()).map_err(|e|fail(Reason::Write(e.kind()),true))?;
     drop(file);
-    let mut read=Vec::new();let input=fs::File::open(&path).map_err(|e|fail(Reason::Write(e.kind()),true))?;
+    let mut read=Vec::new();let input=fs::File::open(&stage).map_err(|e|fail(Reason::Write(e.kind()),true))?;
     input.take(snapshot.bytes().len() as u64+1).read_to_end(&mut read).map_err(|e|fail(Reason::Write(e.kind()),true))?;
     if read!=snapshot.bytes(){return Err(fail(Reason::Verification,true));}
-    Ok(CreatedCopy{path})
+    let latest=draft_sidecar_snapshot::capture_embedded(source,original,draft,revision,candidate).map_err(|e|fail(Reason::Snapshot(e),true))?;
+    if snapshot.bytes()!=latest.bytes()||snapshot.source_bytes()!=latest.source_bytes(){return Err(fail(Reason::SourceChanged,true));}
+    // A hard link is a no-replace operation: it cannot overwrite an existing
+    // final file. If unsupported, keep .partial and report failure. Both paths
+    // are inside the just-created directory; no source path is removed.
+    fs::hard_link(&stage,&path).map_err(|e|fail(Reason::Publish(e.kind()),true))?;
+    let leftover_staging=if fs::remove_file(&stage).is_err(){Some(stage)}else{None};
+    Ok(CreatedCopy{path,leftover_staging})
 }
 
 #[cfg(test)] mod tests {
@@ -53,7 +63,7 @@ fn create_inner<H:FnOnce(),W:FnOnce(&mut fs::File,&[u8])->io::Result<()>>(source
  }
  #[test] fn creates_a_separate_copy_without_touching_the_original(){
     let(root,source,original,draft,candidate,bytes)=setup();let target=root.join("новая копия");
-    let copy=create_embedded_copy(&source,&original,&draft,5,&candidate,&target).unwrap();assert_eq!(copy.path(),target.join(COPY_NAME));
+    let copy=create_embedded_copy(&source,&original,&draft,5,&candidate,&target).unwrap();assert_eq!(copy.path(),target.join(COPY_NAME));assert!(copy.leftover_staging().is_none());
     let decoded:Value=serde_json::from_slice(&fs::read(copy.path()).unwrap()).unwrap();assert_eq!(decoded,*draft.raw());assert_eq!(fs::read(&source).unwrap(),bytes);assert_eq!(fs::read_dir(&target).unwrap().count(),1);
     let existing=fs::read(copy.path()).unwrap();let err=create_embedded_copy(&source,&original,&draft,5,&candidate,&target).err().unwrap();assert!(!err.created_directory);assert_eq!(fs::read(copy.path()).unwrap(),existing);assert_eq!(fs::read(&source).unwrap(),bytes);
     let err=create_embedded_copy(&source,&original,&draft,5,&candidate,&source).err().unwrap();assert!(!err.created_directory);assert_eq!(fs::read(&source).unwrap(),bytes);fs::remove_dir_all(root).unwrap();
@@ -67,8 +77,12 @@ fn create_inner<H:FnOnce(),W:FnOnce(&mut fs::File,&[u8])->io::Result<()>>(source
  #[test] fn file_collision_and_partial_write_never_remove_or_truncate_other_files(){
     let(root,source,original,draft,candidate,bytes)=setup();let target=root.join("collision");
     let result=create_inner(&source,&original,&draft,5,&candidate,&target,||fs::write(target.join(COPY_NAME),b"other").unwrap(),|f,b|f.write_all(b));
-    assert!(matches!(result,Err(Failure{reason:Reason::Destination(_),created_directory:true})));assert_eq!(fs::read(target.join(COPY_NAME)).unwrap(),b"other");
+    assert!(matches!(result,Err(Failure{reason:Reason::Publish(_),created_directory:true})));assert_eq!(fs::read(target.join(COPY_NAME)).unwrap(),b"other");
+    let staging_collision=root.join("staging-collision");let result=create_inner(&source,&original,&draft,5,&candidate,&staging_collision,||fs::write(staging_collision.join(STAGE_NAME),b"other stage").unwrap(),|f,b|f.write_all(b));
+    assert!(matches!(result,Err(Failure{reason:Reason::Destination(_),created_directory:true})));assert_eq!(fs::read(staging_collision.join(STAGE_NAME)).unwrap(),b"other stage");assert!(!staging_collision.join(COPY_NAME).exists());
+    let changed_during_write=root.join("changed-during-write");let result=create_inner(&source,&original,&draft,5,&candidate,&changed_during_write,||{},|f,b|{f.write_all(b)?;let mut changed=bytes.clone();changed.push(b' ');fs::write(&source,changed)?;Ok(())});
+    assert!(matches!(result,Err(Failure{reason:Reason::SourceChanged,created_directory:true})));assert!(!changed_during_write.join(COPY_NAME).exists());fs::write(&source,&bytes).unwrap();
     let partial=root.join("partial");let result=create_inner(&source,&original,&draft,5,&candidate,&partial,||{},|f,b|{f.write_all(&b[..5])?;Err(io::Error::new(io::ErrorKind::Other,"simulated full disk"))});
-    assert!(matches!(result,Err(Failure{reason:Reason::Write(_),created_directory:true})));assert_eq!(fs::read(partial.join(COPY_NAME)).unwrap(),&candidate.bytes()[..5]);assert_eq!(fs::read(&source).unwrap(),bytes);fs::remove_dir_all(root).unwrap();
+    assert!(matches!(result,Err(Failure{reason:Reason::Write(_),created_directory:true})));assert_eq!(fs::read(partial.join(STAGE_NAME)).unwrap(),&candidate.bytes()[..5]);assert!(!partial.join(COPY_NAME).exists());assert_eq!(fs::read(&source).unwrap(),bytes);fs::remove_dir_all(root).unwrap();
  }
 }
