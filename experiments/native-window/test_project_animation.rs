@@ -543,7 +543,7 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     for (which,kind) in [(0,6),(1,37),(2,38)] {assert_eq!(unsafe{test_rust_push_focus_event(which)},1);let mut found=None;for _ in 0..100 {let mut e=Event::default();if unsafe{host_event(&mut e,100)}!=0 && e.kind==kind && e.window_id==id {found=Some(e);break;}}assert!(dispatch(&mut windows,&mut workspace,id,&found.expect("focus event")));let inspector=windows[0].view.inspector.borrow();assert_eq!(inspector.as_ref().unwrap().active_text_for_test(),Some(("1 +",false)));}
     // A second window cannot silently replace the selected project object or
     // start another edit while the first window owns uncommitted text.
-    let other=unsafe{test_rust_host_add()};assert_ne!(other,0);let mut other_window=WindowView::new(other,Rc::new(std::cell::RefCell::new(native_window_rig_demo::text::TextField::new(""))));other_window.view.fixture_mode=true;windows.push(other_window);
+    let other=unsafe{test_rust_host_add()};assert_ne!(other,0);let mut other_window=WindowView::new(other,Rc::new(std::cell::RefCell::new(native_window_rig_demo::text::TextField::new(""))));other_window.view.fixture_mode=true;windows.push(other_window);workspace.add_group(group(other)).unwrap();
     let bounds=project_panel_bounds(&windows[1].view);let mut click=Event::default();click.window_id=other;click.kind=3;click.x=(bounds.x+5.) as i32;click.y=(bounds.y+5.) as i32;assert!(dispatch(&mut windows,&mut workspace,id,&click));
     let mut arrow=Event::default();arrow.window_id=other;arrow.kind=31;assert!(dispatch(&mut windows,&mut workspace,id,&arrow));
     {let inspector=windows[0].view.inspector.borrow();assert_eq!(inspector.as_ref().unwrap().active_text_for_test(),Some(("1 +",false)));}
@@ -625,6 +625,13 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     std::fs::remove_file(&native_path).unwrap();assert!(dispatch(&mut windows,&mut workspace,id,&key(36,"")));assert_eq!(unsafe{test_copy_last_failed()},1);
     let fresh=copy_root.join("native-again");let fresh_text=std::ffi::CString::new(fresh.to_str().unwrap()).unwrap();unsafe{test_copy_dialog(fresh_text.as_ptr())};assert!(dispatch(&mut windows,&mut workspace,id,&key(36,"")));assert_eq!(unsafe{test_copy_last_failed()},0);
     assert_eq!(native_window_rig_demo::project_inspect::inspect_file(&fresh.join("copy.yappy.json")).unwrap().raw()["objects"][0]["baseBindings"]["x"],"global_move*2");assert_eq!(std::fs::read(&source_path).unwrap(),bytes);
+    // Closing a secondary window must ask before discarding its own active
+    // field, without dropping the shared project or existing copies.
+    let (list,_)=project_list(&windows[1].view).unwrap();let full=project_panel_bounds(&windows[1].view);let second_viewport=inspector_surface_plan::viewport(full,list,rect(0.,0.,800.,600.)).unwrap();
+    let mut down=Event::default();down.window_id=other;down.kind=3;down.x=(second_viewport.x+10.) as i32;down.y=(second_viewport.y+20.) as i32;let mut up=down;up.kind=5;
+    assert!(dispatch(&mut windows,&mut workspace,id,&down));assert!(dispatch(&mut windows,&mut workspace,id,&up));assert!(windows[1].view.inspector.borrow().as_ref().unwrap().active());
+    let mut close=Event::default();close.window_id=other;close.kind=1;unsafe{test_discard_choice(0)};assert!(dispatch(&mut windows,&mut workspace,id,&close));assert_eq!(unsafe{test_discard_count()},1);assert!(windows[1].view.inspector.borrow().as_ref().unwrap().active());
+    unsafe{test_discard_choice(1)};assert!(dispatch(&mut windows,&mut workspace,id,&close));assert_eq!(unsafe{test_discard_count()},1);assert!(!windows[1].visible);PROJECT_ANIMATION.with(|s|assert!(s.borrow().is_some()));assert!(fresh.join("copy.yappy.json").exists());
     // Creating a copy does not mark the opened source as saved. Cancel retains
     // the session; explicit confirmation discards it without deleting copies.
     unsafe{test_discard_choice(0)};assert!(dispatch(&mut windows,&mut workspace,id,&key(18,"")));assert_eq!(unsafe{test_discard_count()},1);PROJECT_ANIMATION.with(|s|assert!(s.borrow().is_some()));
