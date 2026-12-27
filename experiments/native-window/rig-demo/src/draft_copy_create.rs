@@ -118,6 +118,17 @@ fn create_sidecar_inner<H:FnOnce()>(source:&Path,original:&Inspection,draft:&Dra
     assert_eq!(fs::read(root.join("оригинал.assets/one.png")).unwrap(),b"abc");let decoded:Value=serde_json::from_slice(&fs::read(copy.path()).unwrap()).unwrap();assert_eq!(decoded,*draft.raw());
     assert!(create_sidecar_copy(&source,&original,&draft,5,&candidate,&target).is_err());assert_eq!(fs::read(&source).unwrap(),bytes);fs::remove_dir_all(root).unwrap();
  }
+ #[test] fn copied_sidecar_png_reopens_with_native_project_image_reader(){
+    use base64::{engine::general_purpose::STANDARD,Engine as _};
+    let(root,source,_,_,_,_,_)=with_sidecar();let dir=root.join("оригинал.assets");
+    let benchmark:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let png=STANDARD.decode(benchmark["objects"][0]["image"].as_str().unwrap().strip_prefix("data:image/png;base64,").unwrap()).unwrap();
+    let index=serde_json::json!({"version":1,"assets":[{"id":"one","file":"one.png","name":"one","mime":"image/png","size":png.len()},{"id":"unused","file":"unused.bin","name":"unused","mime":"application/octet-stream","size":2}]});
+    fs::write(dir.join("one.png"),&png).unwrap();fs::write(dir.join("index.json"),serde_json::to_vec(&index).unwrap()).unwrap();
+    let original=crate::project_inspect::inspect_file(&source).unwrap();let mut draft=Draft::new(original.raw()).unwrap();draft.set("a",crate::project_properties::Field::X,7.).unwrap();let candidate=crate::draft_export::prepare(&original,&draft,5).unwrap();
+    let before=crate::project_images::project_pngs(&original,Some(&source)).unwrap();let copy=create_sidecar_copy(&source,&original,&draft,5,&candidate,&root.join("png-copy")).unwrap();let reopened=crate::project_inspect::inspect_file(copy.path()).unwrap();let after=crate::project_images::project_pngs(&reopened,Some(copy.path())).unwrap();
+    assert_eq!(before.images[0].as_ref().unwrap().rgba,after.images[0].as_ref().unwrap().rgba);assert_eq!(fs::read(copy.path().parent().unwrap().join("copy.assets/one.png")).unwrap(),png);fs::remove_dir_all(root).unwrap();
+ }
  #[test] fn changed_or_missing_sidecar_never_publishes_a_project(){
     let(root,source,original,draft,candidate,bytes,_)=with_sidecar();let target=root.join("target");let asset=root.join("оригинал.assets/one.png");
     let result=create_sidecar_inner(&source,&original,&draft,5,&candidate,&target,||fs::write(&asset,b"xyz").unwrap());
