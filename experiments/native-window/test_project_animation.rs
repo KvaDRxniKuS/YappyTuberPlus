@@ -628,7 +628,7 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     // Closing a secondary window must ask before discarding its own active
     // field, without dropping the shared project or existing copies.
     let (list,_)=project_list(&windows[1].view).unwrap();let full=project_panel_bounds(&windows[1].view);let second_viewport=inspector_surface_plan::viewport(full,list,rect(0.,0.,800.,600.)).unwrap();
-    let mut down=Event::default();down.window_id=other;down.kind=3;down.x=(second_viewport.x+10.) as i32;down.y=(second_viewport.y+20.) as i32;let mut up=down;up.kind=5;
+    let mut down=Event::default();down.window_id=other;down.kind=3;down.x=(second_viewport.x+10.) as i32;down.y=(second_viewport.y+20.) as i32;let mut up=Event::default();up.window_id=other;up.kind=5;up.x=down.x;up.y=down.y;
     assert!(dispatch(&mut windows,&mut workspace,id,&down));assert!(dispatch(&mut windows,&mut workspace,id,&up));assert!(windows[1].view.inspector.borrow().as_ref().unwrap().active());
     let mut close=Event::default();close.window_id=other;close.kind=1;unsafe{test_discard_choice(0)};assert!(dispatch(&mut windows,&mut workspace,id,&close));assert_eq!(unsafe{test_discard_count()},1);assert!(windows[1].view.inspector.borrow().as_ref().unwrap().active());
     unsafe{test_discard_choice(1)};assert!(dispatch(&mut windows,&mut workspace,id,&close));assert_eq!(unsafe{test_discard_count()},1);assert!(!windows[1].visible);PROJECT_ANIMATION.with(|s|assert!(s.borrow().is_some()));assert!(fresh.join("copy.yappy.json").exists());
