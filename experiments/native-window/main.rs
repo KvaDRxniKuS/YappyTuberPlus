@@ -473,13 +473,15 @@ impl ProjectAnimation {
     fn reset_preview(&mut self){self.catalog_epoch.invalidate();self.playback.preview_visibility().reset();}
     /// Preparation is read-only; the plan must be rechecked after any dialog.
     fn prepare_copy(&self)->Result<native_window_rig_demo::draft_copy_session::CopyPlan,String>{
-        if !self.running||self.failed{return Err("Анимация проекта недоступна".into());}
+        // Saving the authored draft does not advance playback or touch GPU.
+        // A stopped/failed animation should not strand already accepted edits.
         let origin=self.copy_origin.as_ref().ok_or("Сначала измените параметр инспектора")?;
         let draft=self.editor_draft.as_ref().ok_or("Нет черновика инспектора")?;
         origin.prepare(self.playback.inspection(),draft,self.project_revision).map_err(copy_error_text)
     }
     fn prepare_native_copy(&self)->Result<native_window_rig_demo::draft_copy_session::CopyPlan,String>{
-        if !self.running||self.failed{return Err("Анимация проекта недоступна".into());}
+        // Saving the authored draft does not advance playback or touch GPU.
+        // A stopped/failed animation should not strand already accepted edits.
         let origin=self.copy_origin.as_ref().ok_or("Сначала измените параметр инспектора")?;
         let draft=self.editor_draft.as_ref().ok_or("Нет черновика инспектора")?;
         origin.prepare_native(self.playback.inspection(),draft,self.project_revision).map_err(|error|{
