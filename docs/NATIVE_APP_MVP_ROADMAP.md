@@ -1898,3 +1898,16 @@ No real GUI, hardware GPU, project or hardware keyboard has yet verified this
 interaction. It is an experimental temporary control, not the full WebView
 manual panel, and does not establish complete parity of module configuration.
 Defender was disabled on the CI runner.
+
+Manual-control diagnostics (CI 52143022434): F8 in the opt-in inspector lists
+up to 32 manual modules with counts, live values, modes, numeric bounds/step,
+enum state, disabled-output count, and the reason an enabled module is not
+selectable (output disabled, conflicting enabled name, or nonpositive numeric
+step). Disabled modules are listed separately. The report is read-only and
+reminds the user that runtime values are not saved. Names are bounded and
+control characters removed; the list is truncated after 32 entries. This is
+not a full module editor. User confirmed a numerical manual input changes the
+animation with Page Up/Down and that the name/value appears in the title; the
+other modes, disabled outputs, keyboard guards, and persistence were not
+manually confirmed. Windows CI used synthetic SDL/fake GPU, not a real GUI or
+Defender.
