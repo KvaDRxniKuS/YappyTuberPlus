@@ -167,3 +167,8 @@ int test_rust_close_queue_filtered(void){
     for(int i=0;i<n;i++)if(events[i].window.event==SDL_WINDOWEVENT_CLOSE&&events[i].window.windowID==selected->id)ok=0;
     SDL_FlushEvent(SDL_USEREVENT);return ok;
 }
+int test_rust_push_focus_event(int which){
+    SDL_Event e;SDL_zero(e);e.type=SDL_WINDOWEVENT;e.window.windowID=selected->id;
+    e.window.event=which==0?SDL_WINDOWEVENT_FOCUS_LOST:which==1?SDL_WINDOWEVENT_FOCUS_GAINED:SDL_WINDOWEVENT_LEAVE;
+    return SDL_PushEvent(&e)==1;
+}

@@ -22,10 +22,20 @@ impl InspectorCoordinator {
     pub(super) fn new(owner:u32)->Result<Self,String>{Ok(Self{pointer:InspectorPointerBridge::new(owner)?,focus:Focus::Field,search:TextField::new(""),popup:false,category:0,grid_scroll:0.,popup_scroll:0,generation:1,click_info:None,drag:None,error:false})}
     fn invalidate(&mut self)->Result<(),String>{self.generation=self.generation.checked_add(1).ok_or("inspector generation exhausted")?;Ok(())}
     pub(super) fn cancel(&mut self){self.pointer.cancel();self.search=TextField::new("");self.popup=false;self.focus=Focus::Field;self.category=0;self.popup_scroll=0;self.click_info=None;self.drag=None;self.error=false;}
+    /// Focus loss cancels only uncommitted IME preedit and pointer capture;
+    /// authored text stays in the guarded session until Enter/Escape or stale.
+    pub(super) fn suspend(&mut self)->Result<(),String>{
+        self.pointer.capture.cancel();self.pointer.pressed_source=None;self.click_info=None;self.drag=None;
+        self.search.preedit("",0,0);
+        if let Some((_,controller))=&mut self.pointer.session {if let Some(session)=&mut controller.session{session.edit.text_mut().preedit("",0,0);}}
+        self.invalidate()
+    }
     pub(super) fn geometry_changed(&mut self)->Result<(),String>{self.pointer.capture.cancel();self.pointer.pressed_source=None;self.click_info=None;self.drag=None;self.invalidate()}
     pub(super) fn active(&self)->bool{self.pointer.session.as_ref().is_some_and(|(_,c)|c.session.is_some())}
     pub(super) fn note_error(&mut self){self.error=true;}
     pub(super) fn has_error(&self)->bool{self.error}
+    #[cfg(test)]
+    pub(super) fn active_text_for_test(&self)->Option<(&str,bool)>{self.pointer.session.as_ref().and_then(|(_,c)|c.session.as_ref()).map(|s|(s.edit.text().text(),s.edit.text().composition().is_some()))}
     /// Attach caret/selection using actual font measurements. If a field is
     /// completely clipped or the font cannot measure it, draw without a caret.
     pub(super) fn render_frame(&self,animation:&ProjectAnimation,viewport:Rect,window:Rect)->Result<(InspectorViewFrame,Option<Rect>),String>{
@@ -59,7 +69,8 @@ impl InspectorCoordinator {
         if e.window_id!=self.pointer.owner||owner.id!=self.pointer.owner{return Ok(Outcome::Ignored);}
         if matches!(e.kind,3|10|14|15|25|26|34|35){self.error=false;}
         if e.kind==2{self.geometry_changed()?;return Ok(Outcome::Ignored);}
-        if matches!(e.kind,1|6|7){self.cancel();self.invalidate()?;return Ok(Outcome::Consumed);}
+        if e.kind==1{self.cancel();self.invalidate()?;return Ok(Outcome::Consumed);}
+        if matches!(e.kind,6|7|38){self.suspend()?;return Ok(Outcome::Consumed);}
         // A press stays a normal click until the pointer moves. On the first
         // move, confirm the original press at its original location, then keep
         // its anchor while captured motion/release moves the caret. Stale

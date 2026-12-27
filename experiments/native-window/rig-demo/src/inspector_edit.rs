@@ -43,8 +43,11 @@ impl InspectorEdit {
     }
     /// Retry is valid only while the same selected object and exact draft
     /// history remain current; identical JSON after undo is not sufficient.
+    pub fn source_current(&self,current:&Inspection,draft:&Draft,revision:u64,selected:Option<&str>)->bool {
+        self.text.focused() && revision==self.revision && selected==Some(self.id.as_str()) && self.checkpoint.is_current(draft) && current.raw()==draft.raw()
+    }
     pub fn can_retry(&self,current:&Inspection,draft:&Draft,revision:u64,selected:Option<&str>)->bool {
-        !self.finished && self.text.focused() && revision==self.revision && selected==Some(self.id.as_str()) && self.checkpoint.is_current(draft) && current.raw()==draft.raw()
+        !self.finished && self.source_current(current,draft,revision,selected)
     }
     pub fn field(&self)->BindingField{self.field}
     pub fn text(&self)->&TextField{&self.text}

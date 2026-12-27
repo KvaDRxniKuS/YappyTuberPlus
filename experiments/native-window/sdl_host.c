@@ -112,7 +112,7 @@ int host_confirm_discard_draft(void) {
     };
     const SDL_MessageBoxData data={SDL_MESSAGEBOX_WARNING,selected->window,
         "Изменения экспериментального инспектора",
-        "Текущий ввод или изменения в открытом проекте будут потеряны. Исходный файл не изменялся; ранее созданные копии останутся на месте. Вернитесь и создайте копию через Ctrl+Shift+S, если изменения нужны.",2,buttons,NULL};
+        "Незавершённый ввод и изменения текущего сеанса могут быть потеряны. Исходный файл не перезаписывается; ранее созданные копии останутся на месте. Вернитесь и создайте копию через Ctrl+Shift+S, если изменения нужны.",2,buttons,NULL};
     int choice=0;return SDL_ShowMessageBox(&data,&choice)==0&&choice==1;
 }
 void host_copy_notice(int failed,const char *message) {
@@ -513,7 +513,9 @@ int host_event(HostEvent *out,int timeout) {
     if(e.type==SDL_WINDOWEVENT) {
         if(e.window.event==SDL_WINDOWEVENT_CLOSE)out->kind=1;
         else if(e.window.event==SDL_WINDOWEVENT_SIZE_CHANGED || e.window.event==SDL_WINDOWEVENT_EXPOSED)out->kind=2;
-        else if(e.window.event==SDL_WINDOWEVENT_FOCUS_LOST || (e.window.event==SDL_WINDOWEVENT_LEAVE && !p->captured))out->kind=6;
+        else if(e.window.event==SDL_WINDOWEVENT_FOCUS_LOST)out->kind=6;
+        else if(e.window.event==SDL_WINDOWEVENT_FOCUS_GAINED)out->kind=37;
+        else if(e.window.event==SDL_WINDOWEVENT_LEAVE && !p->captured)out->kind=38;
         else if(e.window.event==SDL_WINDOWEVENT_MINIMIZED)out->kind=7;
         else if(e.window.event==SDL_WINDOWEVENT_RESTORED || e.window.event==SDL_WINDOWEVENT_MAXIMIZED)out->kind=8;
     } else if(e.type==SDL_MOUSEBUTTONDOWN && e.button.button==SDL_BUTTON_LEFT) {
@@ -570,8 +572,8 @@ int host_event(HostEvent *out,int timeout) {
 typedef struct {Uint32 window;int action;} CancelledAction;
 static int SDLCALL keep_unrelated_action(void *userdata,SDL_Event *event) {
     const CancelledAction *cancelled=userdata;
-    if(cancelled->action==1 && (event->type==SDL_QUIT ||
-       (event->type==SDL_WINDOWEVENT && event->window.event==SDL_WINDOWEVENT_CLOSE && event->window.windowID==cancelled->window)))return 0;
+    if(cancelled->action==1 && event->type==SDL_QUIT)return 0;
+    if((cancelled->action==1 || cancelled->action==39) && event->type==SDL_WINDOWEVENT && event->window.event==SDL_WINDOWEVENT_CLOSE && event->window.windowID==cancelled->window)return 0;
     if(event->type==SDL_KEYDOWN && event->key.windowID==cancelled->window) {
         if(cancelled->action==18 && event->key.keysym.sym==SDLK_F7)return 0;
         if(cancelled->action==17 && event->key.keysym.sym==SDLK_o && (event->key.keysym.mod & KMOD_CTRL))return 0;

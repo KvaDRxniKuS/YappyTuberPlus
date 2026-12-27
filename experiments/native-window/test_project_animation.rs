@@ -18,6 +18,7 @@ unsafe extern "C" {
     fn test_copy_dialog(path:*const i8);fn test_copy_native_choice(choice:i32);fn test_copy_last_failed()->i32;fn test_copy_notice_count()->i32;
     fn test_discard_choice(choice:i32);fn test_discard_count()->i32;
     fn test_rust_queue_duplicate_close()->i32;fn test_rust_close_queue_filtered()->i32;
+    fn test_rust_push_focus_event(which:i32)->i32;
 }
 
 #[test]
@@ -324,7 +325,8 @@ fn inspector_event_owner_guards_focus_ime_and_failed_publication(){
     assert!(ctrl.blur(PickerBlur::Field,PickerFocus::Outside,&mut animation,&owner,&mut slot).is_err());assert_eq!(animation.editor_draft.as_ref().unwrap().raw(),&raw);
     assert_eq!(ctrl.key(&event(window,10,"6"),&mut animation,&owner,&mut slot).unwrap(),InspectorDispatch::Editing);
     unsafe{test_rust_commit_fail(1)};assert!(ctrl.blur(PickerBlur::Field,PickerFocus::Outside,&mut animation,&owner,&mut slot).is_err());unsafe{test_rust_commit_fail(0)};
-    assert!(ctrl.session.is_none());assert_eq!(animation.editor_draft.as_ref().unwrap().raw(),&raw);assert_eq!(unsafe{test_rust_commit_count()},0);
+    assert!(ctrl.session.is_some());assert_eq!(ctrl.session.as_ref().unwrap().edit.text().text(),"6");assert_eq!(animation.editor_draft.as_ref().unwrap().raw(),&raw);assert_eq!(unsafe{test_rust_commit_count()},0);
+    assert_eq!(ctrl.key(&event(window,26,""),&mut animation,&owner,&mut slot).unwrap(),InspectorDispatch::Closed{published:false});
     let mut ctrl=InspectorController::begin(window,&mut animation,BindingField::X).unwrap();ctrl.key(&event(window,29,""),&mut animation,&owner,&mut slot).unwrap();ctrl.key(&event(window,10,"7"),&mut animation,&owner,&mut slot).unwrap();
     assert_eq!(ctrl.key(&event(window,25,""),&mut animation,&owner,&mut slot).unwrap(),InspectorDispatch::Closed{published:true});
     assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],7.);assert_eq!(unsafe{test_rust_commit_count()},1);assert_eq!(raw["objects"][0]["base"]["x"],0);
@@ -366,6 +368,9 @@ fn coordinator_numeric_commit_undo_and_gpu_failure_across_windows(){
     ui.event(&e(window,29,""),&mut animation,&owner,&mut slot,vp,win).unwrap();ui.event(&e(window,10,"8"),&mut animation,&owner,&mut slot,vp,win).unwrap();
     unsafe{test_rust_commit_fail(1)};assert!(ui.event(&e(window,25,""),&mut animation,&owner,&mut slot,vp,win).is_err());unsafe{test_rust_commit_fail(0)};
     assert_eq!(animation.editor_draft.as_ref().unwrap().raw(),&raw);assert_eq!(unsafe{test_rust_commit_count()},2);assert_eq!(unsafe{test_rust_active_valid()},1);
+    assert!(ui.active());assert_eq!(ui.active_text_for_test(),Some(("8",false)));
+    assert_eq!(ui.event(&e(window,25,""),&mut animation,&owner,&mut slot,vp,win).unwrap(),Outcome::Closed{published:true});assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],8.);
+    let undo=animation.stage_history(true).unwrap().unwrap();animation.publish_history(&undo,&owner,&mut slot).unwrap();assert_eq!(animation.editor_draft.as_ref().unwrap().raw(),&raw);
     unsafe{host_forget_project_gpu()};drop(animation);
 }
 
@@ -516,8 +521,13 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     assert!(dispatch(&mut windows,&mut workspace,id,&key(1,"")));assert_eq!(unsafe{test_discard_count()},3);
     // Invalid input must stay visible and editable without changing the draft.
     assert!(dispatch(&mut windows,&mut workspace,id,&key(29,"")));assert!(dispatch(&mut windows,&mut workspace,id,&key(10,"1 +")));assert!(dispatch(&mut windows,&mut workspace,id,&key(25,"")));
-    {let inspector=windows[0].view.inspector.borrow();let inspector=inspector.as_ref().unwrap();assert!(inspector.active());assert!(inspector.has_error());}
+    {let inspector=windows[0].view.inspector.borrow();let inspector=inspector.as_ref().unwrap();assert!(inspector.active());assert!(inspector.has_error());assert_eq!(inspector.active_text_for_test(),Some(("1 +",false)));}
     PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().editor_draft.as_ref().unwrap().raw(),&raw));
+    // Suspend on focus loss/minimize: committed text survives, IME preedit is
+    // cancelled, and mouse leave does not discard the editor either.
+    assert!(dispatch(&mut windows,&mut workspace,id,&key(11,"preedit")));{let inspector=windows[0].view.inspector.borrow();assert_eq!(inspector.as_ref().unwrap().active_text_for_test(),Some(("1 +",true)));}
+    for kind in [6,37,38,7,37] {assert!(dispatch(&mut windows,&mut workspace,id,&key(kind,"")));let inspector=windows[0].view.inspector.borrow();assert_eq!(inspector.as_ref().unwrap().active_text_for_test(),Some(("1 +",false)));}
+    for (which,kind) in [(0,6),(1,37),(2,38)] {assert_eq!(unsafe{test_rust_push_focus_event(which)},1);let mut found=None;for _ in 0..100 {let mut e=Event::default();if unsafe{host_event(&mut e,100)}!=0 && e.kind==kind && e.window_id==id {found=Some(e);break;}}assert!(dispatch(&mut windows,&mut workspace,id,&found.expect("focus event")));let inspector=windows[0].view.inspector.borrow();assert_eq!(inspector.as_ref().unwrap().active_text_for_test(),Some(("1 +",false)));}
     assert!(dispatch(&mut windows,&mut workspace,id,&key(29,"")));assert!(dispatch(&mut windows,&mut workspace,id,&key(10,"123")));
     {let inspector=windows[0].view.inspector.borrow();assert!(!inspector.as_ref().unwrap().has_error());}
     assert!(dispatch(&mut windows,&mut workspace,id,&key(32,"")));assert!(dispatch(&mut windows,&mut workspace,id,&key(33,"")));
