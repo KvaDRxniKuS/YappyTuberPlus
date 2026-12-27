@@ -41,6 +41,11 @@ impl InspectorEdit {
         }
         let mut text=TextField::new(display);text.focus();Ok(Self{revision,id:id.into(),field,checkpoint:draft.checkpoint(),text,finished:false})
     }
+    /// Retry is valid only while the same selected object and exact draft
+    /// history remain current; identical JSON after undo is not sufficient.
+    pub fn can_retry(&self,current:&Inspection,draft:&Draft,revision:u64,selected:Option<&str>)->bool {
+        !self.finished && self.text.focused() && revision==self.revision && selected==Some(self.id.as_str()) && self.checkpoint.is_current(draft) && current.raw()==draft.raw()
+    }
     pub fn field(&self)->BindingField{self.field}
     pub fn text(&self)->&TextField{&self.text}
     /// TextField is an editing buffer only; even a committed IME text event is
@@ -66,7 +71,7 @@ impl InspectorEdit {
     fn confirm_value_inner(&mut self,text:&str,current:&Inspection,draft:&Draft,revision:u64,selected:Option<&str>,path:Option<&Path>,now_ms:Option<u64>)->Result<Option<StagedDraft>,String>{
         if self.finished{return Err("inspector edit already finished".into());}
         if self.text.composition().is_some(){return Err("inspector composition pending".into());}
-        if !self.text.focused() || revision!=self.revision || selected!=Some(self.id.as_str()) || !self.checkpoint.is_current(draft) || current.raw()!=draft.raw(){self.finished=true;return Err("stale inspector edit".into());}
+        if !self.can_retry(current,draft,revision,selected){self.finished=true;return Err("stale inspector edit".into());}
         let action=match now_ms {Some(now_ms)=>DraftAction::SetTextAt{id:&self.id,field:self.field,text,now_ms},None=>DraftAction::SetText{id:&self.id,field:self.field,text}};
         let result=draft_scene_stage::prepare_action(revision,current,draft,action,path);
         if result.is_ok(){self.finished=true;}result

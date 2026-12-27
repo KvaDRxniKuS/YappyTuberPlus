@@ -234,7 +234,7 @@ impl InspectorController {
             // IME pending is retryable only while the source snapshot is still
             // valid. A stale picker must never survive merely because the user
             // happened to be composing when the selection or catalog changed.
-            let current=session.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).is_ok();
+            let current=session.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).is_ok() && animation.editor_draft.as_ref().is_some_and(|draft|session.edit.can_retry(animation.playback.inspection(),draft,animation.project_revision,animation.playback.selected_id()));
             if !current {self.session=None;}return Err(error);
         }};
         match result {
@@ -250,7 +250,7 @@ impl InspectorController {
         if let Err(error)=session.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch) {self.session=None;return Err(error);}
         if destination==PickerFocus::Unknown{return Err("unknown inspector focus destination".into());}
         if destination==PickerFocus::Outside && session.edit.text().composition().is_some(){return Err("inspector composition pending".into());}
-        let stage=match animation.stage_inspector_blur(session,origin,destination){Ok(stage)=>stage,Err(error)=>{if session.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).is_err(){self.session=None;}return Err(error);}};
+        let stage=match animation.stage_inspector_blur(session,origin,destination){Ok(stage)=>stage,Err(error)=>{let current=session.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).is_ok() && animation.editor_draft.as_ref().is_some_and(|draft|session.edit.can_retry(animation.playback.inspection(),draft,animation.project_revision,animation.playback.selected_id()));if !current{self.session=None;}return Err(error);}};
         if destination!=PickerFocus::Outside{return Ok(InspectorDispatch::Editing);}
         self.session=None;if let Some(stage)=stage {animation.publish_staged(&stage,owner,slot)?;Ok(InspectorDispatch::Closed{published:true})}else{Ok(InspectorDispatch::Closed{published:false})}
     }
