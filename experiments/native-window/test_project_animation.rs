@@ -541,6 +541,13 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     assert!(dispatch(&mut windows,&mut workspace,id,&key(11,"preedit")));{let inspector=windows[0].view.inspector.borrow();assert_eq!(inspector.as_ref().unwrap().active_text_for_test(),Some(("1 +",true)));}
     for kind in [6,37,38,7,37] {assert!(dispatch(&mut windows,&mut workspace,id,&key(kind,"")));let inspector=windows[0].view.inspector.borrow();assert_eq!(inspector.as_ref().unwrap().active_text_for_test(),Some(("1 +",false)));}
     for (which,kind) in [(0,6),(1,37),(2,38)] {assert_eq!(unsafe{test_rust_push_focus_event(which)},1);let mut found=None;for _ in 0..100 {let mut e=Event::default();if unsafe{host_event(&mut e,100)}!=0 && e.kind==kind && e.window_id==id {found=Some(e);break;}}assert!(dispatch(&mut windows,&mut workspace,id,&found.expect("focus event")));let inspector=windows[0].view.inspector.borrow();assert_eq!(inspector.as_ref().unwrap().active_text_for_test(),Some(("1 +",false)));}
+    // A second window cannot silently replace the selected project object or
+    // start another edit while the first window owns uncommitted text.
+    let other=unsafe{test_rust_host_add()};assert_ne!(other,0);let mut other_window=WindowView::new(other,Rc::new(std::cell::RefCell::new(native_window_rig_demo::text::TextField::new(""))));other_window.view.fixture_mode=true;windows.push(other_window);
+    let bounds=project_panel_bounds(&windows[1].view);let mut click=Event::default();click.window_id=other;click.kind=3;click.x=(bounds.x+5.) as i32;click.y=(bounds.y+5.) as i32;assert!(dispatch(&mut windows,&mut workspace,id,&click));
+    let mut arrow=Event::default();arrow.window_id=other;arrow.kind=31;assert!(dispatch(&mut windows,&mut workspace,id,&arrow));
+    {let inspector=windows[0].view.inspector.borrow();assert_eq!(inspector.as_ref().unwrap().active_text_for_test(),Some(("1 +",false)));}
+    {let inspector=windows[1].view.inspector.borrow();assert!(inspector.as_ref().unwrap().has_error());}
     assert!(dispatch(&mut windows,&mut workspace,id,&key(29,"")));assert!(dispatch(&mut windows,&mut workspace,id,&key(10,"123")));
     {let inspector=windows[0].view.inspector.borrow();assert!(!inspector.as_ref().unwrap().has_error());}
     assert!(dispatch(&mut windows,&mut workspace,id,&key(32,"")));assert!(dispatch(&mut windows,&mut workspace,id,&key(33,"")));
