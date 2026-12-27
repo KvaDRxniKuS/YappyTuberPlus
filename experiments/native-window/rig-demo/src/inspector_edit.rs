@@ -48,9 +48,9 @@ impl InspectorEdit {
     pub fn text_mut(&mut self)->&mut TextField{&mut self.text}
     pub fn cancel(self){} // Escape/selection replacement drops only this buffer.
     /// Explicit Enter or blur. An unresolved IME composition leaves the session
-    /// alive for the host to finish; no partial preedit is committed. Any other
-    /// confirmation attempt ends the session, including invalid or stale input.
-    /// A returned StagedDraft still requires all playback/host/GPU guards.
+    /// alive for the host to finish; no partial preedit is committed. Invalid
+    /// input can be corrected while the source is current; stale input ends the
+    /// session. A staged draft still requires playback/host/GPU guards.
     pub fn confirm(&mut self,current:&Inspection,draft:&Draft,revision:u64,selected:Option<&str>,path:Option<&Path>)->Result<Option<StagedDraft>,String>{
         let text=self.text.text().to_owned();self.confirm_value(&text,current,draft,revision,selected,path)
     }
@@ -66,10 +66,10 @@ impl InspectorEdit {
     fn confirm_value_inner(&mut self,text:&str,current:&Inspection,draft:&Draft,revision:u64,selected:Option<&str>,path:Option<&Path>,now_ms:Option<u64>)->Result<Option<StagedDraft>,String>{
         if self.finished{return Err("inspector edit already finished".into());}
         if self.text.composition().is_some(){return Err("inspector composition pending".into());}
-        self.finished=true;
-        if !self.text.focused() || revision!=self.revision || selected!=Some(self.id.as_str()) || !self.checkpoint.is_current(draft) || current.raw()!=draft.raw(){return Err("stale inspector edit".into());}
+        if !self.text.focused() || revision!=self.revision || selected!=Some(self.id.as_str()) || !self.checkpoint.is_current(draft) || current.raw()!=draft.raw(){self.finished=true;return Err("stale inspector edit".into());}
         let action=match now_ms {Some(now_ms)=>DraftAction::SetTextAt{id:&self.id,field:self.field,text,now_ms},None=>DraftAction::SetText{id:&self.id,field:self.field,text}};
-        draft_scene_stage::prepare_action(revision,current,draft,action,path)
+        let result=draft_scene_stage::prepare_action(revision,current,draft,action,path);
+        if result.is_ok(){self.finished=true;}result
     }
 }
 
@@ -91,7 +91,7 @@ impl InspectorEdit {
     assert!((candidate.frame().points[0].x-baseline.points[0].x-2.5).abs()<1e-5);assert!((candidate.frame().points[0].y-baseline.points[0].y-1.).abs()<1e-5);drop(candidate);assert_eq!(draft.raw(),&raw);assert_eq!(original.raw(),&raw);
     let mut edit=InspectorEdit::begin(1,&original,&draft,&id,BindingField::X,"0").unwrap();edit.text_mut().backspace();edit.text_mut().commit("10");edit.cancel();assert_eq!(draft.raw(),&raw);
     let mut edit=InspectorEdit::begin(1,&original,&draft,&id,BindingField::X,"0").unwrap();edit.text_mut().backspace();edit.text_mut().preedit("2",0,1);assert!(edit.confirm(&original,&draft,1,Some(&id),None).is_err());edit.text_mut().commit("2");assert!(edit.confirm(&original,&draft,1,Some(&id),None).unwrap().is_some());assert!(edit.confirm(&original,&draft,1,Some(&id),None).is_err());
-    let mut edit=InspectorEdit::begin(1,&original,&draft,&id,BindingField::X,"0").unwrap();edit.text_mut().backspace();edit.text_mut().commit("1 +");assert!(edit.confirm(&original,&draft,1,Some(&id),None).is_err());assert_eq!(draft.raw(),&raw);
+    let mut edit=InspectorEdit::begin(1,&original,&draft,&id,BindingField::X,"0").unwrap();edit.text_mut().backspace();edit.text_mut().commit("1 +");assert!(edit.confirm(&original,&draft,1,Some(&id),None).is_err());assert_eq!(edit.text().text(),"1 +");assert_eq!(draft.raw(),&raw);edit.text_mut().select_all();edit.text_mut().commit("7");assert!(edit.confirm(&original,&draft,1,Some(&id),None).unwrap().is_some());
     let mut changed=draft.clone();let mut edit=InspectorEdit::begin(1,&original,&changed,&id,BindingField::X,"0").unwrap();changed.set(&id,crate::project_properties::Field::X,1.).unwrap();changed.undo().unwrap();assert_eq!(changed.raw(),draft.raw());assert!(edit.confirm(&original,&changed,1,Some(&id),None).is_err());
     let mut edit=InspectorEdit::begin(1,&original,&draft,&id,BindingField::X,"0").unwrap();assert!(edit.confirm(&original,&draft,2,Some(&id),None).is_err());
     let mut edit=InspectorEdit::begin(1,&original,&draft,&id,BindingField::X,"0").unwrap();assert!(edit.confirm(&original,&draft,1,None,None).is_err());

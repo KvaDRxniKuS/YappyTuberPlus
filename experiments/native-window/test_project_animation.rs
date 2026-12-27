@@ -514,7 +514,12 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     assert_eq!(unsafe{test_rust_queue_duplicate_close()},1);assert!(dispatch(&mut windows,&mut workspace,id,&key(1,"")));assert_eq!(unsafe{test_discard_count()},2);assert_eq!(unsafe{test_rust_close_queue_filtered()},1);assert!(windows[0].view.inspector.borrow().as_ref().unwrap().active());
     // An independent later close attempt still prompts; there is no timeout.
     assert!(dispatch(&mut windows,&mut workspace,id,&key(1,"")));assert_eq!(unsafe{test_discard_count()},3);
+    // Invalid input must stay visible and editable without changing the draft.
+    assert!(dispatch(&mut windows,&mut workspace,id,&key(29,"")));assert!(dispatch(&mut windows,&mut workspace,id,&key(10,"1 +")));assert!(dispatch(&mut windows,&mut workspace,id,&key(25,"")));
+    {let inspector=windows[0].view.inspector.borrow();let inspector=inspector.as_ref().unwrap();assert!(inspector.active());assert!(inspector.has_error());}
+    PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().editor_draft.as_ref().unwrap().raw(),&raw));
     assert!(dispatch(&mut windows,&mut workspace,id,&key(29,"")));assert!(dispatch(&mut windows,&mut workspace,id,&key(10,"123")));
+    {let inspector=windows[0].view.inspector.borrow();assert!(!inspector.as_ref().unwrap().has_error());}
     assert!(dispatch(&mut windows,&mut workspace,id,&key(32,"")));assert!(dispatch(&mut windows,&mut workspace,id,&key(33,"")));
     // SDL shortcut translation, clipboard round trip, and replacement of the
     // selected scalar without truncating to SDL's 32-byte text event buffer.

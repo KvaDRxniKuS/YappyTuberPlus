@@ -11,7 +11,7 @@ pub(super) enum Outcome {Ignored,Consumed,Closed{published:bool},Outside{publish
 struct TextDrag {target:Target,down_x:i32,down_y:i32,shift:i32,length:i32,generation:u64,revision:u64,selected:String,active:bool}
 pub(super) struct InspectorCoordinator {
     pointer:InspectorPointerBridge,focus:Focus,search:TextField,popup:bool,category:usize,
-    grid_scroll:f32,popup_scroll:usize,generation:u64,click_info:Option<(bool,bool)>,drag:Option<TextDrag>,
+    grid_scroll:f32,popup_scroll:usize,generation:u64,click_info:Option<(bool,bool)>,drag:Option<TextDrag>,error:bool,
 }
 pub(super) fn measure_text(s:&str)->f32 {
     let width=std::ffi::CString::new(s).ok().map(|s|unsafe{host_text_measure(s.as_ptr())} as f32).filter(|v|*v>=0.);
@@ -19,11 +19,13 @@ pub(super) fn measure_text(s:&str)->f32 {
     width.unwrap_or(f32::NAN)
 }
 impl InspectorCoordinator {
-    pub(super) fn new(owner:u32)->Result<Self,String>{Ok(Self{pointer:InspectorPointerBridge::new(owner)?,focus:Focus::Field,search:TextField::new(""),popup:false,category:0,grid_scroll:0.,popup_scroll:0,generation:1,click_info:None,drag:None})}
+    pub(super) fn new(owner:u32)->Result<Self,String>{Ok(Self{pointer:InspectorPointerBridge::new(owner)?,focus:Focus::Field,search:TextField::new(""),popup:false,category:0,grid_scroll:0.,popup_scroll:0,generation:1,click_info:None,drag:None,error:false})}
     fn invalidate(&mut self)->Result<(),String>{self.generation=self.generation.checked_add(1).ok_or("inspector generation exhausted")?;Ok(())}
-    pub(super) fn cancel(&mut self){self.pointer.cancel();self.search=TextField::new("");self.popup=false;self.focus=Focus::Field;self.category=0;self.popup_scroll=0;self.click_info=None;self.drag=None;}
+    pub(super) fn cancel(&mut self){self.pointer.cancel();self.search=TextField::new("");self.popup=false;self.focus=Focus::Field;self.category=0;self.popup_scroll=0;self.click_info=None;self.drag=None;self.error=false;}
     pub(super) fn geometry_changed(&mut self)->Result<(),String>{self.pointer.capture.cancel();self.pointer.pressed_source=None;self.click_info=None;self.drag=None;self.invalidate()}
     pub(super) fn active(&self)->bool{self.pointer.session.as_ref().is_some_and(|(_,c)|c.session.is_some())}
+    pub(super) fn note_error(&mut self){self.error=true;}
+    pub(super) fn has_error(&self)->bool{self.error}
     /// Attach caret/selection using actual font measurements. If a field is
     /// completely clipped or the font cannot measure it, draw without a caret.
     pub(super) fn render_frame(&self,animation:&ProjectAnimation,viewport:Rect,window:Rect)->Result<(InspectorViewFrame,Option<Rect>),String>{
@@ -55,6 +57,7 @@ impl InspectorCoordinator {
     }
     pub(super) fn event(&mut self,e:&Event,animation:&mut ProjectAnimation,owner:&WindowView,slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>,viewport:Rect,window:Rect)->Result<Outcome,String>{
         if e.window_id!=self.pointer.owner||owner.id!=self.pointer.owner{return Ok(Outcome::Ignored);}
+        if matches!(e.kind,3|10|14|15|25|26|34|35){self.error=false;}
         if e.kind==2{self.geometry_changed()?;return Ok(Outcome::Ignored);}
         if matches!(e.kind,1|6|7){self.cancel();self.invalidate()?;return Ok(Outcome::Consumed);}
         // A press stays a normal click until the pointer moves. On the first

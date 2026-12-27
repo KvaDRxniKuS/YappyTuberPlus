@@ -235,7 +235,7 @@ impl InspectorController {
             // valid. A stale picker must never survive merely because the user
             // happened to be composing when the selection or catalog changed.
             let current=session.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).is_ok();
-            if !current || session.edit.text().composition().is_none(){self.session=None;}return Err(error);
+            if !current {self.session=None;}return Err(error);
         }};
         match result {
             InspectorKeyResult::Ignored=>Ok(InspectorDispatch::Ignored),InspectorKeyResult::Updated=>Ok(InspectorDispatch::Editing),
@@ -250,7 +250,7 @@ impl InspectorController {
         if let Err(error)=session.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch) {self.session=None;return Err(error);}
         if destination==PickerFocus::Unknown{return Err("unknown inspector focus destination".into());}
         if destination==PickerFocus::Outside && session.edit.text().composition().is_some(){return Err("inspector composition pending".into());}
-        let stage=match animation.stage_inspector_blur(session,origin,destination){Ok(stage)=>stage,Err(error)=>{self.session=None;return Err(error);}};
+        let stage=match animation.stage_inspector_blur(session,origin,destination){Ok(stage)=>stage,Err(error)=>{if session.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).is_err(){self.session=None;}return Err(error);}};
         if destination!=PickerFocus::Outside{return Ok(InspectorDispatch::Editing);}
         self.session=None;if let Some(stage)=stage {animation.publish_staged(&stage,owner,slot)?;Ok(InspectorDispatch::Closed{published:true})}else{Ok(InspectorDispatch::Closed{published:false})}
     }
@@ -289,7 +289,7 @@ impl InspectorController {
         let result=animation.stage_inspector_choice(session,index);
         let stage=match result {Ok(stage)=>stage,Err(error)=>{
             let current=session.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch).is_ok();
-            if !current || session.edit.text().composition().is_none(){self.session=None;}return Err(error);
+            if !current {self.session=None;}return Err(error);
         }};
         self.session=None;if let Some(stage)=stage {animation.publish_staged(&stage,owner,slot)?;Ok(InspectorDispatch::Closed{published:true})}else{Ok(InspectorDispatch::Closed{published:false})}
     }
@@ -1471,7 +1471,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                     if !active {unsafe{host_text_focus(0)};}
                     for w in windows.iter_mut(){w.dirty=true;}return true;
                 },
-                Err(error)=>{if e.kind==5{unsafe{host_capture(0)};}if !active{unsafe{host_text_focus(0)};}set_project_status(format!("Инспектор: {error}"));eprintln!("inspector: {error}");for w in windows.iter_mut(){w.dirty=true;}return true;}
+                Err(error)=>{if e.kind==5{unsafe{host_capture(0)};}if !active{unsafe{host_text_focus(0)};}if let Some(c)=windows[index].view.inspector.borrow_mut().as_mut(){c.note_error();}set_project_status(format!("Инспектор: {error}"));eprintln!("inspector: {error}");for w in windows.iter_mut(){w.dirty=true;}return true;}
             }
         }
     }
