@@ -78,8 +78,7 @@ fn create_sidecar_inner<H:FnOnce()>(source:&Path,original:&Inspection,draft:&Dra
     write_verified(&sidecar.join("index.json"),snapshot.bundle.index())?;
     let stage=new_directory.join(STAGE_NAME);write_verified(&stage,candidate.bytes())?;
     before_recheck();
-    let latest=draft_sidecar_snapshot::capture_full(source,original,draft,revision,candidate).map_err(|e|fail(Reason::Snapshot(e),true))?;
-    if latest.source_bytes!=snapshot.source_bytes||latest.bundle.index()!=snapshot.bundle.index()||latest.bundle.files()!=snapshot.bundle.files(){return Err(fail(Reason::SourceChanged,true));}
+    draft_sidecar_snapshot::verify_against(source,original,draft,revision,candidate,&snapshot).map_err(|e|fail(if e==SnapshotError::ChangedDuringRead{Reason::SourceChanged}else{Reason::Snapshot(e)},true))?;
     let path=new_directory.join(COPY_NAME);fs::hard_link(&stage,&path).map_err(|e|fail(Reason::Publish(e.kind()),true))?;
     let leftover_staging=if fs::remove_file(&stage).is_err(){Some(stage)}else{None};
     Ok(CreatedCopy{path,leftover_staging})

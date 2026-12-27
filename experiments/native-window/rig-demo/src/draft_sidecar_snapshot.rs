@@ -110,6 +110,21 @@ pub(crate) struct SidecarSnapshot {pub(crate) bundle:IndexedAssetBundle,pub(crat
 pub(crate) fn capture_full(project:&Path,original:&Inspection,draft:&Draft,revision:u64,candidate:&PreparedDraftCopy)->Result<SidecarSnapshot,SnapshotError>{
     capture_inner(project,original,draft,revision,candidate,||{})
 }
+/// Recheck the existing source against one owned snapshot, without allocating a
+/// second asset bundle. Two passes still cannot guarantee an atomic view or
+/// prevent changes after this function returns.
+pub(crate) fn verify_against(project:&Path,original:&Inspection,draft:&Draft,revision:u64,candidate:&PreparedDraftCopy,snapshot:&SidecarSnapshot)->Result<(),SnapshotError>{
+    if !candidate.is_current(original,draft,revision){return Err(SnapshotError::StaleDraft);}
+    let dir=project_inspect::sidecar_dir(project).map_err(|_|SnapshotError::InvalidPath)?;
+    let mut names=BTreeSet::new();names.insert("index.json".to_owned());for (name,_) in snapshot.bundle.files(){names.insert(name.clone());}
+    for _ in 0..2 {
+        if !file_matches(project,&snapshot.source_bytes)? || directory_names(&dir)?!=names || !file_matches(&dir.join("index.json"),snapshot.bundle.index())? {return Err(SnapshotError::ChangedDuringRead);}
+        for (name,bytes) in snapshot.bundle.files(){if !file_matches(&dir.join(name),bytes)?{return Err(SnapshotError::ChangedDuringRead);}}
+    }
+    if !file_matches(project,&snapshot.source_bytes)? || directory_names(&dir)?!=names || !file_matches(&dir.join("index.json"),snapshot.bundle.index())? {return Err(SnapshotError::ChangedDuringRead);}
+    if !candidate.is_current(original,draft,revision){return Err(SnapshotError::StaleDraft);}Ok(())
+}
+
 // Hook enables deterministic concurrent-change regression tests; production
 // uses an empty closure and does not yield an externally callable callback.
 fn capture_inner<F:FnOnce()>(project:&Path,original:&Inspection,draft:&Draft,revision:u64,candidate:&PreparedDraftCopy,before_recheck:F)->Result<SidecarSnapshot,SnapshotError>{
@@ -166,6 +181,13 @@ fn capture_inner<F:FnOnce()>(project:&Path,original:&Inspection,draft:&Draft,rev
     let(root,_,_,_,_,_)=setup();let path=root.join("large.bin");let bytes=vec![42u8;131_073];fs::write(&path,&bytes).unwrap();assert!(file_matches(&path,&bytes).unwrap());
     for position in [0,65_535,65_536,131_072] {let mut changed=bytes.clone();changed[position]=43;fs::write(&path,&changed).unwrap();assert!(!file_matches(&path,&bytes).unwrap());}
     fs::write(&path,&bytes[..65_536]).unwrap();assert!(!file_matches(&path,&bytes).unwrap());fs::write(&path,[]).unwrap();assert!(file_matches(&path,&[]).unwrap());fs::remove_dir_all(root).unwrap();
+ }
+ #[test] fn verification_against_snapshot_rejects_changed_assets_source_and_extra_entries(){
+    let(root,original,mut draft,candidate,source,index)=setup();let project=root.join("модель.yappy.json");let dir=root.join("модель.assets");let snapshot=capture_full(&project,&original,&draft,5,&candidate).unwrap();
+    assert!(verify_against(&project,&original,&draft,5,&candidate,&snapshot).is_ok());fs::write(dir.join("one.png"),b"xyz").unwrap();assert!(matches!(verify_against(&project,&original,&draft,5,&candidate,&snapshot),Err(SnapshotError::ChangedDuringRead)));fs::write(dir.join("one.png"),b"abc").unwrap();
+    let mut altered=index.clone();altered[0]=b' ';fs::write(dir.join("index.json"),altered).unwrap();assert!(matches!(verify_against(&project,&original,&draft,5,&candidate,&snapshot),Err(SnapshotError::ChangedDuringRead)));fs::write(dir.join("index.json"),&index).unwrap();
+    let mut changed=source.clone();changed.push(b' ');fs::write(&project,changed).unwrap();assert!(matches!(verify_against(&project,&original,&draft,5,&candidate,&snapshot),Err(SnapshotError::ChangedDuringRead)));fs::write(&project,&source).unwrap();
+    fs::write(dir.join("extra.bin"),b"?").unwrap();assert!(matches!(verify_against(&project,&original,&draft,5,&candidate,&snapshot),Err(SnapshotError::ChangedDuringRead)));fs::remove_file(dir.join("extra.bin")).unwrap();draft.undo().unwrap();assert!(matches!(verify_against(&project,&original,&draft,5,&candidate,&snapshot),Err(SnapshotError::StaleDraft)));fs::remove_dir_all(root).unwrap();
  }
  #[test] fn detects_source_index_asset_and_directory_changes_during_capture(){
     for scenario in ["source","index","asset","extra"] {
