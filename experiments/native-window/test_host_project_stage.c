@@ -178,3 +178,5 @@ int test_rust_push_manual_key(int which,int shift,int ctrl,int repeat){
     e.key.keysym.mod=(SDL_Keymod)((shift?KMOD_SHIFT:0)|(ctrl?KMOD_CTRL:0));e.key.repeat=(Uint8)repeat;
     return SDL_PushEvent(&e)==1;
 }
+
+int test_rust_push_manual_panel(void){SDL_Event e;SDL_zero(e);e.type=SDL_KEYDOWN;e.key.windowID=selected->id;e.key.keysym.sym=SDLK_m;e.key.keysym.mod=KMOD_CTRL;return SDL_PushEvent(&e)==1;}

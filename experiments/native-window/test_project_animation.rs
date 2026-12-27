@@ -20,6 +20,7 @@ unsafe extern "C" {
     fn test_rust_queue_duplicate_close()->i32;fn test_rust_close_queue_filtered()->i32;
     fn test_rust_push_focus_event(which:i32)->i32;
     fn test_rust_push_manual_key(which:i32,shift:i32,ctrl:i32,repeat:i32)->i32;
+    fn test_rust_push_manual_panel()->i32;
 }
 
 #[test]
@@ -586,6 +587,19 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     assert!(dispatch(&mut windows,&mut workspace,id,&pump_manual(1,0,0,41)));assert!(manual_status().unwrap().contains("mode = 1 (walk)"));
     assert!(dispatch(&mut windows,&mut workspace,id,&pump_manual(2,0,0,44)));assert!(manual_status().unwrap().contains("toggle = 1"));
     let status=project_status();for expected in ["Ручные входы: доступны 3", "manual: число", "toggle: флаг", "mode: состояние 1: walk", "не сохраняются", "toggle = 1"] {assert!(status.contains(expected),"missing {expected}: {status}");}
+    // Non-modal panel: SDL shortcut, paint and actual down/up routing. It
+    // modifies playback only; cancellation and a stale press never apply.
+    assert_ne!(unsafe{host_select(id)},0);assert_eq!(unsafe{test_rust_push_manual_panel()},1);let mut open=None;for _ in 0..100 {let mut e=Event::default();if unsafe{host_event(&mut e,100)}!=0 && e.kind==45 && e.window_id==id{open=Some(e);break;}}
+    assert!(dispatch(&mut windows,&mut workspace,id,&open.expect("Ctrl+M")));assert!(windows[0].view.manual_panel);assert!(windows[0].view.draw().unwrap());
+    let bounds=manual_panel_bounds(&windows[0].view);let panel_mouse=|kind,x:f32,y:f32|{let mut e=Event::default();e.window_id=id;e.kind=kind;e.x=x as i32;e.y=y as i32;e};
+    // First row is numeric manual: increase from -1 by its 0.25 step.
+    let up_x=bounds.x+bounds.width-48.;let row_y=bounds.y+45.;
+    assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(3,up_x,row_y)));assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(5,up_x,row_y)));assert!(manual_status().unwrap().contains("manual = -0.75"));
+    assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(3,up_x,row_y)));assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(5,bounds.x+5.,row_y)));assert!(manual_status().unwrap().contains("manual = -0.75"));
+    assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(3,up_x,row_y)));PROJECT_ANIMATION.with(|s|s.borrow_mut().as_mut().unwrap().playback.set_manual("manual",0.).unwrap());assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(5,up_x,row_y)));assert!(manual_status().unwrap().contains("manual = 0"));
+    let reset_x=bounds.x+bounds.width-16.;assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(3,reset_x,row_y)));assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(5,reset_x,row_y)));assert!(manual_status().unwrap().contains("manual = -1"));
+    assert!(dispatch(&mut windows,&mut workspace,id,&key(45,"")));assert!(!windows[0].view.manual_panel);assert!(windows[0].view.draw().unwrap());
+
     // Reserved user keys must not trigger any native manual-control command.
     for which in [3,4] {assert_ne!(unsafe{host_select(id)},0);assert_eq!(unsafe{test_rust_push_manual_key(which,0,0,0)},1);let mut found=false;for _ in 0..100 {let mut event=Event::default();if unsafe{host_event(&mut event,100)}!=0 && event.window_id==id && event.kind==0 {assert!(dispatch(&mut windows,&mut workspace,id,&event));found=true;break;}}assert!(found);assert!(manual_status().unwrap().contains("toggle = 1"));}
     PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],9123.));assert_eq!(unsafe{test_rust_commit_count()},1);

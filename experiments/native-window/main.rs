@@ -97,6 +97,7 @@ thread_local! {static PROJECT_SOURCE:std::cell::RefCell<native_window_rig_demo::
 #[path="inspector_text_edit.rs"] mod inspector_text_edit;
 #[cfg(surface)]
 #[path="inspector_surface_plan.rs"] mod inspector_surface_plan;
+#[cfg(surface)] #[path="manual_panel.rs"] mod manual_panel;
 #[cfg(surface)]
 struct Microphone;
 #[cfg(surface)]
@@ -666,6 +667,9 @@ struct View { ratio:f32, router:Router, width:i32, height:i32, text:std::rc::Rc<
     #[cfg(surface)] fixture_cache:std::cell::RefCell<Option<FixtureCache>>,
     #[cfg(surface)] fixture_scale:std::cell::Cell<Option<f64>>,
     #[cfg(surface)] list_scroll:std::cell::Cell<usize>,
+    #[cfg(surface)] manual_panel:bool,
+    #[cfg(surface)] manual_scroll:std::cell::Cell<usize>,
+    #[cfg(surface)] manual_press:Option<(manual_panel::Hit,u64,f64)>,
     #[cfg(surface)] list_press:Option<(native_ui_core::object_list::Hit,u64)>,
     #[cfg(surface)] canvas_press:Option<(i32,i32)>,
     #[cfg(surface)] inspector:std::cell::RefCell<Option<inspector_coordinator::InspectorCoordinator>>,
@@ -677,6 +681,9 @@ impl View {
         #[cfg(surface)] fixture_cache:std::cell::RefCell::new(None),
         #[cfg(surface)] fixture_scale:std::cell::Cell::new(None),
         #[cfg(surface)] list_scroll:std::cell::Cell::new(0),
+        #[cfg(surface)] manual_panel:false,
+        #[cfg(surface)] manual_scroll:std::cell::Cell::new(0),
+        #[cfg(surface)] manual_press:None,
         #[cfg(surface)] list_press:None,
         #[cfg(surface)] canvas_press:None,
         #[cfg(surface)] inspector:std::cell::RefCell::new(None),} }
@@ -857,7 +864,14 @@ impl View {
         let mut panel_text=None;
         let mut inspector_text=None;
         let mut interactive_plan=None;
-        if let Some((panel,ref list))=list {
+        if self.manual_panel && self.fixture_mode && std::env::var("NATIVE_INSPECTOR_EXPERIMENT").as_deref()==Ok("1") {
+            let bounds=manual_panel_bounds(self);let window=layout.viewport();
+            PROJECT_ANIMATION.with(|slot|->Result<(),String>{let slot=slot.borrow();if let Some(a)=slot.as_ref(){let controls=a.playback.manual_controls();
+                if let Some(panel)=manual_panel::Panel::new(bounds,controls.len(),self.manual_scroll.get()) {self.manual_scroll.set(panel.offset);
+                    let selected=MANUAL_SELECTION.with(|s|s.borrow().clone());let frame=panel.frame(window,&controls,selected.as_deref(),a.running&&!a.failed)?;
+                    vertices.extend(frame.boxes);inspector_text=Some((frame.text,bounds));
+                }}Ok(())})?;
+        } else if let Some((panel,ref list))=list {
             let mut nodes=vec![node(1,None,panel,PointerBehavior::PassThrough)];
             for row in &list.rows {nodes.push(node(row.index as u64+2,Some(0),row.bounds,PointerBehavior::PassThrough));}
             let list_layout=Layout::new(layout.viewport(),nodes).map_err(|e|format!("invalid object list: {e:?}"))?;
@@ -970,7 +984,7 @@ impl View {
             if let Some((b,text))=panel_text {let text=std::ffi::CString::new(text).map_err(|_|"invalid object label")?;
                 if unsafe{host_panel_text(text.as_ptr(),b.x as i32,b.y as i32,b.width as i32,b.height as i32,26)}==0{return Err("object list text preparation failed".into());}
             } else {unsafe{host_panel_hide()};}
-            if let Some((spans,region))=inspector_text {inspector_host_text::upload(&spans,region,true).map_err(|e|format!("inspector preview text: {e}"))?;}else{unsafe{host_popup_hide()};}
+            if let Some((spans,region))=inspector_text {let popup=!self.manual_panel;inspector_host_text::upload(&spans,region,popup).map_err(|e|format!("panel text: {e}"))?;if !popup {unsafe{host_popup_hide()};}}else{unsafe{host_popup_hide()};}
         }
         if let Some(b)=layout.clip(layout.len()-3) {
             let text=std::ffi::CString::new(self.text.borrow().display()).map_err(|_|"invalid text")?;
@@ -1000,6 +1014,10 @@ fn inspector_readonly_plan(animation:&ProjectAnimation,full:Rect,list:Rect,windo
 fn project_panel_bounds(view:&View)->Rect {
     let (_,bounds)=view.layout();let left=bounds[0];
     rect(left.x+8.,82.,(left.width-16.).clamp(0.,4096.),(left.height-90.).clamp(0.,4096.))
+}
+#[cfg(surface)]
+fn manual_panel_bounds(view:&View)->Rect {
+    let p=project_panel_bounds(view);let x=p.x.ceil();let y=p.y.ceil();let right=(p.x+p.width).floor();let bottom=(p.y+p.height).floor();rect(x,y,(right-x).max(0.),(bottom-y).max(0.))
 }
 #[cfg(surface)]
 fn project_list(view:&View)->Option<(Rect,native_ui_core::object_list::List)> {
@@ -1322,7 +1340,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
             PROJECT_STATIC.with(|source|*source.borrow_mut()=None);PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);PROJECT_PENDING.with(|s|*s.borrow_mut()=None);
             PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);MANUAL_SELECTION.with(|s|*s.borrow_mut()=None);set_project_status("Проект закрыт");
             cancel_inspectors(windows);
-            for w in windows.iter_mut() {if (w.view.list_press.is_some()||w.view.canvas_press.is_some()) && unsafe{host_select(w.id)}!=0 {unsafe{host_capture(0)};}w.view.list_press=None;w.view.canvas_press=None;w.view.fixture_mode=false;w.view.fixture_scale.set(None);*w.view.fixture_cache.borrow_mut()=None;w.dirty=true;}
+            for w in windows.iter_mut() {if (w.view.list_press.is_some()||w.view.canvas_press.is_some()) && unsafe{host_select(w.id)}!=0 {unsafe{host_capture(0)};}w.view.list_press=None;w.view.canvas_press=None;w.view.manual_press=None;w.view.manual_panel=false;w.view.manual_scroll.set(0);w.view.fixture_mode=false;w.view.fixture_scale.set(None);*w.view.fixture_cache.borrow_mut()=None;w.dirty=true;}
             return true;
         }
         if unsafe{host_select(e.window_id)}==0 {return true;}
@@ -1402,7 +1420,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                         if pending {PROJECT_PENDING.with(|s|*s.borrow_mut()=animation);}else{PROJECT_ANIMATION.with(|s|*s.borrow_mut()=animation);}
                         PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
                         if pending {std::ffi::CString::new("Ожидание Twitch: пока показан статический проект. Код входа появится отдельно. F9 продолжает без Twitch, F7 закрывает проект. Файл не изменяется.").unwrap()}
-                        else if animated {let prefix=twitch_offline.as_ref().map(|reason|format!("Twitch не подключён: {reason}. События Twitch недоступны; остальные входы продолжают работать.\n\n")).unwrap_or_default();std::ffi::CString::new(format!("{prefix}Экспериментальная анимация ограниченного проекта: скрипты, меши и маски-фигуры без растушёвки. Мышь, микрофон по умолчанию, виземы и VTube Studio поддерживаются экспериментально; прочие внешние источники пока не подключены. В экспериментальном инспекторе Ctrl+PgUp/PgDn выбирают ручной вход, PgUp/PgDn меняют значение, Ctrl+Shift+PgDn сбрасывает его. Значение временное; файл не изменяется.")).unwrap()} else {
+                        else if animated {let prefix=twitch_offline.as_ref().map(|reason|format!("Twitch не подключён: {reason}. События Twitch недоступны; остальные входы продолжают работать.\n\n")).unwrap_or_default();std::ffi::CString::new(format!("{prefix}Экспериментальная анимация ограниченного проекта: скрипты, меши и маски-фигуры без растушёвки. Мышь, микрофон по умолчанию, виземы и VTube Studio поддерживаются экспериментально; прочие внешние источники пока не подключены. В экспериментальном инспекторе Ctrl+M открывает панель ручных входов; Ctrl+PgUp/PgDn выбирают ручной вход, PgUp/PgDn меняют значение, Ctrl+Shift+PgDn сбрасывает его. Значение временное; файл не изменяется.")).unwrap()} else {
                             let reason=animation_error.unwrap_or_else(||"неизвестная причина".into());
                             let reason:String=reason.chars().filter(|c|*c!='\0').take(1000).collect();
                             std::ffi::CString::new(format!("Статический просмотр: анимация недоступна ({reason}). Скрипты, состояния и модули не выполняются. Файл не изменяется.")).unwrap()
@@ -1416,7 +1434,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                     }
                 };
                 cancel_inspectors(windows);
-                for w in windows.iter_mut() {w.view.list_scroll.set(0);w.view.list_press=None;w.view.canvas_press=None;w.view.fixture_mode=true;w.view.fixture_scale.set(None);*w.view.fixture_cache.borrow_mut()=None;w.dirty=true;}
+                for w in windows.iter_mut() {w.view.list_scroll.set(0);w.view.manual_scroll.set(0);w.view.manual_panel=false;w.view.manual_press=None;w.view.list_press=None;w.view.canvas_press=None;w.view.fixture_mode=true;w.view.fixture_scale.set(None);*w.view.fixture_cache.borrow_mut()=None;w.dirty=true;}
                 unsafe{host_preview_notice(0,message.as_ptr())};
             }
             Err(e)=>{
@@ -1435,7 +1453,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         }
         for w in windows.iter_mut() {
             if (w.view.list_press.is_some()||w.view.canvas_press.is_some()) && unsafe{host_select(w.id)}!=0 {unsafe{host_capture(0)};}w.view.list_press=None;w.view.canvas_press=None;
-            w.view.fixture_mode=enabled;w.dirty=true;
+            w.view.manual_panel=false;w.view.manual_press=None;w.view.manual_scroll.set(0);w.view.fixture_mode=enabled;w.dirty=true;
             if !enabled {*w.view.fixture_cache.borrow_mut()=None;w.view.fixture_scale.set(None);}
         }
         return true;
@@ -1511,6 +1529,33 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         return true;
     }
     #[cfg(surface)]
+    if e.kind==45 && std::env::var("NATIVE_INSPECTOR_EXPERIMENT").as_deref()==Ok("1") && windows[index].view.fixture_mode {
+        if windows.iter().any(|w|w.view.inspector.borrow().as_ref().is_some_and(|c|c.active()) || (w.view.active_tab==Some(101)&&w.view.text.borrow().focused())) {set_project_status("Сначала завершите ввод в текстовом поле.");return true;}
+        if PROJECT_ANIMATION.with(|s|s.borrow().is_none()) {set_project_status("Панель ручных входов доступна для анимированного проекта.");return true;}
+        let view=&mut windows[index].view;view.manual_panel=!view.manual_panel;view.manual_press=None;unsafe{host_capture(0)};windows[index].dirty=true;return true;
+    }
+    #[cfg(surface)]
+    if windows[index].view.manual_panel && windows[index].view.fixture_mode {
+        if matches!(e.kind,2|6|7|38) {if windows[index].view.manual_press.take().is_some(){unsafe{host_capture(0)};}}
+        let panel_data=PROJECT_ANIMATION.with(|slot|{let slot=slot.borrow();let a=slot.as_ref()?;let controls=a.playback.manual_controls();let panel=manual_panel::Panel::new(manual_panel_bounds(&windows[index].view),controls.len(),windows[index].view.manual_scroll.get())?;Some((panel,controls,a.project_revision,a.running&&!a.failed))});
+        if let Some((panel,controls,revision,running))=panel_data {
+            if e.kind==24 && manual_panel_bounds(&windows[index].view).contains(e.x as f32,e.y as f32) {windows[index].view.manual_scroll.set(panel.scroll(e.start.saturating_mul(3)));windows[index].view.manual_press=None;unsafe{host_capture(0)};windows[index].dirty=true;return true;}
+            if e.kind==3 && manual_panel_bounds(&windows[index].view).contains(e.x as f32,e.y as f32) {
+                if windows.iter().any(|w|w.view.inspector.borrow().as_ref().is_some_and(|c|c.active()) || (w.view.active_tab==Some(101)&&w.view.text.borrow().focused())) {set_project_status("Сначала завершите ввод в текстовом поле.");return true;}
+                windows[index].view.manual_press=panel.hit(&controls,e.x as f32,e.y as f32).and_then(|h|controls.iter().find(|c|c.name==h.name).map(|c|(h,revision,c.value)));if windows[index].view.manual_press.is_some(){unsafe{host_capture(1)};}return true;
+            }
+            if e.kind==5 && windows[index].view.manual_press.is_some() {
+                let pressed=windows[index].view.manual_press.take();unsafe{host_capture(0)};let hit=panel.hit(&controls,e.x as f32,e.y as f32);
+                if let (Some((old,old_revision,old_value)),Some(hit))=(pressed,hit) {if old==hit && old_revision==revision && running && controls.iter().any(|c|c.name==hit.name && c.value==old_value) && !windows.iter().any(|w|w.view.inspector.borrow().as_ref().is_some_and(|c|c.active()) || (w.view.active_tab==Some(101)&&w.view.text.borrow().focused())) {
+                    MANUAL_SELECTION.with(|s|*s.borrow_mut()=Some(hit.name));
+                    if hit.action!=manual_panel::Action::Select {let kind=match hit.action {manual_panel::Action::Down=>42,manual_panel::Action::Up=>41,manual_panel::Action::Reset=>43,_=>unreachable!()};if let Err(error)=manual_shortcut(kind,false){set_project_status(error);}}
+                    else if let Some(status)=manual_status(){set_project_status(status);}
+                    for window in windows.iter_mut(){window.dirty=true;}
+                }}return true;
+            }
+        }
+    }
+    #[cfg(surface)]
     {
         use inspector_coordinator::Outcome;
         // The experimental route is opt-in and only active while the matching
@@ -1531,7 +1576,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
             set_project_status("Завершите ввод в другом окне: Enter применяет, Esc отменяет.");windows[index].dirty=true;return true;
         }
         let outcome={let owner=&windows[index];let mut state=owner.view.inspector.borrow_mut();
-            if let Some(coordinator)=state.as_mut(){
+            if owner.view.manual_panel {None} else if let Some(coordinator)=state.as_mut(){
                 if e.kind==2 {let _=coordinator.geometry_changed();None}
                 else if e.kind==1 {coordinator.cancel();None}
                 else if matches!(e.kind,6|7|38) {let _=coordinator.suspend();if e.kind!=38{unsafe{host_text_focus(0)};}None}
@@ -1586,7 +1631,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
     #[cfg(surface)]
     if e.kind==6 || e.kind==7 || e.kind==2 || e.kind==38 {let view=&mut windows[index].view;let captured=view.list_press.take().is_some() | view.canvas_press.take().is_some();if captured{unsafe{host_capture(0)};}}
     #[cfg(surface)]
-    if e.kind==24 {
+    if e.kind==24 && !windows[index].view.manual_panel {
         let view=&mut windows[index].view;
         if let Some((panel,list))=project_list(view) {if panel.contains(e.x as f32,e.y as f32) {
             let count=PROJECT_ANIMATION.with(|slot|slot.borrow_mut().as_mut().map(|a|a.playback.preview_visibility().row_count()).unwrap_or(0));
@@ -1594,7 +1639,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         }}
     }
     #[cfg(surface)]
-    if e.kind==3 || (e.kind==5 && windows[index].view.list_press.is_some()) {
+    if !windows[index].view.manual_panel && (e.kind==3 || (e.kind==5 && windows[index].view.list_press.is_some())) {
         let view=&mut windows[index].view;
         let hit=project_list(view).and_then(|(_,list)|list.hit(e.x as f32,e.y as f32));
         if e.kind==3 {if let Some(hit)=hit {
