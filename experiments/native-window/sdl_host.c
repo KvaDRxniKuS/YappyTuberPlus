@@ -563,6 +563,24 @@ int host_event(HostEvent *out,int timeout) {
     else if(e.type==SDL_TEXTEDITING) {out->kind=11;memcpy(out->text,e.edit.text,sizeof(out->text));out->start=e.edit.start;out->length=e.edit.length;}
     return 1;
 }
+/* A single OS close gesture can queue both WINDOWEVENT_CLOSE and SDL_QUIT,
+ * including while the modal confirmation is up. On cancellation, discard
+ * only queued duplicates for that operation; preserve other windows/events.
+ * A later, newly generated request is never blocked by a timer/debounce. */
+typedef struct {Uint32 window;int action;} CancelledAction;
+static int SDLCALL keep_unrelated_action(void *userdata,SDL_Event *event) {
+    const CancelledAction *cancelled=userdata;
+    if(cancelled->action==1 && (event->type==SDL_QUIT ||
+       (event->type==SDL_WINDOWEVENT && event->window.event==SDL_WINDOWEVENT_CLOSE && event->window.windowID==cancelled->window)))return 0;
+    if(event->type==SDL_KEYDOWN && event->key.windowID==cancelled->window) {
+        if(cancelled->action==18 && event->key.keysym.sym==SDLK_F7)return 0;
+        if(cancelled->action==17 && event->key.keysym.sym==SDLK_o && (event->key.keysym.mod & KMOD_CTRL))return 0;
+    }
+    return 1;
+}
+void host_discard_queued_action(Uint32 window,int action) {
+    CancelledAction cancelled={window,action};SDL_PumpEvents();SDL_FilterEvents(keep_unrelated_action,&cancelled);
+}
 /* Stack-owned callback state is registered for the duration of the wait only.
  * SDL_DelEventWatch synchronizes with the watcher dispatch lock. */
 int host_event_live(HostEvent *out,int timeout,HostLiveCallback callback,void *userdata) {

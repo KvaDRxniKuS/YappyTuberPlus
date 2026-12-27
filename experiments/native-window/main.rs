@@ -23,6 +23,7 @@ unsafe extern "C" {
     #[cfg(surface)] fn host_copy_notice(failed:c_int,message:*const i8);
     #[cfg(surface)] fn host_confirm_native_copy()->c_int;
     #[cfg(surface)] fn host_confirm_discard_draft()->c_int;
+    #[cfg(surface)] fn host_discard_queued_action(window:u32,action:c_int);
     #[cfg(surface)] fn host_preview_notice(failed:c_int,message:*const i8);
     #[cfg(surface)] fn host_panel_text(text:*const i8,x:c_int,y:c_int,w:c_int,h:c_int,line_height:c_int)->c_int;
     #[cfg(surface)] fn host_panel_hide();
@@ -1182,7 +1183,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
     PROJECT_ANIMATION.with(|slot|{if let Some(a)=slot.borrow_mut().as_mut(){a.host_epoch.invalidate();}});
     if e.kind==1 && (e.window_id==0 || e.window_id==main_id) {
         #[cfg(surface)]
-        if !confirm_discard_session(windows,main_id){return true;}
+        if !confirm_discard_session(windows,main_id){unsafe{host_discard_queued_action(main_id,1)};return true;}
         workspace.cancel();return false;
     }
     #[cfg(surface)]
@@ -1222,7 +1223,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
     if e.kind==17 || e.kind==18 {
         if !windows.iter().any(|w|w.id==e.window_id && w.visible) {return true;}
         if e.kind==18 {
-            if !confirm_discard_session(windows,e.window_id){return true;}
+            if !confirm_discard_session(windows,e.window_id){unsafe{host_discard_queued_action(e.window_id,18)};return true;}
             // Surfaces borrow the old scene/order: clear all window pointers
             // before releasing any active playback or scene owners.
             unsafe{host_forget_project_gpu()};
@@ -1237,7 +1238,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         let mut path=vec![0u8;131072];
         let chosen=unsafe{host_choose_project(path.as_mut_ptr().cast(),path.len() as c_int)};
         if chosen==0 {return true;}
-        if chosen>0 && !confirm_discard_session(windows,e.window_id){return true;}
+        if chosen>0 && !confirm_discard_session(windows,e.window_id){unsafe{host_discard_queued_action(e.window_id,17)};return true;}
         enum Loaded {Fixture,Static(native_window_rig_demo::static_project::StaticProject,native_window_rig_demo::project_inspect::Inspection,std::path::PathBuf),Legacy(native_window_rig_demo::fixture_preview::FixtureGeometry)}
         let result=if chosen<0 {Err("Не удалось открыть системный выбор файла.".to_string())} else {
             let cpath=unsafe{std::ffi::CStr::from_ptr(path.as_ptr().cast())};

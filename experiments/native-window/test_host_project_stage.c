@@ -153,3 +153,14 @@ int main(void){
 }
 
 #endif
+
+/* Queue duplicate close notifications and an unrelated event to check the
+ * cancelled confirmation removes only the former. */
+int test_rust_queue_duplicate_close(void){
+    SDL_Event e;SDL_zero(e);e.type=SDL_QUIT;if(SDL_PushEvent(&e)!=1)return 0;
+    SDL_zero(e);e.type=SDL_WINDOWEVENT;e.window.windowID=selected->id;e.window.event=SDL_WINDOWEVENT_CLOSE;if(SDL_PushEvent(&e)!=1)return 0;
+    SDL_zero(e);e.type=SDL_USEREVENT;return SDL_PushEvent(&e)==1;
+}
+int test_rust_close_queue_filtered(void){
+    int ok=!SDL_HasEvent(SDL_QUIT)&&SDL_HasEvent(SDL_USEREVENT);SDL_FlushEvent(SDL_USEREVENT);return ok;
+}

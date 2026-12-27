@@ -17,6 +17,7 @@ unsafe extern "C" {
     fn test_rust_panel_spans()->i32;
     fn test_copy_dialog(path:*const i8);fn test_copy_native_choice(choice:i32);fn test_copy_last_failed()->i32;fn test_copy_notice_count()->i32;
     fn test_discard_choice(choice:i32);fn test_discard_count()->i32;
+    fn test_rust_queue_duplicate_close()->i32;fn test_rust_close_queue_filtered()->i32;
 }
 #[test]
 fn application_editor_publication_handles_success_and_gpu_commit_failure(){
@@ -496,7 +497,9 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     assert!(dispatch(&mut windows,&mut workspace,id,&key(36,"")));assert_eq!(unsafe{test_copy_last_failed()},1);assert!(!target.exists());
     // Even an active edit with an unchanged draft must not disappear silently.
     unsafe{test_discard_choice(0)};assert!(dispatch(&mut windows,&mut workspace,id,&key(18,"")));assert_eq!(unsafe{test_discard_count()},1);assert!(windows[0].view.inspector.borrow().as_ref().unwrap().active());
-    assert!(dispatch(&mut windows,&mut workspace,id,&key(1,"")));assert_eq!(unsafe{test_discard_count()},2);assert!(windows[0].view.inspector.borrow().as_ref().unwrap().active());
+    assert_eq!(unsafe{test_rust_queue_duplicate_close()},1);assert!(dispatch(&mut windows,&mut workspace,id,&key(1,"")));assert_eq!(unsafe{test_discard_count()},2);assert_eq!(unsafe{test_rust_close_queue_filtered()},1);assert!(windows[0].view.inspector.borrow().as_ref().unwrap().active());
+    // An independent later close attempt still prompts; there is no timeout.
+    assert!(dispatch(&mut windows,&mut workspace,id,&key(1,"")));assert_eq!(unsafe{test_discard_count()},3);
     assert!(dispatch(&mut windows,&mut workspace,id,&key(29,"")));assert!(dispatch(&mut windows,&mut workspace,id,&key(10,"123")));
     assert!(dispatch(&mut windows,&mut workspace,id,&key(32,"")));assert!(dispatch(&mut windows,&mut workspace,id,&key(33,"")));
     // SDL shortcut translation, clipboard round trip, and replacement of the
