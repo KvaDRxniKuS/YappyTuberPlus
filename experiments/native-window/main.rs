@@ -436,7 +436,11 @@ impl ProjectAnimation {
         if !self.running||self.failed{return Err("Анимация проекта недоступна".into());}
         let origin=self.copy_origin.as_ref().ok_or("Сначала измените параметр инспектора")?;
         let draft=self.editor_draft.as_ref().ok_or("Нет черновика инспектора")?;
-        origin.prepare_native(self.playback.inspection(),draft,self.project_revision).map_err(copy_error_text)
+        origin.prepare_native(self.playback.inspection(),draft,self.project_revision).map_err(|error|{
+            let resources=matches!(&error,native_window_rig_demo::draft_copy_session::CopyError::Snapshot(_)|native_window_rig_demo::draft_copy_session::CopyError::Path(_));
+            let message=copy_error_text(error);
+            if resources {format!("{message}\n\nОткрытый проект (источник ресурсов):\n{}",self.project_path.display())}else{message}
+        })
     }
     fn begin_inspector(&mut self,field:native_window_rig_demo::project_properties::BindingField)->Result<ProjectInspectorSession,String>{
         use native_window_rig_demo::{inspector_edit::InspectorEdit,parameter_picker::ProjectPicker,project_properties::Draft};
