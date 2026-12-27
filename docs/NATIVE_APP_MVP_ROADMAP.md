@@ -1882,9 +1882,9 @@ Defender was disabled on the runner. This is not crash recovery.
 ### Experimental live manual controls
 
 The opt-in inspector now offers a keyboard-only runtime control for enabled,
-unambiguous manual modules: F3/Shift+F3 cycles modules, Page Up/Down adjusts
+unambiguous manual modules: Ctrl+Page Up/Down cycles modules, Page Up/Down adjusts
 numeric values by their configured positive step (Shift uses ten steps), flags
-select range endpoints, enums move through states, and F4 restores the runtime
+select range endpoints, enums move through states, and Ctrl+Shift+Page Down restores the runtime
 initial value. The title and F8 report the selection. Controls are unavailable
 while text is being edited, the preview is stopped, the output is disabled, the
 step is invalid, or enabled modules have conflicting names. These values are

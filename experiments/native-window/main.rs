@@ -1228,7 +1228,7 @@ fn manual_status()->Option<String>{
     PROJECT_ANIMATION.with(|slot|{
         let slot=slot.borrow();let control=slot.as_ref()?.playback.manual_controls().into_iter().find(|c|c.name==selected)?;
         let detail=if control.mode=="enum" {let i=control.value.round().clamp(0.,control.states.len().saturating_sub(1) as f64) as usize;format!("{} ({})",i,control.states.get(i).map(String::as_str).unwrap_or("?"))}else{control.value.to_string()};
-        Some(format!("Manual {} = {} | F3: выбор, PgUp/PgDn: значение, Shift: ×10, F4: сброс",control.name,detail))
+        Some(format!("Manual {} = {} | Ctrl+PgUp/PgDn: выбор, PgUp/PgDn: значение, Shift: ×10, Ctrl+Shift+PgDn: сброс",control.name,detail))
     })
 }
 #[cfg(surface)]
@@ -1239,11 +1239,11 @@ fn manual_shortcut(kind:i32,shift:bool)->Result<String,String>{
         let controls=a.playback.manual_controls();if controls.is_empty(){MANUAL_SELECTION.with(|s|*s.borrow_mut()=None);return Err("Нет доступных ручных входов. Проверьте модули и их настройки.".into());}
         let name=MANUAL_SELECTION.with(|s|s.borrow().clone());
         let current=name.as_ref().and_then(|name|controls.iter().position(|c|&c.name==name));
-        if kind==40 {
-            let index=match current {None=>if shift{controls.len()-1}else{0},Some(i)=>if shift{(i+controls.len()-1)%controls.len()}else{(i+1)%controls.len()}};
+        if kind==40 || kind==44 {
+            let previous=kind==44;let index=match current {None=>if previous{controls.len()-1}else{0},Some(i)=>if previous{(i+controls.len()-1)%controls.len()}else{(i+1)%controls.len()}};
             MANUAL_SELECTION.with(|s|*s.borrow_mut()=Some(controls[index].name.clone()));
         }else {
-            let index=current.ok_or("Сначала выберите ручной вход клавишей F3")?;
+            let index=current.ok_or("Сначала выберите ручной вход сочетанием Ctrl+Page Up")?;
             let control=&controls[index];let value=if kind==43{control.initial()}else{control.adjusted(kind==41,shift)};
             a.host_epoch.invalidate();a.playback.set_manual(&control.name,value)?;
         }
@@ -1267,7 +1267,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         workspace.cancel();return false;
     }
     #[cfg(surface)]
-    if matches!(e.kind,40..=43) && std::env::var("NATIVE_INSPECTOR_EXPERIMENT").as_deref()==Ok("1") {
+    if matches!(e.kind,40..=44) && std::env::var("NATIVE_INSPECTOR_EXPERIMENT").as_deref()==Ok("1") {
         if !windows.iter().any(|w|w.id==e.window_id && w.visible && w.view.fixture_mode){return true;}
         if windows.iter().any(|w|w.view.inspector.borrow().as_ref().is_some_and(|c|c.active()) || (w.view.active_tab==Some(101) && w.view.text.borrow().focused())) {set_project_status("Сначала завершите ввод в текстовом поле.");return true;}
         let message=manual_shortcut(e.kind,e.shift!=0).unwrap_or_else(|e|e);set_project_status(message.clone());
@@ -1399,7 +1399,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                         if pending {PROJECT_PENDING.with(|s|*s.borrow_mut()=animation);}else{PROJECT_ANIMATION.with(|s|*s.borrow_mut()=animation);}
                         PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
                         if pending {std::ffi::CString::new("Ожидание Twitch: пока показан статический проект. Код входа появится отдельно. F9 продолжает без Twitch, F7 закрывает проект. Файл не изменяется.").unwrap()}
-                        else if animated {let prefix=twitch_offline.as_ref().map(|reason|format!("Twitch не подключён: {reason}. События Twitch недоступны; остальные входы продолжают работать.\n\n")).unwrap_or_default();std::ffi::CString::new(format!("{prefix}Экспериментальная анимация ограниченного проекта: скрипты, меши и маски-фигуры без растушёвки. Мышь, микрофон по умолчанию, виземы и VTube Studio поддерживаются экспериментально; прочие внешние источники пока не подключены. В экспериментальном инспекторе F3 выбирает ручной вход, PgUp/PgDn меняют значение, F4 сбрасывает его. Значение временное; файл не изменяется.")).unwrap()} else {
+                        else if animated {let prefix=twitch_offline.as_ref().map(|reason|format!("Twitch не подключён: {reason}. События Twitch недоступны; остальные входы продолжают работать.\n\n")).unwrap_or_default();std::ffi::CString::new(format!("{prefix}Экспериментальная анимация ограниченного проекта: скрипты, меши и маски-фигуры без растушёвки. Мышь, микрофон по умолчанию, виземы и VTube Studio поддерживаются экспериментально; прочие внешние источники пока не подключены. В экспериментальном инспекторе Ctrl+PgUp/PgDn выбирают ручной вход, PgUp/PgDn меняют значение, Ctrl+Shift+PgDn сбрасывает его. Значение временное; файл не изменяется.")).unwrap()} else {
                             let reason=animation_error.unwrap_or_else(||"неизвестная причина".into());
                             let reason:String=reason.chars().filter(|c|*c!='\0').take(1000).collect();
                             std::ffi::CString::new(format!("Статический просмотр: анимация недоступна ({reason}). Скрипты, состояния и модули не выполняются. Файл не изменяется.")).unwrap()
@@ -1758,7 +1758,7 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
             let value=|v:Option<f64>|v.map(|x|format!("{x:.2}")).unwrap_or_else(||"n/a".into());
             let backend=unsafe{std::ffi::CStr::from_ptr(host_gpu_backend())}.to_string_lossy();
             let visibility=if w.view.fixture_mode {PROJECT_ANIMATION.with(|p|p.borrow_mut().as_mut().and_then(|a|a.playback.preview_visibility().status()).unwrap_or_default())}else{String::new()};
-            let manual=if w.view.fixture_mode && std::env::var("NATIVE_INSPECTOR_EXPERIMENT").as_deref()==Ok("1") {manual_status().or_else(||PROJECT_ANIMATION.with(|p|p.borrow().as_ref().and_then(|a|if a.playback.manual_controls().is_empty(){None}else{Some("F3: ручной вход".to_owned())}))).map(|s|format!("{s} | ")).unwrap_or_default()}else{String::new()};
+            let manual=if w.view.fixture_mode && std::env::var("NATIVE_INSPECTOR_EXPERIMENT").as_deref()==Ok("1") {manual_status().or_else(||PROJECT_ANIMATION.with(|p|p.borrow().as_ref().and_then(|a|if a.playback.manual_controls().is_empty(){None}else{Some("Ctrl+PgUp/PgDn: ручной вход".to_owned())}))).map(|s|format!("{s} | ")).unwrap_or_default()}else{String::new()};
             let title=format!("{}{}{}{} | {} {}| Window {} | present {:.1}/s | draw avg/max {:.2}/{:.2} ms | acquire {} ms | present {} ms | retries {}",manual,visibility,if visibility.is_empty(){""}else{" | "},BUILD_VERSION,backend,if w.view.fixture_mode && PROJECT_ANIMATION.with(|p|p.borrow().as_ref().is_some_and(|a|a.failed)) {"PROJECT ANIMATION STOPPED "} else if w.view.fixture_mode && PROJECT_ANIMATION.with(|p|p.borrow().is_some()) {"PROJECT ANIMATION (LIMITED) "} else if w.view.fixture_mode && PROJECT_STATIC.with(|p|p.borrow().is_some()) {"PROJECT STATIC (NO ANIMATION) "} else if w.view.fixture_mode && PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {"PROJECT REST (NO ASSETS) "} else if w.view.fixture_mode {"MESH STATES + TEXTURES "} else {""},w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,value(a),value(p),report.retries);
             if let Ok(title)=std::ffi::CString::new(title) {unsafe{host_set_title(title.as_ptr())};}
         }

@@ -552,8 +552,8 @@ int host_event(HostEvent *out,int timeout) {
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_s && (e.key.keysym.mod & KMOD_CTRL) && (e.key.keysym.mod & KMOD_SHIFT))out->kind=36;
 #endif
 #ifdef HOST_WGPU
-        else if(!(e.key.keysym.mod & (KMOD_CTRL|KMOD_ALT|KMOD_GUI)) && !e.key.repeat && e.key.keysym.sym==SDLK_F3)out->kind=40;
-        else if(!(e.key.keysym.mod & (KMOD_CTRL|KMOD_ALT|KMOD_GUI)) && !e.key.repeat && e.key.keysym.sym==SDLK_F4)out->kind=43;
+        else if(!(e.key.keysym.mod & (KMOD_ALT|KMOD_GUI)) && (e.key.keysym.mod & KMOD_CTRL) && !e.key.repeat && e.key.keysym.sym==SDLK_PAGEUP && !(e.key.keysym.mod & KMOD_SHIFT))out->kind=40;
+        else if(!(e.key.keysym.mod & (KMOD_ALT|KMOD_GUI)) && (e.key.keysym.mod & KMOD_CTRL) && !e.key.repeat && e.key.keysym.sym==SDLK_PAGEDOWN)out->kind=(e.key.keysym.mod & KMOD_SHIFT)?43:44;
         else if(!(e.key.keysym.mod & (KMOD_CTRL|KMOD_ALT|KMOD_GUI)) && e.key.keysym.sym==SDLK_PAGEUP)out->kind=41;
         else if(!(e.key.keysym.mod & (KMOD_CTRL|KMOD_ALT|KMOD_GUI)) && e.key.keysym.sym==SDLK_PAGEDOWN)out->kind=42;
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_F6)out->kind=16;

@@ -42,7 +42,7 @@ Other windows keep rendering. This can make the resized window temporarily less
 smooth or briefly stretched; it is an optional comparison, not a general fix.
 F2 does not affect Serial, normal prototype behavior, or project files.
 
-F4 switches all titles between API timings and per-window completion intervals.
+T switches all titles between API timings and per-window completion intervals.
 `gap avg/p95/max` is the CPU wall interval in ms between consecutive successful
 presenting draw completions for THAT window. The p95 is an upper half-ms bucket
 bound (>=127.5 is an overflow bucket), n is the number of intervals, and R/E are
@@ -51,7 +51,7 @@ it is not display/OBS frame time or GPU time. A long delay is retained in max.
 After resizing any window, each title holds the last report interval containing
 resize events (`gapR`) for 30 seconds, even for windows that were not resized.
 The interval can include frames before/after resize; it is not frame-by-frame
-alignment across windows. F4 toggles back to the existing API timing view.
+alignment across windows. T toggles back to the existing API timing view.
 
 Independent-device experiment: PRESENT-PARALLEL.bat uses a separate wgpu
 instance/adapter/device/queue for each window (I/IT). It previously crashed on
@@ -66,15 +66,15 @@ first draw stages and exit status (if reached), not project data. It persists
 until manually deleted or the system cleans temporary files. If the probe crashes,
 send the newest log; review it first if desired. Logs are not uploaded by us.
 
-F3 experiment (Parallel only): toggle trailing resize debounce, marked ID in
-the independent-device mode or PD in shared-device mode. F3 and F2 are mutually
+I experiment (Parallel only): toggle trailing resize debounce, marked ID in
+the independent-device mode or PD in shared-device mode. I and F2 are mutually
 exclusive. The changed window pauses drawing while its size keeps changing and
 resumes at the latest size 150 ms after the last size change. Windows may show
 a frozen, stretched or clipped image while dragging; other windows continue.
 An already-started draw can race a size event; brief pauses in dragging can
 also trigger a configuration. This isolates a possible resize contribution, not
 a production resize solution, and still shares the physical GPU/compositor.
-Press F3 again to return to normal. Turn it on before beginning to drag, since
+Press I again to return to normal. Turn it on before beginning to drag, since
 Windows may delay keyboard handling inside its modal resize loop.
 
 Isolated-device startup now configures and presents the first frame of each
@@ -89,7 +89,7 @@ retry timeout.
 Backend experiment (Windows, Parallel): press F5 to close the current test and
 restart it with Direct3D 12 instead of automatic backend selection. Windows
 may move back to their original positions. `D` at the start of the titles
-means DX12; `DCPU` warns that a software adapter was selected. F3 remains
+means DX12; `DCPU` warns that a software adapter was selected. I remains
 off by default after restart. Press F5 again to restart in the original
 automatic backend mode (`I`). The selected DX12 backend is checked, not silently
 substituted; if it cannot be initialized, inspect the newest TEMP probe log.

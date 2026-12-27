@@ -574,17 +574,19 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     assert_eq!(raw["objects"][0]["base"]["x"],0);assert_eq!(unsafe{test_rust_commit_count()},1);assert!(windows[0].view.draw().unwrap());
     // SDL translation plus shared runtime manual control. It must not touch the
     // authored draft or add project undo entries.
-    let pump_manual=|which,shift,repeat,kind|{assert_ne!(unsafe{host_select(id)},0);assert_eq!(unsafe{test_rust_push_manual_key(which,shift,0,repeat)},1);for _ in 0..100 {let mut e=Event::default();if unsafe{host_event(&mut e,100)}!=0 && e.kind==kind && e.window_id==id{return e;}}panic!("missing manual SDL event")};
+    let pump_manual=|which,shift,repeat,kind|{assert_ne!(unsafe{host_select(id)},0);let ctrl=i32::from(matches!(kind,40|43|44));assert_eq!(unsafe{test_rust_push_manual_key(which,shift,ctrl,repeat)},1);for _ in 0..100 {let mut e=Event::default();if unsafe{host_event(&mut e,100)}!=0 && e.kind==kind && e.window_id==id{return e;}}panic!("missing manual SDL event")};
     assert!(dispatch(&mut windows,&mut workspace,id,&pump_manual(0,0,0,40)));assert!(manual_status().unwrap().contains("manual = -1"));
     assert!(dispatch(&mut windows,&mut workspace,id,&pump_manual(1,0,0,41)));assert!(manual_status().unwrap().contains("manual = -0.75"));
     assert!(dispatch(&mut windows,&mut workspace,id,&pump_manual(1,1,1,41)));assert!(manual_status().unwrap().contains("manual = 1"));
     assert!(dispatch(&mut windows,&mut workspace,id,&pump_manual(2,0,0,42)));assert!(manual_status().unwrap().contains("manual = 0.75"));
-    assert!(dispatch(&mut windows,&mut workspace,id,&key(43,"")));assert!(manual_status().unwrap().contains("manual = -1"));
+    assert!(dispatch(&mut windows,&mut workspace,id,&pump_manual(2,1,0,43)));assert!(manual_status().unwrap().contains("manual = -1"));
     assert!(dispatch(&mut windows,&mut workspace,id,&pump_manual(0,0,0,40)));assert!(manual_status().unwrap().contains("toggle = 0"));
     assert!(dispatch(&mut windows,&mut workspace,id,&pump_manual(1,0,0,41)));assert!(manual_status().unwrap().contains("toggle = 1"));
     assert!(dispatch(&mut windows,&mut workspace,id,&pump_manual(0,0,0,40)));assert!(manual_status().unwrap().contains("mode = 0 (idle)"));
     assert!(dispatch(&mut windows,&mut workspace,id,&pump_manual(1,0,0,41)));assert!(manual_status().unwrap().contains("mode = 1 (walk)"));
-    assert!(dispatch(&mut windows,&mut workspace,id,&pump_manual(0,1,0,40)));assert!(manual_status().unwrap().contains("toggle = 1"));
+    assert!(dispatch(&mut windows,&mut workspace,id,&pump_manual(2,0,0,44)));assert!(manual_status().unwrap().contains("toggle = 1"));
+    // Reserved user keys must not trigger any native manual-control command.
+    for which in [3,4] {assert_ne!(unsafe{host_select(id)},0);assert_eq!(unsafe{test_rust_push_manual_key(which,0,0,0)},1);let mut found=false;for _ in 0..100 {let mut event=Event::default();if unsafe{host_event(&mut event,100)}!=0 && event.window_id==id && event.kind==0 {assert!(dispatch(&mut windows,&mut workspace,id,&event));found=true;break;}}assert!(found);assert!(manual_status().unwrap().contains("toggle = 1"));}
     PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],9123.));assert_eq!(unsafe{test_rust_commit_count()},1);
     // Whole event route with mocked dialog and SDL dummy/fake GPU: the real
     // save dialog and actual GUI still require a manual Windows test.

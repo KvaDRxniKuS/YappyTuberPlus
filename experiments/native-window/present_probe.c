@@ -175,11 +175,11 @@ int main(int argc,char **argv) {
                     SDL_AtomicSet(&quiet_resize,0);
                     SDL_AtomicSet(&coalesce_resize,!SDL_AtomicGet(&coalesce_resize));
                 }
-                if(parallel && e.key.keysym.sym==SDLK_F3) {
+                if(parallel && e.key.keysym.sym==SDLK_i) {
                     SDL_AtomicSet(&coalesce_resize,0);
                     SDL_AtomicSet(&quiet_resize,!SDL_AtomicGet(&quiet_resize));
                 }
-                if(e.key.keysym.sym==SDLK_F4)SDL_AtomicSet(&show_intervals,!SDL_AtomicGet(&show_intervals));
+                if(e.key.keysym.sym==SDLK_t)SDL_AtomicSet(&show_intervals,!SDL_AtomicGet(&show_intervals));
 #ifdef _WIN32
                 /* Restart only after this process has released its GPU contexts. */
                 if(parallel && e.key.keysym.sym==SDLK_F5){restart_backend=probe_use_dx12?1:2;SDL_AtomicSet(&quit_flag,1);}
