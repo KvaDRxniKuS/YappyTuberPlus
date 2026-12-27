@@ -49,8 +49,8 @@ fn directory_names(dir:&Path)->Result<BTreeSet<String>,SnapshotError>{
 }
 /// An isolated JSON candidate for a project with no `asset:` references and
 /// no existing sidecar. Its bytes are not permission to write to any path.
-pub struct EmbeddedSnapshot {bytes:Vec<u8>}
-impl EmbeddedSnapshot {pub fn bytes(&self)->&[u8]{&self.bytes}}
+pub struct EmbeddedSnapshot {bytes:Vec<u8>,source_bytes:Vec<u8>}
+impl EmbeddedSnapshot {pub fn bytes(&self)->&[u8]{&self.bytes} pub(crate) fn source_bytes(&self)->&[u8]{&self.source_bytes}}
 fn require_no_sidecar(project:&Path)->Result<(),SnapshotError>{
     let dir=project_inspect::sidecar_dir(project).map_err(|_|SnapshotError::InvalidPath)?;
     match fs::symlink_metadata(dir) {
@@ -75,7 +75,7 @@ pub fn capture_embedded(project:&Path,original:&Inspection,draft:&Draft,revision
     if read_file(project,PROJECT_LIMIT)?!=source{return Err(SnapshotError::ChangedDuringRead);}
     require_no_sidecar(project)?;
     if !candidate.is_current(original,draft,revision){return Err(SnapshotError::StaleDraft);}
-    Ok(EmbeddedSnapshot{bytes:candidate.bytes().to_vec()})
+    Ok(EmbeddedSnapshot{bytes:candidate.bytes().to_vec(),source_bytes:source})
 }
 
 /// Read the source project, sidecar index and *every* indexed file twice,

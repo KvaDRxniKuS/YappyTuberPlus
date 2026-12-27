@@ -1,0 +1,74 @@
+//! Internal experiment: create an embedded-only copy inside an exclusively new
+//! directory. Not exposed in the UI. Never replaces a file or removes anything.
+//! This is not a complete Save As implementation: writes are not atomic,
+//! partial new directories/files remain on failure, and path traversal is not
+//! hardened against adversarial concurrent replacement of parent directories.
+use std::{fs,io::{self,Read,Write},path::{Path,PathBuf}};
+use crate::{draft_export::PreparedDraftCopy,draft_sidecar_snapshot::{self,SnapshotError},project_inspect::Inspection,project_properties::Draft};
+
+const COPY_NAME:&str="copy.yappy.json";
+#[derive(Debug,PartialEq,Eq)]
+pub enum Reason {Snapshot(SnapshotError),Destination(io::ErrorKind),Write(io::ErrorKind),Verification,SourceChanged}
+#[derive(Debug,PartialEq,Eq)]
+pub struct Failure {pub reason:Reason,/// An exclusively created directory may contain incomplete new files; never remove automatically.
+    pub created_directory:bool}
+pub struct CreatedCopy {path:PathBuf}
+impl CreatedCopy {pub fn path(&self)->&Path{&self.path}}
+fn fail(reason:Reason,created_directory:bool)->Failure{Failure{reason,created_directory}}
+
+/// Create only in a previously nonexistent directory. A successful result
+/// means the bytes were written, flushed and read back; it does NOT establish
+/// full WebView interoperability, durable directory metadata, an atomic copy,
+/// or immunity to path races. On failure, inspect/remove the new directory only
+/// manually; no existing project or resource is intentionally changed.
+pub fn create_embedded_copy(source:&Path,original:&Inspection,draft:&Draft,revision:u64,candidate:&PreparedDraftCopy,new_directory:&Path)->Result<CreatedCopy,Failure>{
+    create_inner(source,original,draft,revision,candidate,new_directory,||{},|file,bytes|file.write_all(bytes))
+}
+fn create_inner<H:FnOnce(),W:FnOnce(&mut fs::File,&[u8])->io::Result<()>>(source:&Path,original:&Inspection,draft:&Draft,revision:u64,candidate:&PreparedDraftCopy,new_directory:&Path,after_reservation:H,write:W)->Result<CreatedCopy,Failure>{
+    let snapshot=draft_sidecar_snapshot::capture_embedded(source,original,draft,revision,candidate).map_err(|e|fail(Reason::Snapshot(e),false))?;
+    // create_dir is exclusive: existing files, dirs and links must all fail.
+    fs::create_dir(new_directory).map_err(|e|fail(Reason::Destination(e.kind()),false))?;
+    after_reservation();
+    let again=draft_sidecar_snapshot::capture_embedded(source,original,draft,revision,candidate).map_err(|e|fail(Reason::Snapshot(e),true))?;
+    if snapshot.bytes()!=again.bytes()||snapshot.source_bytes()!=again.source_bytes(){return Err(fail(Reason::SourceChanged,true));}
+    let path=new_directory.join(COPY_NAME);
+    // create_new never truncates an existing project even if the directory
+    // was unexpectedly populated between reservation and file creation.
+    let mut file=fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e|fail(Reason::Destination(e.kind()),true))?;
+    write(&mut file,snapshot.bytes()).and_then(|_|file.sync_all()).map_err(|e|fail(Reason::Write(e.kind()),true))?;
+    drop(file);
+    let mut read=Vec::new();let input=fs::File::open(&path).map_err(|e|fail(Reason::Write(e.kind()),true))?;
+    input.take(snapshot.bytes().len() as u64+1).read_to_end(&mut read).map_err(|e|fail(Reason::Write(e.kind()),true))?;
+    if read!=snapshot.bytes(){return Err(fail(Reason::Verification,true));}
+    Ok(CreatedCopy{path})
+}
+
+#[cfg(test)] mod tests {
+ use super::*;use serde_json::Value;use std::sync::atomic::{AtomicU64,Ordering};
+ static NEXT:AtomicU64=AtomicU64::new(0);
+ fn setup()->(PathBuf,PathBuf,Inspection,Draft,PreparedDraftCopy,Vec<u8>){
+    let root=std::env::temp_dir().join(format!("yappy-copy-experiment-{}-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),NEXT.fetch_add(1,Ordering::Relaxed)));fs::create_dir(&root).unwrap();
+    let raw=serde_json::json!({"version":10,"canvas":{"width":1000,"height":600},"objects":[{"id":"a","image":"data:image/png;base64,AA==","base":{"x":0,"y":0,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"visible":1,"layer":0},"script":"x = 0"}]});
+    let source=root.join("оригинал.yappy.json");let bytes=serde_json::to_vec(&raw).unwrap();fs::write(&source,&bytes).unwrap();let original=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let mut draft=Draft::new(&raw).unwrap();draft.set("a",crate::project_properties::Field::X,7.).unwrap();let candidate=crate::draft_export::prepare(&original,&draft,5).unwrap();(root,source,original,draft,candidate,bytes)
+ }
+ #[test] fn creates_a_separate_copy_without_touching_the_original(){
+    let(root,source,original,draft,candidate,bytes)=setup();let target=root.join("новая копия");
+    let copy=create_embedded_copy(&source,&original,&draft,5,&candidate,&target).unwrap();assert_eq!(copy.path(),target.join(COPY_NAME));
+    let decoded:Value=serde_json::from_slice(&fs::read(copy.path()).unwrap()).unwrap();assert_eq!(decoded,*draft.raw());assert_eq!(fs::read(&source).unwrap(),bytes);assert_eq!(fs::read_dir(&target).unwrap().count(),1);
+    let existing=fs::read(copy.path()).unwrap();let err=create_embedded_copy(&source,&original,&draft,5,&candidate,&target).err().unwrap();assert!(!err.created_directory);assert_eq!(fs::read(copy.path()).unwrap(),existing);assert_eq!(fs::read(&source).unwrap(),bytes);
+    let err=create_embedded_copy(&source,&original,&draft,5,&candidate,&source).err().unwrap();assert!(!err.created_directory);assert_eq!(fs::read(&source).unwrap(),bytes);fs::remove_dir_all(root).unwrap();
+ }
+ #[test] fn refuses_stale_and_source_changes_and_leaves_no_written_copy(){
+    let(root,source,original,mut draft,candidate,bytes)=setup();let target=root.join("new");
+    let result=create_inner(&source,&original,&draft,5,&candidate,&target,||{let mut changed=bytes.clone();changed.push(b' ');fs::write(&source,changed).unwrap();},|f,b|f.write_all(b));
+    assert!(matches!(result,Err(Failure{reason:Reason::SourceChanged,created_directory:true})));assert!(!target.join(COPY_NAME).exists());assert_eq!(fs::read(&source).unwrap().len(),bytes.len()+1);
+    fs::write(&source,&bytes).unwrap();draft.undo().unwrap();let stale=root.join("stale");let err=create_embedded_copy(&source,&original,&draft,5,&candidate,&stale).err().unwrap();assert!(!err.created_directory);assert!(!stale.exists());assert_eq!(fs::read(&source).unwrap(),bytes);fs::remove_dir_all(root).unwrap();
+ }
+ #[test] fn file_collision_and_partial_write_never_remove_or_truncate_other_files(){
+    let(root,source,original,draft,candidate,bytes)=setup();let target=root.join("collision");
+    let result=create_inner(&source,&original,&draft,5,&candidate,&target,||fs::write(target.join(COPY_NAME),b"other").unwrap(),|f,b|f.write_all(b));
+    assert!(matches!(result,Err(Failure{reason:Reason::Destination(_),created_directory:true})));assert_eq!(fs::read(target.join(COPY_NAME)).unwrap(),b"other");
+    let partial=root.join("partial");let result=create_inner(&source,&original,&draft,5,&candidate,&partial,||{},|f,b|{f.write_all(&b[..5])?;Err(io::Error::new(io::ErrorKind::Other,"simulated full disk"))});
+    assert!(matches!(result,Err(Failure{reason:Reason::Write(_),created_directory:true})));assert_eq!(fs::read(partial.join(COPY_NAME)).unwrap(),&candidate.bytes()[..5]);assert_eq!(fs::read(&source).unwrap(),bytes);fs::remove_dir_all(root).unwrap();
+ }
+}
