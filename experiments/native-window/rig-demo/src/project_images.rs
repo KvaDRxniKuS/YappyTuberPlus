@@ -5,6 +5,7 @@ use std::{collections::{HashMap,HashSet},io::{Cursor,Read},path::{Path,PathBuf},
 use crate::project_inspect::Inspection;
 
 const MAX_ENCODED:usize=32*1024*1024;
+const MAX_BASE64:usize=MAX_ENCODED.div_ceil(3)*4;
 const MAX_DIMENSION:u32=8192;
 const MAX_IMAGE_BYTES:usize=64*1024*1024;
 const MAX_TOTAL_BYTES:usize=256*1024*1024;
@@ -16,9 +17,10 @@ pub struct ProjectImages {pub images:Vec<Option<Rc<Image>>>,pub unique:usize,pub
 pub struct ImageError {pub object:usize,pub reason:&'static str}
 fn decode(source:&str)->Result<Image,&'static str> {
     let (header,encoded)=source.split_once(',').ok_or("invalid image data URL")?;
-    let mime=match header {"data:image/png;base64"=>"image/png","data:image/jpeg;base64"=>"image/jpeg","data:image/webp;base64"=>"image/webp",_=>return Err("unsupported embedded image type")};
-    if encoded.len()>MAX_ENCODED{return Err("encoded image exceeds preview memory budget");}
+    let mime=match header {"data:image/png;base64"=>"image/png","data:image/jpeg;base64"=>"image/jpeg","data:image/webp;base64"=>"image/webp","data:image/bmp;base64"=>"image/bmp",_=>return Err("unsupported embedded image type")};
+    if encoded.len()>MAX_BASE64{return Err("encoded image exceeds preview memory budget");}
     let bytes=STANDARD.decode(encoded).map_err(|_|"invalid base64 image")?;
+    if bytes.len()>MAX_ENCODED{return Err("encoded image exceeds preview memory budget");}
     decode_by_mime(mime,bytes)
 }
 fn decode_by_mime(mime:&str,bytes:Vec<u8>)->Result<Image,&'static str>{
@@ -38,6 +40,7 @@ fn decode_by_mime(mime:&str,bytes:Vec<u8>)->Result<Image,&'static str>{
     match mime {
         "image/png"=>decode_png(bytes),
         "image/jpeg"=>pixels(image::codecs::jpeg::JpegDecoder::new(Cursor::new(bytes)).map_err(|_|"invalid JPEG image")?),
+        "image/bmp"=>pixels(image::codecs::bmp::BmpDecoder::new(Cursor::new(bytes)).map_err(|_|"invalid BMP image")?),
         "image/webp"=>{let decoder=image::codecs::webp::WebPDecoder::new(Cursor::new(bytes)).map_err(|_|"invalid WebP image")?;if decoder.has_animation(){return Err("animated WebP is not supported");}pixels(decoder)},
         _=>Err("unsupported image type")
     }
@@ -101,7 +104,7 @@ impl Sidecar {
     }
     fn image(&self,id:&str)->Result<Image,&'static str>{
         let e=self.entries.get(id).ok_or("ресурс отсутствует в index.json")?;
-        if !matches!(e.mime.as_str(),"image/png"|"image/jpeg"|"image/webp") {return Err("неподдерживаемый тип изображения");}
+        if !matches!(e.mime.as_str(),"image/png"|"image/jpeg"|"image/webp"|"image/bmp") {return Err("неподдерживаемый тип изображения");}
         if e.size>MAX_ENCODED as u64{return Err("файл изображения превышает бюджет памяти");}
         ordinary(&self.dir,true)?;let bytes=read_file(&self.dir.join(&e.file),MAX_ENCODED)?;
         if bytes.len() as u64!=e.size{return Err("размер файла ресурса не совпадает с index.json");}decode_by_mime(&e.mime,bytes)
@@ -139,6 +142,10 @@ pub fn project_pngs(inspection:&Inspection,project:Option<&Path>)->Result<Projec
         assert_eq!(images.unique,3);assert_eq!((images.images[0].as_ref().unwrap().width,images.images[0].as_ref().unwrap().height),(3,2));assert_eq!((images.images[1].as_ref().unwrap().width,images.images[1].as_ref().unwrap().height),(2,3));
         let source=images.images[0].as_ref().unwrap();let dest=images.images[1].as_ref().unwrap();for y in 0..2usize {for x in 0..3usize {let before=(y*3+x)*4;let after=(x*2+(1-y))*4;assert_eq!(&source.rgba[before..before+4],&dest.rgba[after..after+4]);}}
         let im=images.images[2].as_ref().unwrap();assert_eq!((im.width,im.height),(2,2));assert_eq!(&im.rgba[0..8],&[255,0,0,255,0,255,0,128]);assert_eq!(im.rgba[11],0);assert!(Rc::ptr_eq(im,images.images[3].as_ref().unwrap()));assert_eq!(inspection.raw(),&raw);
+    }
+    #[test] fn static_bmp_is_a_bounded_sprite_in_embedded_and_sidecar_decoders(){
+        let bmp=include_bytes!("../tests/fixtures/scene-basic.bmp");let image=decode_by_mime("image/bmp",bmp.to_vec()).unwrap();assert_eq!((image.width,image.height),(2,2));assert_eq!(&image.rgba[0..8],&[255,0,0,255,0,255,0,255]);
+        let encoded=format!("data:image/bmp;base64,{}",STANDARD.encode(bmp));let image=decode(&encoded).unwrap();assert_eq!(&image.rgba[8..16],&[0,0,255,255,255,255,255,255]);assert_eq!(decode_by_mime("image/bmp",vec![0,1]).unwrap_err(),"invalid BMP image");
     }
     #[test] fn malformed_wrong_type_and_animated_webp_fail_closed(){
         let animated=include_bytes!("../tests/fixtures/scene-animated.webp");let webp=include_bytes!("../tests/fixtures/scene-static.webp");
