@@ -38,7 +38,7 @@ fn read_file(path:&Path,limit:usize)->Result<Vec<u8>,SnapshotError>{
 }
 // Compare a second read in bounded chunks rather than allocating another copy
 // of a potentially large image. This detects ordinary changes, not path races.
-fn file_matches(path:&Path,expected:&[u8])->Result<bool,SnapshotError>{
+pub(crate) fn file_matches(path:&Path,expected:&[u8])->Result<bool,SnapshotError>{
     let before=metadata(path,false)?;if before.len()!=expected.len() as u64{return Ok(false);}
     let mut opts=fs::OpenOptions::new();opts.read(true);
     #[cfg(windows)] {use std::os::windows::fs::OpenOptionsExt;opts.custom_flags(0x0020_0000);}

@@ -4,7 +4,7 @@
 //! This is not a complete Save As implementation: incomplete staging files
 //! can remain on failure, directory metadata is not durably committed, and
 //! path traversal is not hardened against concurrent replacement of parents.
-use std::{fs,io::{self,Read,Write},path::{Path,PathBuf}};
+use std::{fs,io::{self,Write},path::{Path,PathBuf}};
 use crate::{draft_export::PreparedDraftCopy,draft_sidecar_snapshot::{self,SnapshotError},project_inspect::Inspection,project_properties::Draft};
 
 const COPY_NAME:&str="copy.yappy.json";
@@ -40,9 +40,7 @@ fn create_inner<H:FnOnce(),W:FnOnce(&mut fs::File,&[u8])->io::Result<()>>(source
     let mut file=fs::OpenOptions::new().write(true).create_new(true).open(&stage).map_err(|e|fail(Reason::Destination(e.kind()),true))?;
     write(&mut file,snapshot.bytes()).and_then(|_|file.sync_all()).map_err(|e|fail(Reason::Write(e.kind()),true))?;
     drop(file);
-    let mut read=Vec::new();let input=fs::File::open(&stage).map_err(|e|fail(Reason::Write(e.kind()),true))?;
-    input.take(snapshot.bytes().len() as u64+1).read_to_end(&mut read).map_err(|e|fail(Reason::Write(e.kind()),true))?;
-    if read!=snapshot.bytes(){return Err(fail(Reason::Verification,true));}
+    if !draft_sidecar_snapshot::file_matches(&stage,snapshot.bytes()).map_err(|_|fail(Reason::Verification,true))?{return Err(fail(Reason::Verification,true));}
     let latest=draft_sidecar_snapshot::capture_embedded(source,original,draft,revision,candidate).map_err(|e|fail(Reason::Snapshot(e),true))?;
     if snapshot.bytes()!=latest.bytes()||snapshot.source_bytes()!=latest.source_bytes(){return Err(fail(Reason::SourceChanged,true));}
     // A hard link is a no-replace operation: it cannot overwrite an existing
@@ -64,9 +62,7 @@ pub fn create_sidecar_copy(source:&Path,original:&Inspection,draft:&Draft,revisi
 fn write_verified(path:&Path,bytes:&[u8])->Result<(),Failure>{
     let mut file=fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e|fail(Reason::Destination(e.kind()),true))?;
     file.write_all(bytes).and_then(|_|file.sync_all()).map_err(|e|fail(Reason::Write(e.kind()),true))?;drop(file);
-    let input=fs::File::open(path).map_err(|e|fail(Reason::Write(e.kind()),true))?;let mut actual=Vec::new();
-    input.take(bytes.len() as u64+1).read_to_end(&mut actual).map_err(|e|fail(Reason::Write(e.kind()),true))?;
-    if actual!=bytes{return Err(fail(Reason::Verification,true));}Ok(())
+    if !draft_sidecar_snapshot::file_matches(path,bytes).map_err(|_|fail(Reason::Verification,true))?{return Err(fail(Reason::Verification,true));}Ok(())
 }
 fn create_sidecar_inner<H:FnOnce()>(source:&Path,original:&Inspection,draft:&Draft,revision:u64,candidate:&PreparedDraftCopy,new_directory:&Path,before_recheck:H)->Result<CreatedCopy,Failure>{
     let snapshot=draft_sidecar_snapshot::capture_full(source,original,draft,revision,candidate).map_err(|e|fail(Reason::Snapshot(e),false))?;
@@ -142,6 +138,8 @@ fn create_sidecar_inner<H:FnOnce()>(source:&Path,original:&Inspection,draft:&Dra
     assert!(matches!(result,Err(Failure{reason:Reason::Destination(_),created_directory:true})));assert_eq!(fs::read(staging_collision.join(STAGE_NAME)).unwrap(),b"other stage");assert!(!staging_collision.join(COPY_NAME).exists());
     let changed_during_write=root.join("changed-during-write");let result=create_inner(&source,&original,&draft,5,&candidate,&changed_during_write,||{},|f,b|{f.write_all(b)?;let mut changed=bytes.clone();changed.push(b' ');fs::write(&source,changed)?;Ok(())});
     assert!(matches!(result,Err(Failure{reason:Reason::SourceChanged,created_directory:true})));assert!(!changed_during_write.join(COPY_NAME).exists());fs::write(&source,&bytes).unwrap();
+    let corrupt=root.join("corrupt");let result=create_inner(&source,&original,&draft,5,&candidate,&corrupt,||{},|f,b|f.write_all(&vec![b'x';b.len()]));
+    assert!(matches!(result,Err(Failure{reason:Reason::Verification,created_directory:true})));assert!(!corrupt.join(COPY_NAME).exists());
     let partial=root.join("partial");let result=create_inner(&source,&original,&draft,5,&candidate,&partial,||{},|f,b|{f.write_all(&b[..5])?;Err(io::Error::new(io::ErrorKind::Other,"simulated full disk"))});
     assert!(matches!(result,Err(Failure{reason:Reason::Write(_),created_directory:true})));assert_eq!(fs::read(partial.join(STAGE_NAME)).unwrap(),&candidate.bytes()[..5]);assert!(!partial.join(COPY_NAME).exists());assert_eq!(fs::read(&source).unwrap(),bytes);fs::remove_dir_all(root).unwrap();
  }
