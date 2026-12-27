@@ -123,7 +123,6 @@ impl ProjectPlayback {
         let objects=inspection.raw()["objects"].as_array().ok_or("missing objects")?;
         for object in objects {
             if object.get("dataBindings").is_some_and(|v|!v.is_null()&&!v.as_object().is_some_and(|o|o.is_empty())) {return Err("animation: dataBindings not supported".into());}
-            if object["kind"]=="sprite" && object["base"]["visible"].as_f64()==Some(0.) {return Err("animation: initially hidden sprites not supported".into());}
         }
         if let Some(modules)=inspection.raw().get("modules").and_then(|v|v.as_array()) {
             for m in modules {
@@ -795,6 +794,12 @@ impl ProjectPlayback {
     let mut a=playback.prepare(0.,Default::default()).unwrap();let first=a.masks[0].image.clone();playback.commit_masks(std::mem::take(&mut a.masks)).unwrap();
     let b=playback.prepare(10.,Default::default()).unwrap();assert!((b.points[0].x-a.points[0].x-10.).abs()<1e-5);assert_eq!(b.points[0].color[2],2.5);assert_eq!(b.masks.len(),1);
     assert_eq!(first.rgba[(10*100+5)*4+3],255);assert_eq!(b.masks[0].image.rgba[(10*100+5)*4+3],0);
+ }
+ #[test] fn initially_hidden_sprite_can_be_revealed_by_live_script_but_static_preview_stays_hidden(){
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["id"]="hidden".into();a["base"]["visible"]=0.into();a["script"]="visible = manual.value".into();
+    let mut b=a.clone();b["id"]="disabled".into();b["enabled"]=false.into();p["objects"]=serde_json::json!([a,b]);p["modules"]=serde_json::json!([{"type":"manual","name":"manual","enabled":true,"config":{"mode":"flag"}}]);
+    let bytes=serde_json::to_vec(&p).unwrap();let data=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&data).unwrap());assert_eq!(scene.draw_ids,["hidden"]);assert!(scene.geometry.triangles.iter().all(|v|v.color[3]==0.));
+    let mut live=ProjectPlayback::new(scene,data).unwrap();let hidden=live.prepare(0.,Default::default()).unwrap();assert!(hidden.points.iter().all(|p|p.color[3]==0.));live.set_manual("manual",1.).unwrap();let shown=live.prepare(1.,Default::default()).unwrap();assert!(shown.points.iter().all(|p|p.color[3]>0.));live.set_manual("manual",0.).unwrap();let again=live.prepare(2.,Default::default()).unwrap();assert!(again.points.iter().all(|p|p.color[3]==0.));assert_eq!(live.inspection().raw(),&p);
  }
  #[test] fn manual_enum_constants_and_inputs_drive_one_rig_frame(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["script"]="x = mode.value == walk ? 8 : 0".into();p["objects"]=serde_json::json!([a]);

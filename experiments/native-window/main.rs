@@ -1895,7 +1895,7 @@ fn main()->Result<(),String> {
         }
         if args[0]=="--inspect-images" {
             let images=native_window_rig_demo::project_images::project_pngs(&data,Some(std::path::Path::new(&args[1]))).map_err(|e|format!("embedded image inspection failed: object {}: {}",e.object,e.reason))?;
-            println!("Read-only PNG decoding: objects with images={}, unique images={}, decoded RGBA bytes={}; embedded and indexed sidecar PNG only",images.images.iter().filter(|v|v.is_some()).count(),images.unique,images.decoded_bytes);
+            println!("Read-only image decoding: objects with images={}, unique images={}, decoded RGBA bytes={}; static PNG/JPEG/WebP, embedded or indexed sidecar",images.images.iter().filter(|v|v.is_some()).count(),images.unique,images.decoded_bytes);
         } else {println!("No asset contents opened.");}
         println!("No project saved, model rendered, compatibility established, or modules evaluated.");
         return Ok(());
