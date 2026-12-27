@@ -7,6 +7,7 @@ struct Manual {name:String,mode:String,states:Vec<String>,value:f64,disabled:Has
 #[derive(Clone,Debug,PartialEq)]
 pub struct ManualControl {pub name:String,pub mode:String,pub states:Vec<String>,pub value:f64,pub min:f64,pub max:f64,pub step:f64}
 impl ManualControl {
+    pub fn initial(&self)->f64 {if self.mode=="enum"{0.}else{self.min}}
     /// Adjacent temporary runtime value. A reversed range is normalized;
     /// flags and enum states jump, numeric controls use configured steps.
     pub fn adjusted(&self,up:bool,coarse:bool)->f64 {
@@ -71,7 +72,7 @@ impl ManualInputs {
         {"type":"mouse","name":"collision","enabled":true,"config":{}}
     ]});let original=p.clone();let mut m=ManualInputs::compile(&p).unwrap();let c=m.controls();assert_eq!(c.iter().map(|x|x.name.as_str()).collect::<Vec<_>>(),["num","flag","mode"]);
     assert_eq!((c[0].min,c[0].max,c[0].step,c[0].value),(-1.,2.,0.25,-1.));assert_eq!(c[0].adjusted(true,false),-0.75);assert_eq!(c[0].adjusted(true,true),1.5);assert_eq!(c[0].adjusted(false,true),-1.);
-    assert_eq!(c[1].adjusted(true,false),1.);assert_eq!(c[1].adjusted(false,false),0.);assert_eq!(c[2].adjusted(true,true),1.);assert_eq!(c[2].adjusted(false,false),0.);
+    assert_eq!(c[0].initial(),-1.);assert_eq!(c[1].initial(),0.);assert_eq!(c[2].initial(),0.);assert_eq!(c[1].adjusted(true,false),1.);assert_eq!(c[1].adjusted(false,false),0.);assert_eq!(c[2].adjusted(true,true),1.);assert_eq!(c[2].adjusted(false,false),0.);
     m.set("mode",2.).unwrap();let c=m.controls();assert_eq!(c[2].adjusted(true,false),2.);assert_eq!(c[2].adjusted(false,false),1.);let mut inputs=InputValues::default();m.apply(&mut inputs);assert_eq!(inputs.values["mode.run"],1.);assert!(!inputs.values.contains_key("mode.value"));
     assert!(m.set("num",f64::NAN).is_err());assert_eq!(p,original);
  }
