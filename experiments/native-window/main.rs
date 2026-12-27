@@ -155,6 +155,8 @@ fn copy_error_text(error:native_window_rig_demo::draft_copy_session::CopyError)-
         CopyError::Preflight(detail)=>format!("Проверка формата копии не пройдена.\n\n{detail}"),
         CopyError::InvalidRevision|CopyError::StaleView=>"Черновик изменился. Повторите создание копии.".into(),
         CopyError::Path(kind)=>format!("Не удалось проверить папку ресурсов: {kind:?}"),
+        CopyError::Snapshot(native_window_rig_demo::draft_sidecar_snapshot::SnapshotError::Bundle(native_window_rig_demo::draft_asset_inventory::BundleError::MissingReferences))=>"Не найдены некоторые ресурсы открытого проекта. Возможно, удалена или изменена его папка .assets. Восстановите исходную папку ресурсов из корзины или резервной копии и повторите. Не закрывайте редактор, пока изменения не сохранены.".into(),
+        CopyError::Snapshot(native_window_rig_demo::draft_sidecar_snapshot::SnapshotError::Io(std::io::ErrorKind::NotFound))=>"Не найден файл открытого проекта или его ресурсы. Если они удалены, восстановите их на прежнее место из корзины или резервной копии и повторите. Не закрывайте редактор, пока изменения не сохранены.".into(),
         CopyError::Snapshot(reason)=>format!("Исходный проект или ресурсы недоступны, изменились либо не поддерживаются: {reason:?}"),
         CopyError::Write(failure)=>format!("Не удалось создать копию: {:?}. {}",failure.reason,if failure.created_directory {"Новая папка может содержать незавершённые файлы; исходный проект не перезаписан."} else {"Новая папка не создана; исходный проект не перезаписан."}),
     }

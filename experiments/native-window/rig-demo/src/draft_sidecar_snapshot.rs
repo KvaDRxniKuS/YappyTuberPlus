@@ -84,10 +84,12 @@ fn require_no_sidecar(project:&Path)->Result<(),SnapshotError>{
 /// not an atomic filesystem snapshot and cannot guarantee later freshness.
 pub fn capture_embedded(project:&Path,original:&Inspection,draft:&Draft,revision:u64,candidate:&PreparedDraftCopy)->Result<EmbeddedSnapshot,SnapshotError>{
     if !candidate.is_current(original,draft,revision){return Err(SnapshotError::StaleDraft);}
+    // Check the opened project first: if it was deleted, report that rather
+    // than misdiagnosing its now-missing sidecar as an embedded project.
+    let source=read_file(project,PROJECT_LIMIT)?;
     let refs=candidate.asset_inventory(None).map_err(SnapshotError::Inventory)?;
     if !refs.missing_ids.is_empty(){return Err(SnapshotError::Bundle(BundleError::MissingReferences));}
     require_no_sidecar(project)?;
-    let source=read_file(project,PROJECT_LIMIT)?;
     let inspection=project_inspect::inspect_reader(source.as_slice()).map_err(|_|SnapshotError::InvalidProject)?;
     if inspection.raw()!=original.raw(){return Err(SnapshotError::SourceChanged);}
     if !file_matches(project,&source)?{return Err(SnapshotError::ChangedDuringRead);}

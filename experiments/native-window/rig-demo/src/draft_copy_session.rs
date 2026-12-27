@@ -93,6 +93,21 @@ impl CopyPlan {
     for time in [0.,1.,2.] {let a=expected.prepare(time,Default::default()).unwrap();let b=actual.prepare(time,Default::default()).unwrap();assert_eq!(a.points.len(),b.points.len());for (a,b) in a.points.iter().zip(&b.points){assert!((a.x-b.x).abs()<1e-4&&(a.y-b.y).abs()<1e-4);}}
     assert_eq!(std::fs::read(&source).unwrap(),source_bytes);std::fs::remove_dir_all(root).unwrap();
  }
+ #[test] fn removed_opened_copy_and_sidecar_fail_closed_then_recover_after_restore(){
+    let(root,source,mut raw,_,_)=setup();raw["objects"][0]["image"]="asset:one".into();
+    let bytes=serde_json::to_vec(&raw).unwrap();std::fs::write(&source,&bytes).unwrap();
+    let folder=root.join("source.assets");std::fs::create_dir(&folder).unwrap();
+    let index=serde_json::to_vec(&serde_json::json!({"version":1,"assets":[{"id":"one","file":"one.png","name":"one","mime":"image/png","size":3}]})).unwrap();
+    std::fs::write(folder.join("index.json"),&index).unwrap();std::fs::write(folder.join("one.png"),b"png").unwrap();
+    let original=inspect(&raw);let origin=CopyOrigin::new(&source,&original);let mut draft=Draft::new(&raw).unwrap();draft.set_binding("a",crate::project_properties::BindingField::X,"mouse.x*200").unwrap();let current=inspect(draft.raw());
+    std::fs::remove_file(&source).unwrap();std::fs::remove_dir_all(&folder).unwrap();
+    assert!(matches!(origin.prepare_native(&current,&draft,1),Err(CopyError::Snapshot(SnapshotError::Io(io::ErrorKind::NotFound)))));
+    std::fs::write(&source,&bytes).unwrap();
+    assert!(matches!(origin.prepare_native(&current,&draft,1),Err(CopyError::Snapshot(SnapshotError::Bundle(crate::draft_asset_inventory::BundleError::MissingReferences)))));
+    assert!(!root.join("recovered").exists());std::fs::create_dir(&folder).unwrap();std::fs::write(folder.join("index.json"),index).unwrap();std::fs::write(folder.join("one.png"),b"png").unwrap();
+    let plan=origin.prepare_native(&current,&draft,1).unwrap();let copy=plan.create(&current,&draft,1,&root.join("recovered")).unwrap();
+    assert_eq!(project_inspect::inspect_file(copy.path()).unwrap().raw()["objects"][0]["baseBindings"]["x"],"mouse.x*200");assert_eq!(std::fs::read(&source).unwrap(),bytes);std::fs::remove_dir_all(root).unwrap();
+ }
  #[test] fn rejects_native_formula_without_touching_disk(){
     let(root,source,raw,original,mut draft)=setup();let origin=CopyOrigin::new(&source,&original);draft.set_binding("a",crate::project_properties::BindingField::X,"mouse.x*200").unwrap();let current=inspect(draft.raw());assert!(matches!(origin.prepare(&current,&draft,7),Err(CopyError::Preflight(_))));assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(&source).unwrap()).unwrap(),raw);assert_eq!(std::fs::read_dir(&root).unwrap().count(),1);std::fs::remove_dir_all(root).unwrap();
  }
