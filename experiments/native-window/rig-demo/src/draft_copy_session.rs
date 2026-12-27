@@ -70,6 +70,19 @@ impl CopyPlan {
     let original=inspect(&raw);let origin=CopyOrigin::new(&source,&original);let mut draft=Draft::new(&raw).unwrap();draft.set("a",crate::project_properties::Field::X,3.).unwrap();let current=inspect(draft.raw());let plan=origin.prepare(&current,&draft,1).unwrap();let result=plan.create(&current,&draft,1,&root.join("copy")).unwrap();
     assert_eq!(std::fs::read(result.path().parent().unwrap().join("copy.assets/index.json")).unwrap(),index);assert_eq!(std::fs::read(result.path().parent().unwrap().join("copy.assets/unused.bin")).unwrap(),b"de");assert_eq!(std::fs::read(dir.join("one.png")).unwrap(),b"abc");std::fs::remove_dir_all(root).unwrap();
  }
+ #[test] fn deleting_created_copy_does_not_change_opened_sidecar_source(){
+    let(root,source,mut raw,_,_)=setup();raw["version"]=9.into();raw["objects"][0]["image"]="asset:one".into();raw["modules"]=serde_json::json!([{"type":"manual","name":"manual","enabled":true,"config":{"mode":"number","min":0,"max":1}}]);
+    let bytes=serde_json::to_vec(&raw).unwrap();std::fs::write(&source,&bytes).unwrap();let dir=root.join("source.assets");std::fs::create_dir(&dir).unwrap();
+    let index=serde_json::to_vec(&serde_json::json!({"version":1,"assets":[{"id":"one","file":"one.png","name":"one","mime":"image/png","size":3}]})).unwrap();std::fs::write(dir.join("index.json"),&index).unwrap();std::fs::write(dir.join("one.png"),b"abc").unwrap();
+    let original=inspect(&raw);let origin=CopyOrigin::new(&source,&original);let mut draft=Draft::new(&raw).unwrap();draft.set_binding("a",crate::project_properties::BindingField::X,"manual.value*2").unwrap();let current=inspect(draft.raw());
+    let folder=root.join("first");let first=origin.prepare_native(&current,&draft,1).unwrap().create(&current,&draft,1,&folder).unwrap();std::fs::remove_file(first.path()).unwrap();
+    // The containing folder and sidecar remain. Never reuse or overwrite them.
+    let err=origin.prepare_native(&current,&draft,1).unwrap().create(&current,&draft,1,&folder).err().unwrap();assert!(matches!(err,CopyError::Write(Failure{created_directory:false,..})));
+    assert_eq!(std::fs::read(folder.join("copy.assets/one.png")).unwrap(),b"abc");
+    let second=origin.prepare_native(&current,&draft,1).unwrap().create(&current,&draft,1,&root.join("second")).unwrap();assert_eq!(project_inspect::inspect_file(second.path()).unwrap().raw()["objects"][0]["baseBindings"]["x"],"manual.value*2");
+    std::fs::remove_dir_all(&folder).unwrap();let third=origin.prepare_native(&current,&draft,1).unwrap().create(&current,&draft,1,&folder).unwrap();assert_eq!(std::fs::read(third.path().parent().unwrap().join("copy.assets/one.png")).unwrap(),b"abc");
+    assert_eq!(std::fs::read(&source).unwrap(),bytes);assert_eq!(std::fs::read(dir.join("index.json")).unwrap(),index);assert_eq!(std::fs::read(dir.join("one.png")).unwrap(),b"abc");std::fs::remove_dir_all(root).unwrap();
+ }
  #[test] fn native_formula_copy_is_explicit_reopens_and_is_reeditable(){
     use std::rc::Rc;
     let(root,source,_,_,_)=setup();let mut raw:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["id"]="target".into();sprite["parentId"]=Value::Null;sprite["base"]["x"]=0.into();sprite["script"]="x = 0\ny = 0".into();raw["objects"]=serde_json::json!([sprite]);raw["modules"]=serde_json::json!([{"type":"manual","name":"manual","enabled":true,"config":{"mode":"number","min":0,"max":1}}]);let bytes=serde_json::to_vec(&raw).unwrap();std::fs::write(&source,&bytes).unwrap();

@@ -557,6 +557,11 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     let native_target=copy_root.join("native-copy");let native_text=std::ffi::CString::new(native_target.to_str().unwrap()).unwrap();unsafe{test_copy_dialog(native_text.as_ptr());test_copy_native_choice(0)};assert!(dispatch(&mut windows,&mut workspace,id,&key(36,"")));assert!(!native_target.exists());
     unsafe{test_copy_native_choice(1)};assert!(dispatch(&mut windows,&mut workspace,id,&key(36,"")));assert_eq!(unsafe{test_copy_last_failed()},0);let native_path=native_target.join("copy.yappy.json");let native=native_window_rig_demo::project_inspect::inspect_file(&native_path).unwrap();assert_eq!(native.raw()["version"],native_window_rig_demo::draft_export::NATIVE_COPY_VERSION);assert_eq!(native.raw()["objects"][0]["baseBindings"]["x"],"global_move*2");
     let scene=Rc::new(native_window_rig_demo::static_project::from_inspection_at(&native,Some(&native_path)).unwrap());let mut reopened=ProjectPlayback::new(scene,native).unwrap();assert!(reopened.prepare(0.,Default::default()).is_ok());assert_eq!(std::fs::read(&source_path).unwrap(),bytes);
+    // Deleting the produced file does not switch the open source. An existing
+    // destination folder still cannot be reused; a fresh folder succeeds.
+    std::fs::remove_file(&native_path).unwrap();assert!(dispatch(&mut windows,&mut workspace,id,&key(36,"")));assert_eq!(unsafe{test_copy_last_failed()},1);
+    let fresh=copy_root.join("native-again");let fresh_text=std::ffi::CString::new(fresh.to_str().unwrap()).unwrap();unsafe{test_copy_dialog(fresh_text.as_ptr())};assert!(dispatch(&mut windows,&mut workspace,id,&key(36,"")));assert_eq!(unsafe{test_copy_last_failed()},0);
+    assert_eq!(native_window_rig_demo::project_inspect::inspect_file(&fresh.join("copy.yappy.json")).unwrap().raw()["objects"][0]["baseBindings"]["x"],"global_move*2");assert_eq!(std::fs::read(&source_path).unwrap(),bytes);
     unsafe{host_forget_project_gpu();test_copy_dialog(std::ptr::null())};PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);PROJECT_STATIC.with(|s|*s.borrow_mut()=None);PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);std::env::remove_var("NATIVE_INSPECTOR_EXPERIMENT");assert_eq!(std::fs::read(&source_path).unwrap(),bytes);std::fs::remove_dir_all(copy_root).unwrap();
 }
 
