@@ -3,6 +3,16 @@ use crate::{project_inspect::Inspection,static_project::StaticProject};
 use rig_core::Frame;
 use serde_json::Value;
 use std::{cmp::Ordering,collections::HashMap};
+/// Matches the relevant WebView scriptLayer/Number semantics for numeric
+/// literals, including unsigned radix forms. Empty assignments are ignored.
+pub(crate) fn layer_expression(script:&str)->Option<&str>{
+    script.lines().find_map(|line|{let line=line.trim_start_matches([' ', '\t']);let (left,right)=line.split_once('=')?;if left.trim_end_matches([' ', '\t'])!="layer"{return None;}let value=right.trim();if value.is_empty(){None}else{Some(value)}})
+}
+pub(crate) fn numeric_layer(expr:&str)->Option<f64>{
+    let radix=if expr.starts_with("0x")||expr.starts_with("0X"){Some(16)}else if expr.starts_with("0b")||expr.starts_with("0B"){Some(2)}else if expr.starts_with("0o")||expr.starts_with("0O"){Some(8)}else{None};
+    let n=if let Some(radix)=radix {let digits=&expr[2..];if digits.is_empty(){return None;}let mut n=0.;for c in digits.chars(){n=n*radix as f64+c.to_digit(radix)? as f64;}n}else{expr.parse::<f64>().ok()?};
+    if n.is_finite(){Some(n)}else{None}
+}
 struct Entry {path:Vec<usize>,index:usize}
 enum Layer {Base(f64),Frame(f64),Inherit(usize)}
 pub struct AnimatedOrder {entries:Vec<Entry>,layers:Vec<Layer>,ids:Vec<String>}
@@ -16,11 +26,10 @@ impl AnimatedOrder {
     for o in objects {
         let parent=match o.get("parentId"){None|Some(Value::Null)=>None,Some(v)=>Some(*indices.get(v.as_str().ok_or("invalid parent id")?).ok_or("missing parent")?)};parents.push(parent);
         let base=number(o)?;let binding=o.get("baseBindings").and_then(|v|v.get("layer")).is_some_and(|v|!v.is_null() && v!=false && v!="");
-        let expression=o.get("script").and_then(Value::as_str).and_then(|s|s.lines().find_map(|line|{let (left,right)=line.trim().split_once('=')?;if left.trim()=="layer"{Some(right.trim())}else{None}}));
+        let expression=o.get("script").and_then(Value::as_str).and_then(layer_expression);
         let rule=if binding {Layer::Frame(base)} else if let Some(expr)=expression {
             if expr=="inherit" {parent.map_or(Layer::Base(base),|i|Layer::Inherit(i))}
-            else if expr.is_empty(){Layer::Base(0.)}
-            else if let Ok(n)=expr.parse::<f64>() {if n.is_finite(){Layer::Base(n)}else{Layer::Frame(base)}}else{Layer::Frame(base)}
+            else if let Some(n)=numeric_layer(expr) {Layer::Base(n)}else{Layer::Frame(base)}
         }else{Layer::Base(base)};
         layers.push(rule);
     }
@@ -47,6 +56,11 @@ impl AnimatedOrder {
 }
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn layer_literal_matches_javascript_number_for_supported_forms(){
+    for (s,n) in [("12",12.),("-2.5",-2.5),("1e2",100.),("0xff",255.),("0b101",5.),("0o17",15.)] {assert_eq!(numeric_layer(s),Some(n));}
+    for s in ["", "0x", "0xzz", "-0x1", "Infinity", "NaN", "1+2"] {assert_eq!(numeric_layer(s),None);}
+    assert_eq!(layer_expression("layer =  \nlayer = -2.5"),Some("-2.5"));assert_eq!(layer_expression("layer =  "),None);assert_eq!(layer_expression("layer_extra = 2"),None);
+ }
  #[test] fn inherited_layer_tracks_parent_formula(){
     let mut p:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
     let mut a=p["objects"][0].clone();let mut b=p["objects"][1].clone();a.as_object_mut().unwrap().remove("artMesh");b.as_object_mut().unwrap().remove("artMesh");

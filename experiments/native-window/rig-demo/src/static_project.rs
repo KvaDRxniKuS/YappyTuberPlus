@@ -37,9 +37,10 @@ fn path_for(i:usize,parents:&[Option<usize>],enabled:&[bool])->Result<(Vec<usize
 fn layer_for(mut i:usize,objects:&[serde_json::Value],parents:&[Option<usize>])->Result<f64,String>{
     for _ in 0..=objects.len() {
         let o=&objects[i];let base=num(&o["base"],"layer")?;
-        if o.get("baseBindings").and_then(|v|v.get("layer")).is_some_and(|v|!v.is_null() && v!=false) {return Ok(base);}
+        if o.get("baseBindings").and_then(|v|v.get("layer")).is_some_and(|v|!v.is_null() && v!=false && v!="") {return Ok(base);}
         // Match resolveLayer's static behavior; formulas use base when no frame.
-        let expression=o.get("script").and_then(|s|s.as_str()).and_then(|s|s.lines().find_map(|l|{let (a,b)=l.trim().split_once('=')?;if a.trim()=="layer" {Some(b.trim())}else{None}}));
+        let expression=o.get("script").and_then(|s|s.as_str()).and_then(crate::animated_order::layer_expression);
+        if let Some(value)=expression.and_then(crate::animated_order::numeric_layer){return Ok(value);}
         if expression==Some("inherit") {if let Some(p)=parents[i] {i=p;continue;}}
         return Ok(base)
     }
@@ -187,6 +188,12 @@ pub fn from_bytes_at(bytes:&[u8],path:Option<&std::path::Path>)->Result<StaticPr
     assert!((point.x-(10.+rest["x"].as_f64().unwrap()+2.) as f32).abs()<1e-4);
     assert!((point.y-(10.+rest["y"].as_f64().unwrap()+3.) as f32).abs()<1e-4);
     p["objects"][0]["artPose"]["v9999"]=serde_json::json!({"x":1,"y":1});assert!(from_bytes(&serde_json::to_vec(&p).unwrap()).is_err());
+ }
+ #[test] fn static_layer_literals_bindings_and_inheritance_match_webview(){
+    let base=|n|serde_json::json!({"base":{"layer":n},"script":""});let mut objects=vec![base(20),base(5),base(8),base(9),base(7)];
+    objects[0]["script"]="layer = -2.5".into();objects[1]["script"]="layer = inherit".into();objects[2]["script"]="layer = 0x10".into();objects[3]["script"]="layer =  ".into();objects[4]["script"]="layer = 3".into();objects[4]["baseBindings"]=serde_json::json!({"layer":"source.value"});
+    let parents=vec![None,Some(0),None,None,None];assert_eq!(layer_for(0,&objects,&parents).unwrap(),-2.5);assert_eq!(layer_for(1,&objects,&parents).unwrap(),-2.5);assert_eq!(layer_for(2,&objects,&parents).unwrap(),16.);assert_eq!(layer_for(3,&objects,&parents).unwrap(),9.);assert_eq!(layer_for(4,&objects,&parents).unwrap(),7.);
+    objects[4]["baseBindings"]["layer"]="".into();assert_eq!(layer_for(4,&objects,&parents).unwrap(),3.);
  }
  #[test] fn neutral_sprite_transform_order_and_disabled_parent(){
     let p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let src=p["objects"][0]["image"].clone();
