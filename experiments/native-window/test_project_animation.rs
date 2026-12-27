@@ -28,6 +28,10 @@ fn copy_failures_report_source_changes_and_unfinished_output(){
     let error=CopyError::Write(Failure{reason:Reason::SourceChanged,created_directory:true});assert!(copy_error_text(error).contains("изменились во время записи"));
     let error=CopyError::Write(Failure{reason:Reason::Verification,created_directory:true});assert!(copy_error_text(error).contains("не прошли повторную проверку"));
     let error=CopyError::Write(Failure{reason:Reason::Destination(std::io::ErrorKind::AlreadyExists),created_directory:false});assert!(copy_error_text(error).contains("папка уже существует"));
+    assert!(copy_error_text(CopyError::Snapshot(SnapshotError::TooLarge)).contains("не обрезаются"));
+    assert!(copy_error_text(CopyError::Snapshot(SnapshotError::LinkRejected)).contains("не следует"));
+    assert!(copy_error_text(CopyError::Snapshot(SnapshotError::UnexpectedEntry)).contains("не будет молча отброшен"));
+    assert!(copy_error_text(CopyError::Snapshot(SnapshotError::Bundle(BundleError::WrongSize))).contains("одной версии"));
 }
 #[test]
 fn application_editor_publication_handles_success_and_gpu_commit_failure(){
