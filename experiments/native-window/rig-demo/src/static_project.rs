@@ -189,6 +189,13 @@ pub fn from_bytes_at(bytes:&[u8],path:Option<&std::path::Path>)->Result<StaticPr
     assert!((point.y-(10.+rest["y"].as_f64().unwrap()+3.) as f32).abs()<1e-4);
     p["objects"][0]["artPose"]["v9999"]=serde_json::json!({"x":1,"y":1});assert!(from_bytes(&serde_json::to_vec(&p).unwrap()).is_err());
  }
+ #[test] fn static_layer_matches_actual_webview_reference_fixture(){
+    let cases:Vec<serde_json::Value>=serde_json::from_str(include_str!("../tests/fixtures/scene_layer_reference.json")).unwrap();
+    for case in cases {let mut child=serde_json::json!({"base":{"layer":case["base"]},"script":case["script"]});if !case["binding"].is_null(){child["baseBindings"]=serde_json::json!({"layer":case["binding"]});}
+        let mut objects=vec![child];let parents=if let Some(script)=case["parentScript"].as_str(){objects.push(serde_json::json!({"base":{"layer":11},"script":script}));vec![Some(1),None]}else{vec![None]};
+        assert_eq!(layer_for(0,&objects,&parents).unwrap(),case["expected"].as_f64().unwrap(),"{}",case["name"]);
+    }
+ }
  #[test] fn static_layer_literals_bindings_and_inheritance_match_webview(){
     let base=|n|serde_json::json!({"base":{"layer":n},"script":""});let mut objects=vec![base(20),base(5),base(8),base(9),base(7)];
     objects[0]["script"]="layer = -2.5".into();objects[1]["script"]="layer = inherit".into();objects[2]["script"]="layer = 0x10".into();objects[3]["script"]="layer =  ".into();objects[4]["script"]="layer = 3".into();objects[4]["baseBindings"]=serde_json::json!({"layer":"source.value"});

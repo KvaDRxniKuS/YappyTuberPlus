@@ -1,0 +1,106 @@
+[
+  {
+    "name": "base",
+    "script": "",
+    "base": 5,
+    "binding": null,
+    "parentScript": null,
+    "expected": 5
+  },
+  {
+    "name": "literal",
+    "script": "layer = -2.5",
+    "base": 5,
+    "binding": null,
+    "parentScript": null,
+    "expected": -2.5
+  },
+  {
+    "name": "scientific",
+    "script": "layer = 1e2",
+    "base": 5,
+    "binding": null,
+    "parentScript": null,
+    "expected": 100
+  },
+  {
+    "name": "hex",
+    "script": "layer = 0xff",
+    "base": 5,
+    "binding": null,
+    "parentScript": null,
+    "expected": 255
+  },
+  {
+    "name": "binary",
+    "script": "layer = 0b101",
+    "base": 5,
+    "binding": null,
+    "parentScript": null,
+    "expected": 5
+  },
+  {
+    "name": "octal",
+    "script": "layer = 0o17",
+    "base": 5,
+    "binding": null,
+    "parentScript": null,
+    "expected": 15
+  },
+  {
+    "name": "empty",
+    "script": "layer =  ",
+    "base": 9,
+    "binding": null,
+    "parentScript": null,
+    "expected": 9
+  },
+  {
+    "name": "formula",
+    "script": "layer = 1 + 2",
+    "base": 4,
+    "binding": null,
+    "parentScript": null,
+    "expected": 4
+  },
+  {
+    "name": "bound",
+    "script": "layer = 3",
+    "base": 7,
+    "binding": "manual.value",
+    "parentScript": null,
+    "expected": 7
+  },
+  {
+    "name": "empty binding",
+    "script": "layer = 3",
+    "base": 7,
+    "binding": "",
+    "parentScript": null,
+    "expected": 3
+  },
+  {
+    "name": "inherit",
+    "script": "layer = inherit",
+    "base": 7,
+    "binding": null,
+    "parentScript": "layer = -2.5",
+    "expected": -2.5
+  },
+  {
+    "name": "inherit formula",
+    "script": "layer = inherit",
+    "base": 7,
+    "binding": null,
+    "parentScript": "layer = time",
+    "expected": 11
+  },
+  {
+    "name": "multiple",
+    "script": "layer =  \nlayer = 4",
+    "base": 7,
+    "binding": null,
+    "parentScript": null,
+    "expected": 7
+  }
+]

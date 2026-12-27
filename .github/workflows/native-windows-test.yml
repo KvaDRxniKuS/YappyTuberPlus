@@ -47,6 +47,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) {throw 'WebView dependency installation failed'}
           node experiments/native-window/check-copy-webview.mjs --check
           if ($LASTEXITCODE -ne 0) {throw 'WebView copy reference mismatch'}
+          node experiments/native-window/check-scene-layer-reference.mjs --check
+          if ($LASTEXITCODE -ne 0) {throw 'WebView scene layer reference mismatch'}
       - name: Check the unchanged legacy WASM contract
         shell: pwsh
         run: |
