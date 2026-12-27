@@ -1842,3 +1842,16 @@ memory limit or a race-free filesystem transaction. CI 52077097689 also covers
 failure to remove a staging hard link after publication; the UI warns not to
 edit the leftover `.partial` because it aliases the copy. GUI and hardware GPU
 remain untested for these changes, and Defender was disabled on the runner.
+
+### Inspector session discard guard
+
+The experimental host now asks before closing the application, closing a
+project, or replacing it with another selected project when an inspector edit
+is active or the authored draft differs from the opened inspection. Cancel is
+the default; confirming discards the session, not any files. A created copy
+does not change the open source and therefore does not suppress the warning.
+Undo back to the original JSON removes the changed-draft warning unless an edit
+is still active. Windows CI 52092203678 exercises cancellation and confirmation
+through the synthetic event route and fake GPU; the actual Windows dialog and
+user project still require manual verification. It is not crash recovery and
+does not protect against process termination, power loss, or all host errors.
