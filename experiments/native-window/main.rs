@@ -19,6 +19,8 @@ unsafe extern "C" {
     #[cfg(surface)] fn host_set_title(title:*const i8);
     #[cfg(surface)] fn host_gpu_backend()->*const i8;
     #[cfg(surface)] fn host_choose_project(out:*mut i8,cap:c_int)->c_int;
+    #[cfg(surface)] fn host_choose_copy_directory(out:*mut i8,cap:c_int)->c_int;
+    #[cfg(surface)] fn host_copy_notice(failed:c_int,message:*const i8);
     #[cfg(surface)] fn host_preview_notice(failed:c_int,message:*const i8);
     #[cfg(surface)] fn host_panel_text(text:*const i8,x:c_int,y:c_int,w:c_int,h:c_int,line_height:c_int)->c_int;
     #[cfg(surface)] fn host_panel_hide();
@@ -134,17 +136,33 @@ impl GlobalMouse {
 impl Drop for GlobalMouse {fn drop(&mut self){unsafe{host_mouse_release()}}}
 #[cfg(surface)]
 struct ProjectAnimation {playback:native_window_rig_demo::project_playback::ProjectPlayback,frame:native_window_rig_demo::project_playback::PreparedFrame,revision:u64,started:Instant,running:bool,failed:bool,microphone:Option<Microphone>,trackers:Vec<native_window_rig_demo::vtube_udp::VtubeUdp>,mouse:Option<GlobalMouse>,twitch:Option<native_window_rig_demo::twitch_worker::TwitchWorker>,diagnostic_sample:Option<Vec<native_window_rig_demo::fixture_preview::Point>>,costs:native_window_rig_demo::playback_diagnostics::CostStats,
-    // Identity and path for an eventual inspector transaction. The path is
-    // retained for read-only sidecar resolution, never used for saving.
+    // Path identifies the original source; copy creation never overwrites it.
     project_revision:u64,project_path:std::path::PathBuf,
     host_epoch:native_window_rig_demo::draft_gpu_transaction::HostEpoch,
     catalog_epoch:native_window_rig_demo::parameter_picker::CatalogEpoch,
     editor_draft:Option<native_window_rig_demo::project_properties::Draft>,
+    copy_origin:Option<native_window_rig_demo::draft_copy_session::CopyOrigin>,
     selection_history:Option<native_window_rig_demo::draft_selection_history::SelectionHistory>,
     // Surfaces borrow this payload's order/draw buffers after publication.
     // host_forget_project_gpu must run before dropping it on replacement/exit.
     published_gpu:Option<native_window_rig_demo::draft_gpu_payload::GpuPayload>,
 }
+#[cfg(surface)]
+fn copy_error_text(error:native_window_rig_demo::draft_copy_session::CopyError)->String{
+    use native_window_rig_demo::draft_copy_session::CopyError;
+    match error {
+        CopyError::Preflight(detail)=>format!("Копия несовместима со старым форматом. Формулы и локальные переменные других объектов пока нельзя сохранить.\n\n{detail}"),
+        CopyError::InvalidRevision|CopyError::StaleView=>"Черновик изменился. Повторите создание копии.".into(),
+        CopyError::Path(kind)=>format!("Не удалось проверить папку ресурсов: {kind:?}"),
+        CopyError::Snapshot(reason)=>format!("Исходный проект или ресурсы недоступны, изменились либо не поддерживаются: {reason:?}"),
+        CopyError::Write(failure)=>format!("Не удалось создать копию: {:?}. {}",failure.reason,if failure.created_directory {"Новая папка может содержать незавершённые файлы; исходный проект не перезаписан."} else {"Новая папка не создана; исходный проект не перезаписан."}),
+    }
+}
+#[cfg(surface)]
+fn copy_notice(failed:bool,message:&str){
+    if let Ok(message)=std::ffi::CString::new(message){unsafe{host_copy_notice(i32::from(failed),message.as_ptr())};}
+}
+
 // A future input widget owns both parts of the *same* selected-field session.
 // Neither component writes the project, publishes a GPU, or proves input live.
 #[cfg(surface)]
@@ -404,14 +422,22 @@ impl ProjectAnimation {
     /// Reset clears selection as well as visibility. Invalidate outstanding
     /// picker snapshots even if the user later selects the same object again.
     fn reset_preview(&mut self){self.catalog_epoch.invalidate();self.playback.preview_visibility().reset();}
+    /// Preparation is read-only; the plan must be rechecked after any dialog.
+    fn prepare_copy(&self)->Result<native_window_rig_demo::draft_copy_session::CopyPlan,String>{
+        if !self.running||self.failed{return Err("Анимация проекта недоступна".into());}
+        let origin=self.copy_origin.as_ref().ok_or("Сначала измените параметр инспектора")?;
+        let draft=self.editor_draft.as_ref().ok_or("Нет черновика инспектора")?;
+        origin.prepare(self.playback.inspection(),draft,self.project_revision).map_err(copy_error_text)
+    }
     fn begin_inspector(&mut self,field:native_window_rig_demo::project_properties::BindingField)->Result<ProjectInspectorSession,String>{
         use native_window_rig_demo::{inspector_edit::InspectorEdit,parameter_picker::ProjectPicker,project_properties::Draft};
         if !self.running||self.failed{return Err("project animation is not available".into());}
         let id=self.playback.selected_id().ok_or("no selected object")?.to_owned();
         if self.editor_draft.is_none(){
             let draft=Draft::new(self.playback.inspection().raw())?;
+            let origin=native_window_rig_demo::draft_copy_session::CopyOrigin::new(&self.project_path,self.playback.inspection());
             let history=native_window_rig_demo::draft_selection_history::SelectionHistory::begin(&draft)?;
-            self.editor_draft=Some(draft);self.selection_history=Some(history);
+            self.editor_draft=Some(draft);self.copy_origin=Some(origin);self.selection_history=Some(history);
         }
         let draft=self.editor_draft.as_ref().ok_or("missing draft")?;
         let edit=InspectorEdit::begin_from_project(self.project_revision,self.playback.inspection(),draft,&id,field)?;
@@ -1234,7 +1260,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                                 else {match native_window_rig_demo::twitch_worker::TwitchWorker::start(module){Ok(worker)=>Some(worker),Err(e)=>{twitch_offline=Some(e.chars().filter(|c|*c!='\0').take(1000).collect());None}}}
                             }else{None};
                             #[cfg(not(windows))] let twitch={if !twitch_modules.is_empty(){twitch_offline=Some("подключение доступно только на Windows".into());}None};
-                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse,twitch,diagnostic_sample:None,costs:Default::default(),project_revision:revision,project_path,host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,selection_history:None,published_gpu:None})
+                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse,twitch,diagnostic_sample:None,costs:Default::default(),project_revision:revision,project_path,host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,copy_origin:None,selection_history:None,published_gpu:None})
                         })();
                         let animation_error=animation_result.as_ref().err().cloned();
                         if let Some(reason)=&animation_error{set_project_status(reason.clone());}else if let Some(reason)=&twitch_offline{set_project_status(format!("Twitch не подключён: {reason}"));}else if !twitch_modules.is_empty(){set_project_status("Twitch: ожидание кода и подписки");}else{set_project_status("Ограниченный просмотр подготовлен");}
@@ -1310,6 +1336,28 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         }
     }
     if unsafe{host_select(e.window_id)}==0 {return true;}
+    #[cfg(surface)]
+    if e.kind==36 && std::env::var("NATIVE_INSPECTOR_EXPERIMENT").as_deref()==Ok("1") {
+        if windows.iter().any(|w|w.view.inspector.borrow().as_ref().is_some_and(|c|c.active())) {
+            copy_notice(true,"Сначала завершите ввод в инспекторе клавишей Enter или отмените его клавишей Escape.");return true;
+        }
+        let plan=PROJECT_ANIMATION.with(|slot|slot.borrow().as_ref().ok_or_else(||"Сначала откройте проект".to_owned()).and_then(|a|a.prepare_copy()));
+        let plan=match plan {Ok(p)=>p,Err(error)=>{copy_notice(true,&format!("{error}\n\nИсходный проект не изменён."));return true;}};
+        copy_notice(false,"Будет создана отдельная копия в НОВОЙ папке. Исходный проект не перезаписывается. Поддерживаются только значения и привязки, совместимые со старым форматом; формулы пока не сохраняются. Далее укажите расположение и имя новой папки.");
+        let mut path=vec![0u8;131072];let chosen=unsafe{host_choose_copy_directory(path.as_mut_ptr().cast(),path.len() as c_int)};
+        if chosen==0{return true;}if chosen<0 {copy_notice(true,"Не удалось открыть выбор новой папки. Исходный проект не изменён.");return true;}
+        let path=match std::ffi::CStr::from_bytes_until_nul(&path).ok().and_then(|p|p.to_str().ok()){Some(path)=>std::path::PathBuf::from(path),None=>{copy_notice(true,"Невозможно прочитать выбранный путь.");return true;}};
+        let result=PROJECT_ANIMATION.with(|slot|{
+            let slot=slot.borrow();let a=slot.as_ref().ok_or_else(||"Проект больше не открыт".to_owned())?;
+            let draft=a.editor_draft.as_ref().ok_or_else(||"Черновик больше недоступен".to_owned())?;
+            plan.create(a.playback.inspection(),draft,a.project_revision,&path).map_err(copy_error_text)
+        });
+        match result {
+            Ok(copy)=>{let extra=if copy.leftover_staging().is_some(){"\nВ папке также остался временный файл .partial."}else{""};copy_notice(false,&format!("Копия создана:\n{}\n\nИсходный проект не перезаписан. Откройте копию в прежнем приложении для проверки.{extra}",copy.path().display()));},
+            Err(error)=>copy_notice(true,&format!("{error}\n\nИсходный проект не перезаписан.")),
+        }
+        return true;
+    }
     #[cfg(surface)]
     {
         use inspector_coordinator::Outcome;

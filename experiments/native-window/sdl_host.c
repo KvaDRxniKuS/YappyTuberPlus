@@ -54,6 +54,26 @@ int host_choose_project(char *out,int cap) {
     (void)cap;return -1;
 #endif
 }
+/* Choose a name for a NEW copy directory; no file is opened or created here. */
+int host_choose_copy_directory(char *out,int cap) {
+    if(!out || cap<=0 || !selected)return -1;
+#ifdef _WIN32
+    WCHAR path[32768]=L"Yappy-copy";SDL_SysWMinfo info;SDL_VERSION(&info.version);
+    if(!SDL_GetWindowWMInfo(selected->window,&info) || info.subsystem!=SDL_SYSWM_WINDOWS)return -1;
+    OPENFILENAMEW dialog={0};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=info.info.win.window;
+    dialog.lpstrTitle=L"Выберите расположение и имя НОВОЙ папки копии";
+    dialog.lpstrFilter=L"Имя новой папки (*.*)\0*.*\0\0";dialog.lpstrFile=path;dialog.nMaxFile=(DWORD)(sizeof(path)/sizeof(path[0]));
+    dialog.Flags=OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_EXPLORER;
+    if(!GetSaveFileNameW(&dialog))return CommDlgExtendedError()? -1:0;
+    return WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,path,-1,out,cap,NULL,NULL)>0 ? 1:-1;
+#else
+    (void)cap;return -1;
+#endif
+}
+void host_copy_notice(int failed,const char *message) {
+    if(selected && message)SDL_ShowSimpleMessageBox(failed?SDL_MESSAGEBOX_ERROR:SDL_MESSAGEBOX_INFORMATION,
+        failed?"Копия не создана":"Экспериментальная копия",message,selected->window);
+}
 /* This is consent to initiate the Twitch device flow; never accepts a token. */
 int host_confirm_twitch(void) {
     if(!selected)return 0;
@@ -479,6 +499,7 @@ int host_event(HostEvent *out,int timeout) {
 #ifdef HOST_WGPU
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_z && (e.key.keysym.mod & KMOD_CTRL))out->kind=(e.key.keysym.mod & KMOD_SHIFT)?33:32;
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_y && (e.key.keysym.mod & KMOD_CTRL))out->kind=33;
+        else if(!e.key.repeat && e.key.keysym.sym==SDLK_s && (e.key.keysym.mod & KMOD_CTRL) && (e.key.keysym.mod & KMOD_SHIFT))out->kind=36;
 #endif
 #ifdef HOST_WGPU
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_F6)out->kind=16;

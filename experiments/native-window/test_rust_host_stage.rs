@@ -5,6 +5,7 @@ use native_window_rig_demo::{draft_gpu_transaction::{PendingGpu,PendingPreparedG
 use std::rc::Rc;
 unsafe extern "C" {
     fn test_rust_host_start()->i32;fn test_rust_host_add()->u32;fn test_rust_host_end();
+    fn test_rust_push_copy_key(repeat:i32)->i32;
     fn test_rust_push_inspector_key(enter:i32,repeat:i32)->i32;fn test_rust_push_inspector_navigation(key:i32,shift:i32)->i32;fn host_test_text(text:*const i8,editing:i32,start:i32,length:i32)->i32;fn host_test_mouse_clicks(x:i32,y:i32,clicks:i32)->i32;fn host_event(event:*mut TestEvent,timeout:i32)->i32;
     fn test_rust_inject_gpu_fault()->i32;
     fn test_rust_stage_fail(fail:i32);fn test_rust_stage_count()->i32;fn test_rust_abort_count()->i32;
@@ -67,6 +68,7 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
     // Feed synthetic events through SDL's real queue/translation into the
     // isolated session; this never wires it to the user-facing editor.
     let mut session=native_window_rig_demo::inspector_edit::InspectorEdit::begin(3,&original,&source_draft,id,BindingField::X,&format!("{}",x)).unwrap();
+    assert_eq!(unsafe{test_rust_push_copy_key(0)},1);next_kind(36);
     assert_eq!(unsafe{test_rust_push_inspector_navigation(0,0)},1);let event=next_kind(27);session.text_mut().home(event.shift!=0);assert_eq!(session.text().caret(),0);
     assert_eq!(unsafe{test_rust_push_inspector_navigation(1,1)},1);let event=next_kind(28);session.text_mut().end(event.shift!=0);assert_eq!(session.text().display_parts().2,(0,session.text().text().len()));
     assert_eq!(unsafe{test_rust_push_inspector_navigation(3,0)},1);let event=next_kind(30);session.text_mut().home(event.shift!=0);assert_eq!(session.text().caret(),0);

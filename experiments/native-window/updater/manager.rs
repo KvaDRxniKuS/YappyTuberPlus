@@ -99,7 +99,7 @@ fn menu(root:&Path)->Result<(),String>{
     use std::io::{self,Write};
     loop {
         println!("\nYappyTuberPlus native test manager\nVersion folder: {}",selected_dir(root)?.display());
-        println!("1. Application (automatic GPU backend)\n2. Application (DX12)\n3. Experimental inspector (DX12; edits are not saved)\n4. Present probe: serial\n5. Present probe: parallel\n6. GPU staging diagnostic\n7. GPU scope diagnostic (injects a validation error)\n8. GPU fault diagnostic (injects validation errors)\n9. Static project GPU diagnostic\n0. Exit");
+        println!("1. Application (automatic GPU backend)\n2. Application (DX12)\n3. Experimental inspector (DX12; optional legacy-compatible copy: Ctrl+Shift+S)\n4. Present probe: serial\n5. Present probe: parallel\n6. GPU staging diagnostic\n7. GPU scope diagnostic (injects a validation error)\n8. GPU fault diagnostic (injects validation errors)\n9. Static project GPU diagnostic\n0. Exit");
         print!("Choose a mode: ");io::stdout().flush().map_err(|e|e.to_string())?;
         let mut input=String::new();if io::stdin().read_line(&mut input).map_err(|e|e.to_string())?==0{return Ok(());}
         let Some(choice)=menu_choice(&input) else {println!("Invalid choice.");continue};
