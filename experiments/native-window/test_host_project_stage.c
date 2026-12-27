@@ -172,3 +172,9 @@ int test_rust_push_focus_event(int which){
     e.window.event=which==0?SDL_WINDOWEVENT_FOCUS_LOST:which==1?SDL_WINDOWEVENT_FOCUS_GAINED:SDL_WINDOWEVENT_LEAVE;
     return SDL_PushEvent(&e)==1;
 }
+int test_rust_push_manual_key(int which,int shift,int ctrl,int repeat){
+    SDL_Event e;SDL_zero(e);e.type=SDL_KEYDOWN;e.key.windowID=selected->id;
+    e.key.keysym.sym=which==0?SDLK_F3:which==1?SDLK_PAGEUP:SDLK_PAGEDOWN;
+    e.key.keysym.mod=(SDL_Keymod)((shift?KMOD_SHIFT:0)|(ctrl?KMOD_CTRL:0));e.key.repeat=(Uint8)repeat;
+    return SDL_PushEvent(&e)==1;
+}

@@ -19,6 +19,7 @@ unsafe extern "C" {
     fn test_discard_choice(choice:i32);fn test_discard_count()->i32;
     fn test_rust_queue_duplicate_close()->i32;fn test_rust_close_queue_filtered()->i32;
     fn test_rust_push_focus_event(which:i32)->i32;
+    fn test_rust_push_manual_key(which:i32,shift:i32,ctrl:i32,repeat:i32)->i32;
 }
 
 #[test]
@@ -513,7 +514,7 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     let mut w=WindowView::new(id,Rc::new(std::cell::RefCell::new(native_window_rig_demo::text::TextField::new(""))));w.view.fixture_mode=true;
     let mut windows=vec![w];let mut workspace=Workspace::default();workspace.add_group(group(id)).unwrap();for tab in [101,102,103]{workspace.add_tab(group(id),tab).unwrap();}sync_tabs(&mut windows,&workspace);
     if let Some(old)=old{std::env::set_var("NATIVE_INSPECTOR_EXPERIMENT",old)}else{std::env::remove_var("NATIVE_INSPECTOR_EXPERIMENT")};
-    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut object=raw["objects"][0].clone();object.as_object_mut().unwrap().remove("artMesh");object["base"]["x"]=0.into();object["script"]="y = time".into();object["baseBindings"]=serde_json::json!({});raw["objects"]=serde_json::json!([object]);raw["modules"]=serde_json::json!([{"type":"mouse","name":"cursor","enabled":true,"config":{}}]);raw["globals"]="global_move = 10 + time".into();
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut object=raw["objects"][0].clone();object.as_object_mut().unwrap().remove("artMesh");object["base"]["x"]=0.into();object["script"]="y = time".into();object["baseBindings"]=serde_json::json!({});raw["objects"]=serde_json::json!([object]);raw["modules"]=serde_json::json!([{"type":"mouse","name":"cursor","enabled":true,"config":{}},{"type":"manual","name":"manual","enabled":true,"config":{"mode":"number","min":-1,"max":1,"step":0.25}}]);raw["globals"]="global_move = 10 + time".into();
     let bytes=serde_json::to_vec(&raw).unwrap();let inspection=native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&inspection).unwrap());
     let copy_root=std::env::temp_dir().join(format!("yappy-dispatch-copy-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));std::fs::create_dir(&copy_root).unwrap();let source_path=copy_root.join("source.yappy.json");std::fs::write(&source_path,&bytes).unwrap();
     let mut playback=ProjectPlayback::new(scene.clone(),inspection).unwrap();assert!(playback.preview_visibility().select_index(0));let frame=playback.prepare(0.,Default::default()).unwrap();
@@ -525,6 +526,10 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     assert!(dispatch(&mut windows,&mut workspace,id,&mouse(3)));assert!(dispatch(&mut windows,&mut workspace,id,&mouse(5)));
     assert!(windows[0].view.inspector.borrow().as_ref().unwrap().active());assert!(windows[0].view.draw().unwrap());
     let key=|kind,text:&str|{let mut e=Event::default();e.window_id=id;e.kind=kind;e.text[..text.len()].copy_from_slice(text.as_bytes());e};
+    MANUAL_SELECTION.with(|s|*s.borrow_mut()=None);
+    // Manual hotkeys never mutate runtime inputs during an active field edit.
+    assert!(dispatch(&mut windows,&mut workspace,id,&key(40,"")));assert!(dispatch(&mut windows,&mut workspace,id,&key(41,"")));MANUAL_SELECTION.with(|s|assert!(s.borrow().is_none()));
+    PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().playback.manual_controls()[0].value,-1.));
     let target=copy_root.join("new-copy");let target_text=std::ffi::CString::new(target.to_str().unwrap()).unwrap();unsafe{test_copy_dialog(target_text.as_ptr())};std::env::set_var("NATIVE_INSPECTOR_EXPERIMENT","1");
     assert!(dispatch(&mut windows,&mut workspace,id,&key(36,"")));assert_eq!(unsafe{test_copy_last_failed()},1);assert!(!target.exists());
     // Even an active edit with an unchanged draft must not disappear silently.
@@ -567,6 +572,14 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     assert!(!windows[0].view.inspector.borrow().as_ref().unwrap().active());
     PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],9123.));
     assert_eq!(raw["objects"][0]["base"]["x"],0);assert_eq!(unsafe{test_rust_commit_count()},1);assert!(windows[0].view.draw().unwrap());
+    // SDL translation plus shared runtime manual control. It must not touch the
+    // authored draft or add project undo entries.
+    let pump_manual=|which,shift,repeat,kind|{assert_ne!(unsafe{host_select(id)},0);assert_eq!(unsafe{test_rust_push_manual_key(which,shift,0,repeat)},1);for _ in 0..100 {let mut e=Event::default();if unsafe{host_event(&mut e,100)}!=0 && e.kind==kind && e.window_id==id{return e;}}panic!("missing manual SDL event")};
+    assert!(dispatch(&mut windows,&mut workspace,id,&pump_manual(0,0,0,40)));assert!(manual_status().unwrap().contains("manual = -1"));
+    assert!(dispatch(&mut windows,&mut workspace,id,&pump_manual(1,0,0,41)));assert!(manual_status().unwrap().contains("manual = -0.75"));
+    assert!(dispatch(&mut windows,&mut workspace,id,&pump_manual(1,1,1,41)));assert!(manual_status().unwrap().contains("manual = 1"));
+    assert!(dispatch(&mut windows,&mut workspace,id,&pump_manual(2,0,0,42)));assert!(manual_status().unwrap().contains("manual = 0.75"));
+    PROJECT_ANIMATION.with(|s|assert_eq!(s.borrow().as_ref().unwrap().editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],9123.));assert_eq!(unsafe{test_rust_commit_count()},1);
     // Whole event route with mocked dialog and SDL dummy/fake GPU: the real
     // save dialog and actual GUI still require a manual Windows test.
     assert!(dispatch(&mut windows,&mut workspace,id,&key(36,"")));assert_eq!(unsafe{test_copy_last_failed()},0);assert!(unsafe{test_copy_notice_count()}>=3);

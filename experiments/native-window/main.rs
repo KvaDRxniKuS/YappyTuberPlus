@@ -629,6 +629,9 @@ fn publication_mouse_window(owner:&WindowView)->MouseWindow {PRIMARY_MOUSE_WINDO
 #[cfg(surface)]
 thread_local! {
     static PROJECT_ANIMATION:std::cell::RefCell<Option<ProjectAnimation>>=const {std::cell::RefCell::new(None)};
+    // Runtime-only control selection; project open/close resets it. It never
+    // modifies authored module configuration or project/history state.
+    static MANUAL_SELECTION:std::cell::RefCell<Option<String>>=const {std::cell::RefCell::new(None)};
     // A staged animation is never displayed until its Twitch worker is Live.
     static PROJECT_PENDING:std::cell::RefCell<Option<ProjectAnimation>>=const {std::cell::RefCell::new(None)};
     static PROJECT_ANIMATION_ERROR:std::cell::RefCell<Option<String>>=const {std::cell::RefCell::new(None)};
@@ -1218,6 +1221,36 @@ fn confirm_discard_session(windows:&[WindowView],window_id:u32)->bool {
     unsafe{host_confirm_discard_draft()!=0}
 }
 
+#[cfg(surface)]
+fn manual_status()->Option<String>{
+    let selected=MANUAL_SELECTION.with(|s|s.borrow().clone())?;
+    PROJECT_ANIMATION.with(|slot|{
+        let slot=slot.borrow();let control=slot.as_ref()?.playback.manual_controls().into_iter().find(|c|c.name==selected)?;
+        let detail=if control.mode=="enum" {let i=control.value.round().clamp(0.,control.states.len().saturating_sub(1) as f64) as usize;format!("{} ({})",i,control.states.get(i).map(String::as_str).unwrap_or("?"))}else{control.value.to_string()};
+        Some(format!("Manual {} = {} | F3: выбор, PgUp/PgDn: значение, Shift: ×10",control.name,detail))
+    })
+}
+#[cfg(surface)]
+fn manual_shortcut(kind:i32,shift:bool)->Result<String,String>{
+    PROJECT_ANIMATION.with(|slot|->Result<(),String>{
+        let mut slot=slot.borrow_mut();let a=slot.as_mut().ok_or("Сначала откройте анимированный проект")?;
+        if a.failed || !a.running{return Err("Анимация остановлена; изменение временного входа недоступно".into());}
+        let controls=a.playback.manual_controls();if controls.is_empty(){MANUAL_SELECTION.with(|s|*s.borrow_mut()=None);return Err("Нет доступных ручных входов. Проверьте модули и их настройки.".into());}
+        let name=MANUAL_SELECTION.with(|s|s.borrow().clone());
+        let current=name.as_ref().and_then(|name|controls.iter().position(|c|&c.name==name));
+        if kind==40 {
+            let index=match current {None=>if shift{controls.len()-1}else{0},Some(i)=>if shift{(i+controls.len()-1)%controls.len()}else{(i+1)%controls.len()}};
+            MANUAL_SELECTION.with(|s|*s.borrow_mut()=Some(controls[index].name.clone()));
+        }else {
+            let index=current.ok_or("Сначала выберите ручной вход клавишей F3")?;
+            let control=&controls[index];let value=control.adjusted(kind==41,shift);
+            a.host_epoch.invalidate();a.playback.set_manual(&control.name,value)?;
+        }
+        Ok(())
+    })?;
+    manual_status().ok_or("Ручной вход больше недоступен".into())
+}
+
 // Returns false only when the owner window or the application closes.
 fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:&Event)->bool {
     // Host events may affect windows, visibility or pending external state.
@@ -1231,6 +1264,14 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         #[cfg(surface)]
         if !confirm_discard_session(windows,main_id){unsafe{host_discard_queued_action(main_id,1)};return true;}
         workspace.cancel();return false;
+    }
+    #[cfg(surface)]
+    if matches!(e.kind,40..=42) && std::env::var("NATIVE_INSPECTOR_EXPERIMENT").as_deref()==Ok("1") {
+        if !windows.iter().any(|w|w.id==e.window_id && w.visible && w.view.fixture_mode){return true;}
+        if windows.iter().any(|w|w.view.inspector.borrow().as_ref().is_some_and(|c|c.active()) || (w.view.active_tab==Some(101) && w.view.text.borrow().focused())) {set_project_status("Сначала завершите ввод в текстовом поле.");return true;}
+        let message=manual_shortcut(e.kind,e.shift!=0).unwrap_or_else(|e|e);set_project_status(message.clone());
+        for w in windows.iter_mut().filter(|w|w.visible && w.view.fixture_mode) {if unsafe{host_select(w.id)}!=0 {if let Ok(title)=std::ffi::CString::new(format!("{} | {}",message,BUILD_VERSION)){unsafe{host_set_title(title.as_ptr())};}}w.dirty=true;}
+        return true;
     }
     #[cfg(surface)]
     if (21..=23).contains(&e.kind) {
@@ -1275,7 +1316,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
             unsafe{host_forget_project_gpu()};
             PROJECT_SOURCE.with(|source|source.borrow_mut().clear());
             PROJECT_STATIC.with(|source|*source.borrow_mut()=None);PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);PROJECT_PENDING.with(|s|*s.borrow_mut()=None);
-            PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);set_project_status("Проект закрыт");
+            PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);MANUAL_SELECTION.with(|s|*s.borrow_mut()=None);set_project_status("Проект закрыт");
             cancel_inspectors(windows);
             for w in windows.iter_mut() {if (w.view.list_press.is_some()||w.view.canvas_press.is_some()) && unsafe{host_select(w.id)}!=0 {unsafe{host_capture(0)};}w.view.list_press=None;w.view.canvas_press=None;w.view.fixture_mode=false;w.view.fixture_scale.set(None);*w.view.fixture_cache.borrow_mut()=None;w.dirty=true;}
             return true;
@@ -1301,6 +1342,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         };
         match result {
             Ok(loaded)=>{
+                MANUAL_SELECTION.with(|s|*s.borrow_mut()=None);
                 let message=match loaded {
                     Loaded::Fixture=>{
                         if let Err(e)=prepare_fixture() {if let Ok(msg)=std::ffi::CString::new(format!("Тестовый проект не загружен: {e}")) {unsafe{host_preview_notice(1,msg.as_ptr())};}return true;}
@@ -1715,7 +1757,8 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
             let value=|v:Option<f64>|v.map(|x|format!("{x:.2}")).unwrap_or_else(||"n/a".into());
             let backend=unsafe{std::ffi::CStr::from_ptr(host_gpu_backend())}.to_string_lossy();
             let visibility=if w.view.fixture_mode {PROJECT_ANIMATION.with(|p|p.borrow_mut().as_mut().and_then(|a|a.playback.preview_visibility().status()).unwrap_or_default())}else{String::new()};
-            let title=format!("{}{}{} | {} {}| Window {} | present {:.1}/s | draw avg/max {:.2}/{:.2} ms | acquire {} ms | present {} ms | retries {}",visibility,if visibility.is_empty(){""}else{" | "},BUILD_VERSION,backend,if w.view.fixture_mode && PROJECT_ANIMATION.with(|p|p.borrow().as_ref().is_some_and(|a|a.failed)) {"PROJECT ANIMATION STOPPED "} else if w.view.fixture_mode && PROJECT_ANIMATION.with(|p|p.borrow().is_some()) {"PROJECT ANIMATION (LIMITED) "} else if w.view.fixture_mode && PROJECT_STATIC.with(|p|p.borrow().is_some()) {"PROJECT STATIC (NO ANIMATION) "} else if w.view.fixture_mode && PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {"PROJECT REST (NO ASSETS) "} else if w.view.fixture_mode {"MESH STATES + TEXTURES "} else {""},w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,value(a),value(p),report.retries);
+            let manual=if w.view.fixture_mode {manual_status().map(|s|format!("{s} | ")).unwrap_or_default()}else{String::new()};
+            let title=format!("{}{}{}{} | {} {}| Window {} | present {:.1}/s | draw avg/max {:.2}/{:.2} ms | acquire {} ms | present {} ms | retries {}",manual,visibility,if visibility.is_empty(){""}else{" | "},BUILD_VERSION,backend,if w.view.fixture_mode && PROJECT_ANIMATION.with(|p|p.borrow().as_ref().is_some_and(|a|a.failed)) {"PROJECT ANIMATION STOPPED "} else if w.view.fixture_mode && PROJECT_ANIMATION.with(|p|p.borrow().is_some()) {"PROJECT ANIMATION (LIMITED) "} else if w.view.fixture_mode && PROJECT_STATIC.with(|p|p.borrow().is_some()) {"PROJECT STATIC (NO ANIMATION) "} else if w.view.fixture_mode && PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {"PROJECT REST (NO ASSETS) "} else if w.view.fixture_mode {"MESH STATES + TEXTURES "} else {""},w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,value(a),value(p),report.retries);
             if let Ok(title)=std::ffi::CString::new(title) {unsafe{host_set_title(title.as_ptr())};}
         }
         w.dirty=!drawn;

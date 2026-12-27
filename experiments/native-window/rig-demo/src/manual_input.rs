@@ -2,14 +2,29 @@
 use rig_core::InputValues;
 use serde_json::Value;
 use std::collections::{BTreeMap,HashSet};
-struct Manual {name:String,mode:String,states:Vec<String>,value:f64,disabled:HashSet<String>}
+struct Manual {name:String,mode:String,states:Vec<String>,value:f64,disabled:HashSet<String>,min:f64,max:f64,step:f64,ambiguous:bool}
+/// Experimental runtime control, never an authored module configuration.
+#[derive(Clone,Debug,PartialEq)]
+pub struct ManualControl {pub name:String,pub mode:String,pub states:Vec<String>,pub value:f64,pub min:f64,pub max:f64,pub step:f64}
+impl ManualControl {
+    /// Adjacent temporary runtime value. A reversed range is normalized;
+    /// flags and enum states jump, numeric controls use configured steps.
+    pub fn adjusted(&self,up:bool,coarse:bool)->f64 {
+        if self.mode=="enum" {return (self.value.round()+if up{1.}else{-1.}).clamp(0.,self.states.len().saturating_sub(1) as f64);}
+        if self.mode=="flag" {return if up{self.max}else{self.min};}
+        let delta=self.step*if coarse{10.}else{1.};let next=self.value+if up{delta}else{-delta};
+        if !next.is_finite(){return if up{self.max}else{self.min};}next.clamp(self.min,self.max)
+    }
+}
 pub struct ManualInputs {modules:Vec<Manual>,constants:BTreeMap<String,f64>}
 fn number(v:Option<&Value>,default:f64)->f64 {v.and_then(|v|v.as_f64().or_else(||v.as_str().and_then(|s|s.parse().ok()))).filter(|v|v.is_finite()).unwrap_or(default)}
 fn ident(s:&str)->bool {let mut b=s.bytes();b.next().is_some_and(|c|c.is_ascii_lowercase()||c==b'_')&&b.all(|c|c.is_ascii_lowercase()||c.is_ascii_digit()||c==b'_')}
 impl ManualInputs {
  pub fn compile(raw:&Value)->Result<Self,String>{
     let mut modules=Vec::new();let mut constants=BTreeMap::new();let mut names=HashSet::new();let empty=Vec::new();
-    for module in raw.get("modules").and_then(Value::as_array).unwrap_or(&empty){
+    let all=raw.get("modules").and_then(Value::as_array).unwrap_or(&empty);let mut owners=BTreeMap::<&str,usize>::new();
+    for m in all {if m.get("enabled").and_then(Value::as_bool)==Some(true){if let Some(name)=m.get("name").and_then(Value::as_str){*owners.entry(name).or_default()+=1;}}}
+    for module in all{
         if module.get("type").and_then(Value::as_str)!=Some("manual"){continue;}
         if !module.get("enabled").and_then(Value::as_bool).ok_or("manual: missing enabled flag")?{continue;}
         let name=module.get("name").and_then(Value::as_str).filter(|s|ident(s)).ok_or("manual: invalid name")?.to_string();if !names.insert(name.clone()){return Err("manual: duplicate module name".into());}
@@ -20,11 +35,20 @@ impl ManualInputs {
             Some(raw)=>raw.iter().map(|x|x.get("name").and_then(Value::as_str).filter(|s|ident(s)).map(str::to_owned).ok_or("manual: noncanonical state".to_string())).collect::<Result<Vec<_>,_>>()?,None=>defaults,
         }} else {Vec::new()};
         let mut unique=HashSet::new();for (i,state) in states.iter().enumerate(){if !unique.insert(state.clone()){return Err("manual: duplicate state".into());}constants.entry(format!("{name}_{state}")).or_insert(i as f64);constants.entry(state.clone()).or_insert(i as f64);}
-        let value=if mode=="enum" {0.}else{number(config.get("min"),0.).min(number(config.get("max"),1.))};
+        let a=number(config.get("min"),0.);let b=number(config.get("max"),1.);let min=a.min(b);let max=a.max(b);
+        let step=number(config.get("step"),0.01);let value=if mode=="enum" {0.}else{min};
         let disabled=module.get("disabledInputs").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
-        modules.push(Manual{name,mode,states,value,disabled});
+        // Other enabled modules with the same name may overwrite these values.
+        let ambiguous=owners.get(name.as_str()).copied()!=Some(1);
+        modules.push(Manual{name,mode,states,value,disabled,min,max,step,ambiguous});
     }Ok(Self{modules,constants})
  }
+ /// Only controls with an unambiguous enabled output and a usable step are
+ /// offered. Invalid metadata is not silently written back to the project.
+ pub fn controls(&self)->Vec<ManualControl>{self.modules.iter().filter(|m|{
+    let output=!m.disabled.contains("value") || (m.mode=="enum" && m.states.iter().any(|s|!m.disabled.contains(s)));
+    output && !m.ambiguous && (m.mode!="number" || (m.step.is_finite() && m.step>0.))
+ }).map(|m|ManualControl{name:m.name.clone(),mode:m.mode.clone(),states:m.states.clone(),value:m.value,min:m.min,max:m.max,step:m.step}).collect()}
  pub fn constants(&self)->&BTreeMap<String,f64>{&self.constants}
  pub fn set(&mut self,name:&str,value:f64)->Result<(),String>{if !value.is_finite(){return Err("manual: nonfinite value".into());}let m=self.modules.iter_mut().find(|m|m.name==name).ok_or("manual: missing module")?;m.value=value;Ok(())}
  pub fn apply(&self,inputs:&mut InputValues){for m in &self.modules {
@@ -35,6 +59,25 @@ impl ManualInputs {
 }
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn temporary_controls_handle_ranges_steps_modes_and_disabled_outputs(){
+    let p=serde_json::json!({"modules":[
+        {"type":"manual","name":"num","enabled":true,"config":{"mode":"number","min":2,"max":-1,"step":0.25}},
+        {"type":"manual","name":"flag","enabled":true,"config":{"mode":"flag","min":0,"max":1}},
+        {"type":"manual","name":"mode","enabled":true,"config":{"mode":"enum","states":[{"name":"idle"},{"name":"walk"},{"name":"run"}]},"disabledInputs":["value","idle"]},
+        {"type":"manual","name":"hidden","enabled":true,"config":{},"disabledInputs":["value"]},
+        {"type":"manual","name":"off","enabled":false,"config":{}},
+        {"type":"manual","name":"invalid_step","enabled":true,"config":{"step":0}},
+        {"type":"manual","name":"collision","enabled":true,"config":{}},
+        {"type":"mouse","name":"collision","enabled":true,"config":{}}
+    ]});let original=p.clone();let mut m=ManualInputs::compile(&p).unwrap();let c=m.controls();assert_eq!(c.iter().map(|x|x.name.as_str()).collect::<Vec<_>>(),["num","flag","mode"]);
+    assert_eq!((c[0].min,c[0].max,c[0].step,c[0].value),(-1.,2.,0.25,-1.));assert_eq!(c[0].adjusted(true,false),-0.75);assert_eq!(c[0].adjusted(true,true),1.5);assert_eq!(c[0].adjusted(false,true),-1.);
+    assert_eq!(c[1].adjusted(true,false),1.);assert_eq!(c[1].adjusted(false,false),0.);assert_eq!(c[2].adjusted(true,true),1.);assert_eq!(c[2].adjusted(false,false),0.);
+    m.set("mode",2.).unwrap();let c=m.controls();assert_eq!(c[2].adjusted(true,false),2.);assert_eq!(c[2].adjusted(false,false),1.);let mut inputs=InputValues::default();m.apply(&mut inputs);assert_eq!(inputs.values["mode.run"],1.);assert!(!inputs.values.contains_key("mode.value"));
+    assert!(m.set("num",f64::NAN).is_err());assert_eq!(p,original);
+ }
+ #[test] fn finite_overflow_and_bad_steps_do_not_escape_runtime_range(){
+    let p=serde_json::json!({"modules":[{"type":"manual","name":"large","enabled":true,"config":{"min":-1e300,"max":1e300,"step":1e300}},{"type":"manual","name":"bad","enabled":true,"config":{"step":-1}}]});let mut m=ManualInputs::compile(&p).unwrap();assert_eq!(m.controls().len(),1);m.set("large",1e300).unwrap();assert_eq!(m.controls()[0].adjusted(true,true),1e300);assert_eq!(m.controls()[0].adjusted(false,true),-1e300);
+ }
  #[test] fn enum_flags_constants_and_explicit_updates(){
     let p=serde_json::json!({"modules":[{"type":"manual","name":"mode","enabled":true,"config":{"mode":"enum","states":[{"name":"idle"},{"name":"walk"}]},"disabledInputs":["idle"]}]});
     let mut m=ManualInputs::compile(&p).unwrap();assert_eq!(m.constants()["walk"],1.);assert_eq!(m.constants()["mode_walk"],1.);m.set("mode",1.).unwrap();let mut inputs=InputValues::default();m.apply(&mut inputs);

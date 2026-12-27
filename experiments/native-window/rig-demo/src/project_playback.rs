@@ -196,6 +196,7 @@ impl ProjectPlayback {
     pub fn selected_id(&self)->Option<&str>{self.visibility.selected_id(&self.scene)}
     pub fn mask_image(&self,index:u32)->Option<&crate::project_images::Image>{self.masks.image(index)}
     pub fn preview_visibility(&mut self)->&mut crate::preview_visibility::PreviewVisibility {self.invalidate_speculation();&mut self.visibility}
+    pub fn manual_controls(&self)->Vec<crate::manual_input::ManualControl>{self.manual.controls()}
     pub fn set_manual(&mut self,name:&str,value:f64)->Result<(),String>{self.invalidate_speculation();self.manual.set(name,value)}
     pub fn vtube_endpoints(&self)->Vec<Endpoint>{self.vtube.iter().map(VtubeInput::endpoint).collect()}
     pub fn ingest_vtube(&mut self,index:usize,packet:&[u8],now:f64)->Result<(),String>{self.invalidate_speculation();self.vtube.get_mut(index).ok_or("VTube Studio: unknown input")?.ingest(packet,now)}
@@ -1015,6 +1016,7 @@ impl ProjectPlayback {
     for (revision,action,offset) in [(1,DraftAction::SetText{id:"child",field:BindingField::X,text:"manual.value*200 + 3"},103.),(2,DraftAction::Undo,0.),(3,DraftAction::Redo,103.)] {
       let current=live.inspection.clone();let stage=draft_scene_stage::prepare_action(revision,&current,&draft,action,None).unwrap().unwrap();let candidate=live.begin_speculative_edit(revision,stage.scene()).unwrap().render(&live,revision,revision as f64,Default::default()).unwrap().into_gpu_payload().unwrap().prepare_cpu(&live,revision).unwrap();assert!((candidate.frame().points[0].x-initial.points[0].x-offset).abs()<1e-4);let _=apply_cpu_for_test(candidate,&mut live,revision).unwrap();draft=stage.into_draft(&draft,revision).unwrap();assert_eq!(draft.raw(),live.inspection.raw());
     }
+    let control=live.manual_controls().into_iter().find(|c|c.name=="manual").unwrap();let value=control.adjusted(true,true);assert!((value-0.6).abs()<1e-9);let before=draft.raw().clone();live.set_manual(&control.name,value).unwrap();let updated=live.prepare(4.,Default::default()).unwrap();assert!((updated.points[0].x-initial.points[0].x-123.).abs()<1e-4);assert_eq!(draft.raw(),&before);
     assert_eq!(draft.raw()["objects"][0]["baseBindings"]["x"],"manual.value*200 + 3");let bytes=serde_json::to_vec(draft.raw()).unwrap();let inspection=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();assert!(crate::project_motion::ProjectMotion::with_physics(&inspection).is_ok());assert!(raw["objects"][0].get("baseBindings").is_none());
     let current=live.inspection.clone();for text in ["missing.value*200","manual.value; x = 5","manual.value > 0 in 100"] {assert!(draft_scene_stage::prepare_action(8,&current,&draft,DraftAction::SetText{id:"child",field:BindingField::X,text},None).is_err(),"{text}");}assert_eq!(draft.raw(),current.raw());
  }
