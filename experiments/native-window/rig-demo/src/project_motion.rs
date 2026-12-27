@@ -11,6 +11,9 @@ impl ProjectMotion {
     /// input normalization is still the responsibility of the caller.
     pub fn with_physics(inspection:&Inspection)->Result<Self,String> {Self::build(inspection,true)}
     fn build(inspection:&Inspection,physics:bool)->Result<Self,String> {
+        if inspection.raw().get("version").and_then(serde_json::Value::as_u64)==Some(crate::draft_export::NATIVE_COPY_VERSION) {
+            crate::draft_export::validate_native_discriminator(inspection.raw())?;
+        }
         let mut preset:RigPreset=serde_json::from_value(inspection.raw().clone()).map_err(|e|format!("rig preset: {e}"))?;
         // Load only the same narrow input-binding subset supported by staged
         // edits. Compile into this private rig preset; inspection/project JSON

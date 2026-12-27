@@ -1792,3 +1792,13 @@ metadata durability and full WebView round-trip compatibility remain unproven.
 No actual Windows save dialog, GUI, hardware GPU or user's project was tested
 in CI. Defender/real-time protection was disabled on the runner. Manual testing
 should use a disposable duplicate, and must verify both original and copy.
+
+The user confirmed that a copied project opens in the previous application and
+that an edited position bound to a manual parameter works. This confirms that
+specific legacy-compatible case, not formula persistence or arbitrary projects.
+
+An isolated native-only copy experiment is being developed for formulas. Its
+reserved format discriminator is deliberately rejected by the current WebView;
+it is not a general format upgrade, is not connected to the copy UI, and must
+not be confused with interoperability. Existing compatible-copy behavior and
+original project files remain unchanged.
