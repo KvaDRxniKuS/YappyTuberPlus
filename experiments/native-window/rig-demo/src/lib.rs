@@ -6,6 +6,7 @@ pub mod project_inspect;
 pub mod project_images;
 pub mod static_project;
 pub mod static_masks;
+pub mod shape_content;
 pub mod fixture_preview;
 pub mod fixture_motion;
 pub mod project_motion;
