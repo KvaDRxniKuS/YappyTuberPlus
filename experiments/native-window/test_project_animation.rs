@@ -16,6 +16,7 @@ unsafe extern "C" {
     fn test_rust_push_inspector_history(redo:i32,shift:i32)->i32;
     fn test_rust_push_inspector_clipboard(paste:i32)->i32;
     fn test_rust_panel_spans()->i32;
+    fn test_rust_text_uploads()->i32;fn test_rust_text_lines()->i32;
     fn test_copy_dialog(path:*const i8);fn test_copy_native_choice(choice:i32);fn test_copy_last_failed()->i32;fn test_copy_notice_count()->i32;
     fn test_discard_choice(choice:i32);fn test_discard_count()->i32;
     fn test_rust_queue_duplicate_close()->i32;fn test_rust_close_queue_filtered()->i32;
@@ -567,7 +568,7 @@ fn ordinary_field_wrap_uses_one_geometry_for_paint_events_and_tabs(){
     let mut up=Event::default();up.kind=5;up.window_id=id;up.x=12;up.y=13;assert!(window.view.event(&up));
     let mut next=Event::default();next.kind=31;next.shift=1;next.window_id=id;assert!(window.view.event(&next));assert!(field.borrow().selected_text().is_some());
     let current=window.view.field_plan().unwrap();assert!(!current.selection.is_empty());assert!(!window.view.field_decorations(&window.view.layout().0).is_empty());
-    assert!(window.view.draw().unwrap());let measured=unsafe{host_test_measure_count()};let raster=unsafe{host_test_raster_count()};assert!(window.view.draw().unwrap());assert_eq!(unsafe{host_test_measure_count()},measured);assert_eq!(unsafe{host_test_raster_count()},raster);
+    assert!(window.view.draw().unwrap());assert!(unsafe{test_rust_text_lines()}>=2);let uploads=unsafe{test_rust_text_uploads()};let measured=unsafe{host_test_measure_count()};let raster=unsafe{host_test_raster_count()};assert!(window.view.draw().unwrap());assert_eq!(unsafe{test_rust_text_uploads()},uploads);assert_eq!(unsafe{host_test_measure_count()},measured);assert_eq!(unsafe{host_test_raster_count()},raster);
     field.borrow_mut().preedit("я",0,0);let during=window.view.field_plan().unwrap();assert!(!during.selection.is_empty());let old=field.borrow().caret();assert!(window.view.event(&next));assert_eq!(field.borrow().caret(),old);field.borrow_mut().preedit("",0,0);
     assert_eq!(field.borrow().text(),value);let y=window.view.tab_y() as i32;assert!(tab_target(std::slice::from_ref(&window),id,12,y).is_some());assert!(tab_target(std::slice::from_ref(&window),id,12,48).is_none());
     window.view.height=64;let short=window.view.field_plan().unwrap();assert_eq!(short.lines.len(),1);assert_eq!(short.height,32.);let caret=window.view.layout().0.clip(window.view.layout().0.len()-1).unwrap();assert!(caret.y+caret.height<=40.);

@@ -18,3 +18,6 @@ foreach ($testName in $testNames) {
   $list=& out/test-project-animation-gpu.exe --exact $testName --list 2>&1 | Out-String
   if ($LASTEXITCODE -ne 0 -or $list -notmatch ([regex]::Escape("${testName}: test"))) {Write-Output ('::error title=Diagnostic list::'+$list.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'));throw 'application GPU diagnostic exact test missing'}
 }
+
+# Exercise the separate SDL software field path without a real desktop.
+. experiments/native-window/test_software_ui.ps1

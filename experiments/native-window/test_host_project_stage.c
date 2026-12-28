@@ -5,6 +5,7 @@
 #include <assert.h>
 static int surfaces,stages,commits,aborts,stage_fail,commit_fail,last_count,forgotten,checking_close;
 static int panel_uploads,panel_fail,panel_inside,panel_outside,popup_uploads,popup_fail;
+static int text_uploads,text_lines;
 static int project_order_writes,project_frame_writes,project_mask_writes;
 #ifdef HOST_STAGE_RUST_TEST
 #include "gpu_fault_signal.h"
@@ -38,7 +39,11 @@ int surface_draw(void *c,SDL_Window *w,const float *p,uint32_t n){(void)c;(void)
 const char *surface_backend_label(void *c){(void)c;return "fake";}
 void surface_reset_timings(void *c){(void)c;}
 void surface_get_timings(void *c,double *a,double *p){(void)c;(void)a;(void)p;}
-int surface_set_text(void *c,const uint8_t *p,uint32_t w,uint32_t h){(void)c;(void)p;(void)w;(void)h;return 1;}
+int surface_set_text(void *c,const uint8_t *p,uint32_t w,uint32_t h){
+    (void)c;text_uploads++;text_lines=0;
+    if(p && w && h){for(uint32_t row=0;row<h;row+=24){int painted=0;uint32_t end=row+24<h?row+24:h;for(uint32_t y=row;y<end&&!painted;y++)for(uint32_t x=0;x<w;x++)if(p[((size_t)y*w+x)*4+3]){painted=1;break;}text_lines+=painted;}}
+    return 1;
+}
 int surface_set_panel_text(void *c,const uint8_t *p,uint32_t w,uint32_t h){
     (void)c;panel_uploads++;if(panel_fail)return 0;panel_inside=panel_outside=0;
     for(uint32_t y=0;y<h;y++)for(uint32_t x=0;x<w;x++)if(p[((size_t)y*w+x)*4+3]){
@@ -94,9 +99,11 @@ void test_rust_reset_project_writes(void){project_order_writes=project_frame_wri
 int test_rust_project_writes(void){return project_order_writes+project_frame_writes+project_mask_writes;}
 int test_rust_inject_gpu_fault(void){WGPUStringView msg={0};native_gpu_fault_uncaptured(NULL,WGPUErrorType_Validation,msg,&fake_fault,NULL);return native_gpu_fault_read(&fake_fault);}
 int test_rust_host_start(void){
-    if(windows || surfaces)return 0;stages=commits=aborts=stage_fail=commit_fail=last_count=forgotten=checking_close=0;
+    if(windows || surfaces)return 0;stages=commits=aborts=stage_fail=commit_fail=last_count=forgotten=checking_close=0;text_uploads=text_lines=0;
     SDL_SetMainReady();SDL_setenv("SDL_VIDEODRIVER","dummy",1);if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)!=0)return 0;return new_window("a",0,0)&&new_window("b",0,0);
 }
+int test_rust_text_uploads(void){return text_uploads;}
+int test_rust_text_lines(void){return text_lines;}
 uint32_t test_rust_host_add(void){return new_window("c",0,0);}
 uint32_t test_rust_selected_id(void){return selected?selected->id:0;}
 int test_rust_panel_spans(void){
