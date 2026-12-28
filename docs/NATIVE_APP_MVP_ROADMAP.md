@@ -2007,8 +2007,11 @@ Still-image media objects use the same bounded PNG/JPEG/WebP/BMP preview path
 as sprites, with synthetic embedded, sidecar, mask and frame tests in Windows
 CI. Single-frame GIF assets are also supported through a bounded decoder for
 sprites, image media and file masks; animated GIFs fail closed rather than
-freezing at the first frame. Video, audio and animated image playback remain
-unsupported. These synthetic checks do not establish real-scene visual parity.
+freezing at the first frame. Windows CI 52355017737 compared synthetic GIF
+pixels, frame offsets, sprite/media rendering and file-mask alpha against
+Chromium Canvas, and passed the native decoder tests. This is not a native GPU
+or real-scene comparison. Video, audio and animated image playback remain
+unsupported.
 
 A bounded, screen-pixel CPU Gaussian alpha primitive is under development and
 has a synthetic Chromium edge reference. It is not connected to the renderer:
