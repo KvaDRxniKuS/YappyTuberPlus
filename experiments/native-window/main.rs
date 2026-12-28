@@ -2125,7 +2125,13 @@ fn smoke(view:&mut View)->Result<(),String> {
     if view.text.borrow().text()!="Привет ми" || view.text.borrow().composition().is_some() {return Err("late input after blur was accepted".into());}
     assert_ne!(unsafe{host_test_mouse_clicks(40,20,2)},0);until(view,3)?;
     let text=view.text.borrow();if text.display_parts().2!=(0,text.text().len()) {return Err("double click did not select text".into());}drop(text);
-    println!("SDL dummy window: split, resize, UTF-8 preedit/commit and focus cancellation passed; no real display or IME tested");Ok(())
+    let long="привет ABC ".repeat(35);view.text.borrow_mut().commit(&long);let plan=view.field_plan().ok_or("wrapped field layout failed")?;
+    if plan.lines.len()<2||plan.height<=32.||view.tab_y()<=48. {return Err("ordinary field did not wrap".into());}
+    view.draw()?;if unsafe{host_test_text_pixels()}<=30{return Err("wrapped text did not render".into());}
+    let before=(unsafe{host_test_measure_count()},unsafe{host_test_raster_count()});view.draw()?;
+    if before!=(unsafe{host_test_measure_count()},unsafe{host_test_raster_count()}){return Err("wrapped field cache missed".into());}
+    if view.text.borrow().text()!=long {return Err("wrapping changed authored text".into());}
+    println!("SDL dummy window: split, resize, UTF-8 input and wrapped field passed; no real display or IME tested");Ok(())
 }
 
 #[cfg(not(surface))]

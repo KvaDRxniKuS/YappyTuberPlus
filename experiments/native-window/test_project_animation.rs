@@ -558,7 +558,7 @@ fn ordinary_text_block_handles_clipboard_without_inspector_focus(){
 
 #[test]
 fn ordinary_field_wrap_uses_one_geometry_for_paint_events_and_tabs(){
-    assert_eq!(unsafe{test_rust_host_start()},1);let _host=Host;let id=unsafe{test_rust_selected_id()};
+    assert_eq!(unsafe{test_rust_host_start()},1);let _host=Host;assert_eq!(unsafe{test_rust_panel_spans()},1);let id=unsafe{test_rust_selected_id()};
     let value="abcdefghijёж🙂".repeat(12);let field=Rc::new(std::cell::RefCell::new(native_window_rig_demo::text::TextField::new(&value)));
     let mut window=WindowView::new(id,field.clone());window.view.width=400;window.view.height=400;window.view.ratio=0.25;window.view.active_tab=Some(101);window.view.tabs=vec![101];field.borrow_mut().focus();
     let plan=window.view.field_plan().unwrap();assert_eq!(plan.lines.len(),4);assert!(plan.first_line>0);assert_eq!(plan.height,104.);assert_eq!(window.view.tab_y(),120.);
