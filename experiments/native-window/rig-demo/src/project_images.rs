@@ -133,7 +133,7 @@ fn load_images(inspection:&Inspection,project:Option<&Path>,include_masks:bool)-
     for (i,object) in objects.iter().enumerate() {
         let source=match object.get("image") {None|Some(serde_json::Value::Null)=>None,Some(v)=>Some(v.as_str().filter(|s|!s.is_empty()).ok_or(ImageError{object:i,reason:"invalid image reference"})?)};
         images.push(source.map(|s|load(s,i)).transpose()?);
-        let mask=object.get("mask").filter(|m|include_masks && m.get("kind").and_then(serde_json::Value::as_str)==Some("file")).and_then(|m|m.get("file"));
+        let mask=object.get("mask").filter(|m|include_masks && !matches!(object.get("kind").and_then(serde_json::Value::as_str),Some("shape"|"group")) && m.get("kind").and_then(serde_json::Value::as_str)==Some("file")).and_then(|m|m.get("file"));
         let mask=match mask {None|Some(serde_json::Value::Null)=>None,Some(v)=>{let s=v.as_str().ok_or(ImageError{object:i,reason:"invalid file mask reference"})?;if s.is_empty(){None}else{Some(s)}}};
         masks.push(mask.map(|s|load(s,i)).transpose()?);
     }

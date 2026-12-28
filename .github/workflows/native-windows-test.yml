@@ -53,6 +53,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) {throw 'WebView inherited deformation source mismatch'}
           node experiments/native-window/check-scene-normalization.mjs
           if ($LASTEXITCODE -ne 0) {throw 'WebView scene normalization mismatch'}
+          node experiments/native-window/check-mask-alpha-reference.mjs --check
+          if ($LASTEXITCODE -ne 0) {throw 'Mask alpha reference mismatch'}
       - name: Check the unchanged legacy WASM contract
         shell: pwsh
         run: |

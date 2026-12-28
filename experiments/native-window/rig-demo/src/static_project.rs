@@ -110,7 +110,8 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
         let(a,b,c,d)=(co*sx-si*sy*sky,si*sx+co*sy*sky,co*sx*skx-si*sy,si*sx*skx+co*sy);
         let(x,y)=(num(base,"x")?,num(base,"y")?);let(left,top)=(-num(pivot,"x")?*w,-num(pivot,"y")?*h);let opacity=num(base,"opacity")?.clamp(0.,1.) as f32;let alpha=if num(base,"visible")?==0. {0.}else{opacity};
         let image=if o["kind"].as_str()==Some("shape"){shape_images[i].as_ref()}else{images.images[i].as_ref()}.ok_or("drawable image missing")?;let image_index=if let Some(j)=unique.iter().position(|im|Rc::ptr_eq(im,image)){j}else{unique.push(image.clone());unique.len()-1};
-        let (mask_index,mode)=if let Some(mask)=o.get("mask").filter(|m|!m.is_null()) {
+        // WebView never applies an object's own mask to a shape or group.
+        let (mask_index,mode)=if let Some(mask)=o.get("mask").filter(|m|!m.is_null() && o["kind"].as_str()!=Some("shape")) {
             let kind=mask.get("kind").and_then(|v|v.as_str()).ok_or_else(||format!("object {i}: invalid mask kind"))?;
             let insufficient=if kind=="points" {crate::static_masks::normalized_points(mask.get("points"))?.len()<3}else if kind=="file"{images.masks[i].is_none()}else if kind=="shape"{mask.get("shapeId").and_then(|v|v.as_str()).and_then(|id|ids.get(id)).is_none_or(|&j|objects[j]["kind"].as_str()!=Some("shape"))}else{false};
             if insufficient {(0,-1.)} else {

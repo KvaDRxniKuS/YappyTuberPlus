@@ -5,6 +5,13 @@ use crate::{fixture_preview::Point,project_images::Image,static_project::Draw};
 use std::rc::Rc;
 
 const HIT_ALPHA:f64=1.0/255.0;
+/// WebView draws the masked copy first, then the plain copy source-over it.
+/// Both samples have the same RGB, so their combined alpha can be tested here.
+fn masked_alpha(base:f64,mut mask:f64,mode:f64)->f64{
+    if mode<0. {return base;}
+    if mode>=2. {let strength=if mode>=4. {mask=1.-mask;mode-4.}else{mode-2.};let strength=strength.clamp(0.,1.);let plain=base*(1.-strength);let masked=base*strength*mask;plain+masked*(1.-plain)}
+    else {if mode>0.5 {mask=1.-mask;}base*mask}
+}
 /// Linear filtering with clamped edges, corresponding to the preview sampler.
 fn alpha(image:&Image,u:f64,v:f64)->Result<f64,String> {
     let (w,h)=(image.width as usize,image.height as usize);
@@ -48,10 +55,8 @@ pub fn hit<'a>(draws:&[Draw],images:&'a [Rc<Image>],order:&[u32],points:&[Point]
                 let (mu,mv)=(interp(|p|p.color[0]),interp(|p|p.color[1]));
                 if !mu.is_finite()||!mv.is_finite(){return Err("invalid pick mask coordinates".into());}
                 let mask=current_mask(d.mask).unwrap_or(images[d.mask as usize].as_ref());
-                let mut m=if (0.0..1.0).contains(&mu) && (0.0..1.0).contains(&mv){alpha(mask,mu,mv)?}else{0.};
-                if mode>=2. {let strength=if mode>=4. {m=1.-m;mode-4.}else{mode-2.};m=1.-strength.clamp(0.,1.)*(1.-m);}
-                else if mode>0.5 {m=1.-m;}
-                result*=m;
+                let m=if (0.0..1.0).contains(&mu) && (0.0..1.0).contains(&mv){alpha(mask,mu,mv)?}else{0.};
+                result=masked_alpha(result,m,mode);
             }
             if result>HIT_ALPHA{return Ok(Some(i as usize));}
         }
@@ -62,6 +67,9 @@ pub fn hit<'a>(draws:&[Draw],images:&'a [Rc<Image>],order:&[u32],points:&[Point]
  use super::*;
  fn point(x:f32,y:f32,a:f32)->Point {Point{x,y,color:[0.25,0.5,-1.,a],uv:[0.25,0.5]}}
  fn image(a:&[u8])->Rc<Image>{let mut rgba=Vec::new();for &a in a{rgba.extend([255,255,255,a]);}Rc::new(Image{width:a.len() as u32,height:1,rgba})}
+ #[test] fn partial_mask_alpha_matches_two_source_over_passes(){
+    let cases:serde_json::Value=serde_json::from_str(include_str!("../tests/fixtures/mask_alpha_reference.json")).unwrap();for c in cases.as_array().unwrap(){let base=c["base"].as_f64().unwrap();let m=c["mask"].as_f64().unwrap();let s=c["strength"].as_f64().unwrap();let mode=if c["invert"].as_bool().unwrap(){4.+s}else{2.+s};let expected=c["expected"].as_f64().unwrap();assert!((masked_alpha(base,m,mode)-expected).abs()<1e-12,"{c}");}assert_eq!(masked_alpha(0.4,0.,-1.),0.4);assert!((masked_alpha(1.,1.,2.5)-0.75).abs()<1e-12);
+ }
  #[test] fn picks_topmost_visible_deformed_triangle_with_dynamic_order(){
     let draws=[Draw{first:0,count:3,image:0,mask:0},Draw{first:3,count:3,image:0,mask:0}];let images=[image(&[255])];
     let mut pts=vec![point(0.,0.,1.),point(10.,0.,1.),point(0.,10.,1.),point(0.,0.,1.),point(10.,0.,1.),point(0.,10.,1.)];
