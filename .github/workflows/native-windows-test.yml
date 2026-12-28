@@ -49,6 +49,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) {throw 'WebView copy reference mismatch'}
           node experiments/native-window/check-scene-layer-reference.mjs --check
           if ($LASTEXITCODE -ne 0) {throw 'WebView scene layer reference mismatch'}
+          node experiments/native-window/check-inherited-source-reference.mjs
+          if ($LASTEXITCODE -ne 0) {throw 'WebView inherited deformation source mismatch'}
       - name: Check the unchanged legacy WASM contract
         shell: pwsh
         run: |

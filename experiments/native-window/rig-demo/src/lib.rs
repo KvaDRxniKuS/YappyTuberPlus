@@ -12,6 +12,7 @@ pub mod project_motion;
 pub mod project_playback;
 pub mod art_states;
 pub mod animated_meshes;
+pub mod inherited_deform;
 pub mod frame_transform;
 pub mod animated_scene;
 pub mod animated_order;
