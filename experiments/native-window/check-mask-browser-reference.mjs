@@ -13,24 +13,29 @@ try {
     const {drawRig}=await import('/src/render/rigCanvas.ts');
     const imageCanvas=document.createElement('canvas');imageCanvas.width=imageCanvas.height=2;let c=imageCanvas.getContext('2d');c.fillStyle='white';c.fillRect(0,0,2,2);
     const img=new Image();img.src=imageCanvas.toDataURL();await img.decode();
+    const fileCanvas=document.createElement('canvas');fileCanvas.width=40;fileCanvas.height=32;const fc=fileCanvas.getContext('2d');fc.fillStyle='white';fc.fillRect(0,0,20,32);const maskImage=new Image();maskImage.src=fileCanvas.toDataURL();await maskImage.decode();
     const points=[{x:0,y:0},{x:20,y:0},{x:20,y:32},{x:0,y:32}];
-    function render(feather,invert,strength,scale,baseOpacity=1){
+    function render(feather,invert,strength,scale,baseOpacity=1,kind='points'){
       const canvas=document.createElement('canvas');canvas.width=80*scale;canvas.height=48*scale;const ctx=canvas.getContext('2d');ctx.scale(scale,scale);
       const object={id:'sprite',kind:'sprite',enabled:true,parentId:null,script:'',image:'sprite',width:40,height:32,pivot:{x:0,y:0},base:{x:10,y:4,rotation:0,sizeX:1,sizeY:1,skewX:0,skewY:0,opacity:baseOpacity,visible:1,layer:0},mask:{kind:'points',points,feather,invert}};
       const values={x:0,y:0,rotation:0,sizeX:1,sizeY:1,skewX:0,skewY:0,opacity:1,visible:1,layer:0,mask:strength};
-      drawRig(ctx,{objects:[object]},{objects:{sprite:values}},new Map([['sprite',img]]),{preparedMeshes:{}});
+      const source={id:'source',kind:'shape',enabled:false,parentId:null,script:'',width:40,height:32,pivot:{x:0,y:0},base:{...object.base,opacity:1},shape:{draw:false,items:[{kind:'rect',x:0,y:0,width:20,height:32}]}};
+      if(kind==='shape')object.mask={kind:'shape',shapeId:'source',feather,invert};
+      if(kind==='file')object.mask={kind:'file',file:'mask',feather,invert};
+      drawRig(ctx,{objects:[object,source]},{objects:{sprite:values}},new Map([['sprite',img],['mask',maskImage]]),{preparedMeshes:{}});
       const data=ctx.getImageData(0,0,canvas.width,canvas.height).data;const y=20*scale;
       return [-8,-4,-1,0,3,7].map(dx=>data[(y*canvas.width+30*scale+dx)*4+3]);
     }
-    return {hard:render(0,false,1,1),soft:render(3,false,1,1),inverted:render(3,true,1,1),zoom:render(3,false,1,2),partial:render(0,false,.5,1,.5),plain:render(3,false,0,1,.5)};
+    return {hard:render(0,false,1,1),soft:render(3,false,1,1),inverted:render(3,true,1,1),zoom:render(3,false,1,2),partial:render(0,false,.5,1,.5),plain:render(3,false,0,1,.5),shape:render(3,false,1,1,1,'shape'),file:render(3,false,1,1,1,'file')};
   });
   console.log('Canvas pixels:',JSON.stringify(pixels));
-  const {hard,soft,inverted,zoom,partial,plain}=pixels;
+  const {hard,soft,inverted,zoom,partial,plain,shape,file}=pixels;
   assert.ok(hard[0]>245 && hard[5]<10, 'hard edge');
   assert.ok(soft[0]>soft[1] && soft[1]>soft[2] && soft[2]>soft[3] && soft[3]>soft[4] && soft[4]>soft[5], 'blurred edge');
   for(let i=0;i<soft.length;i++)assert.ok(Math.abs(soft[i]+inverted[i]-255)<=3, 'inverted alpha');
   for(let i=0;i<soft.length;i++)assert.ok(Math.abs(soft[i]-zoom[i])<=8, 'feather stays in screen pixels under zoom');
+  for(let i=0;i<soft.length;i++){assert.ok(Math.abs(soft[i]-shape[i])<=4, 'hidden shape mask alpha');assert.ok(Math.abs(soft[i]-file[i])<=4, 'file mask alpha');}
   assert.ok(Math.abs(partial[0]-112)<=3 && Math.abs(partial[5]-64)<=3, 'partial strength source-over');
   assert.ok(plain.every(x=>Math.abs(x-128)<=2), 'zero strength bypasses mask');
-  console.log('Browser Canvas: hard, feather, inversion, zoom and partial mask strength verified');
+  console.log('Browser Canvas: point, hidden-shape and file masks; feather, inversion, zoom and strength verified');
 } finally {if(browser)await browser.close();await vite.close();}

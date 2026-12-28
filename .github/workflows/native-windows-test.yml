@@ -55,8 +55,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) {throw 'WebView scene normalization mismatch'}
           node experiments/native-window/check-mask-alpha-reference.mjs --check
           if ($LASTEXITCODE -ne 0) {throw 'Mask alpha reference mismatch'}
-          node experiments/native-window/check-mask-browser-reference.mjs
-          if ($LASTEXITCODE -ne 0) {throw 'Browser Canvas mask reference mismatch'}
+          $canvasOutput = & node experiments/native-window/check-mask-browser-reference.mjs 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Browser Canvas::'+$canvasOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')); throw 'Browser Canvas mask reference mismatch'}
+          Write-Output $canvasOutput
       - name: Check the unchanged legacy WASM contract
         shell: pwsh
         run: |
