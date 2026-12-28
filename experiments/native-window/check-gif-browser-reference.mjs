@@ -15,7 +15,7 @@ try {
   const result=await page.evaluate(async source=>{
     const {drawRig}=await import('/src/render/rigCanvas.ts');
     const gif=new Image();gif.src=source;await gif.decode();
-    const white=document.createElement('canvas');white.width=white.height=2;const wc=white.getContext('2d');wc.fillStyle='white';wc.fillRect(0,0,2,2);
+    const whiteCanvas=document.createElement('canvas');whiteCanvas.width=whiteCanvas.height=2;const wc=whiteCanvas.getContext('2d');wc.fillStyle='white';wc.fillRect(0,0,2,2);const white=new Image();white.src=whiteCanvas.toDataURL();await white.decode();
     const object={id:'sprite',kind:'sprite',enabled:true,parentId:null,script:'',image:'gif',width:2,height:2,pivot:{x:0,y:0},base:{x:0,y:0,rotation:0,sizeX:1,sizeY:1,skewX:0,skewY:0,opacity:1,visible:1,layer:0}};
     function render(kind){
       const canvas=document.createElement('canvas');canvas.width=canvas.height=2;const ctx=canvas.getContext('2d');ctx.imageSmoothingEnabled=false;
@@ -34,5 +34,9 @@ try {
   const expected=[255,0,0,255,0,255,0,255,0,0,0,0,0,0,255,255];
   for(const kind of ['decoded','sprite','media'])assert.deepEqual(result[kind],expected,kind);
   assert.deepEqual(result.mask.filter((_,i)=>i%4===3),[255,255,0,255]);
+  const offsetBytes=await readFile(new URL('./rig-demo/tests/fixtures/scene-offset.gif',import.meta.url));
+  const offset=await page.evaluate(async src=>{const image=new Image();image.src=src;await image.decode();const canvas=document.createElement('canvas');canvas.width=4;canvas.height=4;const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);return {size:[image.naturalWidth,image.naturalHeight],pixels:[...ctx.getImageData(0,0,4,4).data]};},`data:image/gif;base64,${offsetBytes.toString('base64')}`);
+  const expectedOffset=Array(4*4*4).fill(0);for(const [x,y,rgba] of [[1,1,[255,0,0,255]],[2,1,[0,255,0,255]],[2,2,[0,0,255,255]]])expectedOffset.splice((y*4+x)*4,4,...rgba);
+  assert.deepEqual(offset.size,[4,4]);assert.deepEqual(offset.pixels,expectedOffset,'GIF logical screen and frame offset');
   console.log('Browser Canvas: static GIF pixels, sprite, image media and file-mask alpha match fixture');
 } finally {if(browser)await browser.close();await vite.close();}
