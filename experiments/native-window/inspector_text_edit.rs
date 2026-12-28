@@ -54,7 +54,10 @@ pub(super) fn pointer_caret(text:&mut TextField,input:Rect,visible:Rect,reserved
 #[allow(dead_code)]
 pub(super) struct WrappedPlan {pub layout:native_window_rig_demo::wrapped_text::WrappedText,pub spans:Vec<native_ui_core::inspector_paint::Span>,pub selection:Vec<Rect>,pub caret:Option<Rect>,pub origin:[f32;2],pub clip:Rect,pub scroll:f32}
 #[allow(dead_code)]
-pub(super) fn wrapped_plan(display:&str,caret:usize,selection:(usize,usize),input:Rect,visible:Rect,reserved:f32,line_height:f32,mut measure:impl FnMut(&str)->f32)->Result<Option<WrappedPlan>,String>{
+pub(super) fn wrapped_plan(display:&str,caret:usize,selection:(usize,usize),input:Rect,visible:Rect,reserved:f32,line_height:f32,measure:impl FnMut(&str)->f32)->Result<Option<WrappedPlan>,String>{
+    wrapped_plan_affine(display,caret,selection,false,input,visible,reserved,line_height,measure)
+}
+fn wrapped_plan_affine(display:&str,caret:usize,selection:(usize,usize),upstream:bool,input:Rect,visible:Rect,reserved:f32,line_height:f32,mut measure:impl FnMut(&str)->f32)->Result<Option<WrappedPlan>,String>{
     if !reserved.is_finite()||reserved<0.||!line_height.is_finite()||!(1. ..=128.).contains(&line_height){return Err("invalid wrapped text geometry".into());}
     let content=rect(input.x+4.,input.y+4.,(input.width-reserved-8.).max(0.),(input.height-8.).max(0.));
     let Some(clip)=content.intersect(visible) else{return Ok(None)};
@@ -64,7 +67,7 @@ pub(super) fn wrapped_plan(display:&str,caret:usize,selection:(usize,usize),inpu
     // grapheme. Keep text untouched and position/highlight whole clusters.
     let caret=layout.snap_after(caret).ok_or("invalid wrapped caret")?;
     let (start,end)=if selection.0==selection.1 {(caret,caret)}else{(layout.snap_before(selection.0).ok_or("invalid wrapped selection")?,layout.snap_after(selection.1).ok_or("invalid wrapped selection")?)};
-    let (line,x)=layout.caret(caret).ok_or("invalid wrapped caret")?;
+    let (line,x)=layout.caret_affine(caret,upstream).ok_or("invalid wrapped caret")?;
     let selected=layout.selection(start,end).ok_or("invalid wrapped selection")?;
     let height=layout.lines.len() as f32*line_height;
     if !height.is_finite(){return Err("invalid wrapped text height".into());}
@@ -100,7 +103,7 @@ pub(super) fn decorate_wrapped(frame:&mut InspectorViewFrame,window:Rect,target:
         }
     };
     let (display,caret,selection)=text.display_parts();
-    let Some(plan)=wrapped_plan(&display,caret,selection,input,visible,reserved,line_height,measure)? else{return Ok(None)};
+    let Some(plan)=wrapped_plan_affine(&display,caret,selection,text.caret_upstream_for((input.width-reserved-8.).max(0.)),input,visible,reserved,line_height,measure)? else{return Ok(None)};
     let original=[input.x+4.,input.y+4.];let index=spans.iter().position(|span|span.origin==original&&span.text==display).ok_or("inspector text span missing")?;
     let mut nodes=Vec::new();let mut commands=Vec::new();
     let selection=if show_caret{plan.selection.as_slice()}else{&[]};let caret=if show_caret{plan.caret}else{None};
@@ -118,7 +121,7 @@ pub(super) fn pointer_caret_wrapped(text:&mut TextField,input:Rect,visible:Rect,
     if !text.focused()||text.composition().is_some()||!x.is_finite()||!y.is_finite(){return false;}
     if select_all{text.select_all();return true;}
     let (display,caret,selection)=text.display_parts();
-    let Ok(Some(plan))=wrapped_plan(&display,caret,selection,input,visible,reserved,line_height,&mut measure) else{return false;};
+    let Ok(Some(plan))=wrapped_plan_affine(&display,caret,selection,text.caret_upstream_for((input.width-reserved-8.).max(0.)),input,visible,reserved,line_height,&mut measure) else{return false;};
     let line=((y-plan.origin[1])/line_height).floor().max(0.).min((plan.layout.lines.len()-1) as f32) as usize;
     text.move_to_wrapped(line,x-plan.origin[0],extend,(input.width-reserved-8.).max(0.),measure)
 }
@@ -142,6 +145,8 @@ pub(super) fn pointer_caret_wrapped(text:&mut TextField,input:Rect,visible:Rect,
         assert!(frame.paint.base.len()>old);assert!(frame.paint.base_text.iter().any(|s|s.text=="abcdef"));assert!(frame.paint.base_text.iter().any(|s|s.text=="ghijkl"));assert_eq!(caret.y,input.y+22.);
         assert!(pointer_caret_wrapped(&mut value,input,visible,24.,18.,input.x+14.,input.y+24.,false,false,measure));assert_eq!(value.caret(),7);
         assert!(pointer_caret_wrapped(&mut value,input,visible,24.,18.,input.x+24.,input.y+5.,true,false,measure));assert_eq!(value.selected_text(),Some("cdefg"));
+        assert!(pointer_caret_wrapped(&mut value,input,visible,24.,18.,input.x+60.,input.y+5.,false,false,measure));assert!(value.caret_upstream());
+        let plan=wrapped_plan_affine(value.text(),value.caret(),(value.caret(),value.caret()),value.caret_upstream(),input,visible,24.,18.,measure).unwrap().unwrap();assert_eq!(plan.caret.unwrap().y,input.y+4.);
         value.preedit("я",0,0);assert!(!pointer_caret_wrapped(&mut value,input,visible,24.,18.,input.x,input.y,false,false,measure));
     }
     #[test] fn field_selection_scroll_and_search_caret_are_independent(){

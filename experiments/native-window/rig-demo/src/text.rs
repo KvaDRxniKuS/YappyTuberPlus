@@ -5,17 +5,20 @@ use unicode_segmentation::UnicodeSegmentation;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Composition {pub text:String,pub start:i32,pub length:i32}
 #[derive(Debug,Clone)]
-struct Snapshot {text:String,caret:usize,anchor:usize}
+struct Snapshot {text:String,caret:usize,anchor:usize,upstream:bool,upstream_width:Option<f32>}
 #[derive(Debug, Clone, Default)]
 pub struct TextField {
     text:String, caret:usize, anchor:usize, composition:Option<Composition>, focused:bool,
-    undo:Vec<Snapshot>,redo:Vec<Snapshot>,
+    undo:Vec<Snapshot>,redo:Vec<Snapshot>,upstream:bool,upstream_width:Option<f32>,preferred_x:Option<(f32,f32)>,
 }
 impl TextField {
-    pub fn new(text:&str)->Self {let text=text.replace(['\r','\n','\0'],"");let end=text.len();Self{text,caret:end,anchor:end,composition:None,focused:false,undo:Vec::new(),redo:Vec::new()}}
+    pub fn new(text:&str)->Self {let text=text.replace(['\r','\n','\0'],"");let end=text.len();Self{text,caret:end,anchor:end,composition:None,focused:false,undo:Vec::new(),redo:Vec::new(),upstream:false,upstream_width:None,preferred_x:None}}
     pub fn text(&self)->&str {&self.text}
     pub fn composition(&self)->Option<&Composition> {self.composition.as_ref()}
     pub fn caret(&self)->usize {self.caret}
+    pub fn caret_upstream(&self)->bool {self.composition.is_none()&&self.upstream}
+    /// Affinity belongs to the geometry at the width where it was set.
+    pub fn caret_upstream_for(&self,width:f32)->bool {self.caret_upstream()&&self.upstream_width==Some(width)}
     /// Selected committed text only; composition belongs to the platform IME.
     pub fn selected_text(&self)->Option<&str>{if !self.focused||self.composition.is_some(){return None;}let (a,b)=self.selection();(a!=b).then(||&self.text[a..b])}
     pub fn focused(&self)->bool {self.focused}
@@ -34,10 +37,10 @@ impl TextField {
     pub fn display(&self)->String {self.display_parts().0}
     pub fn focus(&mut self) {self.focused=true;}
     /// Cancel only the uncommitted IME preview, not the user's committed text.
-    pub fn blur(&mut self) {self.focused=false;self.composition=None;}
+    pub fn blur(&mut self) {self.focused=false;self.composition=None;self.upstream=false;self.upstream_width=None;self.preferred_x=None;}
     pub fn preedit(&mut self,text:&str,start:i32,length:i32) {
         if !self.focused{return;}
-        self.composition=if text.is_empty(){None}else{Some(Composition{text:text.to_owned(),start,length})};
+        self.upstream=false;self.upstream_width=None;self.preferred_x=None;self.composition=if text.is_empty(){None}else{Some(Composition{text:text.to_owned(),start,length})};
     }
     fn selection(&self)->(usize,usize) {(self.anchor.min(self.caret),self.anchor.max(self.caret))}
     fn normalize(&mut self) {
@@ -45,25 +48,25 @@ impl TextField {
         self.caret=self.text.grapheme_indices(true).map(|(i,_)|i).chain(std::iter::once(self.text.len())).find(|&i|i>=pos).unwrap_or(self.text.len());
         self.anchor=self.caret;
     }
-    fn snapshot(&self)->Snapshot{Snapshot{text:self.text.clone(),caret:self.caret,anchor:self.anchor}}
+    fn snapshot(&self)->Snapshot{Snapshot{text:self.text.clone(),caret:self.caret,anchor:self.anchor,upstream:self.upstream,upstream_width:self.upstream_width}}
     fn trim_history(history:&mut Vec<Snapshot>){
         let mut bytes=history.iter().fold(0usize,|n,s|n.saturating_add(s.text.len()));
         while history.len()>1 && (history.len()>100||bytes>4*1024*1024){bytes=bytes.saturating_sub(history.remove(0).text.len());}
     }
     fn replace_selection(&mut self,value:&str) {
-        let (a,b)=self.selection();if &self.text[a..b]==value {self.caret=a+value.len();self.normalize();return;}
-        let previous=self.snapshot();self.text.replace_range(a..b,value);self.caret=a+value.len();self.normalize();
+        let previous=self.snapshot();self.upstream=false;self.upstream_width=None;self.preferred_x=None;let (a,b)=self.selection();if &self.text[a..b]==value {self.caret=a+value.len();self.normalize();return;}
+        self.text.replace_range(a..b,value);self.caret=a+value.len();self.normalize();
         self.undo.push(previous);Self::trim_history(&mut self.undo);self.redo.clear();
     }
     /// Local text history only; does not affect the project history. IME owns
     /// preedit until it commits or cancels, so shortcuts cannot alter it.
     pub fn undo(&mut self)->bool{
         if !self.focused||self.composition.is_some(){return false;}let Some(previous)=self.undo.pop() else{return false};
-        let current=self.snapshot();self.text=previous.text;self.caret=previous.caret;self.anchor=previous.anchor;self.redo.push(current);Self::trim_history(&mut self.redo);true
+        let current=self.snapshot();self.text=previous.text;self.caret=previous.caret;self.anchor=previous.anchor;self.upstream=previous.upstream;self.upstream_width=previous.upstream_width;self.preferred_x=None;self.redo.push(current);Self::trim_history(&mut self.redo);true
     }
     pub fn redo(&mut self)->bool{
         if !self.focused||self.composition.is_some(){return false;}let Some(next)=self.redo.pop() else{return false};
-        let current=self.snapshot();self.text=next.text;self.caret=next.caret;self.anchor=next.anchor;self.undo.push(current);Self::trim_history(&mut self.undo);true
+        let current=self.snapshot();self.text=next.text;self.caret=next.caret;self.anchor=next.anchor;self.upstream=next.upstream;self.upstream_width=next.upstream_width;self.preferred_x=None;self.undo.push(current);Self::trim_history(&mut self.undo);true
     }
     pub fn commit(&mut self,value:&str) {
         if !self.focused{return;}
@@ -81,7 +84,7 @@ impl TextField {
         let mut index=lo;
         if index>0 {let prev=measure(&self.text[..boundaries[index-1]]);let next=measure(&self.text[..boundaries[index]]);
             if !prev.is_finite()||!next.is_finite(){return false;}if x-prev<=next-x{index-=1;}}
-        self.caret=boundaries[index];if !extend {self.anchor=self.caret;}true
+        self.caret=boundaries[index];self.upstream=false;self.upstream_width=None;self.preferred_x=None;if !extend {self.anchor=self.caret;}true
     }
     /// Map a visual wrapped line/column to a committed grapheme boundary.
     /// The layout is rebuilt from the current value so edits cannot leave a
@@ -89,34 +92,35 @@ impl TextField {
     pub fn move_to_wrapped(&mut self,line:usize,x:f32,extend:bool,width:f32,measure:impl FnMut(&str)->f32)->bool {
         if !self.focused||self.composition.is_some(){return false;}
         let Ok(layout)=crate::wrapped_text::WrappedText::new(&self.text,width,measure) else{return false;};
-        let Some(offset)=layout.hit(line,x) else{return false;};self.caret=offset;if !extend{self.anchor=offset;}true
+        let Some(offset)=layout.hit(line,x) else{return false;};self.caret=offset;self.upstream=layout.upstream_at(line,offset);self.upstream_width=self.upstream.then_some(width);self.preferred_x=None;if !extend{self.anchor=offset;}true
     }
-    /// Move one visual line while retaining the current measured x position.
-    /// This helper does not yet retain a preferred column across repeated moves.
+    /// Move one visual line, preserving the preferred measured column across
+    /// shorter lines until another edit, pointer move, or width change.
     pub fn move_wrapped_vertical(&mut self,down:bool,extend:bool,width:f32,measure:impl FnMut(&str)->f32)->bool {
         if !self.focused||self.composition.is_some(){return false;}
         let Ok(layout)=crate::wrapped_text::WrappedText::new(&self.text,width,measure) else{return false;};
-        let Some((line,x))=layout.caret(self.caret) else{return false;};
+        let Some((line,x))=layout.caret_affine(self.caret,self.caret_upstream_for(width)) else{return false;};
+        let x=self.preferred_x.filter(|&(w,_)|w==width).map(|(_,x)|x).unwrap_or(x);
         let target=if down {line.checked_add(1)}else{line.checked_sub(1)};
-        let Some(offset)=target.and_then(|i|layout.hit(i,x)) else{return false;};
-        self.caret=offset;if !extend{self.anchor=offset;}true
+        let Some((target,offset))=target.and_then(|i|layout.hit(i,x).map(|offset|(i,offset))) else{return false;};
+        self.caret=offset;self.upstream=layout.upstream_at(target,offset);self.upstream_width=self.upstream.then_some(width);self.preferred_x=Some((width,x));if !extend{self.anchor=offset;}true
     }
     pub fn left(&mut self,select:bool) {
         if !self.focused || self.composition.is_some(){return;}
-        let (a,b)=self.selection();
+        self.upstream=false;self.upstream_width=None;self.preferred_x=None;let (a,b)=self.selection();
         self.caret=if !select && a!=b {a} else {self.text.grapheme_indices(true).map(|(i,_)|i).take_while(|&i|i<self.caret).last().unwrap_or(0)};
         if !select {self.anchor=self.caret;}
     }
     pub fn right(&mut self,select:bool) {
         if !self.focused || self.composition.is_some(){return;}
-        let (a,b)=self.selection();
+        self.upstream=false;self.upstream_width=None;self.preferred_x=None;let (a,b)=self.selection();
         self.caret=if !select && a!=b {b} else {self.text.grapheme_indices(true).map(|(i,_)|i).chain(std::iter::once(self.text.len())).find(|&i|i>self.caret).unwrap_or(self.text.len())};
         if !select {self.anchor=self.caret;}
     }
     /// Standard single-line navigation/selection; never acts on IME preedit.
-    pub fn home(&mut self,select:bool){if !self.focused||self.composition.is_some(){return;}self.caret=0;if !select{self.anchor=self.caret;}}
-    pub fn end(&mut self,select:bool){if !self.focused||self.composition.is_some(){return;}self.caret=self.text.len();if !select{self.anchor=self.caret;}}
-    pub fn select_all(&mut self){if !self.focused||self.composition.is_some(){return;}self.anchor=0;self.caret=self.text.len();}
+    pub fn home(&mut self,select:bool){if !self.focused||self.composition.is_some(){return;}self.upstream=false;self.upstream_width=None;self.preferred_x=None;self.caret=0;if !select{self.anchor=self.caret;}}
+    pub fn end(&mut self,select:bool){if !self.focused||self.composition.is_some(){return;}self.upstream=false;self.upstream_width=None;self.preferred_x=None;self.caret=self.text.len();if !select{self.anchor=self.caret;}}
+    pub fn select_all(&mut self){if !self.focused||self.composition.is_some(){return;}self.upstream=false;self.upstream_width=None;self.preferred_x=None;self.anchor=0;self.caret=self.text.len();}
     pub fn backspace(&mut self) {
         if !self.focused || self.composition.is_some(){return;}
         let (a,b)=self.selection();if a==b {self.left(true);}
@@ -140,6 +144,16 @@ mod tests {
         assert!(!t.move_wrapped_vertical(true,false,2.,measure));
         t.preedit("語",0,0);let old=t.caret();assert!(!t.move_to_wrapped(0,0.,false,2.,measure));assert!(!t.move_wrapped_vertical(false,false,2.,measure));assert_eq!(t.caret(),old);
         t.preedit("",0,0);assert!(!t.move_to_wrapped(5,0.,false,2.,measure));assert_eq!(t.caret(),old);
+    }
+    #[test] fn wrapped_navigation_retains_column_and_soft_boundary_affinity(){
+        let measure=|s:&str|s.chars().map(|c|if c=='W'{4.}else{1.}).sum::<f32>();let mut t=TextField::new("aaaaWWaaaa");t.focus();
+        assert!(t.move_to_wrapped(0,3.,false,4.,measure));assert_eq!(t.caret(),3);
+        assert!(t.move_wrapped_vertical(true,false,4.,measure));assert_eq!(t.caret(),5);assert!(t.caret_upstream());
+        assert!(t.move_wrapped_vertical(true,false,4.,measure));assert_eq!(t.caret(),6);assert!(t.caret_upstream());
+        assert!(t.move_wrapped_vertical(true,false,4.,measure));assert_eq!(t.caret(),9);assert!(!t.caret_upstream());
+        assert!(t.move_wrapped_vertical(false,false,4.,measure));assert_eq!(t.caret(),6);assert!(t.caret_upstream());
+        t.left(false);assert!(!t.caret_upstream());assert_eq!(t.caret(),5);
+        assert!(t.move_to_wrapped(0,4.,false,4.,measure));assert_eq!(t.caret(),4);assert!(t.caret_upstream_for(4.));assert!(!t.caret_upstream_for(3.));t.commit("x");assert!(!t.caret_upstream());assert!(t.undo());assert!(t.caret_upstream());
     }
     #[test] fn local_history_preserves_unicode_selection_and_rejects_ime(){
         let mut t=TextField::new("ёж🙂");t.focus();t.left(true);t.commit("A");assert_eq!(t.text(),"ёжA");

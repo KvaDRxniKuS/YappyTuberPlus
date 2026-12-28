@@ -51,12 +51,19 @@ impl WrappedText {
     }
     /// A soft-wrap boundary belongs to the following visual line; an explicit
     /// newline is owned by the preceding line until its next byte boundary.
-    pub fn caret(&self,offset:usize)->Option<(usize,f32)>{
+    pub fn caret(&self,offset:usize)->Option<(usize,f32)>{self.caret_affine(offset,false)}
+    /// Soft wraps have two visual positions for the same byte offset. Preserve
+    /// the chosen side for pointer and vertical navigation without inserting a
+    /// character or changing the underlying text.
+    pub fn caret_affine(&self,offset:usize,upstream:bool)->Option<(usize,f32)>{
         if offset>self.len{return None;}
         for (i,line) in self.lines.iter().enumerate(){
-            if offset==line.end && line.next==line.end && i+1<self.lines.len(){continue;}
+            if offset==line.end && line.next==line.end && i+1<self.lines.len()&&!upstream{continue;}
             if let Some(&(_,x))=line.stops.iter().find(|&&(at,_)|at==offset){return Some((i,x));}
         }None
+    }
+    pub fn upstream_at(&self,line:usize,offset:usize)->bool{
+        self.lines.get(line).is_some_and(|row|line+1<self.lines.len()&&row.end==offset&&row.next==offset)
     }
     /// Snap a UTF-8 offset to a display grapheme boundary without changing
     /// the underlying text. Useful for an IME cursor inside a composed cluster.
@@ -93,6 +100,10 @@ impl WrappedText {
     let s="ёж👩‍👩‍👧‍👦e\u{301}Z";let w=WrappedText::new(s,2.,count).unwrap();
     assert_eq!(w.lines.iter().map(|l|&s[l.start..l.end]).collect::<Vec<_>>(),vec!["ёж","👩‍👩‍👧‍👦e\u{301}","Z"]);
     assert_eq!(w.caret("ёж".len()),Some((1,0.)));assert_eq!(w.hit(1,0.7),Some("ёж👩‍👩‍👧‍👦".len()));assert_eq!(w.caret(1),None);
+ }
+ #[test] fn soft_boundary_has_two_visual_caret_positions_but_no_extra_byte(){
+    let w=WrappedText::new("abcd",2.,count).unwrap();assert_eq!(w.caret(2),Some((1,0.)));assert_eq!(w.caret_affine(2,true),Some((0,2.)));assert!(w.upstream_at(0,2));assert!(!w.upstream_at(1,2));
+    let hard=WrappedText::new("ab\ncd",2.,count).unwrap();assert!(!hard.upstream_at(0,2));assert_eq!(hard.caret_affine(2,false),Some((0,2.)));
  }
  #[test] fn preserves_explicit_newlines_empty_lines_and_crlf(){
     let s="a\r\n\nб\n";let w=WrappedText::new(s,10.,count).unwrap();
