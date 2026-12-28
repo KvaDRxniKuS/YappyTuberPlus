@@ -30,10 +30,15 @@ fn alpha(image:&Image,u:f64,v:f64)->Result<f64,String> {
 pub fn hit<'a>(draws:&[Draw],images:&'a [Rc<Image>],order:&[u32],points:&[Point],x:f64,y:f64,current_mask:impl Fn(u32)->Option<&'a Image>)->Result<Option<usize>,String>{
     if !x.is_finite() || !y.is_finite(){return Err("invalid pick position".into());}
     if order.len()!=draws.len(){return Err("invalid pick order".into());}
+    // Match the GPU's full-permutation contract. A repeated draw index can
+    // otherwise hide an omitted object during selection even though that order
+    // is rejected by the renderer. Validate before inspecting any triangles.
+    let mut seen=vec![false;draws.len()];
     for &i in order {
         let d=draws.get(i as usize).ok_or("invalid pick draw")?;
+        let slot=&mut seen[i as usize];if *slot{return Err("duplicate pick draw".into());}*slot=true;
         let end=(d.first as usize).checked_add(d.count as usize).ok_or("invalid pick range")?;
-        if d.count%3!=0 || end>points.len() || images.get(d.image as usize).is_none() || images.get(d.mask as usize).is_none(){return Err("invalid pick range or image".into());}
+        if d.first%3!=0 || d.count%3!=0 || end>points.len() || images.get(d.image as usize).is_none() || images.get(d.mask as usize).is_none(){return Err("invalid pick range or image".into());}
     }
     for &i in order.iter().rev() {
         let d=&draws[i as usize];let begin=d.first as usize;let end=begin+d.count as usize;
@@ -91,6 +96,9 @@ pub fn hit<'a>(draws:&[Draw],images:&'a [Rc<Image>],order:&[u32],points:&[Point]
     for p in &mut pts[3..]{p.color[2]=2.;} // zero mask strength
     assert_eq!(pick(&pts,None),Some(1));
     for p in &mut pts[3..]{p.uv[0]=-2.;}assert_eq!(pick(&pts,None),Some(0));
+ }
+ #[test] fn invalid_draw_permutations_and_unaligned_ranges_fail_closed(){
+    let draws=[Draw{first:0,count:3,image:0,mask:0},Draw{first:3,count:3,image:0,mask:0}];let pts=vec![point(0.,0.,1.),point(10.,0.,1.),point(0.,10.,1.),point(0.,0.,1.),point(10.,0.,1.),point(0.,10.,1.)];let imgs=[image(&[255])];assert!(hit(&draws,&imgs,&[0,0],&pts,1.,1.,|_|None).is_err());assert!(hit(&draws,&imgs,&[1,1],&pts,1.,1.,|_|None).is_err());assert!(hit(&draws,&imgs,&[0],&pts,1.,1.,|_|None).is_err());assert_eq!(hit(&draws,&imgs,&[1,0],&pts,1.,1.,|_|None).unwrap(),Some(0));let unaligned=[Draw{first:1,count:3,image:0,mask:0}];assert!(hit(&unaligned,&imgs,&[0],&pts,1.,1.,|_|None).is_err());
  }
  #[test] fn rejects_invalid_and_ignores_degenerate_triangles(){
     let mut draws=[Draw{first:0,count:3,image:0,mask:0}];let pts=vec![point(0.,0.,1.),point(1.,0.,1.),point(2.,0.,1.)];let imgs=[image(&[255])];
