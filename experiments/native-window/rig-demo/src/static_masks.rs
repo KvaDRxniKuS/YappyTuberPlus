@@ -64,13 +64,14 @@ pub fn rasterize_shape(shape:&Value,canvas:[f32;2])->Result<Image,String>{
 /// A per-window raster crop. The origin is in scene units; dimensions and
 /// scales are in physical screen pixels. Regions may extend outside the scene,
 /// which is essential when blur reaches the viewport from outside its edge.
-#[derive(Clone,Copy,Debug)]
+#[derive(Clone,Copy,Debug,PartialEq)]
 pub struct MaskRegion {origin:[f64;2],scale:[f64;2],size:[f32;2]}
 impl MaskRegion {
     pub fn new(origin:[f64;2],scale:[f64;2],size:[u32;2])->Result<Self,String>{
         if origin.iter().any(|n|!n.is_finite()) || scale.iter().any(|n|!n.is_finite()||*n<=0.){return Err("mask region: invalid projection".into());}
         let size=[size[0] as f32,size[1] as f32];canvas_size(size)?;Ok(Self{origin,scale,size})
     }
+    pub fn pixel_bytes(&self)->usize {(self.size[0] as usize)*(self.size[1] as usize)*4}
     /// The texture is addressed by normalized crop coordinates, not by the
     /// shared scene canvas. Values outside 0..1 are intentionally retained so
     /// a shader can treat them as transparent instead of clamping to an edge.

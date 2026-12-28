@@ -49,6 +49,20 @@ impl AnimatedMasks {
         Ok(())
     }
 }
+/// Compute the screen-space crop for one evaluated drawable. This mirrors the
+/// WebView content-box padding rule, but uses the evaluated triangle bounds;
+/// the caller supplies a physical-pixel clip and camera projection. It is a
+/// preparation primitive, not GPU or selection integration.
+pub fn window_mask_region(points:&[crate::fixture_preview::Point],draw:&crate::static_project::Draw,scale:[f64;2],offset:[f64;2],clip:[f64;4],object_matrix:[f64;6],feather:f64)->Result<Option<static_masks::MaskRegion>,String>{
+    if draw.mask==0||draw.count==0||draw.count%3!=0||scale.iter().any(|n|!n.is_finite()||*n<=0.)||offset.iter().chain(&clip).chain(&object_matrix).any(|n|!n.is_finite())||!feather.is_finite()||feather<0.||clip[2]<=0.||clip[3]<=0.{return Err("window mask: invalid crop parameters".into());}
+    let start=draw.first as usize;let end=start.checked_add(draw.count as usize).filter(|n|*n<=points.len()).ok_or("window mask: invalid range")?;
+    let mut min=[f64::INFINITY;2];let mut max=[f64::NEG_INFINITY;2];for p in &points[start..end]{let xy=[p.x as f64*scale[0]+offset[0],p.y as f64*scale[1]+offset[1]];if xy.iter().any(|n|!n.is_finite()){return Err("window mask: invalid position".into());}for j in 0..2{min[j]=min[j].min(xy[j]);max[j]=max[j].max(xy[j]);}}
+    let object_scale=(object_matrix[0]*scale[0]).hypot(object_matrix[1]*scale[1]).max((object_matrix[2]*scale[0]).hypot(object_matrix[3]*scale[1])).max(0.0001);
+    let pad=((feather*3.+2.)*object_scale).ceil()+2.;if !pad.is_finite(){return Err("window mask: invalid padding".into());}
+    let left=(min[0]-pad).floor().max(clip[0]);let top=(min[1]-pad).floor().max(clip[1]);let right=(max[0]+pad).ceil().min(clip[0]+clip[2]);let bottom=(max[1]+pad).ceil().min(clip[1]+clip[3]);
+    if ![left,top,right,bottom].iter().all(|n|n.is_finite()){return Err("window mask: invalid bounds".into());}let width=right-left;let height=bottom-top;if width<1.||height<1.{return Ok(None);}if width>8192.||height>8192.||width.fract()!=0.||height.fract()!=0.{return Err("window mask: invalid crop size".into());}
+    let region=static_masks::MaskRegion::new([(left-offset[0])/scale[0],(top-offset[1])/scale[1]],scale,[width as u32,height as u32])?;Ok(Some(region))
+}
 /// Stage mask UVs for one window's screen-space crop. The shared animation
 /// frame remains untouched; callers must publish these vertices together with
 /// the corresponding per-window texture. No GPU publication occurs here.
@@ -61,6 +75,10 @@ pub fn window_mask_coordinates(points:&[crate::fixture_preview::Point],draw:&cra
 }
 #[cfg(test)] mod tests {
     use super::*;
+    #[test] fn per_window_crop_pads_clips_and_tracks_zoom(){
+        use crate::{fixture_preview::Point,static_project::Draw};let point=|x,y|Point{x,y,color:[0.,0.,3.,1.],uv:[0.,0.]};let pts=vec![point(10.,10.),point(30.,10.),point(10.,20.)];let draw=Draw{first:0,count:3,image:0,mask:1};let identity=[1.,0.,0.,1.,0.,0.];let region=window_mask_region(&pts,&draw,[1.,1.],[0.,0.],[0.,0.,80.,40.],identity,0.).unwrap().unwrap();assert_eq!(region.pixel_bytes(),28*18*4);let uv=region.scene_uv([10.,10.]).unwrap();assert!((uv[0]-4./28.).abs()<1e-6);assert!((uv[1]-4./18.).abs()<1e-6);
+        let clipped=window_mask_region(&pts,&draw,[1.,1.],[0.,0.],[10.,10.,10.,10.],identity,3.).unwrap().unwrap();assert_eq!(clipped.pixel_bytes(),10*10*4);assert_eq!(clipped.scene_uv([10.,10.]).unwrap(),[0.,0.]);let zoomed=window_mask_region(&pts,&draw,[2.,2.],[0.,0.],[0.,0.,160.,80.],identity,3.).unwrap().unwrap();assert!(zoomed.pixel_bytes()>region.pixel_bytes());assert!(window_mask_region(&pts,&draw,[1.,1.],[0.,0.],[100.,100.,10.,10.],identity,0.).unwrap().is_none());assert!(window_mask_region(&pts,&draw,[0.,1.],[0.,0.],[0.,0.,80.,40.],identity,0.).is_err());
+    }
     #[test] fn per_window_uv_staging_does_not_change_shared_frame(){
         use crate::{fixture_preview::Point,static_project::Draw};let point=|x,y|Point{x,y,color:[0.,0.,3.,1.],uv:[0.,0.]};let points=vec![point(0.,0.),point(10.,0.),point(0.,10.),point(30.,30.),point(40.,30.),point(30.,40.)];let draw=Draw{first:0,count:3,image:0,mask:1};let a=static_masks::MaskRegion::new([-10.,-10.],[1.,1.],[40,40]).unwrap();let b=static_masks::MaskRegion::new([0.,0.],[2.,2.],[40,40]).unwrap();let left=window_mask_coordinates(&points,&draw,a).unwrap();let right=window_mask_coordinates(&points,&draw,b).unwrap();assert_eq!(&left[0].color[..2],&[0.25,0.25]);assert_eq!(&right[0].color[..2],&[0.,0.]);assert_eq!(&points[0].color[..2],&[0.,0.]);assert_eq!(&left[3].color[..2],&[0.,0.]);assert!(window_mask_coordinates(&points,&Draw{first:5,count:3,..draw},a).is_err());assert!(window_mask_coordinates(&points,&Draw{mask:0,..draw},a).is_err());
     }

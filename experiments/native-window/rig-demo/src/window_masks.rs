@@ -1,0 +1,75 @@
+//! Transactional per-window CPU preparation of feathered mask textures.
+//! This stage is not yet connected to the GPU preview. Each crop must include
+//! the renderer's required padding. Device publication, vertex staging,
+//! picking, scene/window lifetime and WebView visual parity remain separate.
+use crate::{frame_transform::Transform,mask_blur,project_images::Image,static_masks::{self,MaskRegion}};
+use rig_core::Frame;
+use serde_json::Value;
+use std::rc::Rc;
+const MAX_UPDATES:usize=128*1024*1024;
+
+pub enum WindowMaskGeometry {Shape(Value),Points(Value),File(Value,Rc<Image>)}
+pub struct WindowMaskSource {pub index:u32,pub object_id:String,pub geometry:WindowMaskGeometry,pub feather:f64}
+#[derive(Clone,Copy,PartialEq)] struct Key {matrix:[f64;6],region:MaskRegion}
+struct Entry {source:WindowMaskSource,key:Option<Key>,image:Option<Rc<Image>>}
+pub struct WindowMasks {entries:Vec<Entry>,revision:u64,token:Rc<()>}
+pub struct WindowMaskBatch {revision:u64,token:Rc<()>,updates:Vec<WindowMaskUpdate>}
+pub struct WindowMaskUpdate {pub index:u32,pub region:MaskRegion,pub image:Rc<Image>,before:Option<Key>,after:Key}
+impl WindowMaskBatch {pub fn updates(&self)->&[WindowMaskUpdate]{&self.updates}}
+impl WindowMasks {
+ pub fn new(mut sources:Vec<WindowMaskSource>)->Result<Self,String>{
+    if sources.len()>4096{return Err("window masks: too many sources".into());}
+    sources.sort_by_key(|s|s.index);
+    if sources.windows(2).any(|w|w[0].index==w[1].index)||sources.iter().any(|s|s.index==0||s.object_id.is_empty()||!s.feather.is_finite()||!(0.0..=32.0).contains(&s.feather)){return Err("window masks: invalid source".into());}
+    Ok(Self{entries:sources.into_iter().map(|source|Entry{source,key:None,image:None}).collect(),revision:0,token:Rc::new(())})
+ }
+ pub fn image(&self,index:u32)->Option<(&Image,MaskRegion)>{let i=self.entries.binary_search_by_key(&index,|e|e.source.index).ok()?;let entry=&self.entries[i];Some((entry.image.as_deref()?,entry.key?.region))}
+ /// `regions` must list every source once, sorted by texture index. Frame,
+ /// crop and source remain untouched if any rasterization or budget check fails.
+ pub fn prepare(&self,frame:&Frame,regions:&[(u32,MaskRegion)])->Result<WindowMaskBatch,String>{
+    if regions.len()!=self.entries.len(){return Err("window masks: region count mismatch".into());}
+    // Bound the whole retained cache, not just this batch of changed images.
+    let mut total=0usize;for (entry,(index,region)) in self.entries.iter().zip(regions){if entry.source.index!=*index{return Err("window masks: region order mismatch".into());}total=total.checked_add(region.pixel_bytes()).filter(|n|*n<=MAX_UPDATES).ok_or("window masks: cache budget exceeded")?;}
+    let mut bytes=0usize;let mut updates=Vec::new();
+    for (entry,(index,region)) in self.entries.iter().zip(regions){
+        if entry.source.index!=*index{return Err("window masks: region order mismatch".into());}
+        let values=frame.objects.get(&entry.source.object_id).ok_or("window masks: missing frame object")?;
+        let object=match &entry.source.geometry {WindowMaskGeometry::Shape(v)|WindowMaskGeometry::Points(v)|WindowMaskGeometry::File(v,_)=>v};
+        let matrix=Transform::from_frame(object,values)?.matrix();let key=Key{matrix,region:*region};if entry.key==Some(key){continue;}
+        let raw=match &entry.source.geometry {WindowMaskGeometry::Shape(v)=>static_masks::rasterize_shape_region(v,*region,values)?,WindowMaskGeometry::Points(v)=>static_masks::rasterize_points_region(v,*region,values)?,WindowMaskGeometry::File(v,image)=>static_masks::rasterize_file_region(v,image,*region,values)?};
+        let image=Rc::new(mask_blur::gaussian_alpha(&raw,entry.source.feather)?);
+        bytes=bytes.checked_add(image.rgba.len()).filter(|n|*n<=MAX_UPDATES).ok_or("window masks: update budget exceeded")?;
+        updates.push(WindowMaskUpdate{index:*index,region:*region,image,before:entry.key,after:key});
+    }
+    Ok(WindowMaskBatch{revision:self.revision,token:self.token.clone(),updates})
+ }
+ /// Commit only after all external uploads succeed. Batches cannot be applied
+ /// to another window, an older state, or an already committed state.
+ pub fn commit(&mut self,batch:WindowMaskBatch)->Result<(),String>{
+    if !Rc::ptr_eq(&self.token,&batch.token)||self.revision!=batch.revision{return Err("window masks: stale batch".into());}
+    let next=self.revision.checked_add(1).ok_or("window masks: revision exhausted")?;
+    for update in &batch.updates {let i=self.entries.binary_search_by_key(&update.index,|e|e.source.index).map_err(|_|"window masks: source missing")?;if self.entries[i].key!=update.before{return Err("window masks: stale update".into());}}
+    for update in batch.updates {let i=self.entries.binary_search_by_key(&update.index,|e|e.source.index).map_err(|_|"window masks: source missing")?;let e=&mut self.entries[i];e.key=Some(update.after);e.image=Some(update.image);}
+    self.revision=next;Ok(())
+ }
+}
+#[cfg(test)] mod tests {
+ use super::*;
+ fn object()->Value{serde_json::json!({"id":"mask","width":40,"height":32,"pivot":{"x":0,"y":0},"base":{"x":10,"y":4,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1},"mask":{"points":[{"x":0,"y":0},{"x":20,"y":0},{"x":20,"y":32},{"x":0,"y":32}]}})}
+ fn source()->WindowMaskSource{WindowMaskSource{index:3,object_id:"mask".into(),geometry:WindowMaskGeometry::Points(object()),feather:3.}}
+ fn frame(x:f64)->Frame{let mut f=Frame::default();f.objects.insert("mask".into(),std::collections::BTreeMap::from([("x".into(),x)]));f}
+ #[test] fn distinct_windows_prepare_independent_screen_pixel_blur(){
+    let mut a=WindowMasks::new(vec![source()]).unwrap();let mut b=WindowMasks::new(vec![source()]).unwrap();let r1=MaskRegion::new([0.,0.],[1.,1.],[80,48]).unwrap();let r2=MaskRegion::new([0.,0.],[2.,2.],[160,96]).unwrap();let p1=a.prepare(&frame(0.),&[(3,r1)]).unwrap();let p2=b.prepare(&frame(0.),&[(3,r2)]).unwrap();
+    let samples=|image:&Image,zoom:u32|[-8i32,-4,-1,0,3,7].map(|dx|{let x=(30*zoom) as i32+dx;image.rgba[(((20*zoom)*image.width+x as u32)*4+3) as usize]});let left=samples(&p1.updates()[0].image,1);let right=samples(&p2.updates()[0].image,2);assert_eq!(left,right);for(a,b)in left.into_iter().zip([254i16,220,143,112,35,1]){assert!((a as i16-b).abs()<=7);}
+    assert!(a.commit(b.prepare(&frame(0.),&[(3,r2)]).unwrap()).is_err());a.commit(p1).unwrap();b.commit(p2).unwrap();assert!(a.prepare(&frame(0.),&[(3,r1)]).unwrap().updates().is_empty());assert!(b.prepare(&frame(2.),&[(3,r2)]).unwrap().updates().len()==1);
+ }
+ #[test] fn shape_and_file_sources_prepare_matching_screen_masks(){
+    let mut shape=object();shape["shape"]=serde_json::json!({"items":[{"kind":"rect","x":0,"y":0,"width":20,"height":32}]});let mut rgba=vec![0;40*32*4];for y in 0..32{for x in 0..20{rgba[(y*40+x)*4..(y*40+x)*4+4].fill(255);}}let file=Rc::new(Image{width:40,height:32,rgba});let sources=vec![WindowMaskSource{index:1,object_id:"mask".into(),geometry:WindowMaskGeometry::Shape(shape),feather:3.},WindowMaskSource{index:2,object_id:"mask".into(),geometry:WindowMaskGeometry::File(object(),file),feather:3.}];let state=WindowMasks::new(sources).unwrap();let region=MaskRegion::new([0.,0.],[1.,1.],[80,48]).unwrap();let batch=state.prepare(&frame(0.),&[(1,region),(2,region)]).unwrap();let a=&batch.updates()[0].image;let b=&batch.updates()[1].image;for x in [22,26,29,30,33,37]{let i=(20*80+x)*4+3;assert!((a.rgba[i] as i16-b.rgba[i] as i16).abs()<=4);}
+ }
+ #[test] fn retained_cache_budget_is_checked_before_rasterization(){
+    let mut a=source();let mut b=source();let mut c=source();a.index=1;b.index=2;c.index=3;let state=WindowMasks::new(vec![a,b,c]).unwrap();let huge=MaskRegion::new([0.,0.],[1.,1.],[4096,4096]).unwrap();assert!(state.prepare(&frame(0.),&[(1,huge),(2,huge),(3,huge)]).is_err());assert!(state.image(1).is_none());let mut bad=source();bad.feather=33.;assert!(WindowMasks::new(vec![bad]).is_err());
+ }
+ #[test] fn failed_or_stale_batches_do_not_change_committed_images(){
+    let mut state=WindowMasks::new(vec![source()]).unwrap();let r=MaskRegion::new([0.,0.],[1.,1.],[80,48]).unwrap();let first=state.prepare(&frame(0.),&[(3,r)]).unwrap();let stale=state.prepare(&frame(1.),&[(3,r)]).unwrap();let expected=first.updates()[0].image.clone();state.commit(first).unwrap();assert!(state.commit(stale).is_err());assert!(std::ptr::eq(state.image(3).unwrap().0,expected.as_ref()));assert!(state.prepare(&Frame::default(),&[(3,r)]).is_err());assert!(state.prepare(&frame(0.),&[]).is_err());assert!(state.prepare(&frame(0.),&[(4,r)]).is_err());assert!(std::ptr::eq(state.image(3).unwrap().0,expected.as_ref()));
+ }
+}
