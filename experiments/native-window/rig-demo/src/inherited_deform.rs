@@ -49,6 +49,11 @@ pub fn apply_source(points:&[Vec2],mesh:&CompiledMesh,evaluated:&EvaluatedMesh<'
     fn source()->CompiledMesh {
         let input:MeshInput=serde_json::from_value(serde_json::json!({"vertices":[{"id":"v0","rest":{"x":0,"y":0},"uv":{"x":0,"y":0}},{"id":"v1","rest":{"x":10,"y":0},"uv":{"x":1,"y":0}},{"id":"v2","rest":{"x":0,"y":10},"uv":{"x":0,"y":1}}],"triangles":[["v0","v1","v2"]]})).unwrap();CompiledMesh::compile(&input).unwrap()
     }
+    #[test] fn affine_deformations_match_webview_reference(){
+        let mesh=source();let offsets=MeshOffsets::from([("v0".into(),Vec2{x:0.,y:0.}),("v1".into(),Vec2{x:2.,y:0.}),("v2".into(),Vec2{x:0.,y:3.})]);let empty=MeshOffsets::new();let evaluated=mesh.evaluate(&offsets,&empty);
+        let cases:serde_json::Value=serde_json::from_str(include_str!("../tests/fixtures/inherited_matrix_reference.json")).unwrap();assert_eq!(cases.as_array().unwrap().len(),36);
+        for c in cases.as_array().unwrap(){let a=c["matrix"].as_array().unwrap();let matrix=std::array::from_fn(|i|a[i].as_f64().unwrap());let p=Vec2{x:c["point"][0].as_f64().unwrap(),y:c["point"][1].as_f64().unwrap()};let out=apply_source(&[p],&mesh,&evaluated,matrix).unwrap();let expected=&c["expected"];assert!((out[0].x-expected[0].as_f64().unwrap()).abs()<1e-7,"{c}");assert!((out[0].y-expected[1].as_f64().unwrap()).abs()<1e-7,"{c}");}
+    }
     #[test] fn source_chains_follow_hierarchy_and_explicit_order(){
         let mut objects=vec![serde_json::json!({"id":"root","artMesh":{}}),serde_json::json!({"id":"mid","parentId":"root","artMesh":{}}),serde_json::json!({"id":"target","parentId":"mid","artMesh":{},"deformParent":true}),serde_json::json!({"id":"other","artMesh":{}})];
         assert_eq!(source_indices(&objects,2).unwrap(),vec![1,0]);objects[2]["deformSources"]=serde_json::json!(["root","mid","other","mid","missing","target"]);assert_eq!(source_indices(&objects,2).unwrap(),vec![1,0,3]);objects[2]["deformSources"]=serde_json::json!([]);assert!(source_indices(&objects,2).unwrap().is_empty());objects[2]["deformParent"]=false.into();assert!(source_indices(&objects,2).unwrap().is_empty());
