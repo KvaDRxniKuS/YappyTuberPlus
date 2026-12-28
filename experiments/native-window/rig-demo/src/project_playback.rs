@@ -4,7 +4,7 @@ use crate::{twitch_events::TwitchEvents,mouse_input::{MouseInputs,MouseSample,Sc
 use rig_core::InputValues;
 use std::rc::Rc;
 
-pub struct PreparedFrame {pub points:Vec<Point>,pub order:Vec<u32>,pub masks:Vec<MaskUpdate>,pub selection:Option<(String,[[f32;2];4])>,pub cost:crate::playback_diagnostics::FrameCost}
+pub struct PreparedFrame {pub points:Vec<Point>,pub order:Vec<u32>,pub masks:Vec<MaskUpdate>,pub selection:Option<(String,[[f32;2];4])>,pub cost:crate::playback_diagnostics::FrameCost,pending_mask_count:usize}
 /// A token covers only changes routed through this playback. The host must
 /// additionally guard external queues, project replacement, time and GPU/window
 /// membership. Holding the Rc prevents identity reuse while a token is alive.
@@ -68,7 +68,7 @@ impl<'a> GuardedGpuPayload<'a> {
         // identity and allow equal-index updates from a different project.
         let mut masks=self.guard.stage.masks.fork_initial()?;
         masks.commit(self.payload.mask_updates().to_vec())?;
-        let frame=PreparedFrame{points:self.payload.points().to_vec(),order:self.payload.order().to_vec(),masks:Vec::new(),selection:self.payload.selection().cloned(),cost:Default::default()};
+        let frame=PreparedFrame{points:self.payload.points().to_vec(),order:self.payload.order().to_vec(),masks:Vec::new(),selection:self.payload.selection().cloned(),cost:Default::default(),pending_mask_count:0};
         let cpu=PreparedCpu{scene,inspection,visibility,meshes,masks,order,motion:self.next_motion,adapters:self.next_adapters,frame,now:self.now};
         if !self.guard.matches(playback,revision){return Err("stale playback candidate".into());}
         Ok(PreparedCpuCandidate{guard:self.guard,gpu:self.payload,cpu})
@@ -249,10 +249,20 @@ impl ProjectPlayback {
         let ms=|a:std::time::Instant,b:std::time::Instant|b.duration_since(a).as_secs_f64()*1000.;
         let cost=crate::playback_diagnostics::FrameCost{inputs_ms:ms(started,input_done),rig_ms:ms(input_done,rig_done),geometry_ms:ms(rig_done,geometry_done),masks_ms:ms(geometry_done,masks_done),mask_updates:masks.len() as u64,mask_bytes:masks.iter().map(|m|m.image.rgba.len() as u64).sum()};
         self.motion=next_motion;self.blink=next_adapters.blink;self.vtube=next_adapters.vtube;self.twitch=next_adapters.twitch;self.last_time=Some(now);
-        Ok(PreparedFrame{points,order,masks,selection,cost})
+        let pending_mask_count=masks.len();Ok(PreparedFrame{points,order,masks,selection,cost,pending_mask_count})
     }
     /// Check CPU mask state before any GPU writes; not a GPU transaction.
     pub fn validate_masks(&self,masks:&[MaskUpdate])->Result<(),String>{self.masks.validate(masks)}
+    /// Include the expected count so dropping the entire batch cannot be
+    /// mistaken for a legitimately unchanged frame.
+    pub fn validate_frame_masks(&self,frame:&PreparedFrame)->Result<(),String>{
+        if frame.masks.len()!=frame.pending_mask_count{return Err("incomplete frame mask batch".into());}self.masks.validate(&frame.masks)
+    }
+    /// Call after successful GPU uploads. Other windows can then reuse the
+    /// committed texture while this frame has no pending mask writes.
+    pub fn commit_frame_masks(&mut self,frame:&mut PreparedFrame)->Result<(),String>{
+        self.validate_frame_masks(frame)?;self.invalidate_speculation();let updates=std::mem::take(&mut frame.masks);self.masks.commit(updates)?;frame.pending_mask_count=0;Ok(())
+    }
     pub fn commit_masks(&mut self,masks:Vec<MaskUpdate>)->Result<(),String>{self.invalidate_speculation();self.masks.commit(masks)}
 }
 #[cfg(test)] mod tests {

@@ -932,13 +932,13 @@ impl View {
                         let order_count=u32::try_from(animation.frame.order.len()).map_err(|_|"too many animated draws")?;
                         // Detect stale or incomplete CPU masks before writing
                         // any part of this frame to the shared GPU resources.
-                        animation.playback.validate_masks(&animation.frame.masks)?;
+                        animation.playback.validate_frame_masks(&animation.frame)?;
                         if unsafe{host_gpu_project_order(animation.frame.order.as_ptr(),order_count,animation.revision)}==0{return Err("project draw order upload failed".into());}
                         if unsafe{host_gpu_project_frame(animation.frame.points.as_ptr().cast(),count,animation.revision,transform.as_ptr())}==0{return Err("project frame upload failed".into());}
                         let masks:Vec<_>=animation.frame.masks.iter().map(|u|ProjectMaskInput{index:u.index,rgba:u.image.rgba.as_ptr(),width:u.image.width,height:u.image.height}).collect();
                         let mask_count=u32::try_from(masks.len()).map_err(|_|"too many mask updates")?;
                         if unsafe{host_gpu_project_masks(masks.as_ptr(),mask_count,animation.revision)}==0{return Err("project mask upload failed".into());}
-                        let updates=std::mem::take(&mut animation.frame.masks);animation.playback.commit_masks(updates)?;
+                        animation.playback.commit_frame_masks(&mut animation.frame)?;
                         Ok(true)
                     })?
                 } else {false};
@@ -1858,7 +1858,7 @@ fn main()->Result<(),String> {
         let path=std::path::Path::new(&args[1]);let inspection=native_window_rig_demo::project_inspect::inspect_file(path).map_err(|e|format!("project inspection: {e:?}"))?;
         let scene=std::rc::Rc::new(native_window_rig_demo::static_project::from_inspection_at(&inspection,Some(path))?);
         let mut playback=native_window_rig_demo::project_playback::ProjectPlayback::new(scene,inspection)?;
-        let mut first=playback.prepare(0.,Default::default())?;playback.commit_masks(std::mem::take(&mut first.masks))?;
+        let mut first=playback.prepare(0.,Default::default())?;playback.commit_frame_masks(&mut first)?;
         let second=playback.prepare(std::f64::consts::PI/6.,Default::default())?;
         let changed=first.points.iter().zip(&second.points).filter(|(a,b)|a.x!=b.x||a.y!=b.y).count();
         println!("Limited animation CPU check: draws={}, vertices={}, changed={}; no live audio, network, GUI, GPU or file modifications",second.order.len(),second.points.len(),changed);return Ok(());
