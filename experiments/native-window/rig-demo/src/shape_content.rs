@@ -27,7 +27,7 @@ pub fn rasterize_expanded(object:&Value)->Result<(Image,[f64;4]),String>{
     let mut count=0usize;let mut bounds:Option<[f64;4]>=None;
     for item in items {count=count.checked_add(item.get("points").and_then(Value::as_array).map_or(0,Vec::len)).filter(|n|*n<=131_072).ok_or("shape point budget exceeded")?;let mut b=PathBuilder::new();static_masks::add_path(&mut b,item)?;if let Some(path)=b.finish(){let r=path.bounds();let next=[r.left() as f64,r.top() as f64,r.right() as f64,r.bottom() as f64];bounds=Some(match bounds {None=>next,Some(a)=>[a[0].min(next[0]),a[1].min(next[1]),a[2].max(next[2]),a[3].max(next[3])]});}}
     let Some([left,top,right,bottom])=bounds else {let im=rasterize(object)?;let rect=[0.,0.,im.width as f64,im.height as f64];return Ok((im,rect));};
-    let sw=match spec.get("strokeWidth"){None|Some(Value::Null)=>0.,Some(v)=>v.as_f64().filter(|n|n.is_finite()&&*n>=0.&&*n<=10000.).ok_or("invalid shape stroke width")?};
+    let sw=match spec.get("strokeWidth"){None|Some(Value::Null)=>0.,Some(v)=>v.as_f64().filter(|n|n.is_finite()&&*n<=10000.).map(|n|n.max(0.)).ok_or("invalid shape stroke width")?};
     // Miter limit 10 permits a join up to five stroke widths from its path.
     let pad=if text(spec,"stroke","#e8eef4")?.is_empty(){2.}else{5.*sw+2.};
     let (x,y,r,b)=((left-pad).floor(),(top-pad).floor(),(right+pad).ceil(),(bottom+pad).ceil());let(width,height)=(r-x,b-y);
@@ -38,12 +38,13 @@ fn rasterize_at(object:&Value,rect:Option<[f64;4]>)->Result<Image,String>{
     let dimension=|key:&str|->Result<u32,String>{let n=object.get(key).and_then(Value::as_f64).filter(|v|v.is_finite()&&*v>0.&&*v<=8192.).ok_or("invalid shape dimension")?;Ok(n.ceil() as u32)};
     let (original_w,original_h)=(dimension("width")?,dimension("height")?);let rect=rect.unwrap_or([0.,0.,original_w as f64,original_h as f64]);let (w,h)=((rect[2]-rect[0]) as u32,(rect[3]-rect[1]) as u32);if w==0||h==0||(w as usize).checked_mul(h as usize).and_then(|n|n.checked_mul(4)).is_none_or(|n|n>MAX_BYTES){return Err("shape surface exceeds preview memory budget".into());}
     let default=default_spec(object);let spec=object.get("shape").filter(|v|!v.is_null()).unwrap_or(&default);
-    let draw=match spec.get("draw"){None|Some(Value::Null)=>true,Some(v)=>v.as_bool().ok_or("invalid shape draw flag")?};
+    // WebView normalizes anything other than the literal false to true.
+    let draw=spec.get("draw")!=Some(&Value::Bool(false));
     let mut pixmap=Pixmap::new(w,h).ok_or("shape surface allocation failed")?;
     if draw {
         let fill=text(spec,"fill","#6bc0aa")?;let fill=if fill.is_empty(){"#6bc0aa"}else{fill};let stroke=text(spec,"stroke","#e8eef4")?;
         let fill=Some(paint(color(fill)?));
-        let sw=match spec.get("strokeWidth"){None|Some(Value::Null)=>0.,Some(v)=>v.as_f64().filter(|n|n.is_finite()&&*n>=0.&&*n<=10000.).ok_or("invalid shape stroke width")?};
+        let sw=match spec.get("strokeWidth"){None|Some(Value::Null)=>0.,Some(v)=>v.as_f64().filter(|n|n.is_finite()&&*n<=10000.).map(|n|n.max(0.)).ok_or("invalid shape stroke width")?};
         let stroke_paint=if sw>0.&&!stroke.is_empty(){Some(paint(color(stroke)?))}else{None};let stroke_style=Stroke{width:sw as f32,miter_limit:10.,..Default::default()};
         let items=spec.get("items").and_then(Value::as_array).or_else(||default.get("items").and_then(Value::as_array)).ok_or("shape items missing")?;
         if items.len()>4096||(w as usize).checked_mul(h as usize).and_then(|n|n.checked_mul(items.len())).is_none_or(|n|n>100_000_000){return Err("shape raster work budget exceeded".into());}
@@ -66,7 +67,7 @@ fn rasterize_at(object:&Value,rect:Option<[f64;4]>)->Result<Image,String>{
  #[test] fn empty_shape_spec_defaults_to_rect_but_empty_items_stay_empty(){let mut o=serde_json::json!({"width":4,"height":4,"shape":{}});assert_eq!(&rasterize(&o).unwrap().rgba[0..4],&[107,192,170,255]);o["shape"]["items"]=serde_json::json!([]);assert!(rasterize(&o).unwrap().rgba.iter().all(|n|*n==0));}
  #[test] fn rgba_color_formats_and_bad_values(){assert_eq!(color("#f08").unwrap(),[255,0,136,255]);assert_eq!(color("#1234").unwrap(),[17,34,51,68]);assert_eq!(color("#10203080").unwrap(),[16,32,48,128]);assert_eq!(color("red").unwrap(),[255,0,0,255]);assert_eq!(color("rgba(255, 0, 0, 0.5)").unwrap(),[255,0,0,128]);assert_eq!(color("transparent").unwrap(),[0,0,0,0]);assert!(color("#xyz").is_err());assert!(color("abc").is_err());assert!(color("hsv(0, 100%, 100%)").is_err());}
  #[test] fn stroke_uses_canvas_miter_and_rejects_bad_style(){
-    let o=serde_json::json!({"width":10,"height":10,"shape":{"draw":true,"fill":"#ff0000","stroke":"#0000ff","strokeWidth":2,"items":[{"kind":"rect","x":2,"y":2,"width":6,"height":6}]}});let image=rasterize(&o).unwrap();let pixel=|x:usize,y:usize|&image.rgba[(y*10+x)*4..(y*10+x+1)*4];assert_eq!(pixel(4,4),&[255,0,0,255]);assert_eq!(pixel(2,4),&[0,0,255,255]);let mut bad=o.clone();bad["shape"]["stroke"]="not-a-color".into();assert!(rasterize(&bad).is_err());bad["shape"]["strokeWidth"]=(-1).into();assert!(rasterize(&bad).is_err());
+    let o=serde_json::json!({"width":10,"height":10,"shape":{"draw":true,"fill":"#ff0000","stroke":"#0000ff","strokeWidth":2,"items":[{"kind":"rect","x":2,"y":2,"width":6,"height":6}]}});let image=rasterize(&o).unwrap();let pixel=|x:usize,y:usize|&image.rgba[(y*10+x)*4..(y*10+x+1)*4];assert_eq!(pixel(4,4),&[255,0,0,255]);assert_eq!(pixel(2,4),&[0,0,255,255]);let mut bad=o.clone();bad["shape"]["stroke"]="not-a-color".into();assert!(rasterize(&bad).is_err());bad["shape"]["stroke"]="#0000ff".into();bad["shape"]["strokeWidth"]=(-1).into();bad["shape"]["draw"]="false".into();let clamped=rasterize(&bad).unwrap();assert_eq!(&clamped.rgba[(4*10+2)*4..(4*10+3)*4],&[255,0,0,255]);
  }
  #[test] fn separate_contours_fill_and_alpha_are_straight(){
     let o=serde_json::json!({"width":10,"height":10,"shape":{"draw":true,"fill":"#ff000080","stroke":"","strokeWidth":0,"items":[{"kind":"rect","x":1,"y":1,"width":5,"height":5},{"kind":"rect","x":3,"y":3,"width":5,"height":5}]}});let image=rasterize(&o).unwrap();let pixel=|x:usize,y:usize|&image.rgba[(y*10+x)*4..(y*10+x+1)*4];assert_eq!(pixel(0,0),&[0,0,0,0]);assert_eq!(pixel(2,2),&[255,0,0,128]);assert!(pixel(4,4)[3]>128);assert_eq!(pixel(4,4)[0],255);
