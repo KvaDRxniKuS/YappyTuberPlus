@@ -342,11 +342,30 @@ fn inspector_view_frame(animation:&ProjectAnimation,viewport:Rect,window:Rect,gr
         omitted_modules=session.picker.omitted_modules().to_vec();
     } else if popup {return Err("popup without inspector session".into());}
     let popup_input=if popup {active.map(|(field,_)|(field,choices.len(),popup_scroll))}else{None};
-    let layout=native_ui_core::inspector_interaction::InspectorLayout::new(viewport,window,grid_scroll,12.,popup_input).ok_or("invalid inspector layout")?;
     let display:Vec<&str>=values.iter().map(|v|v.as_deref().unwrap_or("—")).collect();
     let values:[&str;9]=display.try_into().map_err(|_|"invalid inspector values")?;
+    // Use the same logical text width as the hit/paint plan. A failed font
+    // measurement keeps the old bounded layout instead of publishing a bad
+    // or partially updated geometry.
+    let viewport_width=viewport.intersect(window).ok_or("invalid inspector viewport")?.width;
+    let text_width=((viewport_width.max(300.)-18.)/3.-32.).max(1.);
+    let mut heights=[26f32;3];
+    for (i,value) in values.iter().enumerate(){
+        if let Ok(wrapped)=native_window_rig_demo::wrapped_text::WrappedText::new(value,text_width,inspector_coordinator::measure_text){
+            heights[i/3]=heights[i/3].max((8.+wrapped.lines.len() as f32*18.).min(512.));
+        }
+    }
+    let layout=native_ui_core::inspector_interaction::InspectorLayout::with_row_heights(viewport,window,grid_scroll,12.,popup_input,heights).ok_or("invalid inspector layout")?;
     let names:Vec<&str>=choices.iter().map(|item|item.name.as_str()).collect();
-    let paint=native_ui_core::inspector_paint::frame(window,&layout,values,active.map(|(field,_)|field),&names,selected_choice,category,search).map_err(|e|format!("inspector paint: {e:?}"))?;
+    let mut paint=native_ui_core::inspector_paint::frame(window,&layout,values,active.map(|(field,_)|field),&names,selected_choice,category,search).map_err(|e|format!("inspector paint: {e:?}"))?;
+    // Render inactive fields from their first visual line; the active field
+    // receives caret-aware scrolling from the coordinator instead.
+    for (i,cell) in layout.grid.cells.iter().enumerate(){
+        if active.is_some_and(|(field,_)|field==cell.field){continue;}let Some(visible)=cell.visible_input else{continue;};
+        if let Ok(Some(plan))=inspector_text_edit::wrapped_plan(values[i],0,(0,0),cell.input,visible,24.,18.,inspector_coordinator::measure_text){
+            let origin=[cell.input.x+4.,cell.input.y+4.];if let Some(index)=paint.base_text.iter().position(|s|s.origin==origin&&s.text==values[i]){paint.base_text.splice(index..=index,plan.spans);}
+        }
+    }
     Ok(InspectorViewFrame{layout,paint,omitted_modules})
 }
 /// Pointer bridge kept off the live event loop until focus/IME and popup
