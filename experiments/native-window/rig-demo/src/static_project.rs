@@ -112,13 +112,14 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
         let image=if o["kind"].as_str()==Some("shape"){shape_images[i].as_ref()}else{images.images[i].as_ref()}.ok_or("drawable image missing")?;let image_index=if let Some(j)=unique.iter().position(|im|Rc::ptr_eq(im,image)){j}else{unique.push(image.clone());unique.len()-1};
         // WebView never applies an object's own mask to a shape or group.
         let (mask_index,mode)=if let Some(mask)=o.get("mask").filter(|m|!m.is_null() && o["kind"].as_str()!=Some("shape")) {
-            let kind=mask.get("kind").and_then(|v|v.as_str()).ok_or_else(||format!("object {i}: invalid mask kind"))?;
-            let insufficient=if kind=="points" {crate::static_masks::normalized_points(mask.get("points"))?.len()<3}else if kind=="file"{images.masks[i].is_none()}else if kind=="shape"{mask.get("shapeId").and_then(|v|v.as_str()).and_then(|id|ids.get(id)).is_none_or(|&j|objects[j]["kind"].as_str()!=Some("shape"))}else{false};
+            // normalizeMask discards unrecognized kinds before rendering.
+            let kind=mask.get("kind").and_then(|v|v.as_str()).unwrap_or("");
+            let insufficient=if kind=="points" {crate::static_masks::normalized_points(mask.get("points"))?.len()<3}else if kind=="file"{images.masks[i].is_none()}else if kind=="shape"{mask.get("shapeId").and_then(|v|v.as_str()).and_then(|id|ids.get(id)).is_none_or(|&j|objects[j]["kind"].as_str()!=Some("shape"))}else{true};
             if insufficient {(0,-1.)} else {
-                let feather=match mask.get("feather") {None|Some(serde_json::Value::Null)=>0.,Some(v)=>v.as_f64().filter(|v|v.is_finite()).ok_or_else(||format!("object {i}: invalid mask feather"))?};
+                let feather=match mask.get("feather") {None=>0.,Some(v)=>crate::static_masks::smoothing_number(v)?.unwrap_or(0.)};
                 // The legacy loader clamps negative feather values to zero.
                 if feather>0. {return Err(format!("object {i}: feathered mask not supported"));}
-                let inverted=match mask.get("invert") {None|Some(serde_json::Value::Null)=>false,Some(v)=>v.as_bool().ok_or_else(||format!("object {i}: invalid mask inversion"))?};
+                let inverted=mask.get("invert").and_then(|v|v.as_bool())==Some(true);
                 let index=match kind {
                     "shape"=>{
                         let shape_id=mask.get("shapeId").and_then(|v|v.as_str()).filter(|v|!v.is_empty()).ok_or_else(||format!("object {i}: missing mask shape"))?;
@@ -205,6 +206,9 @@ pub fn from_bytes_at(bytes:&[u8],path:Option<&std::path::Path>)->Result<StaticPr
  }
  #[test] fn polygon_uses_normalized_points_before_mask_readiness(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=p["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["mask"]=serde_json::json!({"kind":"points","points":[{"x":0,"y":0},{"x":10,"y":0},{"x":"bad","y":10}],"feather":5});p["objects"]=serde_json::json!([sprite]);let scene=from_bytes(&serde_json::to_vec(&p).unwrap()).unwrap();assert_eq!(scene.draws[0].mask,0);p["objects"][0]["mask"]["points"]="0,0; 10,0; 0,10".into();p["objects"][0]["mask"]["feather"]=0.into();let scene=from_bytes(&serde_json::to_vec(&p).unwrap()).unwrap();assert_ne!(scene.draws[0].mask,0);
+ }
+ #[test] fn mask_loader_normalizes_scalar_values_and_unknown_kinds(){
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=p["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["mask"]=serde_json::json!({"kind":"points","points":[{"x":0,"y":0},{"x":10,"y":0},{"x":0,"y":10}],"feather":"bad","invert":"true"});p["objects"]=serde_json::json!([sprite]);let scene=from_bytes(&serde_json::to_vec(&p).unwrap()).unwrap();assert_ne!(scene.draws[0].mask,0);assert_eq!(scene.geometry.triangles[0].color[2],0.);p["objects"][0]["mask"]["feather"]="1".into();assert!(from_bytes(&serde_json::to_vec(&p).unwrap()).is_err());p["objects"][0]["mask"]["kind"]="unknown".into();let scene=from_bytes(&serde_json::to_vec(&p).unwrap()).unwrap();assert_eq!(scene.draws[0].mask,0);assert_eq!(scene.geometry.triangles[0].color[2],-1.);
  }
  #[test] fn negative_feather_is_clamped_like_legacy_loader(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=p["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["mask"]=serde_json::json!({"kind":"points","points":[{"x":0,"y":0},{"x":10,"y":0},{"x":0,"y":10}],"feather":-1});p["objects"]=serde_json::json!([sprite]);let scene=from_bytes(&serde_json::to_vec(&p).unwrap()).unwrap();assert_ne!(scene.draws[0].mask,0);p["objects"][0]["mask"]["feather"]=1.into();assert!(from_bytes(&serde_json::to_vec(&p).unwrap()).is_err());

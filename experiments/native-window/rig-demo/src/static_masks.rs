@@ -6,7 +6,7 @@ use tiny_skia::{FillRule,Paint,PathBuilder,Pixmap,Rect,Transform};
 const MAX_MASK_BYTES:usize=64*1024*1024;
 fn number(v:&Value,k:&str)->Result<f64,String>{v.get(k).and_then(Value::as_f64).filter(|x|x.is_finite()).ok_or_else(||format!("mask: invalid {k}"))}
 fn as_f32(v:f64)->Result<f32,String>{let v=v as f32;if v.is_finite(){Ok(v)}else{Err("mask: coordinate out of range".into())}}
-fn smoothing_number(value:&Value)->Result<Option<f64>,String>{
+pub(crate) fn smoothing_number(value:&Value)->Result<Option<f64>,String>{
     let n=match value {Value::Null=>Some(0.),Value::Bool(b)=>Some(if *b{1.}else{0.}),Value::Number(n)=>n.as_f64(),Value::String(s)=>{let s=s.trim();if s.is_empty(){Some(0.)}else if let Some((digits,radix))=s.strip_prefix("0x").or_else(||s.strip_prefix("0X")).map(|x|(x,16)).or_else(||s.strip_prefix("0b").or_else(||s.strip_prefix("0B")).map(|x|(x,2))).or_else(||s.strip_prefix("0o").or_else(||s.strip_prefix("0O")).map(|x|(x,8))){if digits.is_empty(){None}else{digits.chars().try_fold(0.,|n,c|c.to_digit(radix).map(|d|n*radix as f64+d as f64))}}else{s.parse::<f64>().ok()}},Value::Array(_)|Value::Object(_)=>return Err("mask: unsupported smoothing value".into())};
     Ok(n.filter(|n|n.is_finite()))
 }
@@ -27,6 +27,9 @@ pub(crate) fn add_path(builder:&mut PathBuilder,item:&Value)->Result<(),String>{
         // Canvas rect() can be degenerate; it may still contribute a stroked
         // line, while its fill contributes no area.
         if kind=="rect" && (w==0.||h==0.) {let(x,y,xx,yy)=(as_f32(x)?,as_f32(y)?,as_f32(x+w)?,as_f32(y+h)?);builder.move_to(x,y);builder.line_to(xx,y);builder.line_to(xx,yy);builder.line_to(x,yy);builder.close();return Ok(());}
+        // A zero-radius Canvas ellipse traces a degenerate line (or point),
+        // not an error and not a filled area.
+        if kind=="ellipse" && (w==0.||h==0.) {let(cx,cy)=((x+w/2.),(y+h/2.));builder.move_to(as_f32(cx+w.abs()/2.)?,as_f32(cy)?);if w==0. {builder.line_to(as_f32(cx)?,as_f32(cy+h.abs()/2.)?);builder.line_to(as_f32(cx)?,as_f32(cy-h.abs()/2.)?);}else{builder.line_to(as_f32(cx-w.abs()/2.)?,as_f32(cy)?);}builder.close();return Ok(());}
         // Canvas accepts negative rectangle dimensions; normalize for tiny-skia.
         let rect=Rect::from_xywh(as_f32(x.min(x+w))?,as_f32(y.min(y+h))?,as_f32(w.abs())?,as_f32(h.abs())?).ok_or("mask: invalid rectangle")?;
         if kind=="rect"{builder.push_rect(rect)}else{builder.push_oval(rect)}return Ok(());
@@ -127,6 +130,9 @@ fn rasterize_path(canvas:[f32;2],matrix:[f64;6],pb:PathBuilder,rule:FillRule)->R
  }
  #[test] fn degenerate_rect_is_accepted_without_inventing_area(){
     let mut b=PathBuilder::new();add_path(&mut b,&serde_json::json!({"kind":"rect","x":2,"y":3,"width":0,"height":4})).unwrap();let path=b.finish().unwrap();let bounds=path.bounds();assert_eq!((bounds.left(),bounds.right(),bounds.top(),bounds.bottom()),(2.,2.,3.,7.));
+ }
+ #[test] fn zero_radius_ellipses_are_valid_degenerate_paths(){
+    for item in [serde_json::json!({"kind":"ellipse","x":2,"y":3,"width":0,"height":4}),serde_json::json!({"kind":"ellipse","x":2,"y":3,"width":4,"height":0})] {let mut b=PathBuilder::new();add_path(&mut b,&item).unwrap();let image=rasterize_path([12.,12.],[1.,0.,0.,1.,0.,0.],b,FillRule::EvenOdd).unwrap();assert!(image.rgba.chunks_exact(4).all(|px|px[3]==0));}
  }
  #[test] fn unknown_item_kind_and_numeric_strings_use_legacy_defaults(){
     let item=serde_json::json!({"kind":"unknown","x":"2","y":null,"width":"4","height":3});let mut b=PathBuilder::new();add_path(&mut b,&item).unwrap();let path=b.finish().unwrap();let bounds=path.bounds();assert_eq!((bounds.left(),bounds.top(),bounds.right(),bounds.bottom()),(2.,0.,6.,3.));
