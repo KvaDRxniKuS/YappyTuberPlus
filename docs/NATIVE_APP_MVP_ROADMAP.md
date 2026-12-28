@@ -2011,3 +2011,7 @@ A bounded, screen-pixel CPU Gaussian alpha primitive is under development and
 has a synthetic Chromium edge reference. It is not connected to the renderer:
 per-window projection, unclipped padded masks, GPU publication and picking still
 need integration. Feathered masks remain explicitly unsupported in preview.
+
+Animated GIF decoding/timeline is being developed separately with explicit
+frame, memory and input budgets. It is not connected to scene playback yet;
+loop timing, browser animation scheduling and GPU updates remain unverified.
