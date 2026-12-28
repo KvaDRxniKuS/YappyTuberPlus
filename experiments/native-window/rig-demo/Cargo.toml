@@ -23,3 +23,6 @@ microfft = { version = "=0.5.0", default-features = false, features = ["size-102
 [target.'cfg(windows)'.dependencies]
 ureq = { version = "=2.12.1", default-features = false, features = ["tls"] }
 tungstenite = { version = "=0.24.0", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
+
+[dev-dependencies]
+naga = { version = "=29.0.1", features = ["wgsl-in"] }
