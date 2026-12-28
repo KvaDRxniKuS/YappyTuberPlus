@@ -6,21 +6,30 @@ use tiny_skia::{FillRule,Paint,PathBuilder,Pixmap,Rect,Transform};
 const MAX_MASK_BYTES:usize=64*1024*1024;
 fn number(v:&Value,k:&str)->Result<f64,String>{v.get(k).and_then(Value::as_f64).filter(|x|x.is_finite()).ok_or_else(||format!("mask: invalid {k}"))}
 fn as_f32(v:f64)->Result<f32,String>{let v=v as f32;if v.is_finite(){Ok(v)}else{Err("mask: coordinate out of range".into())}}
-fn point(v:&Value)->Result<(f64,f64),String>{Ok((number(v,"x")?,number(v,"y")?))}
 fn smoothing_number(value:&Value)->Result<Option<f64>,String>{
     let n=match value {Value::Null=>Some(0.),Value::Bool(b)=>Some(if *b{1.}else{0.}),Value::Number(n)=>n.as_f64(),Value::String(s)=>{let s=s.trim();if s.is_empty(){Some(0.)}else if let Some((digits,radix))=s.strip_prefix("0x").or_else(||s.strip_prefix("0X")).map(|x|(x,16)).or_else(||s.strip_prefix("0b").or_else(||s.strip_prefix("0B")).map(|x|(x,2))).or_else(||s.strip_prefix("0o").or_else(||s.strip_prefix("0O")).map(|x|(x,8))){if digits.is_empty(){None}else{digits.chars().try_fold(0.,|n,c|c.to_digit(radix).map(|d|n*radix as f64+d as f64))}}else{s.parse::<f64>().ok()}},Value::Array(_)|Value::Object(_)=>return Err("mask: unsupported smoothing value".into())};
     Ok(n.filter(|n|n.is_finite()))
 }
+/// The WebView loader accepts point arrays and legacy coordinate strings. It
+/// drops malformed pairs before deciding whether a mask has enough points.
+pub(crate) fn normalized_points(raw:Option<&Value>)->Result<Vec<(f64,f64)>,String>{
+    let mut result=Vec::new();match raw {
+        Some(Value::Array(items))=>{if items.len()>131_072{return Err("mask: point budget exceeded".into());}for p in items {if !p.is_object(){continue;}let x=match p.get("x"){Some(v)=>smoothing_number(v)?,None=>None};let y=match p.get("y"){Some(v)=>smoothing_number(v)?,None=>None};if let (Some(x),Some(y))=(x,y){result.push((x,y));}}},
+        Some(Value::String(s))=>{if s.len()>4*1024*1024{return Err("mask: point string budget exceeded".into());}for chunk in s.split([';','\n']) {let mut parts=chunk.trim().split(|c:char|c==','||c.is_whitespace()).filter(|p|!p.is_empty());let (Some(x),Some(y))=(parts.next(),parts.next()) else{continue};let x=smoothing_number(&Value::String(x.to_owned()))?;let y=smoothing_number(&Value::String(y.to_owned()))?;if let (Some(x),Some(y))=(x,y){if result.len()>=131_072{return Err("mask: point budget exceeded".into());}result.push((x,y));}}},
+        _=>{}
+    }Ok(result)
+}
+fn item_number(item:&Value,key:&str)->Result<f64,String>{match item.get(key){None=>Ok(0.),Some(v)=>Ok(smoothing_number(v)?.unwrap_or(0.))}}
 pub(crate) fn add_path(builder:&mut PathBuilder,item:&Value)->Result<(),String>{
-    let kind=item.get("kind").and_then(Value::as_str).ok_or("mask: invalid shape item")?;
+    let kind=match item.get("kind").and_then(Value::as_str){Some("ellipse")=>"ellipse",Some("path")=>"path",_=>"rect"};
     if kind=="rect"||kind=="ellipse" {
-        let (x,y,w,h)=(number(item,"x")?,number(item,"y")?,number(item,"width")?,number(item,"height")?);
+        let (x,y,w,h)=(item_number(item,"x")?,item_number(item,"y")?,item_number(item,"width")?,item_number(item,"height")?);
         // Canvas accepts negative rectangle dimensions; normalize for tiny-skia.
         let rect=Rect::from_xywh(as_f32(x.min(x+w))?,as_f32(y.min(y+h))?,as_f32(w.abs())?,as_f32(h.abs())?).ok_or("mask: invalid rectangle")?;
         if kind=="rect"{builder.push_rect(rect)}else{builder.push_oval(rect)}return Ok(());
     }
     if kind!="path"{return Err("mask: unsupported shape item".into());}
-    let points=item.get("points").and_then(Value::as_array).ok_or("mask: invalid path points")?.iter().map(point).collect::<Result<Vec<_>,_>>()?;
+    let points=normalized_points(item.get("points"))?;
     if points.is_empty(){return Ok(());}let count=points.len();
     let closed=item.get("closed").and_then(Value::as_bool).unwrap_or(true);
     let legacy=item.get("smooth").and_then(Value::as_bool).unwrap_or(false);
@@ -56,16 +65,17 @@ fn rasterize_with_matrix(shape:&Value,canvas:[f32;2],matrix:[f64;6])->Result<Ima
     if shape.get("artMesh").is_some_and(|v|!v.is_null()) || shape.get("deformParent").and_then(Value::as_bool)==Some(true){return Err("mask: deformed shape not supported".into());}
     let default=crate::shape_content::default_spec(shape);let spec=shape.get("shape").filter(|s|!s.is_null()).unwrap_or(&default);
     let items=spec.get("items").and_then(Value::as_array).or_else(||default.get("items").and_then(Value::as_array)).ok_or("mask: missing shape items")?;
-    let mut pb=PathBuilder::new();for item in items {add_path(&mut pb,item)?;}
+    if items.len()>4096{return Err("mask: shape item budget exceeded".into());}let mut work=0usize;for item in items {let n=match item.get("points"){Some(Value::Array(a))=>a.len(),Some(Value::String(s))=>s.len(),_=>0};work=work.checked_add(n).filter(|n|*n<=4*1024*1024).ok_or("mask: shape point budget exceeded")?;}
+    let mut pb=PathBuilder::new();for item in items {if item.is_object(){add_path(&mut pb,item)?;}}
     rasterize_path(canvas,matrix,pb,FillRule::EvenOdd)
 }
 /// Polygon masks live in the sprite's local coordinate system, even when the
 /// sprite has a mesh. The original renderer uses the nonzero fill rule here.
 pub fn rasterize_points(object:&Value,canvas:[f32;2],values:&std::collections::BTreeMap<String,f64>)->Result<Image,String>{
     let matrix=crate::frame_transform::Transform::from_frame(object,values)?.matrix();
-    let points=object.get("mask").and_then(|m|m.get("points")).and_then(Value::as_array).ok_or("mask: invalid polygon points")?;
-    if points.len()<3 || points.len()>131_072 {return Err("mask: invalid polygon length".into());}
-    let mut pb=PathBuilder::new();for (i,p) in points.iter().enumerate(){let(x,y)=point(p)?;if i==0{pb.move_to(as_f32(x)?,as_f32(y)?);}else{pb.line_to(as_f32(x)?,as_f32(y)?);}}pb.close();
+    let points=normalized_points(object.get("mask").and_then(|m|m.get("points")))?;
+    if points.len()<3 {return Err("mask: invalid polygon length".into());}
+    let mut pb=PathBuilder::new();for (i,(x,y)) in points.into_iter().enumerate(){if i==0{pb.move_to(as_f32(x)?,as_f32(y)?);}else{pb.line_to(as_f32(x)?,as_f32(y)?);}}pb.close();
     rasterize_path(canvas,matrix,pb,FillRule::Winding)
 }
 /// Rasterize an alpha-only image mask in object-local coordinates. RGB is not
@@ -104,13 +114,19 @@ fn rasterize_path(canvas:[f32;2],matrix:[f64;6],pb:PathBuilder,rule:FillRule)->R
  #[test] fn polygon_tracks_sprite_transform_and_rejects_bad_points(){
     let mut o=serde_json::json!({"width":10,"height":10,"pivot":{"x":0,"y":0},"base":{"x":2,"y":3,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1},"mask":{"points":[{"x":0,"y":0},{"x":5,"y":0},{"x":5,"y":5},{"x":0,"y":5}]},"artMesh":{"schema":1}});
     let values=std::collections::BTreeMap::from([("x".into(),3.),("visible".into(),0.)]);let image=rasterize_points(&o,[16.,16.],&values).unwrap();let a=|x:usize,y:usize|image.rgba[(y*16+x)*4+3];assert_eq!(a(3,4),0);assert_eq!(a(6,4),255);assert_eq!(a(12,4),0);
-    o["mask"]["points"][1]["x"]="bad".into();assert!(rasterize_points(&o,[16.,16.],&values).is_err());assert!(rasterize_points(&o,[0.,16.],&values).is_err());
+    o["mask"]["points"][1]["x"]="bad".into();assert!(rasterize_points(&o,[16.,16.],&values).is_ok());o["mask"]["points"][2]["x"]="bad".into();assert!(rasterize_points(&o,[16.,16.],&values).is_err());assert!(rasterize_points(&o,[0.,16.],&values).is_err());
  }
  #[test] fn frame_mask_moves_with_shape_even_if_visible_zero(){
     let shape=serde_json::json!({"width":10,"height":10,"pivot":{"x":0,"y":0},"base":{"x":3,"y":2,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1},"shape":{"items":[{"kind":"rect","x":0,"y":0,"width":4,"height":4}]}});
     let values=std::collections::BTreeMap::from([("x".into(),5.),("visible".into(),0.)]);
     let image=rasterize_frame(&shape,[16.,16.],&values).unwrap();let alpha=|x:usize,y:usize|image.rgba[(y*16+x)*4+3];
     assert_eq!(alpha(4,3),0);assert_eq!(alpha(9,3),255);assert_eq!(alpha(15,15),0);
+ }
+ #[test] fn unknown_item_kind_and_numeric_strings_use_legacy_defaults(){
+    let item=serde_json::json!({"kind":"unknown","x":"2","y":null,"width":"4","height":3});let mut b=PathBuilder::new();add_path(&mut b,&item).unwrap();let path=b.finish().unwrap();let bounds=path.bounds();assert_eq!((bounds.left(),bounds.top(),bounds.right(),bounds.bottom()),(2.,0.,6.,3.));
+ }
+ #[test] fn point_strings_and_malformed_pairs_follow_legacy_normalization(){
+    assert_eq!(normalized_points(Some(&serde_json::json!("1,2; 0x10,3\n-4 5; bad,9; 7"))).unwrap(),vec![(1.,2.),(16.,3.),(-4.,5.)]);let points=serde_json::json!([{"x":"2","y":null},{"x":"bad","y":1},{"x":true,"y":"3.5"},null]);assert_eq!(normalized_points(Some(&points)).unwrap(),vec![(2.,0.),(1.,3.5)]);
  }
  #[test] fn smoothing_null_and_small_strength_match_legacy_path_tracing(){
     let mut item=serde_json::json!({"kind":"path","points":[{"x":0,"y":0},{"x":10,"y":0},{"x":10,"y":10}],"closed":false,"smooth":true,"smoothPoints":[null,"",false]});let path=|v:&Value|{let mut b=PathBuilder::new();add_path(&mut b,v).unwrap();b.finish().unwrap()};let straight=path(&item);assert!(!straight.segments().any(|s|matches!(s,tiny_skia::PathSegment::CubicTo(..))));

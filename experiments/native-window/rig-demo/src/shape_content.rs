@@ -25,7 +25,7 @@ pub fn rasterize_expanded(object:&Value)->Result<(Image,[f64;4]),String>{
     let default=default_spec(object);let spec=object.get("shape").filter(|v|!v.is_null()).unwrap_or(&default);
     let items=spec.get("items").and_then(Value::as_array).or_else(||default.get("items").and_then(Value::as_array)).ok_or("shape items missing")?;if items.len()>4096{return Err("shape raster work budget exceeded".into());}
     let mut count=0usize;let mut bounds:Option<[f64;4]>=None;
-    for item in items {count=count.checked_add(item.get("points").and_then(Value::as_array).map_or(0,Vec::len)).filter(|n|*n<=131_072).ok_or("shape point budget exceeded")?;let mut b=PathBuilder::new();static_masks::add_path(&mut b,item)?;if let Some(path)=b.finish(){let r=path.bounds();let next=[r.left() as f64,r.top() as f64,r.right() as f64,r.bottom() as f64];bounds=Some(match bounds {None=>next,Some(a)=>[a[0].min(next[0]),a[1].min(next[1]),a[2].max(next[2]),a[3].max(next[3])]});}}
+    for item in items {if !item.is_object(){continue;}count=count.checked_add(match item.get("points"){Some(Value::Array(a))=>a.len(),Some(Value::String(s))=>s.len(),_=>0}).filter(|n|*n<=4*1024*1024).ok_or("shape point budget exceeded")?;let mut b=PathBuilder::new();static_masks::add_path(&mut b,item)?;if let Some(path)=b.finish(){let r=path.bounds();let next=[r.left() as f64,r.top() as f64,r.right() as f64,r.bottom() as f64];bounds=Some(match bounds {None=>next,Some(a)=>[a[0].min(next[0]),a[1].min(next[1]),a[2].max(next[2]),a[3].max(next[3])]});}}
     let Some([left,top,right,bottom])=bounds else {let im=rasterize(object)?;let rect=[0.,0.,im.width as f64,im.height as f64];return Ok((im,rect));};
     let sw=match spec.get("strokeWidth"){None|Some(Value::Null)=>0.,Some(v)=>v.as_f64().filter(|n|n.is_finite()&&*n<=10000.).map(|n|n.max(0.)).ok_or("invalid shape stroke width")?};
     // Miter limit 10 permits a join up to five stroke widths from its path.
@@ -48,9 +48,9 @@ fn rasterize_at(object:&Value,rect:Option<[f64;4]>)->Result<Image,String>{
         let stroke_paint=if sw>0.&&!stroke.is_empty(){Some(paint(color(stroke)?))}else{None};let stroke_style=Stroke{width:sw as f32,miter_limit:10.,..Default::default()};
         let items=spec.get("items").and_then(Value::as_array).or_else(||default.get("items").and_then(Value::as_array)).ok_or("shape items missing")?;
         if items.len()>4096||(w as usize).checked_mul(h as usize).and_then(|n|n.checked_mul(items.len())).is_none_or(|n|n>100_000_000){return Err("shape raster work budget exceeded".into());}
-        let mut point_count=0usize;for item in items {point_count=point_count.checked_add(item.get("points").and_then(Value::as_array).map_or(0,Vec::len)).filter(|n|*n<=131_072).ok_or("shape point budget exceeded")?;}
+        let mut point_count=0usize;for item in items {point_count=point_count.checked_add(match item.get("points"){Some(Value::Array(a))=>a.len(),Some(Value::String(s))=>s.len(),_=>0}).filter(|n|*n<=4*1024*1024).ok_or("shape point budget exceeded")?;}
         let transform=Transform::from_translate(-rect[0] as f32,-rect[1] as f32);
-        for item in items {let mut builder=PathBuilder::new();static_masks::add_path(&mut builder,item)?;if let Some(path)=builder.finish(){if let Some(fill)=&fill{pixmap.fill_path(&path,fill,FillRule::Winding,transform,None);}if let Some(stroke)=&stroke_paint{pixmap.stroke_path(&path,stroke,&stroke_style,transform,None);}}}
+        for item in items {if !item.is_object(){continue;}let mut builder=PathBuilder::new();static_masks::add_path(&mut builder,item)?;if let Some(path)=builder.finish(){if let Some(fill)=&fill{pixmap.fill_path(&path,fill,FillRule::Winding,transform,None);}if let Some(stroke)=&stroke_paint{pixmap.stroke_path(&path,stroke,&stroke_style,transform,None);}}}
     }
     // tiny-skia owns premultiplied RGBA; the rest of the native image pipeline
     // expects straight RGBA and performs blending at upload/render time.
