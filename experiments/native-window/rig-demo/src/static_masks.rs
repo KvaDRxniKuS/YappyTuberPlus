@@ -63,16 +63,39 @@ pub fn rasterize_points(object:&Value,canvas:[f32;2],values:&std::collections::B
     let mut pb=PathBuilder::new();for (i,p) in points.iter().enumerate(){let(x,y)=point(p)?;if i==0{pb.move_to(as_f32(x)?,as_f32(y)?);}else{pb.line_to(as_f32(x)?,as_f32(y)?);}}pb.close();
     rasterize_path(canvas,matrix,pb,FillRule::Winding)
 }
-fn rasterize_path(canvas:[f32;2],matrix:[f64;6],pb:PathBuilder,rule:FillRule)->Result<Image,String>{
+/// Rasterize an alpha-only image mask in object-local coordinates. RGB is not
+/// used by the legacy image mask; alpha is premultiplied for tiny-skia.
+pub fn rasterize_file(object:&Value,source:&Image,canvas:[f32;2],values:&std::collections::BTreeMap<String,f64>)->Result<Image,String>{
+    let(cw,ch)=canvas_size(canvas)?;let (w,h)=(source.width,source.height);
+    let len=(w as usize).checked_mul(h as usize).and_then(|n|n.checked_mul(4)).filter(|n|*n<=MAX_MASK_BYTES).ok_or("mask image exceeds memory budget")?;
+    if w==0||h==0||source.rgba.len()!=len{return Err("invalid mask image".into());}
+    let mut data=Vec::new();data.try_reserve_exact(len).map_err(|_|"mask image allocation failed")?;
+    for px in source.rgba.chunks_exact(4){let a=px[3];data.extend_from_slice(&[a,a,a,a]);}
+    let size=tiny_skia::IntSize::from_wh(w,h).ok_or("invalid mask image dimensions")?;let source=Pixmap::from_vec(data,size).ok_or("invalid mask image")?;
+    let matrix=crate::frame_transform::Transform::from_frame(object,values)?.matrix();
+    let sx=number(object,"width")?/w as f64;let sy=number(object,"height")?/h as f64;
+    let transform=Transform::from_row(as_f32(matrix[0]*sx)?,as_f32(matrix[1]*sx)?,as_f32(matrix[2]*sy)?,as_f32(matrix[3]*sy)?,as_f32(matrix[4])?,as_f32(matrix[5])?);
+    let mut result=Pixmap::new(cw,ch).ok_or("mask allocation failed")?;let paint=tiny_skia::PixmapPaint{quality:tiny_skia::FilterQuality::Bilinear,..Default::default()};result.draw_pixmap(0,0,source.as_ref(),&paint,transform,None);
+    Ok(Image{width:cw,height:ch,rgba:result.take()})
+}
+fn canvas_size(canvas:[f32;2])->Result<(u32,u32),String>{
     let (cw,ch)=(canvas[0].ceil(),canvas[1].ceil());
-    if !cw.is_finite()||!ch.is_finite()||cw<=0.||ch<=0.||cw>8192.||ch>8192.||(cw as usize).checked_mul(ch as usize).and_then(|n|n.checked_mul(4)).is_none_or(|n|n>MAX_MASK_BYTES){return Err("mask exceeds preview memory budget".into());}
+    if !cw.is_finite()||!ch.is_finite()||cw<=0.||ch<=0.||cw>8192.||ch>8192.||(cw as usize).checked_mul(ch as usize).and_then(|n|n.checked_mul(4)).is_none_or(|n|n>MAX_MASK_BYTES){return Err("mask exceeds preview memory budget".into());}Ok((cw as u32,ch as u32))
+}
+fn rasterize_path(canvas:[f32;2],matrix:[f64;6],pb:PathBuilder,rule:FillRule)->Result<Image,String>{
+    let (cw,ch)=canvas_size(canvas)?;
     let transform=Transform::from_row(as_f32(matrix[0])?,as_f32(matrix[1])?,as_f32(matrix[2])?,as_f32(matrix[3])?,as_f32(matrix[4])?,as_f32(matrix[5])?);
-    let mut pixmap=Pixmap::new(cw as u32,ch as u32).ok_or("mask allocation failed")?;
+    let mut pixmap=Pixmap::new(cw,ch).ok_or("mask allocation failed")?;
     if let Some(path)=pb.finish(){let mut paint=Paint::default();paint.set_color_rgba8(255,255,255,255);paint.anti_alias=true;pixmap.fill_path(&path,&paint,rule,transform,None);}
-    Ok(Image{width:cw as u32,height:ch as u32,rgba:pixmap.take()})
+    Ok(Image{width:cw,height:ch,rgba:pixmap.take()})
 }
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn image_mask_uses_only_alpha_and_follows_sprite_transform(){
+    let object=serde_json::json!({"width":8,"height":8,"pivot":{"x":0,"y":0},"base":{"x":2,"y":2,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1}});
+    let source=Image{width:2,height:1,rgba:vec![0,0,0,255,255,255,255,0]};let values=std::collections::BTreeMap::from([("x".into(),2.)]);let image=rasterize_file(&object,&source,[20.,20.],&values).unwrap();let alpha=|x:usize,y:usize|image.rgba[(y*20+x)*4+3];assert_eq!(alpha(1,4),0);assert!(alpha(5,4)>200);assert!(alpha(11,4)<55);
+    assert!(rasterize_file(&object,&Image{width:2,height:2,rgba:vec![]},[20.,20.],&values).is_err());assert!(rasterize_file(&object,&source,[0.,20.],&values).is_err());
+ }
  #[test] fn polygon_tracks_sprite_transform_and_rejects_bad_points(){
     let mut o=serde_json::json!({"width":10,"height":10,"pivot":{"x":0,"y":0},"base":{"x":2,"y":3,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1},"mask":{"points":[{"x":0,"y":0},{"x":5,"y":0},{"x":5,"y":5},{"x":0,"y":5}]},"artMesh":{"schema":1}});
     let values=std::collections::BTreeMap::from([("x".into(),3.),("visible".into(),0.)]);let image=rasterize_points(&o,[16.,16.],&values).unwrap();let a=|x:usize,y:usize|image.rgba[(y*16+x)*4+3];assert_eq!(a(3,4),0);assert_eq!(a(6,4),255);assert_eq!(a(12,4),0);

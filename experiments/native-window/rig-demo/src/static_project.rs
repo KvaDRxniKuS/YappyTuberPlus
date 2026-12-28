@@ -5,7 +5,7 @@ use crate::{project_images::{self,Image},project_inspect::{self,Inspection},fixt
 use std::{cmp::Ordering,collections::HashMap,rc::Rc};
 #[repr(C)]
 #[derive(Debug,Clone,Copy)] pub struct Draw {pub first:u32,pub count:u32,pub image:u32,pub mask:u32}
-pub struct StaticProject {pub geometry:FixtureGeometry,pub draws:Vec<Draw>,pub images:Vec<Rc<Image>>,pub draw_ids:Vec<String>}
+pub struct StaticProject {pub geometry:FixtureGeometry,pub draws:Vec<Draw>,pub images:Vec<Rc<Image>>,pub draw_ids:Vec<String>,pub mask_sources:HashMap<u32,Rc<Image>>}
 /// A base edit must not silently reload a changed sidecar image. Compare the
 /// decoded sprite inputs by object ID, independent of draw order; shape-mask
 /// images are intentionally excluded because edited transforms may change
@@ -22,6 +22,10 @@ pub(crate) fn ensure_same_sprite_images(before:&StaticProject,after:&StaticProje
         let left=before.draws[source].image as usize;let right=after.draws[index].image as usize;
         let a=before.images.get(left).ok_or("invalid source sprite image")?;let b=after.images.get(right).ok_or("invalid candidate sprite image")?;
         if compared.insert((left,right))&&!Rc::ptr_eq(a,b)&&(a.width!=b.width||a.height!=b.height||a.rgba!=b.rgba){return Err(format!("sprite image changed while preparing edit: {id}"));}
+        match (before.mask_sources.get(&before.draws[source].mask),after.mask_sources.get(&after.draws[index].mask)) {
+            (None,None)=>{},(Some(a),Some(b)) if Rc::ptr_eq(a,b)||(a.width==b.width&&a.height==b.height&&a.rgba==b.rgba)=>{},
+            _=>return Err(format!("mask image changed while preparing edit: {id}")),
+        }
     }
     Ok(())
 }
@@ -64,7 +68,7 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
     let parents=objects.iter().map(|o|parent_index(o,&ids)).collect::<Result<Vec<_>,_>>()?;
     let mut paths=Vec::with_capacity(objects.len());let mut path_entries=0usize;
     for i in 0..objects.len() {let path=path_for(i,&parents,&enabled)?;path_entries=path_entries.checked_add(path.0.len()).filter(|n|*n<=4_000_000).ok_or("hierarchy exceeds preview memory budget")?;paths.push(path);}
-    let images=project_images::project_pngs(inspection,project).map_err(|e|format!("image object {}: {}",e.object,e.reason))?;
+    let images=project_images::images_with_masks(inspection,project).map_err(|e|format!("image object {}: {}",e.object,e.reason))?;
     let mut items=Vec::new();
     for (i,o) in objects.iter().enumerate(){
         let kind=o["kind"].as_str().ok_or("invalid object kind")?;
@@ -90,7 +94,7 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
     let mut triangles=Vec::new();let mut draws=Vec::new();let mut draw_ids=Vec::new();
     // A harmless dummy binding is used for draws without a mask.
     let mut unique=vec![Rc::new(Image{width:1,height:1,rgba:vec![255,255,255,255]})];
-    let mut mask_cache=HashMap::<usize,usize>::new();let mut mask_bytes=0usize;
+    let mut mask_cache=HashMap::<usize,usize>::new();let mut mask_sources=HashMap::new();let mut mask_bytes=0usize;
     for (i,_) in items {
         let o=&objects[i];let base=&o["base"];let pivot=&o["pivot"];let w=num(o,"width")?;let h=num(o,"height")?;
         if w<=0.||h<=0.{return Err(format!("object {i}: invalid dimensions"));}
@@ -101,7 +105,7 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
         let image=images.images[i].as_ref().unwrap();let image_index=if let Some(j)=unique.iter().position(|im|Rc::ptr_eq(im,image)){j}else{unique.push(image.clone());unique.len()-1};
         let (mask_index,mode)=if let Some(mask)=o.get("mask").filter(|m|!m.is_null()) {
             let kind=mask.get("kind").and_then(|v|v.as_str()).ok_or_else(||format!("object {i}: invalid mask kind"))?;
-            let insufficient=if kind=="points" {match mask.get("points") {None|Some(serde_json::Value::Null)=>true,Some(v)=>v.as_array().ok_or_else(||format!("object {i}: invalid mask points"))?.len()<3}}else{false};
+            let insufficient=if kind=="points" {match mask.get("points") {None|Some(serde_json::Value::Null)=>true,Some(v)=>v.as_array().ok_or_else(||format!("object {i}: invalid mask points"))?.len()<3}}else if kind=="file"{images.masks[i].is_none()}else{false};
             if insufficient {(0,-1.)} else {
                 let feather=match mask.get("feather") {None|Some(serde_json::Value::Null)=>0.,Some(v)=>v.as_f64().filter(|v|v.is_finite()).ok_or_else(||format!("object {i}: invalid mask feather"))?};
                 if feather!=0. {return Err(format!("object {i}: feathered mask not supported"));}
@@ -121,6 +125,12 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
                         let image=Rc::new(crate::static_masks::rasterize_points(o,[cw as f32,ch as f32],&Default::default())?);
                         mask_bytes=mask_bytes.checked_add(image.rgba.len()).filter(|n|*n<=128*1024*1024).ok_or("masks exceed preview memory budget")?;
                         let index=unique.len();unique.push(image);index
+                    },
+                    "file"=>{
+                        let source=images.masks[i].as_ref().ok_or_else(||format!("object {i}: mask image missing"))?;
+                        let image=Rc::new(crate::static_masks::rasterize_file(o,source,[cw as f32,ch as f32],&Default::default())?);
+                        mask_bytes=mask_bytes.checked_add(image.rgba.len()).filter(|n|*n<=128*1024*1024).ok_or("masks exceed preview memory budget")?;
+                        let index=unique.len();unique.push(image);mask_sources.insert(u32::try_from(index).map_err(|_|"too many masks")?,source.clone());index
                     },
                     _=>return Err(format!("object {i}: mask kind {kind} not supported")),
                 };
@@ -160,7 +170,7 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
         draw_ids.push(o["id"].as_str().ok_or("invalid object id")?.to_owned());
         draws.push(Draw{first,count,image:u32::try_from(image_index).map_err(|_|"too many images")?,mask:u32::try_from(mask_index).map_err(|_|"too many masks")?});
     }
-    Ok(StaticProject{geometry:FixtureGeometry{canvas:[cw as f32,ch as f32],triangles,meshes:draws.len()},draws,images:unique,draw_ids})
+    Ok(StaticProject{geometry:FixtureGeometry{canvas:[cw as f32,ch as f32],triangles,meshes:draws.len()},draws,images:unique,draw_ids,mask_sources})
 }
 pub fn project(scene:&StaticProject,viewport:[f32;2],panel:crate::fixture_preview::Panel,scale:f64)->Result<Vec<Point>,String>{
     let t=crate::fixture_preview::clip_transform(&scene.geometry,viewport,panel,scale)?;

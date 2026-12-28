@@ -5,7 +5,7 @@ use rig_core::Frame;
 use serde_json::Value;
 use std::{collections::{BTreeMap,HashMap},rc::Rc};
 
-struct Entry {shape:Value,polygon:bool,index:u32,matrix:Option<[f64;6]>,image:Option<Rc<Image>>}
+struct Entry {shape:Value,polygon:bool,source:Option<Rc<Image>>,index:u32,matrix:Option<[f64;6]>,image:Option<Rc<Image>>}
 pub struct AnimatedMasks {canvas:[f32;2],entries:Vec<Entry>}
 #[derive(Clone)]
 pub struct MaskUpdate {pub index:u32,pub image:Rc<Image>,entry:usize,before:Option<[f64;6]>,after:[f64;6]}
@@ -18,10 +18,11 @@ impl AnimatedMasks {
             if draw.mask==0 {continue;}
             let object=by_id.get(id.as_str()).ok_or("missing draw object")?;
             let polygon=object["mask"]["kind"].as_str()==Some("points");
-            let shape=if polygon {*object}else{let shape_id=object["mask"]["shapeId"].as_str().ok_or("missing mask shape id")?;*by_id.get(shape_id).ok_or("missing mask shape")?};
+            let local=polygon || object["mask"]["kind"].as_str()==Some("file");
+            let shape=if local {*object}else{let shape_id=object["mask"]["shapeId"].as_str().ok_or("missing mask shape id")?;*by_id.get(shape_id).ok_or("missing mask shape")?};
             if let Some((previous,old_polygon))=masks.insert(draw.mask,(shape,polygon)) {if previous["id"]!=shape["id"] || old_polygon!=polygon {return Err("conflicting mask index".into());}}
         }
-        Ok(Self{canvas:scene.geometry.canvas,entries:masks.into_iter().map(|(index,(shape,polygon))|Entry{shape:shape.clone(),polygon,index,matrix:None,image:None}).collect()})
+        Ok(Self{canvas:scene.geometry.canvas,entries:masks.into_iter().map(|(index,(shape,polygon))|Entry{shape:shape.clone(),polygon,source:scene.mask_sources.get(&index).cloned(),index,matrix:None,image:None}).collect()})
     }
     pub fn image(&self,index:u32)->Option<&Image> {self.entries.iter().find(|e|e.index==index).and_then(|e|e.image.as_deref())}
     /// Returns only changed masks, in texture-index order. No GPU state changed.
@@ -32,7 +33,7 @@ impl AnimatedMasks {
             let values=frame.objects.get(id).ok_or_else(||format!("mask {id}: missing frame"))?;
             let matrix=Transform::from_frame(&entry.shape,values)?.matrix();
             if entry.matrix==Some(matrix) {continue;}
-            let image=Rc::new(if entry.polygon {static_masks::rasterize_points(&entry.shape,self.canvas,values)?}else{static_masks::rasterize_frame(&entry.shape,self.canvas,values)?});
+            let image=Rc::new(if let Some(source)=&entry.source {static_masks::rasterize_file(&entry.shape,source,self.canvas,values)?}else if entry.polygon {static_masks::rasterize_points(&entry.shape,self.canvas,values)?}else{static_masks::rasterize_frame(&entry.shape,self.canvas,values)?});
             bytes=bytes.checked_add(image.rgba.len()).filter(|n|*n<=128*1024*1024).ok_or("animated masks exceed update budget")?;
             changes.push(MaskUpdate{entry:i,index:entry.index,before:entry.matrix,after:matrix,image});
         }
@@ -56,6 +57,11 @@ impl AnimatedMasks {
         let id=p["objects"][0]["id"].as_str().unwrap();let mut masks=AnimatedMasks::compile(&scene,&data).unwrap();let mut f=Frame::default();f.objects.insert(id.into(),BTreeMap::new());let first=masks.prepare(&f).unwrap();let first_image=first[0].image.clone();let index=first[0].index;masks.commit(first).unwrap();assert!(masks.prepare(&f).unwrap().is_empty());
         f.objects.get_mut(id).unwrap().insert("x".into(),10.);let changed=masks.prepare(&f).unwrap();assert_eq!(changed.len(),1);let alpha=|im:&Image,x:usize|im.rgba[(15*100+x)*4+3];assert_eq!(alpha(&first_image,15),255);assert_eq!(alpha(&changed[0].image,15),0);assert_eq!(alpha(&changed[0].image,25),255);assert!(std::ptr::eq(masks.image(index).unwrap(),first_image.as_ref()));
         f.objects.get_mut(id).unwrap().insert("x".into(),f64::NAN);assert!(masks.prepare(&f).is_err());assert!(std::ptr::eq(masks.image(index).unwrap(),first_image.as_ref()));
+    }
+    #[test] fn file_mask_moves_and_reuses_decoded_source(){
+        let mut p:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["base"]["x"]=10.into();a["base"]["y"]=10.into();a["pivot"]=serde_json::json!({"x":0,"y":0});a["mask"]=serde_json::json!({"kind":"file","file":a["image"].clone(),"feather":0,"invert":true});
+        p["canvas"]=serde_json::json!({"width":100,"height":100});p["objects"]=serde_json::json!([a]);let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&p).unwrap().as_slice()).unwrap();let scene=crate::static_project::from_inspection(&data).unwrap();let draw=scene.draws[0];assert_ne!(draw.mask,0);assert!(Rc::ptr_eq(scene.mask_sources.get(&draw.mask).unwrap(),&scene.images[draw.image as usize]));
+        let id=p["objects"][0]["id"].as_str().unwrap();let mut masks=AnimatedMasks::compile(&scene,&data).unwrap();let mut f=Frame::default();f.objects.insert(id.into(),BTreeMap::new());let first=masks.prepare(&f).unwrap();let original=first[0].image.clone();masks.commit(first).unwrap();assert!(masks.prepare(&f).unwrap().is_empty());f.objects.get_mut(id).unwrap().insert("x".into(),5.);let changed=masks.prepare(&f).unwrap();assert_eq!(changed.len(),1);assert_ne!(original.rgba,changed[0].image.rgba);f.objects.get_mut(id).unwrap().insert("x".into(),f64::NAN);assert!(masks.prepare(&f).is_err());assert!(std::ptr::eq(masks.image(draw.mask).unwrap(),original.as_ref()));
     }
     #[test] fn shared_mask_updates_once_and_error_keeps_previous_frame(){
         let mut p:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();

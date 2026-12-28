@@ -12,7 +12,7 @@ const MAX_TOTAL_BYTES:usize=256*1024*1024;
 #[derive(Debug)]
 pub struct Image {pub width:u32,pub height:u32,pub rgba:Vec<u8>}
 #[derive(Debug)]
-pub struct ProjectImages {pub images:Vec<Option<Rc<Image>>>,pub unique:usize,pub decoded_bytes:usize}
+pub struct ProjectImages {pub images:Vec<Option<Rc<Image>>>,pub masks:Vec<Option<Rc<Image>>>,pub unique:usize,pub decoded_bytes:usize}
 #[derive(Debug,PartialEq,Eq)]
 pub struct ImageError {pub object:usize,pub reason:&'static str}
 fn decode(source:&str)->Result<Image,&'static str> {
@@ -112,24 +112,32 @@ impl Sidecar {
 }
 /// No partial result on failure. The caller retains ownership of the source file.
 pub fn embedded_pngs(inspection:&Inspection)->Result<ProjectImages,ImageError>{project_pngs(inspection,None)}
-pub fn project_pngs(inspection:&Inspection,project:Option<&Path>)->Result<ProjectImages,ImageError>{
+pub fn project_pngs(inspection:&Inspection,project:Option<&Path>)->Result<ProjectImages,ImageError>{load_images(inspection,project,false)}
+/// Resolve file-mask resources too, using the same bounded cache and checks as
+/// sprite images. This stays separate from read-only image-inspection callers.
+pub fn images_with_masks(inspection:&Inspection,project:Option<&Path>)->Result<ProjectImages,ImageError>{load_images(inspection,project,true)}
+fn load_images(inspection:&Inspection,project:Option<&Path>,include_masks:bool)->Result<ProjectImages,ImageError>{
     let objects=inspection.raw()["objects"].as_array().expect("inspection validates objects");
-    let mut images=Vec::with_capacity(objects.len());let mut cache:HashMap<&str,Rc<Image>>=HashMap::new();let mut total=0usize;let mut sidecar=None;
+    let mut images=Vec::with_capacity(objects.len());let mut masks=Vec::with_capacity(objects.len());let mut cache:HashMap<String,Rc<Image>>=HashMap::new();let mut total=0usize;let mut sidecar=None;
+    let mut load=|source:&str,i:usize|->Result<Rc<Image>,ImageError>{
+        if let Some(image)=cache.get(source) {return Ok(image.clone());}
+        let decoded=if let Some(id)=source.strip_prefix("asset:") {
+            let path=project.ok_or(ImageError{object:i,reason:"для asset: нужна папка <имя>.assets рядом с проектом"})?;
+            if sidecar.is_none(){sidecar=Some(Sidecar::open(path).map_err(|reason|ImageError{object:i,reason})?);}
+            sidecar.as_ref().expect("initialized").image(id)
+        }else{decode(source)};
+        let image=Rc::new(decoded.map_err(|reason|ImageError{object:i,reason})?);
+        total=total.checked_add(image.rgba.len()).filter(|n|*n<=MAX_TOTAL_BYTES).ok_or(ImageError{object:i,reason:"project images exceed preview memory budget"})?;
+        cache.insert(source.to_owned(),image.clone());Ok(image)
+    };
     for (i,object) in objects.iter().enumerate() {
-        let source=match object.get("image") {None|Some(serde_json::Value::Null)=>{images.push(None);continue},Some(v)=>v.as_str().filter(|s|!s.is_empty()).ok_or(ImageError{object:i,reason:"invalid image reference"})?};
-        let image=if let Some(image)=cache.get(source) {image.clone()} else {
-            let decoded=if let Some(id)=source.strip_prefix("asset:") {
-                let path=project.ok_or(ImageError{object:i,reason:"для asset: нужна папка <имя>.assets рядом с проектом"})?;
-                if sidecar.is_none(){sidecar=Some(Sidecar::open(path).map_err(|reason|ImageError{object:i,reason})?);}
-                sidecar.as_ref().expect("initialized").image(id)
-            }else{decode(source)};
-            let image=Rc::new(decoded.map_err(|reason|ImageError{object:i,reason})?);
-            total=total.checked_add(image.rgba.len()).filter(|n|*n<=MAX_TOTAL_BYTES).ok_or(ImageError{object:i,reason:"project images exceed preview memory budget"})?;
-            cache.insert(source,image.clone());image
-        };
-        images.push(Some(image));
+        let source=match object.get("image") {None|Some(serde_json::Value::Null)=>None,Some(v)=>Some(v.as_str().filter(|s|!s.is_empty()).ok_or(ImageError{object:i,reason:"invalid image reference"})?)};
+        images.push(source.map(|s|load(s,i)).transpose()?);
+        let mask=object.get("mask").filter(|m|include_masks && m.get("kind").and_then(serde_json::Value::as_str)==Some("file")).and_then(|m|m.get("file"));
+        let mask=match mask {None|Some(serde_json::Value::Null)=>None,Some(v)=>{let s=v.as_str().ok_or(ImageError{object:i,reason:"invalid file mask reference"})?;if s.is_empty(){None}else{Some(s)}}};
+        masks.push(mask.map(|s|load(s,i)).transpose()?);
     }
-    Ok(ProjectImages{images,unique:cache.len(),decoded_bytes:total})
+    drop(load);Ok(ProjectImages{images,masks,unique:cache.len(),decoded_bytes:total})
 }
 
 #[cfg(test)] mod tests {
@@ -192,6 +200,13 @@ pub fn project_pngs(inspection:&Inspection,project:Option<&Path>)->Result<Projec
         assert!(project_pngs(&inspection,Some(&project)).unwrap_err().reason.contains("размер"));
         #[cfg(unix)] {use std::os::unix::fs::symlink;std::fs::remove_file(dir.join("one.png")).unwrap();symlink(&project,dir.join("one.png")).unwrap();invalid["assets"][0]["size"]=png.len().into();std::fs::write(dir.join("index.json"),serde_json::to_vec(&invalid).unwrap()).unwrap();assert!(project_pngs(&inspection,Some(&project)).unwrap_err().reason.contains("ссылки"));}
         std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test] fn mask_images_share_budget_and_cache_with_sprite_images() {
+        let value:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let img=value["objects"][0]["image"].clone();
+        let bytes=serde_json::to_vec(&serde_json::json!({"objects":[{"image":img,"mask":{"kind":"file","file":img}},{"image":null,"mask":{"kind":"file","file":"data:image/png;base64,!!"}}]})).unwrap();
+        let i=crate::project_inspect::inspect_reader(&bytes[..]).unwrap();let legacy=project_pngs(&i,None).unwrap();assert_eq!(legacy.unique,1);assert!(legacy.masks.iter().all(Option::is_none));
+        assert_eq!(images_with_masks(&i,None).unwrap_err().object,1);
+        let bytes=serde_json::to_vec(&serde_json::json!({"objects":[{"image":img,"mask":{"kind":"file","file":img}}]})).unwrap();let i=crate::project_inspect::inspect_reader(&bytes[..]).unwrap();let result=images_with_masks(&i,None).unwrap();assert_eq!(result.unique,1);assert!(Rc::ptr_eq(result.images[0].as_ref().unwrap(),result.masks[0].as_ref().unwrap()));assert_eq!(result.decoded_bytes,result.images[0].as_ref().unwrap().rgba.len());
     }
     #[test] fn identical_images_share_one_decoded_allocation() {
         let value:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let img=value["objects"][0]["image"].clone();
