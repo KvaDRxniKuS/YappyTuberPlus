@@ -16,6 +16,29 @@ struct Entry {source:WindowMaskSource,key:Option<Key>,image:Option<Rc<Image>>}
 pub struct WindowMasks {entries:Vec<Entry>,revision:u64,token:Rc<()>}
 pub struct WindowMaskBatch {revision:u64,token:Rc<()>,updates:Vec<WindowMaskUpdate>}
 pub struct WindowMaskUpdate {pub index:u32,pub region:MaskRegion,pub image:Rc<Image>,before:Option<Key>,after:Key}
+/// An isolated CPU layout; appended image slots are placeholders only until
+/// replaced with the matching prepared per-window masks before publication.
+pub struct WindowMaskLayout {pub draws:Vec<crate::static_project::Draw>,pub images:Vec<Rc<Image>>,pub masks:WindowMasks}
+/// Complete CPU candidate for one window. Callers may inspect/upload it, then
+/// commit its batch only after all synchronous publication steps succeed.
+pub struct WindowMaskFrame {pub points:Vec<crate::fixture_preview::Point>,pub images:Vec<Rc<Image>>,batch:WindowMaskBatch}
+impl WindowMaskLayout {
+ pub fn stage(&self,frame:&Frame,points:&[crate::fixture_preview::Point],regions:&[(usize,MaskRegion)])->Result<WindowMaskFrame,String>{
+    let expected=self.draws.iter().filter(|draw|draw.mask!=0).count();if regions.len()!=expected{return Err("window masks: incomplete draw regions".into());}
+    let mut by_texture=Vec::new();by_texture.try_reserve_exact(regions.len()).map_err(|_|"window masks: allocation failed")?;
+    for &(index,region) in regions {let draw=self.draws.get(index).ok_or("window masks: unknown draw")?;if draw.mask==0{return Err("window masks: unmasked draw region".into());}by_texture.push((draw.mask,region));}
+    let points=crate::animated_masks::window_mask_coordinates_many(points,&self.draws,regions)?;
+    by_texture.sort_by_key(|pair|pair.0);
+    let batch=self.masks.prepare(frame,&by_texture)?;
+    let mut images=Vec::new();images.try_reserve_exact(self.images.len()).map_err(|_|"window masks: allocation failed")?;images.extend(self.images.iter().cloned());
+    for &(index,region) in &by_texture {
+        let replacement=if let Ok(i)=batch.updates.binary_search_by_key(&index,|update|update.index){batch.updates[i].image.clone()}else{let (image,committed)=self.masks.image_shared(index).ok_or("window masks: missing committed image")?;if committed!=region{return Err("window masks: stale region".into());}image};
+        let slot=images.get_mut(index as usize).ok_or("window masks: invalid target image")?;*slot=replacement;
+    }
+    Ok(WindowMaskFrame{points,images,batch})
+ }
+ pub fn commit(&mut self,frame:WindowMaskFrame)->Result<(),String>{self.masks.commit(frame.batch)}
+}
 impl WindowMaskBatch {pub fn updates(&self)->&[WindowMaskUpdate]{&self.updates}}
 impl WindowMasks {
  /// Construct independent per-window CPU sources from a scene and the same
@@ -24,13 +47,27 @@ impl WindowMasks {
  /// This is preparation only; the normal preview still rejects feathered
  /// scenes until per-window GPU publication and picking are connected.
  pub fn compile(scene:&crate::static_project::StaticProject,inspection:&crate::project_inspect::Inspection)->Result<Self,String>{
+    let indices=scene.draws.iter().map(|draw|draw.mask).collect::<Vec<_>>();Self::compile_indices(scene,inspection,&indices)
+ }
+ /// Allocate distinct logical mask slots for every drawable. No scene or GPU
+ /// resource is changed, and placeholder images must never be displayed as a
+ /// completed feathered result. The caller must stage and upload every slot.
+ pub fn independent_layout(scene:&crate::static_project::StaticProject,inspection:&crate::project_inspect::Inspection)->Result<WindowMaskLayout,String>{
+    if scene.draws.len()>4096{return Err("window masks: too many draws".into());}
+    let count=scene.draws.iter().filter(|draw|draw.mask!=0).count();let len=scene.images.len().checked_add(count).filter(|n|*n<=u32::MAX as usize).ok_or("window masks: too many images")?;
+    let mut images=Vec::new();images.try_reserve_exact(len).map_err(|_|"window masks: allocation failed")?;images.extend(scene.images.iter().cloned());
+    let mut draws=scene.draws.clone();let mut indices=Vec::new();indices.try_reserve_exact(draws.len()).map_err(|_|"window masks: allocation failed")?;
+    for draw in &mut draws {if draw.mask!=0 {let source=scene.images.get(draw.mask as usize).ok_or("window masks: invalid mask index")?;draw.mask=u32::try_from(images.len()).map_err(|_|"window masks: too many images")?;images.push(source.clone());}indices.push(draw.mask);}
+    let masks=Self::compile_indices(scene,inspection,&indices)?;Ok(WindowMaskLayout{draws,images,masks})
+ }
+ fn compile_indices(scene:&crate::static_project::StaticProject,inspection:&crate::project_inspect::Inspection,indices:&[u32])->Result<Self,String>{
     use std::collections::{HashMap,HashSet};
-    if scene.draw_ids.len()!=scene.draws.len(){return Err("window masks: invalid scene layout".into());}
+    if scene.draw_ids.len()!=scene.draws.len()||indices.len()!=scene.draws.len(){return Err("window masks: invalid scene layout".into());}
     let objects=inspection.raw()["objects"].as_array().ok_or("window masks: missing objects")?;
     let mut by_id=HashMap::new();for object in objects {let id=object["id"].as_str().filter(|id|!id.is_empty()).ok_or("window masks: invalid object id")?;if by_id.insert(id,object).is_some(){return Err("window masks: duplicate object id".into());}}
-    let mut indices=HashSet::new();let mut sources=Vec::new();
-    for (id,draw) in scene.draw_ids.iter().zip(&scene.draws){
-        if draw.mask==0{continue;}if !indices.insert(draw.mask){return Err("window masks: shared mask index requires separate textures".into());}
+    let mut used=HashSet::new();let mut sources=Vec::new();
+    for ((id,draw),&target) in scene.draw_ids.iter().zip(&scene.draws).zip(indices){
+        if draw.mask==0{if target!=0{return Err("window masks: invalid remap".into());}continue;}if target==0||!used.insert(target){return Err("window masks: shared mask index requires separate textures".into());}
         if draw.mask as usize>=scene.images.len(){return Err("window masks: invalid mask index".into());}
         let object=*by_id.get(id.as_str()).ok_or("window masks: missing drawable")?;let mask=&object["mask"];
         let feather=match mask.get("feather"){None=>0.,Some(v)=>static_masks::smoothing_number(v)?.unwrap_or(0.).max(0.)};
@@ -40,7 +77,7 @@ impl WindowMasks {
             Some("shape")=>{let shape_id=mask["shapeId"].as_str().ok_or("window masks: missing shape id")?;let shape=*by_id.get(shape_id).ok_or("window masks: missing shape source")?;if shape["kind"].as_str()!=Some("shape"){return Err("window masks: invalid shape source".into());}(shape_id.to_owned(),WindowMaskGeometry::Shape(shape.clone()))},
             _=>return Err("window masks: invalid mask kind".into()),
         };
-        sources.push(WindowMaskSource{index:draw.mask,object_id:source_id,geometry,feather});
+        sources.push(WindowMaskSource{index:target,object_id:source_id,geometry,feather});
     }
     Self::new(sources)
  }
@@ -51,6 +88,7 @@ impl WindowMasks {
     Ok(Self{entries:sources.into_iter().map(|source|Entry{source,key:None,image:None}).collect(),revision:0,token:Rc::new(())})
  }
  pub fn image(&self,index:u32)->Option<(&Image,MaskRegion)>{let i=self.entries.binary_search_by_key(&index,|e|e.source.index).ok()?;let entry=&self.entries[i];Some((entry.image.as_deref()?,entry.key?.region))}
+ fn image_shared(&self,index:u32)->Option<(Rc<Image>,MaskRegion)>{let i=self.entries.binary_search_by_key(&index,|e|e.source.index).ok()?;let entry=&self.entries[i];Some((entry.image.as_ref()?.clone(),entry.key?.region))}
  /// `regions` must list every source once, sorted by texture index. Frame,
  /// crop and source remain untouched if any rasterization or budget check fails.
  pub fn prepare(&self,frame:&Frame,regions:&[(u32,MaskRegion)])->Result<WindowMaskBatch,String>{
@@ -103,7 +141,9 @@ impl WindowMasks {
     assert!(a.commit(b.prepare(&frame(0.),&[(3,r2)]).unwrap()).is_err());a.commit(p1).unwrap();b.commit(p2).unwrap();assert!(a.prepare(&frame(0.),&[(3,r1)]).unwrap().updates().is_empty());assert!(b.prepare(&frame(2.),&[(3,r2)]).unwrap().updates().len()==1);
  }
  #[test] fn compiles_point_and_file_sources_from_the_matching_scene(){
-    let mut project:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut a=project["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["id"]="point-mask".into();a["mask"]=serde_json::json!({"kind":"points","points":[{"x":0,"y":0},{"x":20,"y":0},{"x":0,"y":20}],"feather":0});let mut b=a.clone();b["id"]="file-mask".into();b["mask"]=serde_json::json!({"kind":"file","file":b["image"].clone(),"feather":0});project["canvas"]=serde_json::json!({"width":100,"height":100});project["objects"]=serde_json::json!([a,b]);let inspection=crate::project_inspect::inspect_reader(serde_json::to_vec(&project).unwrap().as_slice()).unwrap();let mut scene=crate::static_project::from_inspection(&inspection).unwrap();let state=WindowMasks::compile(&scene,&inspection).unwrap();let region=MaskRegion::new([0.,0.],[1.,1.],[100,100]).unwrap();let mut regions=scene.draws.iter().map(|d|(d.mask,region)).collect::<Vec<_>>();regions.sort_by_key(|r|r.0);let mut frame=Frame::default();for id in &scene.draw_ids{frame.objects.insert(id.clone(),Default::default());}let batch=state.prepare(&frame,&regions).unwrap();assert_eq!(batch.updates().len(),2);assert_ne!(batch.updates()[0].index,batch.updates()[1].index);scene.draws.push(scene.draws[0]);scene.draw_ids.push(scene.draw_ids[0].clone());assert!(WindowMasks::compile(&scene,&inspection).is_err());
+    let mut project:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut a=project["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["id"]="point-mask".into();a["mask"]=serde_json::json!({"kind":"points","points":[{"x":0,"y":0},{"x":20,"y":0},{"x":0,"y":20}],"feather":0});let mut b=a.clone();b["id"]="file-mask".into();b["mask"]=serde_json::json!({"kind":"file","file":b["image"].clone(),"feather":0});project["canvas"]=serde_json::json!({"width":100,"height":100});project["objects"]=serde_json::json!([a,b]);let inspection=crate::project_inspect::inspect_reader(serde_json::to_vec(&project).unwrap().as_slice()).unwrap();let mut scene=crate::static_project::from_inspection(&inspection).unwrap();let state=WindowMasks::compile(&scene,&inspection).unwrap();let region=MaskRegion::new([0.,0.],[1.,1.],[100,100]).unwrap();let mut regions=scene.draws.iter().map(|d|(d.mask,region)).collect::<Vec<_>>();regions.sort_by_key(|r|r.0);let mut frame=Frame::default();for id in &scene.draw_ids{frame.objects.insert(id.clone(),Default::default());}let batch=state.prepare(&frame,&regions).unwrap();assert_eq!(batch.updates().len(),2);assert_ne!(batch.updates()[0].index,batch.updates()[1].index);
+    let mut ready=WindowMasks::independent_layout(&scene,&inspection).unwrap();let draw_regions=[(0,region),(1,region)];assert!(ready.stage(&frame,&scene.geometry.triangles,&draw_regions[..1]).is_err());let first=ready.stage(&frame,&scene.geometry.triangles,&draw_regions).unwrap();let stale=ready.stage(&frame,&scene.geometry.triangles,&draw_regions).unwrap();for draw in &ready.draws{assert!(!Rc::ptr_eq(&first.images[draw.mask as usize],&ready.images[draw.mask as usize]));}ready.commit(first).unwrap();assert!(ready.commit(stale).is_err());let unchanged=ready.stage(&frame,&scene.geometry.triangles,&draw_regions).unwrap();for draw in &ready.draws{assert!(std::ptr::eq(unchanged.images[draw.mask as usize].as_ref(),ready.masks.image(draw.mask).unwrap().0));}ready.commit(unchanged).unwrap();
+    scene.draws.push(scene.draws[0]);scene.draw_ids.push(scene.draw_ids[0].clone());assert!(WindowMasks::compile(&scene,&inspection).is_err());let original=scene.draws.iter().map(|d|d.mask).collect::<Vec<_>>();let mut layout=WindowMasks::independent_layout(&scene,&inspection).unwrap();assert_eq!(scene.draws.iter().map(|d|d.mask).collect::<Vec<_>>(),original);assert_eq!(layout.images.len(),scene.images.len()+3);let mut assigned=layout.draws.iter().map(|d|d.mask).collect::<Vec<_>>();assigned.sort_unstable();assigned.dedup();assert_eq!(assigned.len(),3);let regions=assigned.iter().map(|&i|(i,region)).collect::<Vec<_>>();let updates=layout.masks.prepare(&frame,&regions).unwrap();assert_eq!(updates.updates().len(),3);layout.masks.commit(updates).unwrap();for index in assigned{assert!(layout.masks.image(index).is_some());}
  }
  #[test] fn staged_window_coordinates_and_masks_feed_existing_hit_tester(){
     use crate::{animated_masks::window_mask_coordinates_many,fixture_preview::Point,preview_hit,static_project::Draw};
