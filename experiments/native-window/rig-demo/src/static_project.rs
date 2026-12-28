@@ -1,4 +1,4 @@
-//! Limited static sprite preview, not project playback or editing.
+//! Limited static sprite/mesh-shape preview, not complete project playback.
 //! Matches the original renderer's neutral base pose, never interprets scripts
 //! except for its static layer/inherit ordering. Unsupported art is rejected.
 use crate::{project_images::{self,Image},project_inspect::{self,Inspection},fixture_preview::{Point,FixtureGeometry}};
@@ -72,11 +72,12 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
     let mut paths=Vec::with_capacity(objects.len());let mut path_entries=0usize;
     for i in 0..objects.len() {let path=path_for(i,&parents,&enabled)?;path_entries=path_entries.checked_add(path.0.len()).filter(|n|*n<=4_000_000).ok_or("hierarchy exceeds preview memory budget")?;paths.push(path);}
     let images=project_images::images_with_masks(inspection,project).map_err(|e|format!("image object {}: {}",e.object,e.reason))?;
-    let mut items=Vec::new();
+    let mut items=Vec::new();let mut shape_images:Vec<Option<Rc<Image>>>=vec![None;objects.len()];let mut shape_bytes=0usize;
     for (i,o) in objects.iter().enumerate(){
         let kind=o["kind"].as_str().ok_or("invalid object kind")?;
         if kind=="group" || (kind=="shape" && o.get("shape").and_then(|s|s.get("draw")).and_then(|v|v.as_bool())==Some(false)){continue;}
-        if kind!="sprite"{return Err(format!("object {i}: only sprites and non-drawing shapes supported"));}
+        if kind!="sprite" && kind!="shape"{return Err(format!("object {i}: object kind {kind} not supported"));}
+        if kind=="shape" && o.get("artMesh").is_none_or(|v|v.is_null()){return Err(format!("object {i}: vector shape without mesh not supported"));}
         // Keep base-hidden sprites in the scene: live scripts may reveal them.
         // Disabled objects/ancestors are excluded as in WebView applyEnabled.
         if !paths[i].1 {continue;}
@@ -85,7 +86,9 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
         for key in ["material","normal","colors","effects"] {
             if o.get(key).is_some_and(|v|!v.is_null() && v!=false && !v.as_array().is_some_and(|a|a.is_empty()) && !v.as_object().is_some_and(|o|o.is_empty())) {return Err(format!("object {i}: {key} not supported"));}
         }
-        if images.images[i].is_none(){return Err(format!("object {i}: image missing"));}
+        if kind=="shape" {
+            let image=Rc::new(crate::shape_content::rasterize(o)?);shape_bytes=shape_bytes.checked_add(image.rgba.len()).filter(|n|*n<=128*1024*1024).ok_or("shape surfaces exceed preview memory budget")?;shape_images[i]=Some(image);
+        }else if images.images[i].is_none(){return Err(format!("object {i}: image missing"));}
         items.push((i,layer_for(i,objects,&parents)?));
     }
     items.sort_by(|(a,la),(b,lb)|la.total_cmp(lb).then_with(||frontness(&paths[*a].0,&paths[*b].0)));
@@ -104,7 +107,7 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
         let (sx,sy)=(num(base,"sizeX")?,num(base,"sizeY")?);let (co,si)=(angle.cos(),angle.sin());
         let(a,b,c,d)=(co*sx-si*sy*sky,si*sx+co*sy*sky,co*sx*skx-si*sy,si*sx*skx+co*sy);
         let(x,y)=(num(base,"x")?,num(base,"y")?);let(left,top)=(-num(pivot,"x")?*w,-num(pivot,"y")?*h);let opacity=num(base,"opacity")?.clamp(0.,1.) as f32;let alpha=if num(base,"visible")?==0. {0.}else{opacity};
-        let image=images.images[i].as_ref().unwrap();let image_index=if let Some(j)=unique.iter().position(|im|Rc::ptr_eq(im,image)){j}else{unique.push(image.clone());unique.len()-1};
+        let image=if o["kind"].as_str()==Some("shape"){shape_images[i].as_ref()}else{images.images[i].as_ref()}.ok_or("drawable image missing")?;let image_index=if let Some(j)=unique.iter().position(|im|Rc::ptr_eq(im,image)){j}else{unique.push(image.clone());unique.len()-1};
         let (mask_index,mode)=if let Some(mask)=o.get("mask").filter(|m|!m.is_null()) {
             let kind=mask.get("kind").and_then(|v|v.as_str()).ok_or_else(||format!("object {i}: invalid mask kind"))?;
             let insufficient=if kind=="points" {match mask.get("points") {None|Some(serde_json::Value::Null)=>true,Some(v)=>v.as_array().ok_or_else(||format!("object {i}: invalid mask points"))?.len()<3}}else if kind=="file"{images.masks[i].is_none()}else{false};

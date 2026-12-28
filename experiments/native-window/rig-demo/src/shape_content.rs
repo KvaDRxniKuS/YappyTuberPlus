@@ -1,5 +1,5 @@
-//! Bounded local shape surface for future drawable-shape rendering.
-//! Not wired into scene admission; color syntax outside hex fails closed.
+//! Bounded local surface for mesh-backed shapes in the experimental preview.
+//! Color syntax outside hexadecimal forms fails closed.
 use crate::{project_images::Image,static_masks};
 use serde_json::Value;
 use tiny_skia::{FillRule,Paint,PathBuilder,Pixmap,Stroke,Transform};
