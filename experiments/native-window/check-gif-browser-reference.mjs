@@ -1,0 +1,38 @@
+// Compare the browser's decoded static GIF and WebView renderer paths against
+// the synthetic native fixture. This is not a native GPU or animated GIF test.
+import {readFile} from 'node:fs/promises';
+import {createServer} from 'vite';
+import {chromium} from 'playwright';
+import assert from 'node:assert/strict';
+const bytes=await readFile(new URL('./rig-demo/tests/fixtures/scene-static.gif',import.meta.url));
+const source=`data:image/gif;base64,${bytes.toString('base64')}`;
+const vite=await createServer({server:{host:'127.0.0.1',port:0},configFile:false,optimizeDeps:{noDiscovery:true,include:[]}});
+let browser;
+try {
+  await vite.listen();
+  browser=await chromium.launch(process.env.CHROME_EXECUTABLE?{executablePath:process.env.CHROME_EXECUTABLE,headless:true,args:['--no-sandbox']}:{channel:'chrome',headless:true});
+  const page=await browser.newPage();await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}/`);
+  const result=await page.evaluate(async source=>{
+    const {drawRig}=await import('/src/render/rigCanvas.ts');
+    const gif=new Image();gif.src=source;await gif.decode();
+    const white=document.createElement('canvas');white.width=white.height=2;const wc=white.getContext('2d');wc.fillStyle='white';wc.fillRect(0,0,2,2);
+    const object={id:'sprite',kind:'sprite',enabled:true,parentId:null,script:'',image:'gif',width:2,height:2,pivot:{x:0,y:0},base:{x:0,y:0,rotation:0,sizeX:1,sizeY:1,skewX:0,skewY:0,opacity:1,visible:1,layer:0}};
+    function render(kind){
+      const canvas=document.createElement('canvas');canvas.width=canvas.height=2;const ctx=canvas.getContext('2d');ctx.imageSmoothingEnabled=false;
+      if(kind==='decoded')ctx.drawImage(gif,0,0);
+      else {
+        const o={...object};const assets=new Map([['gif',gif],['white',white]]);
+        if(kind==='mask'){o.image='white';o.mask={kind:'file',file:'gif',feather:0,invert:false};}
+        if(kind==='media'){o.kind='media';o.media={type:'image',src:'gif',autoplay:false};}
+        drawRig(ctx,{objects:[o]},null,assets,{preparedMeshes:{},media:{image:()=>gif,video:()=>null}});
+      }
+      return [...ctx.getImageData(0,0,2,2).data];
+    }
+    return {size:[gif.naturalWidth,gif.naturalHeight],decoded:render('decoded'),sprite:render('sprite'),media:render('media'),mask:render('mask')};
+  },source);
+  assert.deepEqual(result.size,[2,2]);
+  const expected=[255,0,0,255,0,255,0,255,0,0,0,0,0,0,255,255];
+  for(const kind of ['decoded','sprite','media'])assert.deepEqual(result[kind],expected,kind);
+  assert.deepEqual(result.mask.filter((_,i)=>i%4===3),[255,255,0,255]);
+  console.log('Browser Canvas: static GIF pixels, sprite, image media and file-mask alpha match fixture');
+} finally {if(browser)await browser.close();await vite.close();}

@@ -62,6 +62,9 @@ jobs:
           $canvasOutput = & node experiments/native-window/check-mask-browser-reference.mjs 2>&1 | Out-String
           if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Browser Canvas::'+$canvasOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')); throw 'Browser Canvas mask reference mismatch'}
           Write-Output $canvasOutput
+          $gifOutput = & node experiments/native-window/check-gif-browser-reference.mjs 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Browser GIF::'+$gifOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')); throw 'Browser GIF reference mismatch'}
+          Write-Output $gifOutput
       - name: Check the unchanged legacy WASM contract
         shell: pwsh
         run: |
