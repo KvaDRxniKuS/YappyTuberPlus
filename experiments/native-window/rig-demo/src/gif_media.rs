@@ -27,6 +27,16 @@ fn metadata(bytes:&[u8])->Result<(usize,Option<u32>),String>{
  }}
  if frames==0{return Err("GIF: no frames".into());}Ok((frames,plays))
 }
+/// Decode a genuinely single-frame GIF for the static preview. Animated GIFs
+/// are rejected before frame decompression rather than silently freezing on
+/// their first frame. Animation timing remains a separate unsupported path.
+pub(crate) fn decode_still(bytes:&[u8])->Result<Image,&'static str>{
+ let (count,_)=metadata(bytes).map_err(|_|"invalid GIF image")?;
+ if count!=1{return Err("animated GIF is not supported");}
+ let gif=GifMedia::decode(bytes).map_err(|_|"invalid GIF image")?;
+ let image=gif.frames.into_iter().next().ok_or("invalid GIF image")?;
+ Rc::try_unwrap(image).map_err(|_|"invalid GIF image")
+}
 impl GifMedia {
  pub fn decode(bytes:&[u8])->Result<Self,String>{
   let(count,plays)=metadata(bytes)?;let mut decoder=image::codecs::gif::GifDecoder::new(Cursor::new(bytes)).map_err(|_|"GIF: invalid header")?;let(w,h)=decoder.dimensions();

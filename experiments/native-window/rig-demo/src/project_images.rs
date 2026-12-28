@@ -17,7 +17,7 @@ pub struct ProjectImages {pub images:Vec<Option<Rc<Image>>>,pub masks:Vec<Option
 pub struct ImageError {pub object:usize,pub reason:&'static str}
 fn decode(source:&str)->Result<Image,&'static str> {
     let (header,encoded)=source.split_once(',').ok_or("invalid image data URL")?;
-    let mime=match header {"data:image/png;base64"=>"image/png","data:image/jpeg;base64"=>"image/jpeg","data:image/webp;base64"=>"image/webp","data:image/bmp;base64"=>"image/bmp",_=>return Err("unsupported embedded image type")};
+    let mime=match header {"data:image/png;base64"=>"image/png","data:image/jpeg;base64"=>"image/jpeg","data:image/webp;base64"=>"image/webp","data:image/bmp;base64"=>"image/bmp","data:image/gif;base64"=>"image/gif",_=>return Err("unsupported embedded image type")};
     if encoded.len()>MAX_BASE64{return Err("encoded image exceeds preview memory budget");}
     let bytes=STANDARD.decode(encoded).map_err(|_|"invalid base64 image")?;
     if bytes.len()>MAX_ENCODED{return Err("encoded image exceeds preview memory budget");}
@@ -39,6 +39,7 @@ fn decode_by_mime(mime:&str,bytes:Vec<u8>)->Result<Image,&'static str>{
     }
     match mime {
         "image/png"=>decode_png(bytes),
+        "image/gif"=>crate::gif_media::decode_still(&bytes),
         "image/jpeg"=>pixels(image::codecs::jpeg::JpegDecoder::new(Cursor::new(bytes)).map_err(|_|"invalid JPEG image")?),
         "image/bmp"=>pixels(image::codecs::bmp::BmpDecoder::new(Cursor::new(bytes)).map_err(|_|"invalid BMP image")?),
         "image/webp"=>{let decoder=image::codecs::webp::WebPDecoder::new(Cursor::new(bytes)).map_err(|_|"invalid WebP image")?;if decoder.has_animation(){return Err("animated WebP is not supported");}pixels(decoder)},
@@ -104,7 +105,7 @@ impl Sidecar {
     }
     fn image(&self,id:&str)->Result<Image,&'static str>{
         let e=self.entries.get(id).ok_or("ресурс отсутствует в index.json")?;
-        if !matches!(e.mime.as_str(),"image/png"|"image/jpeg"|"image/webp"|"image/bmp") {return Err("неподдерживаемый тип изображения");}
+        if !matches!(e.mime.as_str(),"image/png"|"image/jpeg"|"image/webp"|"image/bmp"|"image/gif") {return Err("неподдерживаемый тип изображения");}
         if e.size>MAX_ENCODED as u64{return Err("файл изображения превышает бюджет памяти");}
         ordinary(&self.dir,true)?;let bytes=read_file(&self.dir.join(&e.file),MAX_ENCODED)?;
         if bytes.len() as u64!=e.size{return Err("размер файла ресурса не совпадает с index.json");}decode_by_mime(&e.mime,bytes)
@@ -164,10 +165,18 @@ fn load_images(inspection:&Inspection,project:Option<&Path>,include_masks:bool,d
         let bmp=include_bytes!("../tests/fixtures/scene-basic.bmp");let image=decode_by_mime("image/bmp",bmp.to_vec()).unwrap();assert_eq!((image.width,image.height),(2,2));assert_eq!(&image.rgba[0..8],&[255,0,0,255,0,255,0,255]);
         let encoded=format!("data:image/bmp;base64,{}",STANDARD.encode(bmp));let image=decode(&encoded).unwrap();assert_eq!(&image.rgba[8..16],&[0,0,255,255,255,255,255,255]);assert_eq!(decode_by_mime("image/bmp",vec![0,1]).unwrap_err(),"invalid BMP image");
     }
+    #[test] fn still_gif_embedded_sprite_media_and_mask_share_decoded_pixels(){
+        let gif=include_bytes!("../tests/fixtures/scene-static.gif");let src=format!("data:image/gif;base64,{}",STANDARD.encode(gif));let raw=serde_json::json!({"objects":[{"kind":"sprite","image":src,"mask":{"kind":"file","file":src}},{"kind":"media","media":{"type":"image","src":src}}]});let bytes=serde_json::to_vec(&raw).unwrap();let inspection=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let result=drawable_images(&inspection,None,&[true,true]).unwrap();assert_eq!(result.unique,1);let im=result.images[0].as_ref().unwrap();assert_eq!((im.width,im.height),(2,2));assert_eq!(&im.rgba[..],&[255,0,0,255,0,255,0,255,0,0,0,0,0,0,255,255]);assert!(Rc::ptr_eq(im,result.masks[0].as_ref().unwrap()));assert!(Rc::ptr_eq(im,result.images[1].as_ref().unwrap()));assert_eq!(inspection.raw(),&raw);
+        let animated=include_bytes!("../tests/fixtures/media-loop.gif");assert_eq!(decode_by_mime("image/gif",animated.to_vec()).unwrap_err(),"animated GIF is not supported");assert_eq!(decode_by_mime("image/gif",gif[..gif.len()-1].to_vec()).unwrap_err(),"invalid GIF image");
+    }
+    #[test] fn still_gif_sidecar_is_read_only_and_rejects_animation(){
+        use std::sync::atomic::{AtomicU64,Ordering};static NEXT:AtomicU64=AtomicU64::new(0);let root=std::env::temp_dir().join(format!("yappy-gif-{}-{}",std::process::id(),NEXT.fetch_add(1,Ordering::Relaxed)));std::fs::create_dir(&root).unwrap();let path=root.join("model.yappy.json");let dir=root.join("model.assets");std::fs::create_dir(&dir).unwrap();let gif=include_bytes!("../tests/fixtures/scene-static.gif");let index=serde_json::json!({"version":1,"assets":[{"id":"gif","file":"still.gif","mime":"image/gif","size":gif.len()}]});let index_bytes=serde_json::to_vec(&index).unwrap();std::fs::write(dir.join("index.json"),&index_bytes).unwrap();std::fs::write(dir.join("still.gif"),gif).unwrap();let raw=serde_json::json!({"objects":[{"image":"asset:gif"},{"image":"asset:gif"}]});let bytes=serde_json::to_vec(&raw).unwrap();std::fs::write(&path,&bytes).unwrap();let inspection=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let images=project_pngs(&inspection,Some(&path)).unwrap();assert_eq!(images.unique,1);assert_eq!(&images.images[0].as_ref().unwrap().rgba[..4],&[255,0,0,255]);assert_eq!(std::fs::read(&path).unwrap(),bytes);assert_eq!(std::fs::read(dir.join("index.json")).unwrap(),index_bytes);assert_eq!(std::fs::read(dir.join("still.gif")).unwrap(),gif);
+        let animated=include_bytes!("../tests/fixtures/media-loop.gif");std::fs::write(dir.join("still.gif"),animated).unwrap();let mut index=index;index["assets"][0]["size"]=animated.len().into();std::fs::write(dir.join("index.json"),serde_json::to_vec(&index).unwrap()).unwrap();assert_eq!(project_pngs(&inspection,Some(&path)).unwrap_err().reason,"animated GIF is not supported");std::fs::remove_dir_all(root).unwrap();
+    }
     #[test] fn malformed_wrong_type_and_animated_webp_fail_closed(){
         let animated=include_bytes!("../tests/fixtures/scene-animated.webp");let webp=include_bytes!("../tests/fixtures/scene-static.webp");
-        assert_eq!(decode_by_mime("image/webp",animated.to_vec()).unwrap_err(),"animated WebP is not supported");assert_eq!(decode_by_mime("image/jpeg",webp.to_vec()).unwrap_err(),"invalid JPEG image");assert_eq!(decode_by_mime("image/webp",vec![0,1,2]).unwrap_err(),"invalid WebP image");assert_eq!(decode_by_mime("image/gif",vec![]).unwrap_err(),"unsupported image type");
-        assert_eq!(decode("data:image/gif;base64,AAAA").unwrap_err(),"unsupported embedded image type");assert_eq!(decode("data:image/webp;base64,!!").unwrap_err(),"invalid base64 image");
+        assert_eq!(decode_by_mime("image/webp",animated.to_vec()).unwrap_err(),"animated WebP is not supported");assert_eq!(decode_by_mime("image/jpeg",webp.to_vec()).unwrap_err(),"invalid JPEG image");assert_eq!(decode_by_mime("image/webp",vec![0,1,2]).unwrap_err(),"invalid WebP image");assert_eq!(decode_by_mime("image/gif",vec![]).unwrap_err(),"invalid GIF image");
+        assert_eq!(decode("data:image/gif;base64,AAAA").unwrap_err(),"invalid GIF image");assert_eq!(decode("data:image/webp;base64,!!").unwrap_err(),"invalid base64 image");
     }
     #[test] fn static_jpeg_and_webp_sidecar_decode_without_modifying_source(){
         use std::sync::atomic::{AtomicU64,Ordering};static NEXT:AtomicU64=AtomicU64::new(0);
