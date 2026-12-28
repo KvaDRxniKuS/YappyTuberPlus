@@ -71,6 +71,12 @@ impl MaskRegion {
         if origin.iter().any(|n|!n.is_finite()) || scale.iter().any(|n|!n.is_finite()||*n<=0.){return Err("mask region: invalid projection".into());}
         let size=[size[0] as f32,size[1] as f32];canvas_size(size)?;Ok(Self{origin,scale,size})
     }
+    /// The texture is addressed by normalized crop coordinates, not by the
+    /// shared scene canvas. Values outside 0..1 are intentionally retained so
+    /// a shader can treat them as transparent instead of clamping to an edge.
+    pub fn scene_uv(&self,point:[f32;2])->Result<[f32;2],String>{
+        let u=(point[0] as f64-self.origin[0])*self.scale[0]/self.size[0] as f64;let v=(point[1] as f64-self.origin[1])*self.scale[1]/self.size[1] as f64;Ok([as_f32(u)?,as_f32(v)?])
+    }
     fn matrix(&self,m:[f64;6])->Result<[f64;6],String>{let x=self.scale[0];let y=self.scale[1];let result=[m[0]*x,m[1]*y,m[2]*x,m[3]*y,(m[4]-self.origin[0])*x,(m[5]-self.origin[1])*y];if result.iter().any(|n|!n.is_finite()){return Err("mask region: invalid matrix".into());}Ok(result)}
 }
 /// Rasterize a shape directly into a screen-space crop, including off-scene
@@ -142,6 +148,9 @@ fn rasterize_path(canvas:[f32;2],matrix:[f64;6],pb:PathBuilder,rule:FillRule)->R
 }
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn window_crop_uv_mapping_keeps_outside_coordinates(){
+    let region=MaskRegion::new([-10.,-5.],[2.,4.],[80,40]).unwrap();assert_eq!(region.scene_uv([-10.,-5.]).unwrap(),[0.,0.]);assert_eq!(region.scene_uv([30.,5.]).unwrap(),[1.,1.]);assert_eq!(region.scene_uv([-30.,10.]).unwrap(),[-0.5,1.5]);assert!(region.scene_uv([f32::NAN,0.]).is_err());
+ }
  #[test] fn region_rasterization_preserves_offscene_content_and_screen_scale(){
     let object=serde_json::json!({"width":20,"height":32,"pivot":{"x":0,"y":0},"base":{"x":-5,"y":4,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1},"mask":{"points":[{"x":0,"y":0},{"x":20,"y":0},{"x":20,"y":32},{"x":0,"y":32}]}});
     let region=MaskRegion::new([-10.,0.],[2.,2.],[100,96]).unwrap();let image=rasterize_points_region(&object,region,&Default::default()).unwrap();let alpha=|x:usize,y:usize|image.rgba[(y*100+x)*4+3];assert_eq!(alpha(5,40),0);assert_eq!(alpha(15,40),255);assert_eq!(alpha(55,40),0);

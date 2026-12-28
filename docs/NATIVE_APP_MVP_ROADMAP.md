@@ -2012,8 +2012,14 @@ A bounded, screen-pixel CPU Gaussian alpha primitive is under development and
 has a synthetic Chromium edge reference. It is not connected to the renderer:
 per-window projection, GPU publication and picking still need integration.
 A separate rasterization primitive can prepare an off-scene crop at a chosen
-screen scale; neither that primitive nor its padding is wired to the preview. Feathered masks remain explicitly unsupported in preview.
+screen scale, and a CPU stage maps per-window mask UVs without changing the
+shared frame. Neither these primitives nor padding are wired to the preview. Feathered masks remain explicitly unsupported in preview.
 
 Animated GIF decoding/timeline is being developed separately with explicit
 frame, memory and input budgets. It is not connected to scene playback yet;
 loop timing, browser animation scheduling and GPU updates remain unverified.
+A local headless Chromium 133 experiment showed a two-frame GIF animating as a
+visible HTML image, but the synthetic `MediaAssets`/`drawRig` canvas readback
+remained on its first frame during a 1.5-second sample. This is an observation
+of that headless setup, not proof of WebView2 behavior. The tentative GIF clock
+must not be treated as a verified renderer contract without further comparison.

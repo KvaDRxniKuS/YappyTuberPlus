@@ -49,8 +49,21 @@ impl AnimatedMasks {
         Ok(())
     }
 }
+/// Stage mask UVs for one window's screen-space crop. The shared animation
+/// frame remains untouched; callers must publish these vertices together with
+/// the corresponding per-window texture. No GPU publication occurs here.
+pub fn window_mask_coordinates(points:&[crate::fixture_preview::Point],draw:&crate::static_project::Draw,region:static_masks::MaskRegion)->Result<Vec<crate::fixture_preview::Point>,String>{
+    if draw.mask==0 || draw.count%3!=0{return Err("window mask: invalid draw".into());}
+    let start=draw.first as usize;let end=start.checked_add(draw.count as usize).filter(|n|*n<=points.len()).ok_or("window mask: invalid range")?;
+    let mut mapped=Vec::new();mapped.try_reserve_exact(points.len()).map_err(|_|"window mask: allocation failed")?;mapped.extend_from_slice(points);
+    for p in &mut mapped[start..end] {let uv=region.scene_uv([p.x,p.y])?;p.color[0]=uv[0];p.color[1]=uv[1];}
+    Ok(mapped)
+}
 #[cfg(test)] mod tests {
     use super::*;
+    #[test] fn per_window_uv_staging_does_not_change_shared_frame(){
+        use crate::{fixture_preview::Point,static_project::Draw};let point=|x,y|Point{x,y,color:[0.,0.,3.,1.],uv:[0.,0.]};let points=vec![point(0.,0.),point(10.,0.),point(0.,10.),point(30.,30.),point(40.,30.),point(30.,40.)];let draw=Draw{first:0,count:3,image:0,mask:1};let a=static_masks::MaskRegion::new([-10.,-10.],[1.,1.],[40,40]).unwrap();let b=static_masks::MaskRegion::new([0.,0.],[2.,2.],[40,40]).unwrap();let left=window_mask_coordinates(&points,&draw,a).unwrap();let right=window_mask_coordinates(&points,&draw,b).unwrap();assert_eq!(&left[0].color[..2],&[0.25,0.25]);assert_eq!(&right[0].color[..2],&[0.,0.]);assert_eq!(&points[0].color[..2],&[0.,0.]);assert_eq!(&left[3].color[..2],&[0.,0.]);assert!(window_mask_coordinates(&points,&Draw{first:5,count:3,..draw},a).is_err());assert!(window_mask_coordinates(&points,&Draw{mask:0,..draw},a).is_err());
+    }
     #[test] fn sprite_polygon_mask_tracks_frame_and_preserves_cache_on_failure(){
         let mut p:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["base"]["x"]=10.into();a["base"]["y"]=10.into();a["pivot"]=serde_json::json!({"x":0,"y":0});a["mask"]=serde_json::json!({"kind":"points","points":[{"x":0,"y":0},{"x":20,"y":0},{"x":20,"y":20},{"x":0,"y":20}],"feather":0,"invert":true});
         p["canvas"]=serde_json::json!({"width":100,"height":100});p["objects"]=serde_json::json!([a]);let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&p).unwrap().as_slice()).unwrap();let scene=crate::static_project::from_inspection(&data).unwrap();assert_ne!(scene.draws[0].mask,0);assert_eq!(scene.geometry.triangles[0].color[2],1.);
