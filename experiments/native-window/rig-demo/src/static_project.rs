@@ -77,7 +77,7 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
     // groups, shapes or disabled objects; enabled drawables still fail closed
     // if their actual image or file mask is unavailable. Only still image
     // media can use this path: animated files are rejected by the decoder.
-    let drawable:Vec<_>=objects.iter().enumerate().map(|(i,o)|paths[i].1 && (o["kind"].as_str()==Some("sprite") || (o["kind"].as_str()==Some("media") && o["media"]["type"].as_str()==Some("image")))).collect();
+    let drawable:Vec<_>=objects.iter().enumerate().map(|(i,o)|paths[i].1 && (o["kind"].as_str()==Some("sprite") || (o["kind"].as_str()==Some("media") && !matches!(o["media"]["type"].as_str(),Some("video"|"audio"))))).collect();
     let images=project_images::drawable_images(inspection,project,&drawable).map_err(|e|format!("image object {}: {}",e.object,e.reason))?;
     let mut items=Vec::new();let mut shape_images:Vec<Option<Rc<Image>>>=vec![None;objects.len()];let mut shape_rects:Vec<Option<[f64;4]>>=vec![None;objects.len()];let mut shape_bytes=0usize;
     for (i,o) in objects.iter().enumerate(){
@@ -86,7 +86,7 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
         // rejecting a kind whose rendering we do not support yet.
         if !paths[i].1 {continue;}
         if kind=="group" || (kind=="shape" && o.get("shape").and_then(|s|s.get("draw")).and_then(|v|v.as_bool())==Some(false)){continue;}
-        if kind=="media" && o["media"]["type"].as_str()!=Some("image"){return Err(format!("object {i}: only static image media supported"));}
+        if kind=="media" && matches!(o["media"]["type"].as_str(),Some("video"|"audio")){return Err(format!("object {i}: only static image media supported"));}
         if kind!="sprite" && kind!="shape" && kind!="media"{return Err(format!("object {i}: object kind {kind} not supported"));}
         // Keep base-hidden drawables: live scripts may reveal them.
         let _=num(&o["base"],"visible")?;
@@ -212,6 +212,9 @@ pub fn from_bytes_at(bytes:&[u8],path:Option<&std::path::Path>)->Result<StaticPr
  }
  #[test] fn polygon_uses_normalized_points_before_mask_readiness(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=p["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["mask"]=serde_json::json!({"kind":"points","points":[{"x":0,"y":0},{"x":10,"y":0},{"x":"bad","y":10}],"feather":5});p["objects"]=serde_json::json!([sprite]);let scene=from_bytes(&serde_json::to_vec(&p).unwrap()).unwrap();assert_eq!(scene.draws[0].mask,0);p["objects"][0]["mask"]["points"]="0,0; 10,0; 0,10".into();p["objects"][0]["mask"]["feather"]=0.into();let scene=from_bytes(&serde_json::to_vec(&p).unwrap()).unwrap();assert_ne!(scene.draws[0].mask,0);
+ }
+ #[test] fn missing_mask_file_and_legacy_media_type_follow_loader_defaults(){
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut o=p["objects"][0].clone();o.as_object_mut().unwrap().remove("artMesh");let image=o["image"].clone();o["kind"]="media".into();o["media"]=serde_json::json!({"type":"unknown","src":image});o["mask"]=serde_json::json!({"kind":"file","file":123,"feather":5,"invert":true});p["objects"]=serde_json::json!([o]);let scene=from_bytes(&serde_json::to_vec(&p).unwrap()).unwrap();assert_eq!(scene.draws.len(),1);assert_eq!(scene.draws[0].mask,0);assert_eq!(scene.geometry.triangles[0].color[2],-1.);p["objects"][0]["media"]["type"]=serde_json::Value::Null;assert!(from_bytes(&serde_json::to_vec(&p).unwrap()).is_ok());p["objects"][0]["media"]["type"]="audio".into();assert!(from_bytes(&serde_json::to_vec(&p).unwrap()).is_err());
  }
  #[test] fn static_image_media_supports_animated_point_mask_and_hit_testing(){
     use base64::Engine as _;let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut o=p["objects"][0].clone();o.as_object_mut().unwrap().remove("artMesh");o["kind"]="media".into();o["image"]=serde_json::Value::Null;o["width"]=20.into();o["height"]=20.into();o["pivot"]=serde_json::json!({"x":0,"y":0});o["base"]["x"]=0.into();o["base"]["y"]=0.into();o["script"]="x = time * 2".into();o["media"]=serde_json::json!({"type":"image","src":format!("data:image/bmp;base64,{}",base64::engine::general_purpose::STANDARD.encode(include_bytes!("../tests/fixtures/scene-basic.bmp")))});o["mask"]=serde_json::json!({"kind":"points","points":[{"x":0,"y":0},{"x":10,"y":0},{"x":10,"y":20},{"x":0,"y":20}]});p["objects"]=serde_json::json!([o]);

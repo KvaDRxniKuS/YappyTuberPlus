@@ -2003,9 +2003,10 @@ adapters before evaluating a frame. A rejected CPU frame does not publish that
 advanced state. This copies rig state every frame and has not been benchmarked
 on real projects; GPU submission is still a separate, non-transactional step.
 
-The still-image subset of media objects is being connected to the same bounded
-PNG/JPEG/WebP/BMP preview path as sprites; video, audio and animated image
-playback remain unsupported. This does not establish real-scene visual parity.
+Still-image media objects use the same bounded PNG/JPEG/WebP/BMP preview path
+as sprites, with synthetic embedded, sidecar, mask and frame tests in Windows
+CI. Video, audio and animated image playback remain unsupported. This does
+not establish real-scene visual parity.
 
 A bounded, screen-pixel CPU Gaussian alpha primitive is under development and
 has a synthetic Chromium edge reference. It is not connected to the renderer:
