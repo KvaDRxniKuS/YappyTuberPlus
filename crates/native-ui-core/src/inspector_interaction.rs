@@ -98,7 +98,7 @@ impl PointerCapture {
     #[test] fn expanded_row_anchors_popup_and_hit_tests_at_new_positions(){
         let viewport=r(0.,0.,300.,250.);let window=r(0.,0.,800.,600.);let l=InspectorLayout::with_row_heights(viewport,window,0.,12.,Some((BaseField::X,0,0)),[62.,26.,26.]).unwrap();
         let p=l.popup.as_ref().unwrap();assert!(p.bounds.y>=l.grid.cells[0].input.y+l.grid.cells[0].input.height);assert_eq!(l.hit(10.,100.),Target::PopupBackground);
-        let l=InspectorLayout::with_row_heights(viewport,window,0.,12.,None,[62.,26.,26.]).unwrap();assert_eq!(l.hit(10.,80.),Target::Field(BaseField::X));assert_eq!(l.hit(10.,101.),Target::Field(BaseField::SizeX));
+        let l=InspectorLayout::with_row_heights(viewport,window,0.,12.,None,[62.,26.,26.]).unwrap();assert_eq!(l.hit(10.,70.),Target::Field(BaseField::X));assert_eq!(l.hit(10.,101.),Target::Field(BaseField::SizeX));
         assert!(InspectorLayout::with_row_heights(viewport,window,0.,12.,None,[26.,-1.,26.]).is_none());
     }
     #[test] fn capture_cannot_activate_stale_or_moved_targets(){

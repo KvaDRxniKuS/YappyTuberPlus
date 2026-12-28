@@ -48,8 +48,44 @@ pub(super) fn pointer_caret(text:&mut TextField,input:Rect,visible:Rect,reserved
     let Some(geometry)=text_geometry::single_line(input,visible,reserved,full,at,a,b) else{return false;};
     text.move_to_x(x-geometry.origin[0],extend,measure)
 }
+/// A complete measured paint plan for a wrapped display string. Geometry is
+/// separate from mutation so a caller can stage paint, pointer mapping and IME
+/// placement from one consistent snapshot. It is not yet the live input path.
+#[allow(dead_code)]
+pub(super) struct WrappedPlan {pub layout:native_window_rig_demo::wrapped_text::WrappedText,pub spans:Vec<native_ui_core::inspector_paint::Span>,pub selection:Vec<Rect>,pub caret:Option<Rect>,pub origin:[f32;2],pub clip:Rect,pub scroll:f32}
+#[allow(dead_code)]
+pub(super) fn wrapped_plan(display:&str,caret:usize,selection:(usize,usize),input:Rect,visible:Rect,reserved:f32,line_height:f32,mut measure:impl FnMut(&str)->f32)->Result<Option<WrappedPlan>,String>{
+    if !reserved.is_finite()||reserved<0.||!line_height.is_finite()||!(1. ..=128.).contains(&line_height){return Err("invalid wrapped text geometry".into());}
+    let content=rect(input.x+4.,input.y+4.,(input.width-reserved-8.).max(0.),(input.height-8.).max(0.));
+    let Some(clip)=content.intersect(visible) else{return Ok(None)};
+    let layout=native_window_rig_demo::wrapped_text::WrappedText::new(display,content.width,&mut measure).map_err(str::to_string)?;
+    let (line,x)=layout.caret(caret).ok_or("invalid wrapped caret")?;
+    let selected=layout.selection(selection.0,selection.1).ok_or("invalid wrapped selection")?;
+    let height=layout.lines.len() as f32*line_height;
+    if !height.is_finite(){return Err("invalid wrapped text height".into());}
+    let caret_bottom=(line+1) as f32*line_height;
+    let scroll=(caret_bottom-content.height).max(0.).min((height-content.height).max(0.));
+    let origin=[content.x,content.y-scroll];
+    let mut spans=Vec::new();
+    for (i,row) in layout.lines.iter().enumerate(){
+        let bounds=rect(content.x,origin[1]+i as f32*line_height,content.width,line_height);
+        if let Some(row_clip)=bounds.intersect(clip){spans.push(native_ui_core::inspector_paint::Span{text:display[row.start..row.end].into(),origin:[bounds.x,bounds.y],clip:row_clip,color:[245,245,245,255]});}
+    }
+    let mut rectangles=Vec::new();for (i,a,b) in selected {let bounds=rect(content.x+a,origin[1]+i as f32*line_height,b-a,line_height);if let Some(visible)=bounds.intersect(clip){rectangles.push(visible);}}
+    let caret=rect(content.x+x.min((content.width-1.).max(0.)),origin[1]+line as f32*line_height,1.,line_height).intersect(clip);
+    Ok(Some(WrappedPlan{layout,spans,selection:rectangles,caret,origin,clip,scroll}))
+}
+
 #[cfg(test)] mod tests {
     use super::*;
+    #[test] fn wrapped_plan_clips_lines_selection_and_keeps_caret_visible(){
+        let measure=|s:&str|s.chars().count() as f32*10.;let input=rect(10.,20.,42.,44.);let visible=rect(0.,0.,100.,100.);
+        let plan=wrapped_plan("abcdefghi",9,(1,8),input,visible,4.,18.,measure).unwrap().unwrap();
+        assert_eq!(plan.layout.lines.len(),3);assert_eq!(plan.scroll,18.);assert_eq!(plan.spans.iter().map(|s|s.text.as_str()).collect::<Vec<_>>(),vec!["def","ghi"]);
+        assert_eq!(plan.selection,vec![rect(14.,24.,30.,18.),rect(14.,42.,20.,18.)]);assert_eq!(plan.caret,Some(rect(43.,42.,1.,18.)));
+        assert!(wrapped_plan("ab",1,(0,2),input,visible,4.,f32::NAN,measure).is_err());assert!(wrapped_plan("ё",1,(0,2),input,visible,4.,18.,measure).is_err());
+        assert!(wrapped_plan("ab",0,(0,0),input,rect(200.,200.,10.,10.),4.,18.,measure).unwrap().is_none());
+    }
     #[test] fn field_selection_scroll_and_search_caret_are_independent(){
         let win=rect(0.,0.,800.,600.);let layout=native_ui_core::inspector_interaction::InspectorLayout::new(rect(0.,0.,300.,180.),win,0.,12.,Some((BaseField::X,0,0))).unwrap();
         let mut f=InspectorViewFrame{paint:native_ui_core::inspector_paint::frame(win,&layout,["12345678901234567890","0","0","0","0","0","0","0","0"],Some(BaseField::X),&[],None,0,"abc").unwrap(),layout,omitted_modules:vec![]};

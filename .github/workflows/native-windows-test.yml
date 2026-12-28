@@ -152,8 +152,11 @@ jobs:
           . experiments/native-window/test_rust_host_stage.ps1
           rustc --target x86_64-pc-windows-msvc --edition=2021 --test crates/native-ui-core/src/lib.rs -o out/native-ui-tests.exe
           if ($LASTEXITCODE -ne 0) { throw 'native UI tests did not compile' }
-          & out/native-ui-tests.exe
-          if ($LASTEXITCODE -ne 0) { throw 'native UI tests failed' }
+          $uiTestOutput = & out/native-ui-tests.exe 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) {
+            Write-Output ('::error title=Native UI tests::'+$uiTestOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'))
+            throw 'native UI tests failed'
+          }
           rustc --target x86_64-pc-windows-msvc --edition=2021 --crate-name native_ui_core --crate-type rlib -C opt-level=3 crates/native-ui-core/src/lib.rs -o out/libnative_ui_core.rlib
           if ($LASTEXITCODE -ne 0) { throw 'UI core failed' }
           . experiments/native-window/test_project_animation.ps1
