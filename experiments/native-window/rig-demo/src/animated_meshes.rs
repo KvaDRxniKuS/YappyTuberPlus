@@ -43,7 +43,7 @@ impl AnimatedMeshes {
     }
     /// Prepare inherited positions for one child without changing the frame or
     /// scene. Caller must publish all geometry together or discard the result.
-    /// This bounded CPU stage is not yet connected to rendering.
+    /// This bounded CPU stage is used by static and animated scene preparation.
     pub fn inherited_world(&self,inspection:&Inspection,frame:&Frame,child:usize,points:&[Vec2])->Result<Vec<Vec2>,String>{
         let objects=inspection.raw()["objects"].as_array().ok_or("missing objects")?;
         let chain=crate::inherited_deform::source_indices(objects,child)?;

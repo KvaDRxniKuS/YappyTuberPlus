@@ -82,11 +82,6 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
         if !paths[i].1 {continue;}
         let _=num(&o["base"],"visible")?;
         if o.get("artMesh").is_none_or(|m|m.is_null()) && o.get("artPose").and_then(|v|v.as_object()).is_some_and(|p|!p.is_empty()) {return Err(format!("object {i}: pose without mesh"));}
-        if o.get("deformParent").and_then(|v|v.as_bool())==Some(true)
-            && o.get("artMesh").is_some_and(|v|!v.is_null())
-            && !o.get("deformSources").and_then(|v|v.as_array()).is_some_and(|sources|sources.is_empty()) {
-            return Err(format!("object {i}: inherited deformation not supported"));
-        }
         for key in ["material","normal","colors","effects"] {
             if o.get(key).is_some_and(|v|!v.is_null() && v!=false && !v.as_array().is_some_and(|a|a.is_empty()) && !v.as_object().is_some_and(|o|o.is_empty())) {return Err(format!("object {i}: {key} not supported"));}
         }
@@ -98,6 +93,10 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
     // A harmless dummy binding is used for draws without a mask.
     let mut unique=vec![Rc::new(Image{width:1,height:1,rgba:vec![255,255,255,255]})];
     let mut mask_cache=HashMap::<usize,usize>::new();let mut mask_sources=HashMap::new();let mut mask_bytes=0usize;
+    // Compile source meshes once; each inherited target uses the same neutral
+    // frame and is completely prepared before this scene is returned.
+    let inherited=if items.iter().any(|(i,_)|objects[*i].get("deformParent").and_then(|v|v.as_bool())==Some(true) && objects[*i].get("artMesh").is_some_and(|m|!m.is_null())){Some(crate::animated_meshes::AnimatedMeshes::compile(inspection)?)}else{None};
+    let neutral=rig_core::Frame::default();
     for (i,_) in items {
         let o=&objects[i];let base=&o["base"];let pivot=&o["pivot"];let w=num(o,"width")?;let h=num(o,"height")?;
         if w<=0.||h<=0.{return Err(format!("object {i}: invalid dimensions"));}
@@ -141,7 +140,7 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
             }
         } else {(0,-1.)};
         let first=u32::try_from(triangles.len()).map_err(|_|"too many preview vertices")?;
-        let mut local=Vec::<(f64,f64,f64,f64)>::new();
+        let mut local=Vec::<(f64,f64,f64,f64)>::new();let mut deformed_world:Option<Vec<rig_core::Vec2>>=None;
         if let Some(mesh)=o.get("artMesh").filter(|m|!m.is_null()) {
             if mesh.get("schema").and_then(|v|v.as_u64())!=Some(1){return Err(format!("object {i}: unsupported art mesh schema"));}
             let next=mesh.get("nextId").and_then(|v|v.as_u64()).ok_or_else(||format!("object {i}: invalid mesh nextId"))?;
@@ -159,14 +158,22 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
                 for (id,p) in pose {if !ids.contains(id.as_str()){return Err(format!("object {i}: pose references missing vertex"));}offsets.insert(id.clone(),rig_core::Vec2{x:num(p,"x")?,y:num(p,"y")?});}
             }
             let evaluated=compiled.evaluate(&offsets,&rig_core::mesh::MeshOffsets::new());
+            if o.get("deformParent").and_then(|v|v.as_bool())==Some(true) {
+                let mesh=inherited.as_ref().ok_or("missing inherited mesh stage")?;
+                let inputs=if evaluated.triangles.is_empty(){vec![rig_core::Vec2{x:0.,y:0.},rig_core::Vec2{x:w,y:0.},rig_core::Vec2{x:w,y:h},rig_core::Vec2{x:0.,y:h}]}else{evaluated.targets.clone()};
+                let mut world=Vec::with_capacity(inputs.len());for p in inputs {let(px,py)=(left+p.x,top+p.y);world.push(rig_core::Vec2{x:a*px+c*py+x,y:b*px+d*py+y});}
+                let positions=mesh.inherited_world(inspection,&neutral,i,&world)?;
+                let indices:Vec<usize>=if evaluated.triangles.is_empty(){vec![0,1,2,0,2,3]}else{evaluated.triangles.to_vec()};
+                let mut expanded=Vec::new();expanded.try_reserve(indices.len()).map_err(|_|"inherited geometry allocation failed")?;for index in indices {expanded.push(*positions.get(index).ok_or("invalid inherited mesh index")?);}deformed_world=Some(expanded);
+            }
             local.try_reserve(evaluated.triangles.len()).map_err(|_|"preview vertex allocation failed")?;
             for &j in evaluated.triangles {let p=evaluated.targets[j];let uv=evaluated.uv[j];local.push((p.x,p.y,uv.x,uv.y));}
             // Loose editor points without faces do not clip the image.
             if evaluated.triangles.is_empty(){local.extend([(0.,0.,0.,0.),(w,0.,1.,0.),(w,h,1.,1.),(0.,0.,0.,0.),(w,h,1.,1.),(0.,h,0.,1.)]);}
         }else{local.extend([(0.,0.,0.,0.),(w,0.,1.,0.),(w,h,1.,1.),(0.,0.,0.,0.),(w,h,1.,1.),(0.,h,0.,1.)]);}
         triangles.try_reserve(local.len()).map_err(|_|"preview vertex allocation failed")?;
-        for (u,v,tx,ty) in local {
-            let(px,py)=(left+u,top+v);let point=Point{x:(a*px+c*py+x) as f32,y:(b*px+d*py+y) as f32,color:[0.,0.,mode,alpha],uv:[tx as f32,ty as f32]};
+        for (vertex,(u,v,tx,ty)) in local.into_iter().enumerate() {
+            let(px,py)=(left+u,top+v);let world=if let Some(points)=&deformed_world {*points.get(vertex).ok_or("invalid inherited geometry")?}else{rig_core::Vec2{x:a*px+c*py+x,y:b*px+d*py+y}};let point=Point{x:world.x as f32,y:world.y as f32,color:[0.,0.,mode,alpha],uv:[tx as f32,ty as f32]};
             if !point.x.is_finite()||!point.y.is_finite()||!point.uv[0].is_finite()||!point.uv[1].is_finite(){return Err(format!("object {i}: nonfinite transform or UV"));}triangles.push(point);
         }
         let count=u32::try_from(triangles.len()).map_err(|_|"too many preview vertices")?.checked_sub(first).ok_or("invalid preview draw")?;

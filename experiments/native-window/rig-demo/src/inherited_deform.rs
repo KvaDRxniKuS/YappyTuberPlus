@@ -1,4 +1,4 @@
-//! CPU primitives for inherited mesh deformation. Not wired to scene output.
+//! Bounded CPU primitives for inherited mesh deformation.
 //! Sources are applied in order to the already displaced world-space points;
 //! missing triangle coverage leaves each point unchanged.
 use rig_core::{mesh::{CompiledMesh, EvaluatedMesh},Vec2};

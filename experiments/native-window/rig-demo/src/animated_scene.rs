@@ -1,6 +1,6 @@
 //! Experimental canvas-space frame assembly; not connected to window drawing.
-//! Draw ordering, dynamic masks and parent mesh deformation need their own
-//! stages before this can replace the existing static preview.
+//! Draw ordering and masks use separate stages. Inherited mesh positions are
+//! prepared on the CPU with bounded work; unsupported cases fail closed.
 use crate::{animated_meshes::AnimatedMeshes,fixture_preview::Point,frame_transform::Transform,project_inspect::Inspection,static_project::StaticProject};
 use rig_core::{Frame,Vec2};
 use std::collections::HashMap;
@@ -23,16 +23,24 @@ pub fn evaluate(scene:&StaticProject,inspection:&Inspection,meshes:&AnimatedMesh
         let points=result.get_mut(first..end).ok_or("invalid draw range")?;
         if let Some(mesh)=evaluated.get(id.as_str()).filter(|mesh|!mesh.triangles.is_empty()) {
             if mesh.triangles.len()!=points.len(){return Err("mesh draw topology mismatch".into());}
+            let mut world=Vec::with_capacity(mesh.targets.len());for &target in &mesh.targets {world.push(t.point(target)?);}
+            if object.get("deformParent").and_then(serde_json::Value::as_bool)==Some(true) {
+                let index=objects.iter().position(|o|o["id"].as_str()==Some(id.as_str())).ok_or("draw object missing")?;
+                world=meshes.inherited_world(inspection,frame,index,&world)?;
+            }
             for (point,&index) in points.iter_mut().zip(&mesh.triangles) {
-                let pos=t.point(*mesh.targets.get(index).ok_or("invalid mesh index")?)?;
+                let pos=*world.get(index).ok_or("invalid mesh index")?;
                 point.x=pos.x as f32;point.y=pos.y as f32;point.color[3]=if t.visible{t.opacity}else{0.};
             }
         } else {
             if points.len()!=6{return Err("unsupported non-mesh draw".into());}
             let w=object["width"].as_f64().ok_or("invalid width")?;let h=object["height"].as_f64().ok_or("invalid height")?;
-            for (point,(x,y)) in points.iter_mut().zip([(0.,0.),(w,0.),(w,h),(0.,0.),(w,h),(0.,h)]) {
-                let p=t.point(Vec2{x,y})?;point.x=p.x as f32;point.y=p.y as f32;point.color[3]=if t.visible{t.opacity}else{0.};
+            let mut quad=Vec::with_capacity(4);for (x,y) in [(0.,0.),(w,0.),(w,h),(0.,h)] {quad.push(t.point(Vec2{x,y})?);}
+            if object.get("artMesh").is_some_and(|m|!m.is_null()) && object.get("deformParent").and_then(serde_json::Value::as_bool)==Some(true) {
+                let index=objects.iter().position(|o|o["id"].as_str()==Some(id.as_str())).ok_or("draw object missing")?;
+                quad=meshes.inherited_world(inspection,frame,index,&quad)?;
             }
+            for (point,index) in points.iter_mut().zip([0,1,2,0,2,3]) {let p=quad[index];point.x=p.x as f32;point.y=p.y as f32;point.color[3]=if t.visible{t.opacity}else{0.};}
         }
         if points.iter().any(|p|!p.x.is_finite()||!p.y.is_finite()){return Err("frame exceeds rendering range".into());}
         // Project shader samples a canvas-space mask, independently of the
@@ -46,6 +54,12 @@ pub fn evaluate(scene:&StaticProject,inspection:&Inspection,meshes:&AnimatedMesh
 }
 #[cfg(test)] mod tests {
     use super::*;
+    #[test] fn cpu_frame_prepares_inherited_child_without_mutating_scene(){
+        let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut parent=raw["objects"][0].clone();parent["id"]="source".into();parent["base"]["x"]=0.into();parent["base"]["y"]=0.into();parent["pivot"]=serde_json::json!({"x":0,"y":0});let mut child=parent.clone();child["id"]="child".into();child["parentId"]="source".into();let mut pose=serde_json::Map::new();for v in parent["artMesh"]["vertices"].as_array().unwrap(){pose.insert(v["id"].as_str().unwrap().to_owned(),serde_json::json!({"x":1,"y":0}));}parent["artPose"]=pose.into();raw["objects"]=serde_json::json!([parent,child]);let inspect=|v:&serde_json::Value|crate::project_inspect::inspect_reader(serde_json::to_vec(v).unwrap().as_slice()).unwrap();let base=inspect(&raw);let scene=crate::static_project::from_inspection(&base).unwrap();let mut f=Frame::default();f.objects.insert("source".into(),Default::default());f.objects.insert("child".into(),Default::default());let meshes=AnimatedMeshes::compile(&base).unwrap();let before=evaluate(&scene,&base,&meshes,&f).unwrap();
+        raw["objects"][1]["deformParent"]=true.into();let with_inheritance=inspect(&raw);let meshes=AnimatedMeshes::compile(&with_inheritance).unwrap();let after=evaluate(&scene,&with_inheritance,&meshes,&f).unwrap();let index=scene.draw_ids.iter().position(|id|id=="child").unwrap();let start=scene.draws[index].first as usize;assert!((after[start].x-before[start].x-1.).abs()<1e-5);assert_eq!(after[start].uv,before[start].uv);assert_ne!(scene.geometry.triangles[start].x,after[start].x);
+        let inherited_scene=crate::static_project::from_inspection(&with_inheritance).unwrap();let inherited_index=inherited_scene.draw_ids.iter().position(|id|id=="child").unwrap();let inherited_start=inherited_scene.draws[inherited_index].first as usize;assert!((inherited_scene.geometry.triangles[inherited_start].x-after[start].x).abs()<1e-5);let actual=evaluate(&inherited_scene,&with_inheritance,&meshes,&f).unwrap();assert!((actual[inherited_start].x-after[start].x).abs()<1e-5);
+        f.objects.get_mut("source").unwrap().insert("x".into(),10000.);let moved=evaluate(&inherited_scene,&with_inheritance,&meshes,&f).unwrap();assert!((moved[inherited_start].x-before[start].x).abs()<1e-5);f.objects.get_mut("source").unwrap().insert("x".into(),f64::NAN);assert!(evaluate(&inherited_scene,&with_inheritance,&meshes,&f).is_err());
+    }
     #[test] fn evaluated_state_and_object_transform_share_frame() {
         let bytes=include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json");
         let mut raw:serde_json::Value=serde_json::from_slice(bytes).unwrap();raw["objects"]=serde_json::json!([raw["objects"][0].clone()]);
