@@ -253,6 +253,6 @@ pub fn from_bytes_at(bytes:&[u8],path:Option<&std::path::Path>)->Result<StaticPr
     let projected=project(&scene,[100.,100.],crate::fixture_preview::Panel{x:0.,y:0.,width:100.,height:100.},1.).unwrap();
     assert!((projected[6].x+0.9).abs()<1e-5 && (projected[6].y-0.8).abs()<1e-5);
     let mut bad:serde_json::Value=serde_json::from_slice(&input).unwrap();bad["objects"][0]["kind"]="light".into();
-    assert!(from_bytes(&serde_json::to_vec(&bad).unwrap()).err().unwrap().contains("only sprites"));
+    assert!(from_bytes(&serde_json::to_vec(&bad).unwrap()).err().unwrap().contains("object kind light not supported"));
  }
 }
