@@ -73,6 +73,25 @@ pub fn window_mask_coordinates(points:&[crate::fixture_preview::Point],draw:&cra
     for p in &mut mapped[start..end] {let uv=region.scene_uv([p.x,p.y])?;p.color[0]=uv[0];p.color[1]=uv[1];}
     Ok(mapped)
 }
+/// Stage all cropped UVs in one independent window frame. Every listed draw
+/// must have its own texture/crop index: the current GPU binding model cannot
+/// safely share one texture index across different screen-space crops. Overlap
+/// between draw ranges is rejected so one mapping cannot overwrite another.
+pub fn window_mask_coordinates_many(points:&[crate::fixture_preview::Point],draws:&[crate::static_project::Draw],regions:&[(usize,static_masks::MaskRegion)])->Result<Vec<crate::fixture_preview::Point>,String>{
+    let mut ranges=Vec::new();ranges.try_reserve_exact(regions.len()).map_err(|_|"window mask: allocation failed")?;
+    let mut used=std::collections::BTreeSet::new();let mut previous=None;
+    for &(index,region) in regions {
+        if previous.is_some_and(|p|p>=index){return Err("window mask: invalid draw order".into());}previous=Some(index);
+        let draw=draws.get(index).ok_or("window mask: unknown draw")?;
+        if draw.mask==0||draw.count==0||draw.count%3!=0||!used.insert(draw.mask){return Err("window mask: invalid or shared mask index".into());}
+        let start=draw.first as usize;let end=start.checked_add(draw.count as usize).filter(|n|*n<=points.len()).ok_or("window mask: invalid range")?;
+        ranges.push((start,end,region));
+    }
+    let mut sorted=ranges.iter().map(|&(start,end,_)|(start,end)).collect::<Vec<_>>();sorted.sort_unstable();if sorted.windows(2).any(|w|w[0].1>w[1].0){return Err("window mask: overlapping draw ranges".into());}
+    let mut mapped=Vec::new();mapped.try_reserve_exact(points.len()).map_err(|_|"window mask: allocation failed")?;mapped.extend_from_slice(points);
+    for (start,end,region) in ranges {for p in &mut mapped[start..end] {let uv=region.scene_uv([p.x,p.y])?;p.color[0]=uv[0];p.color[1]=uv[1];}}
+    Ok(mapped)
+}
 #[cfg(test)] mod tests {
     use super::*;
     #[test] fn per_window_crop_pads_clips_and_tracks_zoom(){
@@ -81,6 +100,9 @@ pub fn window_mask_coordinates(points:&[crate::fixture_preview::Point],draw:&cra
     }
     #[test] fn per_window_uv_staging_does_not_change_shared_frame(){
         use crate::{fixture_preview::Point,static_project::Draw};let point=|x,y|Point{x,y,color:[0.,0.,3.,1.],uv:[0.,0.]};let points=vec![point(0.,0.),point(10.,0.),point(0.,10.),point(30.,30.),point(40.,30.),point(30.,40.)];let draw=Draw{first:0,count:3,image:0,mask:1};let a=static_masks::MaskRegion::new([-10.,-10.],[1.,1.],[40,40]).unwrap();let b=static_masks::MaskRegion::new([0.,0.],[2.,2.],[40,40]).unwrap();let left=window_mask_coordinates(&points,&draw,a).unwrap();let right=window_mask_coordinates(&points,&draw,b).unwrap();assert_eq!(&left[0].color[..2],&[0.25,0.25]);assert_eq!(&right[0].color[..2],&[0.,0.]);assert_eq!(&points[0].color[..2],&[0.,0.]);assert_eq!(&left[3].color[..2],&[0.,0.]);assert!(window_mask_coordinates(&points,&Draw{first:5,count:3,..draw},a).is_err());assert!(window_mask_coordinates(&points,&Draw{mask:0,..draw},a).is_err());
+    }
+    #[test] fn several_window_crops_stage_together_and_reject_aliasing(){
+        use crate::{fixture_preview::Point,static_project::Draw};let p=|x,y|Point{x,y,color:[0.,0.,3.,1.],uv:[0.,0.]};let points=vec![p(0.,0.),p(10.,0.),p(0.,10.),p(30.,30.),p(40.,30.),p(30.,40.)];let draws=[Draw{first:0,count:3,image:0,mask:1},Draw{first:3,count:3,image:0,mask:2}];let a=static_masks::MaskRegion::new([-10.,-10.],[1.,1.],[40,40]).unwrap();let b=static_masks::MaskRegion::new([30.,30.],[2.,2.],[40,40]).unwrap();let mapped=window_mask_coordinates_many(&points,&draws,&[(0,a),(1,b)]).unwrap();assert_eq!(&mapped[0].color[..2],&[0.25,0.25]);assert_eq!(&mapped[3].color[..2],&[0.,0.]);assert_eq!(&mapped[4].color[..2],&[0.5,0.]);assert_eq!(&points[0].color[..2],&[0.,0.]);assert!(window_mask_coordinates_many(&points,&draws,&[(1,b),(0,a)]).is_err());assert!(window_mask_coordinates_many(&points,&draws,&[(2,a)]).is_err());let shared=[draws[0],Draw{mask:1,..draws[1]}];assert!(window_mask_coordinates_many(&points,&shared,&[(0,a),(1,b)]).is_err());let overlap=[draws[0],Draw{first:0,..draws[1]}];assert!(window_mask_coordinates_many(&points,&overlap,&[(0,a),(1,b)]).is_err());
     }
     #[test] fn sprite_polygon_mask_tracks_frame_and_preserves_cache_on_failure(){
         let mut p:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["base"]["x"]=10.into();a["base"]["y"]=10.into();a["pivot"]=serde_json::json!({"x":0,"y":0});a["mask"]=serde_json::json!({"kind":"points","points":[{"x":0,"y":0},{"x":20,"y":0},{"x":20,"y":20},{"x":0,"y":20}],"feather":0,"invert":true});

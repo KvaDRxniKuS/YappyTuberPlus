@@ -29,6 +29,19 @@ pub fn gaussian_alpha(source:&Image,sigma:f64)->Result<Image,String>{
     Ok(Image{width:source.width,height:source.height,rgba})
 }
 
+/// Crop an already blurred padded mask back to its target region. Bounds and
+/// allocation are checked before copying; the source is never modified.
+pub fn crop(source:&Image,left:u32,top:u32,width:u32,height:u32)->Result<Image,String>{
+    let (sw,sh)=(source.width as usize,source.height as usize);
+    let expected=sw.checked_mul(sh).and_then(|n|n.checked_mul(4)).filter(|n|*n<=MAX_BYTES).ok_or("blur crop: invalid source")?;
+    let (x,y,w,h)=(left as usize,top as usize,width as usize,height as usize);
+    if source.rgba.len()!=expected || w==0 || h==0 || x.checked_add(w).is_none_or(|n|n>sw) || y.checked_add(h).is_none_or(|n|n>sh){return Err("blur crop: invalid bounds".into());}
+    let len=w.checked_mul(h).and_then(|n|n.checked_mul(4)).filter(|n|*n<=MAX_BYTES).ok_or("blur crop: image budget exceeded")?;
+    let mut rgba=Vec::new();rgba.try_reserve_exact(len).map_err(|_|"blur crop: allocation failed")?;
+    for row in y..y+h {let start=(row*sw+x)*4;rgba.extend_from_slice(&source.rgba[start..start+w*4]);}
+    Ok(Image{width,height,rgba})
+}
+
 #[cfg(test)] mod tests {
  use super::*;
  fn rectangle()->Image{let mut rgba=vec![0;80*48*4];for y in 4..36{for x in 10..30{let i=(y*80+x)*4;rgba[i..i+4].fill(255);}}Image{width:80,height:48,rgba}}
@@ -42,6 +55,9 @@ pub fn gaussian_alpha(source:&Image,sigma:f64)->Result<Image,String>{
  }
  #[test] fn rejects_invalid_inputs_before_allocating(){
     let image=rectangle();for radius in [-1.,f64::NAN,f64::INFINITY,33.]{assert!(gaussian_alpha(&image,radius).is_err());}assert!(gaussian_alpha(&Image{width:0,height:1,rgba:vec![]},1.).is_err());assert!(gaussian_alpha(&Image{width:2,height:2,rgba:vec![0;3]},1.).is_err());
+ }
+ #[test] fn crop_copies_exact_rows_and_rejects_invalid_bounds(){
+    let image=rectangle();let cropped=crop(&image,8,3,25,35).unwrap();assert_eq!((cropped.width,cropped.height),(25,35));for y in 0..35usize{for x in 0..25usize{assert_eq!(&cropped.rgba[(y*25+x)*4..(y*25+x)*4+4],&image.rgba[((y+3)*80+x+8)*4..((y+3)*80+x+8)*4+4]);}}assert!(crop(&image,79,0,2,1).is_err());assert!(crop(&image,0,47,1,2).is_err());assert!(crop(&image,u32::MAX,0,2,1).is_err());assert!(crop(&image,0,0,0,1).is_err());
  }
  #[test] fn gaussian_impulse_is_symmetric_and_preserves_energy_away_from_edges(){
     let mut image=Image{width:41,height:41,rgba:vec![0;41*41*4]};let center=(20*41+20)*4;image.rgba[center..center+4].fill(255);let out=gaussian_alpha(&image,2.).unwrap();let a=|x:usize,y:usize|out.rgba[(y*41+x)*4+3];assert_eq!(a(18,20),a(22,20));assert_eq!(a(20,18),a(20,22));assert_eq!(a(18,20),a(20,18));let total:u32=out.rgba.chunks_exact(4).map(|p|p[3] as u32).sum();assert!((230..=280).contains(&total),"{total}");

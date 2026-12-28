@@ -72,6 +72,15 @@ impl MaskRegion {
         let size=[size[0] as f32,size[1] as f32];canvas_size(size)?;Ok(Self{origin,scale,size})
     }
     pub fn pixel_bytes(&self)->usize {(self.size[0] as usize)*(self.size[1] as usize)*4}
+    /// Expand in physical pixels before rasterization: clipping first would
+    /// discard off-screen mask coverage that must contribute to the blur.
+    pub fn padded(&self,pixels:u32)->Result<Self,String>{
+        let pad=pixels.checked_mul(2).ok_or("mask region: padding overflow")?;
+        let w=(self.size[0] as u32).checked_add(pad).ok_or("mask region: padding overflow")?;
+        let h=(self.size[1] as u32).checked_add(pad).ok_or("mask region: padding overflow")?;
+        Self::new([self.origin[0]-pixels as f64/self.scale[0],self.origin[1]-pixels as f64/self.scale[1]],self.scale,[w,h])
+    }
+    pub fn dimensions(&self)->[u32;2]{[self.size[0] as u32,self.size[1] as u32]}
     /// The texture is addressed by normalized crop coordinates, not by the
     /// shared scene canvas. Values outside 0..1 are intentionally retained so
     /// a shader can treat them as transparent instead of clamping to an edge.

@@ -36,8 +36,15 @@ impl WindowMasks {
         let values=frame.objects.get(&entry.source.object_id).ok_or("window masks: missing frame object")?;
         let object=match &entry.source.geometry {WindowMaskGeometry::Shape(v)|WindowMaskGeometry::Points(v)|WindowMaskGeometry::File(v,_)=>v};
         let matrix=Transform::from_frame(object,values)?.matrix();let key=Key{matrix,region:*region};if entry.key==Some(key){continue;}
-        let raw=match &entry.source.geometry {WindowMaskGeometry::Shape(v)=>static_masks::rasterize_shape_region(v,*region,values)?,WindowMaskGeometry::Points(v)=>static_masks::rasterize_points_region(v,*region,values)?,WindowMaskGeometry::File(v,image)=>static_masks::rasterize_file_region(v,image,*region,values)?};
-        let image=Rc::new(mask_blur::gaussian_alpha(&raw,entry.source.feather)?);
+        // A viewport-clipped crop alone loses mask geometry just outside the
+        // viewport. Rasterize an additional full kernel radius, blur, then
+        // crop so every visible sample receives its off-screen contribution.
+        let pad=(3.*entry.source.feather).ceil() as u32;
+        let padded=region.padded(pad)?;
+        let raw=match &entry.source.geometry {WindowMaskGeometry::Shape(v)=>static_masks::rasterize_shape_region(v,padded,values)?,WindowMaskGeometry::Points(v)=>static_masks::rasterize_points_region(v,padded,values)?,WindowMaskGeometry::File(v,image)=>static_masks::rasterize_file_region(v,image,padded,values)?};
+        let blurred=mask_blur::gaussian_alpha(&raw,entry.source.feather)?;
+        let [width,height]=region.dimensions();
+        let image=Rc::new(if pad==0 {blurred}else{mask_blur::crop(&blurred,pad,pad,width,height)?});
         bytes=bytes.checked_add(image.rgba.len()).filter(|n|*n<=MAX_UPDATES).ok_or("window masks: update budget exceeded")?;
         updates.push(WindowMaskUpdate{index:*index,region:*region,image,before:entry.key,after:key});
     }
@@ -65,6 +72,16 @@ impl WindowMasks {
  }
  #[test] fn shape_and_file_sources_prepare_matching_screen_masks(){
     let mut shape=object();shape["shape"]=serde_json::json!({"items":[{"kind":"rect","x":0,"y":0,"width":20,"height":32}]});let mut rgba=vec![0;40*32*4];for y in 0..32{for x in 0..20{rgba[(y*40+x)*4..(y*40+x)*4+4].fill(255);}}let file=Rc::new(Image{width:40,height:32,rgba});let sources=vec![WindowMaskSource{index:1,object_id:"mask".into(),geometry:WindowMaskGeometry::Shape(shape),feather:3.},WindowMaskSource{index:2,object_id:"mask".into(),geometry:WindowMaskGeometry::File(object(),file),feather:3.}];let state=WindowMasks::new(sources).unwrap();let region=MaskRegion::new([0.,0.],[1.,1.],[80,48]).unwrap();let batch=state.prepare(&frame(0.),&[(1,region),(2,region)]).unwrap();let a=&batch.updates()[0].image;let b=&batch.updates()[1].image;for x in [22,26,29,30,33,37]{let i=(20*80+x)*4+3;assert!((a.rgba[i] as i16-b.rgba[i] as i16).abs()<=4);}
+ }
+ #[test] fn clipped_window_retains_blur_from_mask_outside_view(){
+    let state=WindowMasks::new(vec![source()]).unwrap();
+    let full=MaskRegion::new([0.,0.],[1.,1.],[80,48]).unwrap();
+    // Right half begins exactly at the mask's edge; the source rectangle lies
+    // outside this viewport but must still contribute blurred alpha inside it.
+    let clipped=MaskRegion::new([30.,0.],[1.,1.],[20,48]).unwrap();
+    let a=state.prepare(&frame(0.),&[(3,full)]).unwrap();let b=state.prepare(&frame(0.),&[(3,clipped)]).unwrap();let full=&a.updates()[0].image;let cropped=&b.updates()[0].image;
+    for y in 0..48usize{for x in 0..20usize{let actual=cropped.rgba[(y*20+x)*4+3];let expected=full.rgba[(y*80+x+30)*4+3];assert_eq!(actual,expected,"at {x},{y}");}}
+    assert!(cropped.rgba[(20*20)*4+3]>100);
  }
  #[test] fn retained_cache_budget_is_checked_before_rasterization(){
     let mut a=source();let mut b=source();let mut c=source();a.index=1;b.index=2;c.index=3;let state=WindowMasks::new(vec![a,b,c]).unwrap();let huge=MaskRegion::new([0.,0.],[1.,1.],[4096,4096]).unwrap();assert!(state.prepare(&frame(0.),&[(1,huge),(2,huge),(3,huge)]).is_err());assert!(state.image(1).is_none());let mut bad=source();bad.feather=33.;assert!(WindowMasks::new(vec![bad]).is_err());
