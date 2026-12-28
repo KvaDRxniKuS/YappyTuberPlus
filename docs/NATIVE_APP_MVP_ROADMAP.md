@@ -1989,3 +1989,9 @@ are rasterized at one pixel per canvas unit, so edge quality at other zooms can
 differ from WebView vector rendering. Feathered masks and deformed shape masks
 remain unsupported; no real-scene or GPU visual comparison has been performed.
 Hosted Defender was disabled.
+
+Windows CI 52278817247 passed algebraic checks for partial mask strength using
+the WebView's masked-then-plain source-over composition. The preview shader
+and CPU hit test use that composition, and shapes ignore their own masks as in
+WebView. This is not a GPU/Canvas pixel readback: filtering, edge coverage and
+real-device rendering remain to be checked. Defender was disabled.

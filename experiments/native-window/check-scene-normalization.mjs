@@ -18,5 +18,9 @@ try {
   assert.deepEqual(readPoints('1,2; 0x10,3\n-4 5; bad,9; 7'),[{x:1,y:2},{x:16,y:3},{x:-4,y:5}]);
   assert.deepEqual(readPoints([{x:'2',y:null},{x:'bad',y:1},{x:true,y:'3.5'},null]),[{x:2,y:0},{x:1,y:3.5}]);
   const fallback=normalizeShape({items:[{kind:'unknown',x:'2',y:null,width:'4',height:3}]},4,4).items[0];assert.deepEqual([fallback.kind,fallback.x,fallback.y,fallback.width,fallback.height],['rect',2,0,4,3]);
-  console.log('WebView shape and mask normalization: 12 cases');
+  const {drawRig}=await vite.ssrLoadModule('/src/render/rigCanvas.ts');let fills=0;
+  const shapeCtx={save(){},restore(){},transform(){},translate(){},beginPath(){},rect(){},fill(){fills++}};
+  const shape={id:'shape',kind:'shape',enabled:true,parentId:null,script:'',width:4,height:4,pivot:{x:0,y:0},base:{x:0,y:0,rotation:0,sizeX:1,sizeY:1,skewX:0,skewY:0,opacity:1,visible:1,layer:0},shape:{draw:true,fill:'#f00',stroke:'',strokeWidth:0,items:[{kind:'rect',x:0,y:0,width:4,height:4}]},mask:{kind:'file',file:'missing',feather:10}};
+  drawRig(shapeCtx,{objects:[shape]},null,new Map(),{preparedMeshes:{}});assert.equal(fills,1);
+  console.log('WebView shape and mask normalization: 13 cases');
 } finally {await vite.close();}
