@@ -112,7 +112,7 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
         let image=if o["kind"].as_str()==Some("shape"){shape_images[i].as_ref()}else{images.images[i].as_ref()}.ok_or("drawable image missing")?;let image_index=if let Some(j)=unique.iter().position(|im|Rc::ptr_eq(im,image)){j}else{unique.push(image.clone());unique.len()-1};
         let (mask_index,mode)=if let Some(mask)=o.get("mask").filter(|m|!m.is_null()) {
             let kind=mask.get("kind").and_then(|v|v.as_str()).ok_or_else(||format!("object {i}: invalid mask kind"))?;
-            let insufficient=if kind=="points" {match mask.get("points") {None|Some(serde_json::Value::Null)=>true,Some(v)=>v.as_array().ok_or_else(||format!("object {i}: invalid mask points"))?.len()<3}}else if kind=="file"{images.masks[i].is_none()}else{false};
+            let insufficient=if kind=="points" {match mask.get("points") {None|Some(serde_json::Value::Null)=>true,Some(v)=>v.as_array().ok_or_else(||format!("object {i}: invalid mask points"))?.len()<3}}else if kind=="file"{images.masks[i].is_none()}else if kind=="shape"{mask.get("shapeId").and_then(|v|v.as_str()).and_then(|id|ids.get(id)).is_none_or(|&j|objects[j]["kind"].as_str()!=Some("shape"))}else{false};
             if insufficient {(0,-1.)} else {
                 let feather=match mask.get("feather") {None|Some(serde_json::Value::Null)=>0.,Some(v)=>v.as_f64().filter(|v|v.is_finite()).ok_or_else(||format!("object {i}: invalid mask feather"))?};
                 if feather!=0. {return Err(format!("object {i}: feathered mask not supported"));}
@@ -200,6 +200,9 @@ pub fn from_bytes_at(bytes:&[u8],path:Option<&std::path::Path>)->Result<StaticPr
  #[test] fn image_mask_sources_cannot_change_during_staged_edit(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut o=p["objects"][0].clone();o.as_object_mut().unwrap().remove("artMesh");o["mask"]=serde_json::json!({"kind":"file","file":o["image"].clone(),"feather":0});p["canvas"]=serde_json::json!({"width":100,"height":100});p["objects"]=serde_json::json!([o]);let inspection=project_inspect::inspect_reader(serde_json::to_vec(&p).unwrap().as_slice()).unwrap();let before=from_inspection(&inspection).unwrap();let mut after=from_inspection(&inspection).unwrap();assert!(ensure_same_sprite_images(&before,&after).is_ok());
     let index=after.draws[0].mask;let original=after.mask_sources.get(&index).unwrap();let (width,height)=(original.width,original.height);let mut rgba=original.rgba.clone();rgba[0]^=1;after.mask_sources.insert(index,Rc::new(Image{width,height,rgba}));assert!(ensure_same_sprite_images(&before,&after).unwrap_err().contains("mask image changed"));
+ }
+ #[test] fn unavailable_shape_mask_leaves_sprite_unmasked(){
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=p["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["mask"]=serde_json::json!({"kind":"shape","shapeId":"missing","feather":5,"invert":true});p["objects"]=serde_json::json!([sprite]);let scene=from_bytes(&serde_json::to_vec(&p).unwrap()).unwrap();assert_eq!(scene.draws[0].mask,0);assert_eq!(scene.geometry.triangles[0].color[2],-1.);
  }
  #[test] fn shape_masks_share_canvas_texture_and_keep_inversion(){
     assert_eq!(std::mem::size_of::<Draw>(),16);

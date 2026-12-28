@@ -50,7 +50,8 @@ pub fn rasterize_frame(shape:&Value,canvas:[f32;2],values:&std::collections::BTr
 }
 fn rasterize_with_matrix(shape:&Value,canvas:[f32;2],matrix:[f64;6])->Result<Image,String>{
     if shape.get("artMesh").is_some_and(|v|!v.is_null()) || shape.get("deformParent").and_then(Value::as_bool)==Some(true){return Err("mask: deformed shape not supported".into());}
-    let items=shape.get("shape").and_then(|s|s.get("items")).and_then(Value::as_array).ok_or("mask: missing shape items")?;
+    let default=crate::shape_content::default_spec(shape);let spec=shape.get("shape").filter(|s|!s.is_null()).unwrap_or(&default);
+    let items=spec.get("items").and_then(Value::as_array).or_else(||default.get("items").and_then(Value::as_array)).ok_or("mask: missing shape items")?;
     let mut pb=PathBuilder::new();for item in items {add_path(&mut pb,item)?;}
     rasterize_path(canvas,matrix,pb,FillRule::EvenOdd)
 }
@@ -106,6 +107,9 @@ fn rasterize_path(canvas:[f32;2],matrix:[f64;6],pb:PathBuilder,rule:FillRule)->R
     let values=std::collections::BTreeMap::from([("x".into(),5.),("visible".into(),0.)]);
     let image=rasterize_frame(&shape,[16.,16.],&values).unwrap();let alpha=|x:usize,y:usize|image.rgba[(y*16+x)*4+3];
     assert_eq!(alpha(4,3),0);assert_eq!(alpha(9,3),255);assert_eq!(alpha(15,15),0);
+ }
+ #[test] fn shape_mask_defaults_to_object_rectangle(){
+    let shape=serde_json::json!({"width":4,"height":4,"pivot":{"x":0,"y":0},"base":{"x":2,"y":3,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1}});let image=rasterize_shape(&shape,[12.,12.]).unwrap();let alpha=|x:usize,y:usize|image.rgba[(y*12+x)*4+3];assert_eq!(alpha(3,4),255);assert_eq!(alpha(8,4),0);
  }
  #[test] fn shape_evenodd_masks_and_transform(){
     let shape=serde_json::json!({"width":10,"height":10,"pivot":{"x":0,"y":0},"base":{"x":3,"y":2,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0},"shape":{"items":[{"kind":"rect","x":0,"y":0,"width":8,"height":8},{"kind":"rect","x":2,"y":2,"width":4,"height":4}]}});
