@@ -27,12 +27,17 @@ impl FieldLayout {
     /// Keep the previous viewport while the caret remains visible. Scrolling
     /// follows the caret only when necessary, avoiding jumps during a drag.
     pub fn with_scroll(text:&str,caret:usize,selection:(usize,usize),upstream:bool,field_width:f32,previous_first:usize,measure:impl FnMut(&str)->f32)->Result<Self,&'static str>{
+        Self::with_viewport(text,caret,selection,upstream,field_width,previous_first,MAX_VISIBLE_LINES,measure)
+    }
+    /// The host limits rows to the available window height before measuring.
+    pub fn with_viewport(text:&str,caret:usize,selection:(usize,usize),upstream:bool,field_width:f32,previous_first:usize,max_lines:usize,measure:impl FnMut(&str)->f32)->Result<Self,&'static str>{
+        if max_lines==0 || max_lines>MAX_VISIBLE_LINES{return Err("invalid field viewport");}
         if !field_width.is_finite()||field_width<=8.||selection.0>selection.1||![caret,selection.0,selection.1].iter().all(|&i|text.is_char_boundary(i)){return Err("invalid field geometry");}
         let content_width=field_width-8.;let layout=WrappedText::new(text,content_width,measure)?;
         let caret=layout.snap_after(caret).ok_or("invalid field caret")?;
         let (start,end)=if selection.0==selection.1 {(caret,caret)}else{(layout.snap_before(selection.0).ok_or("invalid field selection")?,layout.snap_after(selection.1).ok_or("invalid field selection")?)};
         let (line,x)=layout.caret_affine(caret,upstream).ok_or("invalid field caret")?;
-        let visible=layout.lines.len().min(MAX_VISIBLE_LINES);let mut first_line=previous_first.min(layout.lines.len()-visible);
+        let visible=layout.lines.len().min(max_lines);let mut first_line=previous_first.min(layout.lines.len()-visible);
         if line<first_line{first_line=line;}else if line>=first_line+visible{first_line=line+1-visible;}
         let height=8.+visible as f32*LINE_HEIGHT;
         let lines=layout.lines.iter().skip(first_line).take(visible).map(|row|text[row.start..row.end].to_owned()).collect();
@@ -68,6 +73,10 @@ impl FieldLayout {
     let inside=FieldLayout::with_scroll(text,2,(2,2),false,28.,previous.first_line,measure).unwrap();assert_eq!(inside.first_line,1);
     let above=FieldLayout::with_scroll(text,0,(0,0),false,28.,inside.first_line,measure).unwrap();assert_eq!(above.first_line,0);
     let below=FieldLayout::with_scroll(text,10,(10,10),false,28.,above.first_line,measure).unwrap();assert_eq!(below.first_line,1);
+ }
+ #[test] fn small_viewports_limit_rows_and_reveal_the_caret(){
+    let f=FieldLayout::with_viewport("abcdefgh",8,(0,8),false,28.,0,2,measure).unwrap();assert_eq!(f.height,56.);assert_eq!(f.first_line,2);assert_eq!(f.lines,vec!["ef","gh"]);assert_eq!(f.caret[1],28.);assert_eq!(f.selection.len(),2);
+    assert!(FieldLayout::with_viewport("a",0,(0,0),false,28.,0,0,measure).is_err());assert!(FieldLayout::with_viewport("a",0,(0,0),false,28.,0,5,measure).is_err());
  }
  #[test] fn short_text_keeps_original_field_height(){let f=FieldLayout::new("abc",1,(0,0),false,100.,measure).unwrap();assert_eq!(f.height,32.);assert_eq!(f.first_line,0);assert_eq!(f.lines,vec!["abc"]);}
 }

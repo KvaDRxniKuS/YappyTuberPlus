@@ -681,7 +681,7 @@ struct FixtureAnimation {rig:native_window_rig_demo::fixture_motion::FixtureMoti
 thread_local! {static FIXTURE_MOTION:std::cell::RefCell<Option<FixtureAnimation>>=const {std::cell::RefCell::new(None)};}
 #[cfg(surface)]
 struct FixtureCache {viewport:[f32;2],panel:native_window_rig_demo::fixture_preview::Panel,points:Vec<native_window_rig_demo::fixture_preview::Point>}
-struct FieldCache {display:String,caret:usize,selection:(usize,usize),width:f32,upstream:bool,plan:Option<native_window_rig_demo::ordinary_field::FieldLayout>}
+struct FieldCache {display:String,caret:usize,selection:(usize,usize),width:f32,visible_lines:usize,upstream:bool,plan:Option<native_window_rig_demo::ordinary_field::FieldLayout>}
 fn field_measure(s:&str)->f32 {std::ffi::CString::new(s).ok().map(|s|unsafe{host_text_measure(s.as_ptr())}.max(0) as f32).unwrap_or(0.)}
 struct View { ratio:f32, router:Router, width:i32, height:i32, text:std::rc::Rc<std::cell::RefCell<native_window_rig_demo::text::TextField>>,
     text_metrics:std::cell::RefCell<Option<FieldCache>>,
@@ -713,14 +713,16 @@ impl View {
         #[cfg(surface)] canvas_press:None,
         #[cfg(surface)] inspector:std::cell::RefCell::new(None),} }
     fn refresh_size(&mut self) { unsafe { host_size(&mut self.width,&mut self.height) } }
+    fn field_width(&self)->f32 {(self.width.max(0) as f32*self.ratio-16.).floor().clamp(0.,4096.)}
     fn field_plan_for(&self,active:Option<u64>)->Option<native_window_rig_demo::ordinary_field::FieldLayout>{
-        if active!=Some(101){return None;}let width=(self.width.max(0) as f32*self.ratio-16.).max(0.);if width<=8.{return None;}
+        if active!=Some(101){return None;}let width=self.field_width();if width<=8.{return None;}
+        let visible_lines=(((self.height.max(0) as f32-48.)/24.).floor() as usize).clamp(1,native_window_rig_demo::ordinary_field::MAX_VISIBLE_LINES);
         let text=self.text.borrow();let (display,caret,selection)=text.display_parts();let upstream=text.caret_upstream_for(width-8.);drop(text);
         let mut cache=self.text_metrics.borrow_mut();
-        if !cache.as_ref().is_some_and(|c|c.display==display&&c.caret==caret&&c.selection==selection&&c.width==width&&c.upstream==upstream){
+        if !cache.as_ref().is_some_and(|c|c.display==display&&c.caret==caret&&c.selection==selection&&c.width==width&&c.visible_lines==visible_lines&&c.upstream==upstream){
             let first=cache.as_ref().filter(|c|c.width==width).and_then(|c|c.plan.as_ref()).map_or(0,|p|p.first_line);
-            let plan=native_window_rig_demo::ordinary_field::FieldLayout::with_scroll(&display,caret,selection,upstream,width,first,field_measure).ok();
-            *cache=Some(FieldCache{display,caret,selection,width,upstream,plan});
+            let plan=native_window_rig_demo::ordinary_field::FieldLayout::with_viewport(&display,caret,selection,upstream,width,first,visible_lines,field_measure).ok();
+            *cache=Some(FieldCache{display,caret,selection,width,visible_lines,upstream,plan});
         }cache.as_ref().and_then(|c|c.plan.clone())
     }
     fn field_plan(&self)->Option<native_window_rig_demo::ordinary_field::FieldLayout>{self.field_plan_for(self.active_tab)}
@@ -756,7 +758,7 @@ impl View {
             let right=bounds[2];
             let model=rect(right.x+right.width*0.5-20.+self.pose_x, right.height*0.5-20.,40.,40.);
             nodes.push(node(5,Some(2),model,PointerBehavior::PassThrough));nodes};
-        let nodes={let mut nodes=nodes;let left=bounds[1];
+        let nodes={let mut nodes=nodes;
             let now=Instant::now();
             let progress=self.motion_start.map(|start|now.saturating_duration_since(start).as_secs_f32()/TAB_MOTION.as_secs_f32()).unwrap_or(1.);
             for ghost in &self.ghosts {
@@ -770,7 +772,7 @@ impl View {
             let hint_x=self.hint.map(|i|8.+i as f32*64.).unwrap_or(0.);
             let hint=if self.hint.is_some(){rect(hint_x-1.,self.tab_y(),3.,24.)}else{rect(0.,0.,0.,0.)};
             nodes.push(node(9,Some(1),hint,PointerBehavior::PassThrough));
-            let plan=self.field_plan();let field=if self.active_tab==Some(101) {rect(8.,8.,(left.width-16.).max(0.),plan.as_ref().map_or(32.,|p|p.height))} else {rect(0.,0.,0.,0.)};let field_idx=nodes.len();
+            let plan=self.field_plan();let field=if self.active_tab==Some(101) {rect(8.,8.,self.field_width(),plan.as_ref().map_or(32.,|p|p.height))} else {rect(0.,0.,0.,0.)};let field_idx=nodes.len();
             nodes.push(node(6,Some(1),field,PointerBehavior::Target));
             // Keep the stable suffix used by tab routing; multi-row highlights
             // are painted from the same field plan outside this node list.
@@ -828,7 +830,7 @@ impl View {
                 12=>text_state.left(e.shift!=0),13=>text_state.right(e.shift!=0),
                 14=>text_state.backspace(),15=>text_state.delete(),
                 27=>text_state.home(e.shift!=0),28=>text_state.end(e.shift!=0),
-                30|31=>{let width=(self.width.max(0) as f32*self.ratio-24.).max(0.);text_state.move_wrapped_vertical(e.kind==31,e.shift!=0,width,field_measure);},29=>text_state.select_all(),32=>{text_state.undo();},33=>{text_state.redo();},_=>{}
+                30|31=>{let width=(self.field_width()-8.).max(0.);text_state.move_wrapped_vertical(e.kind==31,e.shift!=0,width,field_measure);},29=>text_state.select_all(),32=>{text_state.undo();},33=>{text_state.redo();},_=>{}
             }
             return true;
         }

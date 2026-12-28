@@ -570,6 +570,8 @@ fn ordinary_field_wrap_uses_one_geometry_for_paint_events_and_tabs(){
     assert!(window.view.draw().unwrap());let measured=unsafe{host_test_measure_count()};let raster=unsafe{host_test_raster_count()};assert!(window.view.draw().unwrap());assert_eq!(unsafe{host_test_measure_count()},measured);assert_eq!(unsafe{host_test_raster_count()},raster);
     field.borrow_mut().preedit("я",0,0);let during=window.view.field_plan().unwrap();assert!(!during.selection.is_empty());let old=field.borrow().caret();assert!(window.view.event(&next));assert_eq!(field.borrow().caret(),old);field.borrow_mut().preedit("",0,0);
     assert_eq!(field.borrow().text(),value);let y=window.view.tab_y() as i32;assert!(tab_target(std::slice::from_ref(&window),id,12,y).is_some());assert!(tab_target(std::slice::from_ref(&window),id,12,48).is_none());
+    window.view.height=64;let short=window.view.field_plan().unwrap();assert_eq!(short.lines.len(),1);assert_eq!(short.height,32.);let caret=window.view.layout().0.clip(window.view.layout().0.len()-1).unwrap();assert!(caret.y+caret.height<=40.);
+    window.view.width=20000;window.view.height=400;window.view.ratio=1.;assert_eq!(window.view.field_width(),4096.);assert_eq!(window.view.field_plan().unwrap().content_width,4088.);
 }
 
 #[test]
