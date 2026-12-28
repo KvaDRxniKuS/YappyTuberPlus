@@ -251,6 +251,8 @@ impl ProjectPlayback {
         self.motion=next_motion;self.blink=next_adapters.blink;self.vtube=next_adapters.vtube;self.twitch=next_adapters.twitch;self.last_time=Some(now);
         Ok(PreparedFrame{points,order,masks,selection,cost})
     }
+    /// Check CPU mask state before any GPU writes; not a GPU transaction.
+    pub fn validate_masks(&self,masks:&[MaskUpdate])->Result<(),String>{self.masks.validate(masks)}
     pub fn commit_masks(&mut self,masks:Vec<MaskUpdate>)->Result<(),String>{self.invalidate_speculation();self.masks.commit(masks)}
 }
 #[cfg(test)] mod tests {

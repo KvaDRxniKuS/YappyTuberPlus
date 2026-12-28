@@ -9,7 +9,7 @@ use std::{collections::{BTreeMap,HashMap},rc::Rc};
 struct Entry {shape:Value,polygon:bool,source:Option<Rc<Image>>,index:u32,matrix:Option<[f64;6]>,image:Option<Rc<Image>>}
 pub struct AnimatedMasks {canvas:[f32;2],entries:Vec<Entry>,token:Rc<()>,revision:u64}
 #[derive(Clone)]
-pub struct MaskUpdate {pub index:u32,pub image:Rc<Image>,entry:usize,before:Option<[f64;6]>,after:[f64;6],token:Rc<()>,revision:u64,original_image:Rc<Image>}
+pub struct MaskUpdate {pub index:u32,pub image:Rc<Image>,entry:usize,before:Option<[f64;6]>,after:[f64;6],token:Rc<()>,revision:u64,original_image:Rc<Image>,batch:Rc<()>,batch_len:usize}
 impl AnimatedMasks {
     pub fn compile(scene:&StaticProject,inspection:&Inspection)->Result<Self,String>{
         let objects=inspection.raw()["objects"].as_array().ok_or("missing objects")?;
@@ -34,7 +34,7 @@ impl AnimatedMasks {
     pub fn image(&self,index:u32)->Option<&Image> {self.entries.iter().find(|e|e.index==index).and_then(|e|e.image.as_deref())}
     /// Returns only changed masks, in texture-index order. No GPU state changed.
     pub fn prepare(&self,frame:&Frame)->Result<Vec<MaskUpdate>,String>{
-        let mut changes=Vec::new();let mut bytes=0usize;
+        let mut changes=Vec::new();let mut bytes=0usize;let batch=Rc::new(());
         for (i,entry) in self.entries.iter().enumerate() {
             let id=entry.shape["id"].as_str().ok_or("invalid mask id")?;
             let values=frame.objects.get(id).ok_or_else(||format!("mask {id}: missing frame"))?;
@@ -42,20 +42,29 @@ impl AnimatedMasks {
             if entry.matrix==Some(matrix) {continue;}
             let image=Rc::new(if let Some(source)=&entry.source {static_masks::rasterize_file(&entry.shape,source,self.canvas,values)?}else if entry.polygon {static_masks::rasterize_points(&entry.shape,self.canvas,values)?}else{static_masks::rasterize_frame(&entry.shape,self.canvas,values)?});
             bytes=bytes.checked_add(image.rgba.len()).filter(|n|*n<=128*1024*1024).ok_or("animated masks exceed update budget")?;
-            changes.push(MaskUpdate{entry:i,index:entry.index,before:entry.matrix,after:matrix,original_image:image.clone(),image,token:self.token.clone(),revision:self.revision});
+            changes.push(MaskUpdate{entry:i,index:entry.index,before:entry.matrix,after:matrix,original_image:image.clone(),image,token:self.token.clone(),revision:self.revision,batch:batch.clone(),batch_len:0});
         }
+        let len=changes.len();for update in &mut changes{update.batch_len=len;}
         Ok(changes)
     }
-    /// Commit only after all GPU uploads succeed. Reject stale batches.
-    pub fn commit(&mut self,updates:Vec<MaskUpdate>)->Result<(),String>{
+    /// Validate immediately before any GPU upload. This catches synchronous
+    /// stale/cross-project failures early; GPU submission remains non-atomic.
+    pub fn validate(&self,updates:&[MaskUpdate])->Result<(),String>{
         if updates.is_empty(){return Ok(());}
-        let next=self.revision.checked_add(1).ok_or("mask revision exhausted")?;
-        let mut previous=None;
-        for update in &updates {
+        self.revision.checked_add(1).ok_or("mask revision exhausted")?;
+        let mut previous=None;let batch=&updates[0].batch;
+        for update in updates {
             let entry=self.entries.get(update.entry).ok_or("mask update entry missing")?;
-            if !Rc::ptr_eq(&self.token,&update.token)||update.revision!=self.revision || !Rc::ptr_eq(&update.image,&update.original_image) || previous.is_some_and(|i|i>=update.entry) || entry.index!=update.index || entry.matrix!=update.before {return Err("stale or invalid mask update".into());}
+            if !Rc::ptr_eq(&self.token,&update.token)||update.revision!=self.revision || !Rc::ptr_eq(&update.batch,batch) || update.batch_len!=updates.len() || !Rc::ptr_eq(&update.image,&update.original_image) || previous.is_some_and(|i|i>=update.entry) || entry.index!=update.index || entry.matrix!=update.before {return Err("stale or invalid mask update".into());}
             previous=Some(update.entry);
         }
+        Ok(())
+    }
+    /// Commit only after all GPU uploads succeed. Reject stale batches again
+    /// because validation does not protect against re-entry or device loss.
+    pub fn commit(&mut self,updates:Vec<MaskUpdate>)->Result<(),String>{
+        self.validate(&updates)?;if updates.is_empty(){return Ok(());}
+        let next=self.revision.checked_add(1).ok_or("mask revision exhausted")?;
         for update in updates {let entry=&mut self.entries[update.entry];entry.matrix=Some(update.after);entry.image=Some(update.image);}
         self.revision=next;Ok(())
     }
@@ -114,6 +123,9 @@ pub fn window_mask_coordinates_many(points:&[crate::fixture_preview::Point],draw
     }
     #[test] fn several_window_crops_stage_together_and_reject_aliasing(){
         use crate::{fixture_preview::Point,static_project::Draw};let p=|x,y|Point{x,y,color:[0.,0.,3.,1.],uv:[0.,0.]};let points=vec![p(0.,0.),p(10.,0.),p(0.,10.),p(30.,30.),p(40.,30.),p(30.,40.)];let draws=[Draw{first:0,count:3,image:0,mask:1},Draw{first:3,count:3,image:0,mask:2}];let a=static_masks::MaskRegion::new([-10.,-10.],[1.,1.],[40,40]).unwrap();let b=static_masks::MaskRegion::new([30.,30.],[2.,2.],[40,40]).unwrap();let mapped=window_mask_coordinates_many(&points,&draws,&[(0,a),(1,b)]).unwrap();assert_eq!(&mapped[0].color[..2],&[0.25,0.25]);assert_eq!(&mapped[3].color[..2],&[0.,0.]);assert_eq!(&mapped[4].color[..2],&[0.5,0.]);assert_eq!(&points[0].color[..2],&[0.,0.]);assert!(window_mask_coordinates_many(&points,&draws,&[(1,b),(0,a)]).is_err());assert!(window_mask_coordinates_many(&points,&draws,&[(2,a)]).is_err());let shared=[draws[0],Draw{mask:1,..draws[1]}];assert!(window_mask_coordinates_many(&points,&shared,&[(0,a),(1,b)]).is_err());let overlap=[draws[0],Draw{first:0,..draws[1]}];assert!(window_mask_coordinates_many(&points,&overlap,&[(0,a),(1,b)]).is_err());
+    }
+    #[test] fn live_mask_commits_require_one_complete_prepared_batch(){
+        let mut p:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["id"]="a".into();a["mask"]=serde_json::json!({"kind":"points","points":[{"x":0,"y":0},{"x":20,"y":0},{"x":0,"y":20}],"feather":0});let mut b=a.clone();b["id"]="b".into();p["canvas"]=serde_json::json!({"width":100,"height":100});p["objects"]=serde_json::json!([a,b]);let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&p).unwrap().as_slice()).unwrap();let scene=crate::static_project::from_inspection(&data).unwrap();let mut cache=AnimatedMasks::compile(&scene,&data).unwrap();let mut f=Frame::default();f.objects.insert("a".into(),BTreeMap::new());f.objects.insert("b".into(),BTreeMap::new());let first=cache.prepare(&f).unwrap();let other=cache.prepare(&f).unwrap();assert_eq!(first.len(),2);assert!(cache.validate(&first).is_ok());assert!(cache.validate(&first[..1]).is_err());assert!(cache.commit(vec![first[0].clone()]).is_err());assert!(cache.commit(vec![first[0].clone(),other[1].clone()]).is_err());assert!(cache.image(first[0].index).is_none());assert!(cache.image(first[1].index).is_none());cache.commit(first).unwrap();assert!(cache.commit(other).is_err());
     }
     #[test] fn live_mask_batches_reject_cross_scene_aba_duplicates_and_image_replacement(){
         let mut p:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut object=p["objects"][0].clone();object.as_object_mut().unwrap().remove("artMesh");object["id"]="masked".into();object["mask"]=serde_json::json!({"kind":"points","points":[{"x":0,"y":0},{"x":20,"y":0},{"x":0,"y":20}],"feather":0});p["canvas"]=serde_json::json!({"width":100,"height":100});p["objects"]=serde_json::json!([object]);let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&p).unwrap().as_slice()).unwrap();let scene=crate::static_project::from_inspection(&data).unwrap();let mut a=AnimatedMasks::compile(&scene,&data).unwrap();let mut other=AnimatedMasks::compile(&scene,&data).unwrap();let mut f=Frame::default();f.objects.insert("masked".into(),BTreeMap::new());let first=a.prepare(&f).unwrap();let index=first[0].index;assert!(other.commit(first.clone()).is_err());assert!(other.image(index).is_none());let mut staged=a.fork_initial().unwrap();staged.commit(first.clone()).unwrap();assert!(staged.fork_initial().is_err());let mut duplicate=first.clone();duplicate.push(first[0].clone());assert!(a.commit(duplicate).is_err());assert!(a.image(index).is_none());let mut replaced=first.clone();replaced[0].image=Rc::new(Image{width:1,height:1,rgba:vec![0;4]});assert!(a.commit(replaced).is_err());assert!(a.image(index).is_none());a.commit(first).unwrap();

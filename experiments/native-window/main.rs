@@ -930,6 +930,9 @@ impl View {
                         let transform=fixture_preview::clip_transform(fixture,viewport,panel,scale)?;
                         let count=u32::try_from(animation.frame.points.len()).map_err(|_|"too many animated vertices")?;
                         let order_count=u32::try_from(animation.frame.order.len()).map_err(|_|"too many animated draws")?;
+                        // Detect stale or incomplete CPU masks before writing
+                        // any part of this frame to the shared GPU resources.
+                        animation.playback.validate_masks(&animation.frame.masks)?;
                         if unsafe{host_gpu_project_order(animation.frame.order.as_ptr(),order_count,animation.revision)}==0{return Err("project draw order upload failed".into());}
                         if unsafe{host_gpu_project_frame(animation.frame.points.as_ptr().cast(),count,animation.revision,transform.as_ptr())}==0{return Err("project frame upload failed".into());}
                         let masks:Vec<_>=animation.frame.masks.iter().map(|u|ProjectMaskInput{index:u.index,rgba:u.image.rgba.as_ptr(),width:u.image.width,height:u.image.height}).collect();
