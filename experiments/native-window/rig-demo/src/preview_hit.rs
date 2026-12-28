@@ -4,6 +4,12 @@
 use crate::{fixture_preview::Point,project_images::Image,static_project::Draw};
 use std::rc::Rc;
 
+/// Editor picking is intentionally distinct from pixel-accurate preview
+/// picking: the WebView selects sprites/media by geometry even when their
+/// texture, mask or opacity is transparent. Shape handling is still approximate.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum PickMode {Hidden,Geometry,Alpha}
+
 const HIT_ALPHA:f64=1.0/255.0;
 /// WebView draws the masked copy first, then the plain copy source-over it.
 /// Both samples have the same RGB, so their combined alpha can be tested here.
@@ -28,6 +34,16 @@ fn alpha(image:&Image,u:f64,v:f64)->Result<f64,String> {
 /// the original scene image when no animated update exists. Selection never
 /// mutates the project or a mask and uses actual frame draw order.
 pub fn hit<'a>(draws:&[Draw],images:&'a [Rc<Image>],order:&[u32],points:&[Point],x:f64,y:f64,current_mask:impl Fn(u32)->Option<&'a Image>)->Result<Option<usize>,String>{
+    hit_impl(draws,images,order,points,x,y,None,current_mask)
+}
+/// Limited WebView-style editor picking. Sprites and image media use the
+/// evaluated geometry; callers must supply visibility policy themselves. This
+/// primitive is not connected to the editor and does not provide shape bounds,
+/// ghost selection, or disabled-ancestor handling.
+pub fn hit_editor<'a>(draws:&[Draw],images:&'a [Rc<Image>],order:&[u32],points:&[Point],modes:&[PickMode],x:f64,y:f64,current_mask:impl Fn(u32)->Option<&'a Image>)->Result<Option<usize>,String>{
+    if modes.len()!=draws.len(){return Err("invalid pick modes".into());}hit_impl(draws,images,order,points,x,y,Some(modes),current_mask)
+}
+fn hit_impl<'a>(draws:&[Draw],images:&'a [Rc<Image>],order:&[u32],points:&[Point],x:f64,y:f64,modes:Option<&[PickMode]>,current_mask:impl Fn(u32)->Option<&'a Image>)->Result<Option<usize>,String>{
     if !x.is_finite() || !y.is_finite(){return Err("invalid pick position".into());}
     if order.len()!=draws.len(){return Err("invalid pick order".into());}
     // Match the GPU's full-permutation contract. A repeated draw index can
@@ -41,13 +57,15 @@ pub fn hit<'a>(draws:&[Draw],images:&'a [Rc<Image>],order:&[u32],points:&[Point]
         if d.first%3!=0 || d.count%3!=0 || end>points.len() || images.get(d.image as usize).is_none() || images.get(d.mask as usize).is_none(){return Err("invalid pick range or image".into());}
     }
     for &i in order.iter().rev() {
+        let mode=modes.map_or(PickMode::Alpha,|m|m[i as usize]);if mode==PickMode::Hidden{continue;}
         let d=&draws[i as usize];let begin=d.first as usize;let end=begin+d.count as usize;
         for tri in points[begin..end].chunks_exact(3) {
-            if tri.iter().all(|p|!p.color[3].is_finite() || p.color[3]<=0.) || tri.iter().any(|p|!p.x.is_finite()||!p.y.is_finite()){continue;}
+            if (mode==PickMode::Alpha && tri.iter().all(|p|!p.color[3].is_finite() || p.color[3]<=0.)) || tri.iter().any(|p|!p.x.is_finite()||!p.y.is_finite()){continue;}
             let cross=|a:&Point,b:&Point|((b.x as f64-a.x as f64)*(y-a.y as f64))-((b.y as f64-a.y as f64)*(x-a.x as f64));
             let (a,b,c)=(cross(&tri[0],&tri[1]),cross(&tri[1],&tri[2]),cross(&tri[2],&tri[0]));
             let area=(tri[1].x as f64-tri[0].x as f64)*(tri[2].y as f64-tri[0].y as f64)-(tri[1].y as f64-tri[0].y as f64)*(tri[2].x as f64-tri[0].x as f64);
             if area==0. || !((a>=0.&&b>=0.&&c>=0.)||(a<=0.&&b<=0.&&c<=0.)){continue;}
+            if mode==PickMode::Geometry{return Ok(Some(i as usize));}
             let weights=[b/area,c/area,a/area];
             let interp=|f:fn(&Point)->f32|->f64{tri.iter().zip(weights).map(|(p,w)|f(p) as f64*w).sum()};
             let (u,v)=(interp(|p|p.uv[0]),interp(|p|p.uv[1]));let opacity=interp(|p|p.color[3]);
@@ -96,6 +114,21 @@ pub fn hit<'a>(draws:&[Draw],images:&'a [Rc<Image>],order:&[u32],points:&[Point]
     for p in &mut pts[3..]{p.color[2]=2.;} // zero mask strength
     assert_eq!(pick(&pts,None),Some(1));
     for p in &mut pts[3..]{p.uv[0]=-2.;}assert_eq!(pick(&pts,None),Some(0));
+ }
+ #[test] fn editor_geometry_mode_ignores_texture_mask_and_opacity_but_respects_hidden_and_order(){
+    let draws=[Draw{first:0,count:3,image:0,mask:0},Draw{first:3,count:3,image:1,mask:2}];
+    let images=[image(&[255]),image(&[0]),image(&[0])];
+    let mut points=vec![point(0.,0.,1.),point(10.,0.,1.),point(0.,10.,1.),point(0.,0.,0.),point(10.,0.,0.),point(0.,10.,0.)];
+    for p in &mut points[3..]{p.color[2]=3.;}
+    assert_eq!(hit(&draws,&images,&[0,1],&points,1.,1.,|_|None).unwrap(),Some(0));
+    let modes=[PickMode::Alpha,PickMode::Geometry];
+    assert_eq!(hit_editor(&draws,&images,&[0,1],&points,&modes,1.,1.,|_|None).unwrap(),Some(1));
+    assert_eq!(hit_editor(&draws,&images,&[1,0],&points,&modes,1.,1.,|_|None).unwrap(),Some(0));
+    assert_eq!(hit_editor(&draws,&images,&[0,1],&points,&[PickMode::Alpha,PickMode::Hidden],1.,1.,|_|None).unwrap(),Some(0));
+    assert!(hit_editor(&draws,&images,&[0,1],&points,&modes[..1],1.,1.,|_|None).is_err());
+    for p in &mut points[3..]{p.x+=20.;}
+    assert_eq!(hit_editor(&draws,&images,&[0,1],&points,&modes,1.,1.,|_|None).unwrap(),Some(0));
+    assert_eq!(hit_editor(&draws,&images,&[0,1],&points,&modes,21.,1.,|_|None).unwrap(),Some(1));
  }
  #[test] fn invalid_draw_permutations_and_unaligned_ranges_fail_closed(){
     let draws=[Draw{first:0,count:3,image:0,mask:0},Draw{first:3,count:3,image:0,mask:0}];let pts=vec![point(0.,0.,1.),point(10.,0.,1.),point(0.,10.,1.),point(0.,0.,1.),point(10.,0.,1.),point(0.,10.,1.)];let imgs=[image(&[255])];assert!(hit(&draws,&imgs,&[0,0],&pts,1.,1.,|_|None).is_err());assert!(hit(&draws,&imgs,&[1,1],&pts,1.,1.,|_|None).is_err());assert!(hit(&draws,&imgs,&[0],&pts,1.,1.,|_|None).is_err());assert_eq!(hit(&draws,&imgs,&[1,0],&pts,1.,1.,|_|None).unwrap(),Some(0));let unaligned=[Draw{first:1,count:3,image:0,mask:0}];assert!(hit(&unaligned,&imgs,&[0],&pts,1.,1.,|_|None).is_err());
