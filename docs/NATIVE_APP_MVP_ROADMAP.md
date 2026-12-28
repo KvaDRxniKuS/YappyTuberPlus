@@ -2019,7 +2019,9 @@ edits carry the same policy through the GPU payload. Shapes still use the old
 alpha-aware approximation; shape bounds, selected-shape handles, ghosts,
 singular transforms, GPU/display synchronization and real GUI behavior remain
 unverified. This is not a claim of selection parity. Windows CI 52403788083
-passed the independent hit-test primitive; CI for live integration is pending.
+passed the independent hit-test primitive; CI 52405090985 passed the live
+frame and staged-payload checks. GUI/GPU behavior was not exercised, and
+Defender was disabled on the runner.
 
 CPU playback preparation now forks the rig and snapshots time-dependent input
 adapters before evaluating a frame. A rejected CPU frame does not publish that
