@@ -49,18 +49,35 @@ pub fn rasterize_frame(shape:&Value,canvas:[f32;2],values:&std::collections::BTr
     rasterize_with_matrix(shape,canvas,matrix)
 }
 fn rasterize_with_matrix(shape:&Value,canvas:[f32;2],matrix:[f64;6])->Result<Image,String>{
+    if shape.get("artMesh").is_some_and(|v|!v.is_null()) || shape.get("deformParent").and_then(Value::as_bool)==Some(true){return Err("mask: deformed shape not supported".into());}
+    let items=shape.get("shape").and_then(|s|s.get("items")).and_then(Value::as_array).ok_or("mask: missing shape items")?;
+    let mut pb=PathBuilder::new();for item in items {add_path(&mut pb,item)?;}
+    rasterize_path(canvas,matrix,pb,FillRule::EvenOdd)
+}
+/// Polygon masks live in the sprite's local coordinate system, even when the
+/// sprite has a mesh. The original renderer uses the nonzero fill rule here.
+pub fn rasterize_points(object:&Value,canvas:[f32;2],values:&std::collections::BTreeMap<String,f64>)->Result<Image,String>{
+    let matrix=crate::frame_transform::Transform::from_frame(object,values)?.matrix();
+    let points=object.get("mask").and_then(|m|m.get("points")).and_then(Value::as_array).ok_or("mask: invalid polygon points")?;
+    if points.len()<3 || points.len()>131_072 {return Err("mask: invalid polygon length".into());}
+    let mut pb=PathBuilder::new();for (i,p) in points.iter().enumerate(){let(x,y)=point(p)?;if i==0{pb.move_to(as_f32(x)?,as_f32(y)?);}else{pb.line_to(as_f32(x)?,as_f32(y)?);}}pb.close();
+    rasterize_path(canvas,matrix,pb,FillRule::Winding)
+}
+fn rasterize_path(canvas:[f32;2],matrix:[f64;6],pb:PathBuilder,rule:FillRule)->Result<Image,String>{
     let (cw,ch)=(canvas[0].ceil(),canvas[1].ceil());
     if !cw.is_finite()||!ch.is_finite()||cw<=0.||ch<=0.||cw>8192.||ch>8192.||(cw as usize).checked_mul(ch as usize).and_then(|n|n.checked_mul(4)).is_none_or(|n|n>MAX_MASK_BYTES){return Err("mask exceeds preview memory budget".into());}
-    if shape.get("artMesh").is_some_and(|v|!v.is_null()) || shape.get("deformParent").and_then(Value::as_bool)==Some(true){return Err("mask: deformed shape not supported".into());}
     let transform=Transform::from_row(as_f32(matrix[0])?,as_f32(matrix[1])?,as_f32(matrix[2])?,as_f32(matrix[3])?,as_f32(matrix[4])?,as_f32(matrix[5])?);
-    let mut pb=PathBuilder::new();let items=shape.get("shape").and_then(|s|s.get("items")).and_then(Value::as_array).ok_or("mask: missing shape items")?;
-    for item in items {add_path(&mut pb,item)?;}
     let mut pixmap=Pixmap::new(cw as u32,ch as u32).ok_or("mask allocation failed")?;
-    if let Some(path)=pb.finish(){let mut paint=Paint::default();paint.set_color_rgba8(255,255,255,255);paint.anti_alias=true;pixmap.fill_path(&path,&paint,FillRule::EvenOdd,transform,None);}
+    if let Some(path)=pb.finish(){let mut paint=Paint::default();paint.set_color_rgba8(255,255,255,255);paint.anti_alias=true;pixmap.fill_path(&path,&paint,rule,transform,None);}
     Ok(Image{width:cw as u32,height:ch as u32,rgba:pixmap.take()})
 }
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn polygon_tracks_sprite_transform_and_rejects_bad_points(){
+    let mut o=serde_json::json!({"width":10,"height":10,"pivot":{"x":0,"y":0},"base":{"x":2,"y":3,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1},"mask":{"points":[{"x":0,"y":0},{"x":5,"y":0},{"x":5,"y":5},{"x":0,"y":5}]},"artMesh":{"schema":1}});
+    let values=std::collections::BTreeMap::from([("x".into(),3.),("visible".into(),0.)]);let image=rasterize_points(&o,[16.,16.],&values).unwrap();let a=|x:usize,y:usize|image.rgba[(y*16+x)*4+3];assert_eq!(a(3,4),0);assert_eq!(a(6,4),255);assert_eq!(a(12,4),0);
+    o["mask"]["points"][1]["x"]="bad".into();assert!(rasterize_points(&o,[16.,16.],&values).is_err());assert!(rasterize_points(&o,[0.,16.],&values).is_err());
+ }
  #[test] fn frame_mask_moves_with_shape_even_if_visible_zero(){
     let shape=serde_json::json!({"width":10,"height":10,"pivot":{"x":0,"y":0},"base":{"x":3,"y":2,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1},"shape":{"items":[{"kind":"rect","x":0,"y":0,"width":4,"height":4}]}});
     let values=std::collections::BTreeMap::from([("x".into(),5.),("visible".into(),0.)]);

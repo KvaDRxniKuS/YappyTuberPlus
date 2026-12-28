@@ -100,19 +100,32 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
         let(x,y)=(num(base,"x")?,num(base,"y")?);let(left,top)=(-num(pivot,"x")?*w,-num(pivot,"y")?*h);let opacity=num(base,"opacity")?.clamp(0.,1.) as f32;let alpha=if num(base,"visible")?==0. {0.}else{opacity};
         let image=images.images[i].as_ref().unwrap();let image_index=if let Some(j)=unique.iter().position(|im|Rc::ptr_eq(im,image)){j}else{unique.push(image.clone());unique.len()-1};
         let (mask_index,mode)=if let Some(mask)=o.get("mask").filter(|m|!m.is_null()) {
-            if mask.get("kind").and_then(|v|v.as_str())!=Some("shape") {return Err(format!("object {i}: only shape masks supported"));}
-            let feather=match mask.get("feather") {None|Some(serde_json::Value::Null)=>0.,Some(v)=>v.as_f64().filter(|v|v.is_finite()).ok_or_else(||format!("object {i}: invalid mask feather"))?};
-            if feather!=0. {return Err(format!("object {i}: feathered mask not supported"));}
-            let inverted=match mask.get("invert") {None|Some(serde_json::Value::Null)=>false,Some(v)=>v.as_bool().ok_or_else(||format!("object {i}: invalid mask inversion"))?};
-            let shape_id=mask.get("shapeId").and_then(|v|v.as_str()).filter(|v|!v.is_empty()).ok_or_else(||format!("object {i}: missing mask shape"))?;
-            let shape_index=*ids.get(shape_id).ok_or_else(||format!("object {i}: missing mask shape"))?;
-            if objects[shape_index]["kind"].as_str()!=Some("shape"){return Err(format!("object {i}: mask source is not a shape"));}
-            let index=if let Some(&index)=mask_cache.get(&shape_index){index}else{
-                let image=Rc::new(crate::static_masks::rasterize_shape(&objects[shape_index],[cw as f32,ch as f32])?);
-                mask_bytes=mask_bytes.checked_add(image.rgba.len()).filter(|n|*n<=128*1024*1024).ok_or("masks exceed preview memory budget")?;
-                let index=unique.len();unique.push(image);mask_cache.insert(shape_index,index);index
-            };
-            (index,if inverted{1.}else{0.})
+            let kind=mask.get("kind").and_then(|v|v.as_str()).ok_or_else(||format!("object {i}: invalid mask kind"))?;
+            let insufficient=if kind=="points" {match mask.get("points") {None|Some(serde_json::Value::Null)=>true,Some(v)=>v.as_array().ok_or_else(||format!("object {i}: invalid mask points"))?.len()<3}}else{false};
+            if insufficient {(0,-1.)} else {
+                let feather=match mask.get("feather") {None|Some(serde_json::Value::Null)=>0.,Some(v)=>v.as_f64().filter(|v|v.is_finite()).ok_or_else(||format!("object {i}: invalid mask feather"))?};
+                if feather!=0. {return Err(format!("object {i}: feathered mask not supported"));}
+                let inverted=match mask.get("invert") {None|Some(serde_json::Value::Null)=>false,Some(v)=>v.as_bool().ok_or_else(||format!("object {i}: invalid mask inversion"))?};
+                let index=match kind {
+                    "shape"=>{
+                        let shape_id=mask.get("shapeId").and_then(|v|v.as_str()).filter(|v|!v.is_empty()).ok_or_else(||format!("object {i}: missing mask shape"))?;
+                        let shape_index=*ids.get(shape_id).ok_or_else(||format!("object {i}: missing mask shape"))?;
+                        if objects[shape_index]["kind"].as_str()!=Some("shape"){return Err(format!("object {i}: mask source is not a shape"));}
+                        if let Some(&index)=mask_cache.get(&shape_index){index}else{
+                            let image=Rc::new(crate::static_masks::rasterize_shape(&objects[shape_index],[cw as f32,ch as f32])?);
+                            mask_bytes=mask_bytes.checked_add(image.rgba.len()).filter(|n|*n<=128*1024*1024).ok_or("masks exceed preview memory budget")?;
+                            let index=unique.len();unique.push(image);mask_cache.insert(shape_index,index);index
+                        }
+                    },
+                    "points"=>{
+                        let image=Rc::new(crate::static_masks::rasterize_points(o,[cw as f32,ch as f32],&Default::default())?);
+                        mask_bytes=mask_bytes.checked_add(image.rgba.len()).filter(|n|*n<=128*1024*1024).ok_or("masks exceed preview memory budget")?;
+                        let index=unique.len();unique.push(image);index
+                    },
+                    _=>return Err(format!("object {i}: mask kind {kind} not supported")),
+                };
+                (index,if inverted{1.}else{0.})
+            }
         } else {(0,-1.)};
         let first=u32::try_from(triangles.len()).map_err(|_|"too many preview vertices")?;
         let mut local=Vec::<(f64,f64,f64,f64)>::new();
