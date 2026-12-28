@@ -22,15 +22,17 @@ try {
       const source={id:'source',kind:'shape',enabled:false,parentId:null,script:'',width:40,height:32,pivot:{x:0,y:0},base:{...object.base,opacity:1},shape:{draw:false,items:[{kind:'rect',x:0,y:0,width:20,height:32}]}};
       if(kind==='shape')object.mask={kind:'shape',shapeId:'source',feather,invert};
       if(kind==='file')object.mask={kind:'file',file:'mask',feather,invert};
-      drawRig(ctx,{objects:[object,source]},{objects:{sprite:values}},new Map([['sprite',img],['mask',maskImage]]),{preparedMeshes:{}});
+      if(kind==='media'){object.kind='media';object.media={type:'image',src:'unused',autoplay:false};values.play=0;}
+      drawRig(ctx,{objects:[object,source]},{objects:{sprite:values}},new Map([['sprite',img],['mask',maskImage]]),{preparedMeshes:{},media:{image:()=>img,video:()=>null}});
       const data=ctx.getImageData(0,0,canvas.width,canvas.height).data;const y=20*scale;
       return [-8,-4,-1,0,3,7].map(dx=>data[(y*canvas.width+30*scale+dx)*4+3]);
     }
-    return {hard:render(0,false,1,1),soft:render(3,false,1,1),inverted:render(3,true,1,1),zoom:render(3,false,1,2),partial:render(0,false,.5,1,.5),plain:render(3,false,0,1,.5),shape:render(3,false,1,1,1,'shape'),file:render(3,false,1,1,1,'file')};
+    return {hard:render(0,false,1,1),soft:render(3,false,1,1),inverted:render(3,true,1,1),zoom:render(3,false,1,2),partial:render(0,false,.5,1,.5),plain:render(3,false,0,1,.5),shape:render(3,false,1,1,1,'shape'),file:render(3,false,1,1,1,'file'),media:render(0,false,1,1,1,'media')};
   });
   console.log('Canvas pixels:',JSON.stringify(pixels));
-  const {hard,soft,inverted,zoom,partial,plain,shape,file}=pixels;
+  const {hard,soft,inverted,zoom,partial,plain,shape,file,media}=pixels;
   assert.ok(hard[0]>245 && hard[5]<10, 'hard edge');
+  for(let i=0;i<hard.length;i++)assert.ok(Math.abs(hard[i]-media[i])<=1, 'static image media renders with play zero');
   assert.ok(soft[0]>soft[1] && soft[1]>soft[2] && soft[2]>soft[3] && soft[3]>soft[4] && soft[4]>soft[5], 'blurred edge');
   for(let i=0;i<soft.length;i++)assert.ok(Math.abs(soft[i]+inverted[i]-255)<=3, 'inverted alpha');
   for(let i=0;i<soft.length;i++)assert.ok(Math.abs(soft[i]-zoom[i])<=8, 'feather stays in screen pixels under zoom');

@@ -116,7 +116,8 @@ pub fn project_pngs(inspection:&Inspection,project:Option<&Path>)->Result<Projec
 /// Resolve file-mask resources too, using the same bounded cache and checks as
 /// sprite images. This stays separate from read-only image-inspection callers.
 pub fn images_with_masks(inspection:&Inspection,project:Option<&Path>)->Result<ProjectImages,ImageError>{load_images(inspection,project,true,None)}
-/// Decode only drawable sprites selected by the validated static hierarchy.
+/// Decode only drawable sprites and static image media selected by the
+/// validated static hierarchy.
 /// Slots remain aligned with the original objects, including skipped objects.
 pub fn drawable_images(inspection:&Inspection,project:Option<&Path>,drawable:&[bool])->Result<ProjectImages,ImageError>{load_images(inspection,project,true,Some(drawable))}
 fn load_images(inspection:&Inspection,project:Option<&Path>,include_masks:bool,drawable:Option<&[bool]>)->Result<ProjectImages,ImageError>{
@@ -136,7 +137,8 @@ fn load_images(inspection:&Inspection,project:Option<&Path>,include_masks:bool,d
     };
     for (i,object) in objects.iter().enumerate() {
         if drawable.is_some_and(|v|!v[i]) {images.push(None);masks.push(None);continue;}
-        let source=match object.get("image") {None|Some(serde_json::Value::Null)=>None,Some(v)=>Some(v.as_str().filter(|s|!s.is_empty()).ok_or(ImageError{object:i,reason:"invalid image reference"})?)};
+        let raw_source=if drawable.is_some() && object.get("kind").and_then(serde_json::Value::as_str)==Some("media") {object.get("media").and_then(|m|m.get("src"))}else{object.get("image")};
+        let source=match raw_source {None|Some(serde_json::Value::Null)=>None,Some(v)=>Some(v.as_str().filter(|s|!s.is_empty()).ok_or(ImageError{object:i,reason:"invalid image reference"})?)};
         images.push(source.map(|s|load(s,i)).transpose()?);
         let mask=object.get("mask").filter(|m|include_masks && !matches!(object.get("kind").and_then(serde_json::Value::as_str),Some("shape"|"group")) && m.get("kind").and_then(serde_json::Value::as_str)==Some("file")).and_then(|m|m.get("file"));
         let mask=match mask {None|Some(serde_json::Value::Null)=>None,Some(v)=>{let s=v.as_str().ok_or(ImageError{object:i,reason:"invalid file mask reference"})?;if s.is_empty(){None}else{Some(s)}}};
@@ -205,6 +207,10 @@ fn load_images(inspection:&Inspection,project:Option<&Path>,include_masks:bool,d
         assert!(project_pngs(&inspection,Some(&project)).unwrap_err().reason.contains("размер"));
         #[cfg(unix)] {use std::os::unix::fs::symlink;std::fs::remove_file(dir.join("one.png")).unwrap();symlink(&project,dir.join("one.png")).unwrap();invalid["assets"][0]["size"]=png.len().into();std::fs::write(dir.join("index.json"),serde_json::to_vec(&invalid).unwrap()).unwrap();assert!(project_pngs(&inspection,Some(&project)).unwrap_err().reason.contains("ссылки"));}
         std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test] fn still_image_media_uses_src_and_shares_its_file_mask(){
+        let fixture:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let image=fixture["objects"][0]["image"].clone();
+        let raw=serde_json::json!({"objects":[{"kind":"media","image":"asset:unused","media":{"type":"image","src":image},"mask":{"kind":"file","file":image}}]});let bytes=serde_json::to_vec(&raw).unwrap();let inspection=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let data=drawable_images(&inspection,None,&[true]).unwrap();assert_eq!(data.unique,1);assert!(Rc::ptr_eq(data.images[0].as_ref().unwrap(),data.masks[0].as_ref().unwrap()));assert_eq!(inspection.raw(),&raw);
     }
     #[test] fn drawable_selection_skips_unused_assets_without_losing_slot_alignment(){
         let fixture:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let image=fixture["objects"][0]["image"].clone();

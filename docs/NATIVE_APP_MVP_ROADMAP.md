@@ -2002,3 +2002,7 @@ CPU playback preparation now forks the rig and snapshots time-dependent input
 adapters before evaluating a frame. A rejected CPU frame does not publish that
 advanced state. This copies rig state every frame and has not been benchmarked
 on real projects; GPU submission is still a separate, non-transactional step.
+
+The still-image subset of media objects is being connected to the same bounded
+PNG/JPEG/WebP/BMP preview path as sprites; video, audio and animated image
+playback remain unsupported. This does not establish real-scene visual parity.

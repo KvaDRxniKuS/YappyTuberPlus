@@ -74,9 +74,10 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
     let mut paths=Vec::with_capacity(objects.len());let mut path_entries=0usize;
     for i in 0..objects.len() {let path=path_for(i,&parents,&enabled)?;path_entries=path_entries.checked_add(path.0.len()).filter(|n|*n<=4_000_000).ok_or("hierarchy exceeds preview memory budget")?;paths.push(path);}
     // A disabled hierarchy cannot draw. Do not decode stale references on
-    // groups, shapes or disabled sprites; enabled sprites still fail closed if
-    // their actual image or file mask is unavailable.
-    let drawable:Vec<_>=objects.iter().enumerate().map(|(i,o)|paths[i].1 && o["kind"].as_str()==Some("sprite")).collect();
+    // groups, shapes or disabled objects; enabled drawables still fail closed
+    // if their actual image or file mask is unavailable. Only still image
+    // media can use this path: animated files are rejected by the decoder.
+    let drawable:Vec<_>=objects.iter().enumerate().map(|(i,o)|paths[i].1 && (o["kind"].as_str()==Some("sprite") || (o["kind"].as_str()==Some("media") && o["media"]["type"].as_str()==Some("image")))).collect();
     let images=project_images::drawable_images(inspection,project,&drawable).map_err(|e|format!("image object {}: {}",e.object,e.reason))?;
     let mut items=Vec::new();let mut shape_images:Vec<Option<Rc<Image>>>=vec![None;objects.len()];let mut shape_rects:Vec<Option<[f64;4]>>=vec![None;objects.len()];let mut shape_bytes=0usize;
     for (i,o) in objects.iter().enumerate(){
@@ -85,7 +86,8 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
         // rejecting a kind whose rendering we do not support yet.
         if !paths[i].1 {continue;}
         if kind=="group" || (kind=="shape" && o.get("shape").and_then(|s|s.get("draw")).and_then(|v|v.as_bool())==Some(false)){continue;}
-        if kind!="sprite" && kind!="shape"{return Err(format!("object {i}: object kind {kind} not supported"));}
+        if kind=="media" && o["media"]["type"].as_str()!=Some("image"){return Err(format!("object {i}: only static image media supported"));}
+        if kind!="sprite" && kind!="shape" && kind!="media"{return Err(format!("object {i}: object kind {kind} not supported"));}
         // Keep base-hidden drawables: live scripts may reveal them.
         let _=num(&o["base"],"visible")?;
         if o.get("artMesh").is_none_or(|m|m.is_null()) && o.get("artPose").and_then(|v|v.as_object()).is_some_and(|p|!p.is_empty()) {return Err(format!("object {i}: pose without mesh"));}
@@ -210,6 +212,20 @@ pub fn from_bytes_at(bytes:&[u8],path:Option<&std::path::Path>)->Result<StaticPr
  }
  #[test] fn polygon_uses_normalized_points_before_mask_readiness(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=p["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["mask"]=serde_json::json!({"kind":"points","points":[{"x":0,"y":0},{"x":10,"y":0},{"x":"bad","y":10}],"feather":5});p["objects"]=serde_json::json!([sprite]);let scene=from_bytes(&serde_json::to_vec(&p).unwrap()).unwrap();assert_eq!(scene.draws[0].mask,0);p["objects"][0]["mask"]["points"]="0,0; 10,0; 0,10".into();p["objects"][0]["mask"]["feather"]=0.into();let scene=from_bytes(&serde_json::to_vec(&p).unwrap()).unwrap();assert_ne!(scene.draws[0].mask,0);
+ }
+ #[test] fn static_image_media_supports_animated_point_mask_and_hit_testing(){
+    use base64::Engine as _;let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut o=p["objects"][0].clone();o.as_object_mut().unwrap().remove("artMesh");o["kind"]="media".into();o["image"]=serde_json::Value::Null;o["width"]=20.into();o["height"]=20.into();o["pivot"]=serde_json::json!({"x":0,"y":0});o["base"]["x"]=0.into();o["base"]["y"]=0.into();o["script"]="x = time * 2".into();o["media"]=serde_json::json!({"type":"image","src":format!("data:image/bmp;base64,{}",base64::engine::general_purpose::STANDARD.encode(include_bytes!("../tests/fixtures/scene-basic.bmp")))});o["mask"]=serde_json::json!({"kind":"points","points":[{"x":0,"y":0},{"x":10,"y":0},{"x":10,"y":20},{"x":0,"y":20}]});p["objects"]=serde_json::json!([o]);
+    let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&p).unwrap().as_slice()).unwrap();let scene=std::rc::Rc::new(from_inspection(&data).unwrap());let mut playback=crate::project_playback::ProjectPlayback::new(scene.clone(),data).unwrap();let frame=playback.prepare(0.,Default::default()).unwrap();assert_eq!(frame.masks.len(),1);let hit=|x|crate::preview_hit::hit(&scene.draws,&scene.images,&frame.order,&frame.points,x,5.,|index|frame.masks.iter().find(|m|m.index==index).map(|m|m.image.as_ref())).unwrap();assert_eq!(hit(5.),Some(0));assert_eq!(hit(15.),None);playback.commit_masks(frame.masks).unwrap();let next=playback.prepare(1.,Default::default()).unwrap();assert_eq!(next.masks.len(),1);assert!((next.points[0].x-2.).abs()<1e-5);
+ }
+ #[test] fn static_image_media_loads_sidecar_read_only(){
+    use std::sync::atomic::{AtomicU64,Ordering};static NEXT:AtomicU64=AtomicU64::new(0);let root=std::env::temp_dir().join(format!("yappy-static-media-{}-{}",std::process::id(),NEXT.fetch_add(1,Ordering::Relaxed)));std::fs::create_dir(&root).unwrap();let path=root.join("model.yappy.json");let dir=root.join("model.assets");std::fs::create_dir(&dir).unwrap();let bmp=include_bytes!("../tests/fixtures/scene-basic.bmp");std::fs::write(dir.join("still.bmp"),bmp).unwrap();let index=serde_json::to_vec(&serde_json::json!({"version":1,"assets":[{"id":"still","file":"still.bmp","mime":"image/bmp","size":bmp.len()}]})).unwrap();std::fs::write(dir.join("index.json"),&index).unwrap();
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut o=p["objects"][0].clone();o.as_object_mut().unwrap().remove("artMesh");o["kind"]="media".into();o["image"]=serde_json::Value::Null;o["media"]=serde_json::json!({"type":"image","src":"asset:still"});o["script"]="".into();p["objects"]=serde_json::json!([o]);let bytes=serde_json::to_vec(&p).unwrap();std::fs::write(&path,&bytes).unwrap();let inspection=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=from_inspection_at(&inspection,Some(&path)).unwrap();let im=&scene.images[scene.draws[0].image as usize];assert_eq!((im.width,im.height),(2,2));assert_eq!(&im.rgba[..4],&[255,0,0,255]);assert_eq!(std::fs::read(&path).unwrap(),bytes);assert_eq!(std::fs::read(dir.join("index.json")).unwrap(),index);assert_eq!(std::fs::read(dir.join("still.bmp")).unwrap(),bmp);std::fs::remove_dir_all(root).unwrap();
+ }
+ #[test] fn static_image_media_uses_media_source_and_rejects_video_or_animation(){
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut o=p["objects"][0].clone();o.as_object_mut().unwrap().remove("artMesh");let image=o["image"].clone();o["kind"]="media".into();o["image"]="asset:unused".into();o["media"]=serde_json::json!({"type":"image","src":image,"autoplay":false});o["script"]="play = 0\nx = time * 2".into();p["objects"]=serde_json::json!([o]);
+    let bytes=serde_json::to_vec(&p).unwrap();let inspection=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=from_inspection(&inspection).unwrap();assert_eq!(scene.draws.len(),1);assert_eq!(scene.images[scene.draws[0].image as usize].width,64);assert_eq!(inspection.raw(),&p);
+    let mut playback=crate::project_playback::ProjectPlayback::new(std::rc::Rc::new(scene),inspection).unwrap();let first=playback.prepare(0.,Default::default()).unwrap();let next=playback.prepare(1.,Default::default()).unwrap();assert!((next.points[0].x-first.points[0].x-2.).abs()<1e-5);assert!(next.points[0].color[3]>0.);
+    p["objects"][0]["media"]["type"]="video".into();assert!(from_bytes(&serde_json::to_vec(&p).unwrap()).err().unwrap().contains("only static image media"));p["objects"][0]["media"]["type"]="image".into();p["objects"][0]["media"]["src"]="data:image/webp;base64,AAAA".into();assert!(from_bytes(&serde_json::to_vec(&p).unwrap()).is_err());
  }
  #[test] fn hierarchy_visibility_matches_webview_reference(){
     let cases:serde_json::Value=serde_json::from_str(include_str!("../tests/fixtures/hierarchy_visibility_reference.json")).unwrap();assert_eq!(cases.as_array().unwrap().len(),48);
