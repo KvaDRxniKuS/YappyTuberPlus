@@ -154,6 +154,15 @@ fn hit_impl<'a>(draws:&[Draw],images:&'a [Rc<Image>],order:&[u32],points:&[Point
     assert_eq!(hit_editor(&draws,&images,&[0,1],&points,&modes,1.,1.,|_|None).unwrap(),Some(0));
     assert_eq!(hit_editor(&draws,&images,&[0,1],&points,&modes,21.,1.,|_|None).unwrap(),Some(1));
  }
+ #[test] fn evaluated_pick_policy_distinguishes_hidden_and_transparent_sprites(){
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["base"]["opacity"]=0.into();sprite["base"]["visible"]=0.into();sprite["script"]="".into();raw["objects"]=serde_json::json!([sprite]);
+    let inspection=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();let scene=crate::static_project::from_inspection(&inspection).unwrap();let id=scene.draw_ids[0].clone();let mut visibility=crate::preview_visibility::PreviewVisibility::new(&scene,&inspection).unwrap();let mut frame=rig_core::Frame::default();
+    assert!(editor_modes(&scene,&inspection,&frame,&visibility).is_err());
+    frame.objects.insert(id.clone(),std::collections::BTreeMap::from([("visible".into(),0.)]));assert_eq!(editor_modes(&scene,&inspection,&frame,&visibility).unwrap(),vec![PickMode::Hidden]);
+    frame.objects.get_mut(&id).unwrap().insert("visible".into(),1.);assert_eq!(editor_modes(&scene,&inspection,&frame,&visibility).unwrap(),vec![PickMode::Geometry]);
+    visibility.toggle_index(0);assert_eq!(editor_modes(&scene,&inspection,&frame,&visibility).unwrap(),vec![PickMode::Hidden]);
+    frame.objects.get_mut(&id).unwrap().insert("visible".into(),f64::NAN);assert!(editor_modes(&scene,&inspection,&frame,&visibility).is_err());
+ }
  #[test] fn invalid_draw_permutations_and_unaligned_ranges_fail_closed(){
     let draws=[Draw{first:0,count:3,image:0,mask:0},Draw{first:3,count:3,image:0,mask:0}];let pts=vec![point(0.,0.,1.),point(10.,0.,1.),point(0.,10.,1.),point(0.,0.,1.),point(10.,0.,1.),point(0.,10.,1.)];let imgs=[image(&[255])];assert!(hit(&draws,&imgs,&[0,0],&pts,1.,1.,|_|None).is_err());assert!(hit(&draws,&imgs,&[1,1],&pts,1.,1.,|_|None).is_err());assert!(hit(&draws,&imgs,&[0],&pts,1.,1.,|_|None).is_err());assert_eq!(hit(&draws,&imgs,&[1,0],&pts,1.,1.,|_|None).unwrap(),Some(0));let unaligned=[Draw{first:1,count:3,image:0,mask:0}];assert!(hit(&unaligned,&imgs,&[0],&pts,1.,1.,|_|None).is_err());
  }

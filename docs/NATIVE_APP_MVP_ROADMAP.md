@@ -2010,11 +2010,16 @@ not a browser rasterization test. The preview shader
 and CPU hit test use that composition, and shapes ignore their own masks as in
 WebView. This is not a GPU/Canvas pixel readback: filtering, edge coverage and
 real-device rendering remain to be checked. Defender was disabled.
-Native preview picking currently tests texture and mask alpha, whereas the
-legacy editor's `Scene.tsx::hitTest` selects non-mesh sprites by their object
-rectangle and meshes by geometry without testing image/mask alpha. This is a
-known interaction difference, not proven selection parity; hidden shapes,
-ghosts and selection handles also need comparison before final acceptance.
+The legacy editor's `Scene.tsx::hitTest` selects non-mesh sprites by their
+object rectangle and meshes by geometry without testing image/mask alpha. The
+native editor now snapshots per-draw pick policy with each evaluated CPU frame
+and uses triangle geometry for sprites and image media even at zero opacity;
+preview-hidden and frame-hidden items remain unselectable. Staged inspector
+edits carry the same policy through the GPU payload. Shapes still use the old
+alpha-aware approximation; shape bounds, selected-shape handles, ghosts,
+singular transforms, GPU/display synchronization and real GUI behavior remain
+unverified. This is not a claim of selection parity. Windows CI 52403788083
+passed the independent hit-test primitive; CI for live integration is pending.
 
 CPU playback preparation now forks the rig and snapshots time-dependent input
 adapters before evaluating a frame. A rejected CPU frame does not publish that
