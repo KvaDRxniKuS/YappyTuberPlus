@@ -22,9 +22,14 @@ impl InspectorLayout {
     /// anchor is entirely clipped is omitted. Choice rows use integer scrolling
     /// and are bounded to visible rows even for a very large catalog.
     pub fn new(viewport:Rect,window:Rect,scroll:f32,label_height:f32,open:Option<(BaseField,usize,usize)>)->Option<Self>{
+        Self::with_row_heights(viewport,window,scroll,label_height,open,[26.;3])
+    }
+    /// Expanded rows are opt-in. Popup anchoring and clipping use the same
+    /// resulting grid as drawing and hit testing.
+    pub fn with_row_heights(viewport:Rect,window:Rect,scroll:f32,label_height:f32,open:Option<(BaseField,usize,usize)>,input_heights:[f32;3])->Option<Self>{
         if !window.valid() || window.width<=0. || window.height<=0. {return None;}
         let viewport=viewport.intersect(window)?;
-        let grid=Grid::new(viewport,scroll,label_height)?;
+        let grid=Grid::with_row_heights(viewport,scroll,label_height,input_heights)?;
         let popup=if let Some((field,count,requested_scroll))=open {
             let cell=grid.cells.iter().find(|cell|cell.field==field)?;
             if cell.visible_input.is_none(){None}else{
@@ -89,6 +94,12 @@ impl PointerCapture {
         if let Some(row)=p.rows.last(){let v=row.visible.unwrap();assert_eq!(l.hit(v.x+1.,v.y+1.),Target::Choice(row.index));assert_ne!(l.hit(v.x+1.,p.list.y+p.list.height),Target::Choice(row.index));}
         let l=InspectorLayout::new(r(0.,0.,300.,30.),r(0.,0.,360.,120.),1000.,12.,Some((BaseField::X,2,0))).unwrap();assert!(l.popup.is_none());
         assert!(InspectorLayout::new(r(0.,0.,300.,30.),r(0.,0.,f32::NAN,120.),0.,12.,None).is_none());
+    }
+    #[test] fn expanded_row_anchors_popup_and_hit_tests_at_new_positions(){
+        let viewport=r(0.,0.,300.,250.);let window=r(0.,0.,800.,600.);let l=InspectorLayout::with_row_heights(viewport,window,0.,12.,Some((BaseField::X,0,0)),[62.,26.,26.]).unwrap();
+        let p=l.popup.as_ref().unwrap();assert!(p.bounds.y>=l.grid.cells[0].input.y+l.grid.cells[0].input.height);assert_eq!(l.hit(10.,100.),Target::PopupBackground);
+        let l=InspectorLayout::with_row_heights(viewport,window,0.,12.,None,[62.,26.,26.]).unwrap();assert_eq!(l.hit(10.,80.),Target::Field(BaseField::X));assert_eq!(l.hit(10.,101.),Target::Field(BaseField::SizeX));
+        assert!(InspectorLayout::with_row_heights(viewport,window,0.,12.,None,[26.,-1.,26.]).is_none());
     }
     #[test] fn capture_cannot_activate_stale_or_moved_targets(){
         let l=InspectorLayout::new(r(0.,0.,300.,180.),r(0.,0.,800.,600.),0.,12.,None).unwrap();let mut p=PointerCapture::default();
