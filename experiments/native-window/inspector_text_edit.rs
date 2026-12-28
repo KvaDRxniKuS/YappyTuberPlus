@@ -58,9 +58,15 @@ pub(super) fn wrapped_plan(display:&str,caret:usize,selection:(usize,usize),inpu
     if !reserved.is_finite()||reserved<0.||!line_height.is_finite()||!(1. ..=128.).contains(&line_height){return Err("invalid wrapped text geometry".into());}
     let content=rect(input.x+4.,input.y+4.,(input.width-reserved-8.).max(0.),(input.height-8.).max(0.));
     let Some(clip)=content.intersect(visible) else{return Ok(None)};
+    if selection.0>selection.1||![caret,selection.0,selection.1].iter().all(|&offset|display.is_char_boundary(offset)){return Err("invalid wrapped text boundaries".into());}
     let layout=native_window_rig_demo::wrapped_text::WrappedText::new(display,content.width,&mut measure).map_err(str::to_string)?;
+    // An IME can place its scalar cursor between characters that form one
+    // grapheme. Keep text untouched and position/highlight whole clusters.
+    let caret=layout.snap_after(caret).ok_or("invalid wrapped caret")?;
+    let start=layout.snap_before(selection.0).ok_or("invalid wrapped selection")?;
+    let end=layout.snap_after(selection.1).ok_or("invalid wrapped selection")?;
     let (line,x)=layout.caret(caret).ok_or("invalid wrapped caret")?;
-    let selected=layout.selection(selection.0,selection.1).ok_or("invalid wrapped selection")?;
+    let selected=layout.selection(start,end).ok_or("invalid wrapped selection")?;
     let height=layout.lines.len() as f32*line_height;
     if !height.is_finite(){return Err("invalid wrapped text height".into());}
     let caret_bottom=(line+1) as f32*line_height;
@@ -114,6 +120,7 @@ pub(super) fn pointer_caret_wrapped(text:&mut TextField,input:Rect,visible:Rect,
         let plan=wrapped_plan("abcdefghi",9,(1,8),input,visible,4.,18.,measure).unwrap().unwrap();
         assert_eq!(plan.layout.lines.len(),3);assert_eq!(plan.scroll,18.);assert_eq!(plan.spans.iter().map(|s|s.text.as_str()).collect::<Vec<_>>(),vec!["def","ghi"]);
         assert_eq!(plan.selection,vec![rect(14.,24.,30.,18.),rect(14.,42.,20.,18.)]);assert_eq!(plan.caret,Some(rect(43.,42.,1.,18.)));
+        let composed="ae\u{301}b";let ime=wrapped_plan(composed,2,(1,2),input,visible,4.,18.,measure).unwrap().unwrap();assert_eq!(ime.selection.len(),1);assert!(ime.caret.is_some());
         assert!(wrapped_plan("ab",1,(0,2),input,visible,4.,f32::NAN,measure).is_err());assert!(wrapped_plan("ё",1,(0,2),input,visible,4.,18.,measure).is_err());
         assert!(wrapped_plan("ab",0,(0,0),input,rect(200.,200.,10.,10.),4.,18.,measure).unwrap().is_none());
     }

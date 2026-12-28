@@ -58,6 +58,14 @@ impl WrappedText {
             if let Some(&(_,x))=line.stops.iter().find(|&&(at,_)|at==offset){return Some((i,x));}
         }None
     }
+    /// Snap a UTF-8 offset to a display grapheme boundary without changing
+    /// the underlying text. Useful for an IME cursor inside a composed cluster.
+    pub fn snap_before(&self,offset:usize)->Option<usize>{
+        if offset>self.len{return None;}self.lines.iter().flat_map(|line|line.stops.iter().map(|&(at,_)|at)).filter(|&at|at<=offset).max()
+    }
+    pub fn snap_after(&self,offset:usize)->Option<usize>{
+        if offset>self.len{return None;}self.lines.iter().flat_map(|line|line.stops.iter().map(|&(at,_)|at)).filter(|&at|at>=offset).min()
+    }
     /// Closest grapheme stop on a visual line. Do not assume advances are
     /// monotonic: ligatures and complex-script shaping may move a prefix.
     pub fn hit(&self,line:usize,x:f32)->Option<usize>{
@@ -97,6 +105,10 @@ impl WrappedText {
  #[test] fn bounds_measurements_and_oversized_grapheme_are_safe(){
     assert!(WrappedText::new("x",0.,count).is_err());assert!(WrappedText::new("x",1.,|_|f32::NAN).is_err());assert!(WrappedText::new(&"x".repeat(MAX_BYTES+1),1.,count).is_err());
     let w=WrappedText::new("ab",0.5,count).unwrap();assert_eq!(w.lines.len(),2);assert_eq!(w.hit(9,0.),None);assert_eq!(w.hit(0,f32::INFINITY),None);
+ }
+ #[test] fn preedit_boundaries_can_be_snapped_without_splitting_clusters(){
+    let s="ae\u{301}🙂";let w=WrappedText::new(s,1.,count).unwrap();let middle="ae".len();
+    assert_eq!(w.caret(middle),None);assert_eq!(w.snap_before(middle),Some(1));assert_eq!(w.snap_after(middle),Some("ae\u{301}".len()));assert_eq!(w.snap_after(s.len()+1),None);
  }
  #[test] fn nonmonotonic_measures_use_nearest_stop(){
     let w=WrappedText::new("ab",10.,|s|if s=="a"{3.}else{2.}).unwrap();assert_eq!(w.hit(0,2.1),Some(2));
