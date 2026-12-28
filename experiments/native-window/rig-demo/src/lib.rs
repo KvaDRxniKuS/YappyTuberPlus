@@ -6,6 +6,7 @@ pub mod project_inspect;
 pub mod project_images;
 pub mod static_project;
 pub mod static_masks;
+pub mod mask_blur;
 pub mod shape_content;
 #[cfg(test)] mod shader_tests;
 pub mod fixture_preview;

@@ -2006,3 +2006,8 @@ on real projects; GPU submission is still a separate, non-transactional step.
 The still-image subset of media objects is being connected to the same bounded
 PNG/JPEG/WebP/BMP preview path as sprites; video, audio and animated image
 playback remain unsupported. This does not establish real-scene visual parity.
+
+A bounded, screen-pixel CPU Gaussian alpha primitive is under development and
+has a synthetic Chromium edge reference. It is not connected to the renderer:
+per-window projection, unclipped padded masks, GPU publication and picking still
+need integration. Feathered masks remain explicitly unsupported in preview.
