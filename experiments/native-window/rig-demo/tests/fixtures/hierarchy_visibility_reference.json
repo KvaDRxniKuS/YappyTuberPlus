@@ -1,0 +1,962 @@
+[
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      0
+    ],
+    "enabled": [
+      false,
+      false,
+      false,
+      false
+    ],
+    "visible": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      0
+    ],
+    "enabled": [
+      true,
+      false,
+      false,
+      false
+    ],
+    "visible": [
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      0
+    ],
+    "enabled": [
+      false,
+      true,
+      false,
+      false
+    ],
+    "visible": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      0
+    ],
+    "enabled": [
+      true,
+      true,
+      false,
+      false
+    ],
+    "visible": [
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      0
+    ],
+    "enabled": [
+      false,
+      false,
+      true,
+      false
+    ],
+    "visible": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      0
+    ],
+    "enabled": [
+      true,
+      false,
+      true,
+      false
+    ],
+    "visible": [
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      0
+    ],
+    "enabled": [
+      false,
+      true,
+      true,
+      false
+    ],
+    "visible": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      0
+    ],
+    "enabled": [
+      true,
+      true,
+      true,
+      false
+    ],
+    "visible": [
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      0
+    ],
+    "enabled": [
+      false,
+      false,
+      false,
+      true
+    ],
+    "visible": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      0
+    ],
+    "enabled": [
+      true,
+      false,
+      false,
+      true
+    ],
+    "visible": [
+      true,
+      false,
+      false,
+      true
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      0
+    ],
+    "enabled": [
+      false,
+      true,
+      false,
+      true
+    ],
+    "visible": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      0
+    ],
+    "enabled": [
+      true,
+      true,
+      false,
+      true
+    ],
+    "visible": [
+      true,
+      true,
+      false,
+      true
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      0
+    ],
+    "enabled": [
+      false,
+      false,
+      true,
+      true
+    ],
+    "visible": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      0
+    ],
+    "enabled": [
+      true,
+      false,
+      true,
+      true
+    ],
+    "visible": [
+      true,
+      false,
+      false,
+      true
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      0
+    ],
+    "enabled": [
+      false,
+      true,
+      true,
+      true
+    ],
+    "visible": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      0
+    ],
+    "enabled": [
+      true,
+      true,
+      true,
+      true
+    ],
+    "visible": [
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  {
+    "parents": [
+      null,
+      null,
+      0,
+      2
+    ],
+    "enabled": [
+      false,
+      false,
+      false,
+      false
+    ],
+    "visible": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      null,
+      0,
+      2
+    ],
+    "enabled": [
+      true,
+      false,
+      false,
+      false
+    ],
+    "visible": [
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      null,
+      0,
+      2
+    ],
+    "enabled": [
+      false,
+      true,
+      false,
+      false
+    ],
+    "visible": [
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      null,
+      0,
+      2
+    ],
+    "enabled": [
+      true,
+      true,
+      false,
+      false
+    ],
+    "visible": [
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      null,
+      0,
+      2
+    ],
+    "enabled": [
+      false,
+      false,
+      true,
+      false
+    ],
+    "visible": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      null,
+      0,
+      2
+    ],
+    "enabled": [
+      true,
+      false,
+      true,
+      false
+    ],
+    "visible": [
+      true,
+      false,
+      true,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      null,
+      0,
+      2
+    ],
+    "enabled": [
+      false,
+      true,
+      true,
+      false
+    ],
+    "visible": [
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      null,
+      0,
+      2
+    ],
+    "enabled": [
+      true,
+      true,
+      true,
+      false
+    ],
+    "visible": [
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      null,
+      0,
+      2
+    ],
+    "enabled": [
+      false,
+      false,
+      false,
+      true
+    ],
+    "visible": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      null,
+      0,
+      2
+    ],
+    "enabled": [
+      true,
+      false,
+      false,
+      true
+    ],
+    "visible": [
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      null,
+      0,
+      2
+    ],
+    "enabled": [
+      false,
+      true,
+      false,
+      true
+    ],
+    "visible": [
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      null,
+      0,
+      2
+    ],
+    "enabled": [
+      true,
+      true,
+      false,
+      true
+    ],
+    "visible": [
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      null,
+      0,
+      2
+    ],
+    "enabled": [
+      false,
+      false,
+      true,
+      true
+    ],
+    "visible": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      null,
+      0,
+      2
+    ],
+    "enabled": [
+      true,
+      false,
+      true,
+      true
+    ],
+    "visible": [
+      true,
+      false,
+      true,
+      true
+    ]
+  },
+  {
+    "parents": [
+      null,
+      null,
+      0,
+      2
+    ],
+    "enabled": [
+      false,
+      true,
+      true,
+      true
+    ],
+    "visible": [
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      null,
+      0,
+      2
+    ],
+    "enabled": [
+      true,
+      true,
+      true,
+      true
+    ],
+    "visible": [
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      2
+    ],
+    "enabled": [
+      false,
+      false,
+      false,
+      false
+    ],
+    "visible": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      2
+    ],
+    "enabled": [
+      true,
+      false,
+      false,
+      false
+    ],
+    "visible": [
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      2
+    ],
+    "enabled": [
+      false,
+      true,
+      false,
+      false
+    ],
+    "visible": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      2
+    ],
+    "enabled": [
+      true,
+      true,
+      false,
+      false
+    ],
+    "visible": [
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      2
+    ],
+    "enabled": [
+      false,
+      false,
+      true,
+      false
+    ],
+    "visible": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      2
+    ],
+    "enabled": [
+      true,
+      false,
+      true,
+      false
+    ],
+    "visible": [
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      2
+    ],
+    "enabled": [
+      false,
+      true,
+      true,
+      false
+    ],
+    "visible": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      2
+    ],
+    "enabled": [
+      true,
+      true,
+      true,
+      false
+    ],
+    "visible": [
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      2
+    ],
+    "enabled": [
+      false,
+      false,
+      false,
+      true
+    ],
+    "visible": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      2
+    ],
+    "enabled": [
+      true,
+      false,
+      false,
+      true
+    ],
+    "visible": [
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      2
+    ],
+    "enabled": [
+      false,
+      true,
+      false,
+      true
+    ],
+    "visible": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      2
+    ],
+    "enabled": [
+      true,
+      true,
+      false,
+      true
+    ],
+    "visible": [
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      2
+    ],
+    "enabled": [
+      false,
+      false,
+      true,
+      true
+    ],
+    "visible": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      2
+    ],
+    "enabled": [
+      true,
+      false,
+      true,
+      true
+    ],
+    "visible": [
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      2
+    ],
+    "enabled": [
+      false,
+      true,
+      true,
+      true
+    ],
+    "visible": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "parents": [
+      null,
+      0,
+      1,
+      2
+    ],
+    "enabled": [
+      true,
+      true,
+      true,
+      true
+    ],
+    "visible": [
+      true,
+      true,
+      true,
+      true
+    ]
+  }
+]

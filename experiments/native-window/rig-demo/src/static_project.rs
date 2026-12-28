@@ -211,6 +211,10 @@ pub fn from_bytes_at(bytes:&[u8],path:Option<&std::path::Path>)->Result<StaticPr
  #[test] fn polygon_uses_normalized_points_before_mask_readiness(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=p["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["mask"]=serde_json::json!({"kind":"points","points":[{"x":0,"y":0},{"x":10,"y":0},{"x":"bad","y":10}],"feather":5});p["objects"]=serde_json::json!([sprite]);let scene=from_bytes(&serde_json::to_vec(&p).unwrap()).unwrap();assert_eq!(scene.draws[0].mask,0);p["objects"][0]["mask"]["points"]="0,0; 10,0; 0,10".into();p["objects"][0]["mask"]["feather"]=0.into();let scene=from_bytes(&serde_json::to_vec(&p).unwrap()).unwrap();assert_ne!(scene.draws[0].mask,0);
  }
+ #[test] fn hierarchy_visibility_matches_webview_reference(){
+    let cases:serde_json::Value=serde_json::from_str(include_str!("../tests/fixtures/hierarchy_visibility_reference.json")).unwrap();assert_eq!(cases.as_array().unwrap().len(),48);
+    for case in cases.as_array().unwrap(){let parents:Vec<Option<usize>>=case["parents"].as_array().unwrap().iter().map(|p|p.as_u64().map(|n|n as usize)).collect();let enabled:Vec<bool>=case["enabled"].as_array().unwrap().iter().map(|v|v.as_bool().unwrap()).collect();let expected=case["visible"].as_array().unwrap();for i in 0..parents.len(){assert_eq!(path_for(i,&parents,&enabled).unwrap().1,expected[i].as_bool().unwrap(),"{case}");}}
+ }
  #[test] fn inactive_images_do_not_block_enabled_sprite_but_enabled_files_still_fail(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=p["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["id"]="live".into();
     let mut inactive=sprite.clone();inactive["id"]="inactive".into();inactive["enabled"]=false.into();inactive["image"]="asset:missing".into();inactive["mask"]=serde_json::json!({"kind":"file","file":"asset:missing-mask"});
