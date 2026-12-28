@@ -63,7 +63,10 @@ impl<'a> GuardedGpuPayload<'a> {
         let mut visibility=playback.visibility.remap(&playback.scene,&scene,&inspection)?;
         if let Some(id)=self.selection_override.as_ref(){visibility.restore_selection(&scene,id.as_deref())?;}
         let meshes=AnimatedMeshes::compile(&inspection)?;let order=AnimatedOrder::compile(&scene,&inspection)?;
-        let mut masks=AnimatedMasks::compile(&scene,&inspection)?;
+        // The staged updates belong to this candidate's exact mask cache.
+        // Fork only its pristine state; compiling a fresh cache would discard
+        // identity and allow equal-index updates from a different project.
+        let mut masks=self.guard.stage.masks.fork_initial()?;
         masks.commit(self.payload.mask_updates().to_vec())?;
         let frame=PreparedFrame{points:self.payload.points().to_vec(),order:self.payload.order().to_vec(),masks:Vec::new(),selection:self.payload.selection().cloned(),cost:Default::default()};
         let cpu=PreparedCpu{scene,inspection,visibility,meshes,masks,order,motion:self.next_motion,adapters:self.next_adapters,frame,now:self.now};
