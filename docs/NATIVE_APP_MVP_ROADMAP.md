@@ -1959,7 +1959,20 @@ continues, value is bounded, and the old shortcuts and two-window behavior
 work. Flag/enum modes and several input selection remain unconfirmed manually.
 The user also requested word wrapping in all text/expression input blocks; that
 is future UI work, not implemented by these rendering changes. The full scene
-parity block remains open: feather/file masks, inherited deformations, drawable
+parity block remains open: feather masks, inherited deformations, drawable
 shapes, media, color handling, frame timing, real GPU/GUI and further project
 compatibility still need implementation and verification. Defender was disabled
 on the hosted runner.
+
+### In-progress image mask and inherited deformation work
+
+Windows CI 52259142755 and 52260073068 passed the experimental zero-feather
+file-image and polygon mask paths and staged-image immutability checks. Static
+PNG/JPEG/WebP/BMP mask alpha is decoded with sprite images under the same cache
+and budget, transformed with the object, and updated transactionally. Video,
+feather, exact browser filtering and real-scene/GPU visual parity are not
+verified. Defender was disabled on both runners.
+
+An independent bounded CPU source sampler and hierarchy resolver are being
+built for inherited meshes, with narrow WebView reference cases. They are not
+wired to scene rendering: inheritance is still rejected where unsupported.

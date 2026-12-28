@@ -41,6 +41,26 @@ impl AnimatedMeshes {
         }
         Ok(result)
     }
+    /// Prepare inherited positions for one child without changing the frame or
+    /// scene. Caller must publish all geometry together or discard the result.
+    /// This bounded CPU stage is not yet connected to rendering.
+    pub fn inherited_world(&self,inspection:&Inspection,frame:&Frame,child:usize,points:&[Vec2])->Result<Vec<Vec2>,String>{
+        let objects=inspection.raw()["objects"].as_array().ok_or("missing objects")?;
+        let chain=crate::inherited_deform::source_indices(objects,child)?;
+        if points.len()>65_535{return Err("inherited deformation point budget exceeded".into());}
+        let mut result=points.to_vec();let empty=MeshOffsets::new();let neutral=std::collections::BTreeMap::new();let mut work=0usize;
+        for index in chain {
+            let source=&objects[index];let id=source.get("id").and_then(serde_json::Value::as_str).ok_or("invalid source id")?;
+            let mesh=self.meshes.iter().find(|m|m.id==id).ok_or("missing compiled source mesh")?;
+            let offsets=mesh.states.offsets(id,frame)?;let evaluated=mesh.compiled.evaluate(&mesh.authored,&offsets);
+            let rest=mesh.compiled.evaluate(&empty,&empty);
+            if evaluated.targets.iter().zip(&rest.targets).all(|(a,b)|a.x==b.x&&a.y==b.y) {continue;}
+            let count=points.len().checked_mul(evaluated.triangles.len()/3).ok_or("inherited deformation work budget exceeded")?;work=work.checked_add(count).filter(|n|*n<=8_000_000).ok_or("inherited deformation work budget exceeded")?;
+            let matrix=crate::frame_transform::Transform::from_frame(source,frame.objects.get(id).unwrap_or(&neutral))?.matrix();
+            result=crate::inherited_deform::apply_source(&result,&mesh.compiled,&evaluated,matrix)?;
+        }
+        Ok(result)
+    }
     pub fn watch_names(&self)->HashMap<String,Vec<String>> {
         self.meshes.iter().map(|m|(m.id.clone(),m.states.weight_names())).collect()
     }
@@ -48,6 +68,13 @@ impl AnimatedMeshes {
 #[cfg(test)] mod tests {
     use super::*;
     use crate::project_motion::ProjectMotion;
+    #[test] fn inherited_source_uses_current_frame_pose_and_child_chain(){
+        let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut parent=raw["objects"][0].clone();parent["id"]="source".into();parent["base"]["x"]=0.into();parent["base"]["y"]=0.into();parent["pivot"]=serde_json::json!({"x":0,"y":0});
+        let mesh=parent["artMesh"].clone();let mut pose=serde_json::Map::new();for vertex in mesh["vertices"].as_array().unwrap(){pose.insert(vertex["id"].as_str().unwrap().to_owned(),serde_json::json!({"x":1,"y":0}));}parent["artPose"]=pose.into();
+        let mut child=parent.clone();child["id"]="child".into();child["parentId"]="source".into();child["deformParent"]=true.into();raw["objects"]=serde_json::json!([parent,child]);let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();let meshes=AnimatedMeshes::compile(&data).unwrap();let frame=Frame::default();
+        let face=mesh["triangles"][0].as_array().unwrap();let vertices=mesh["vertices"].as_array().unwrap();let mut point=rig_core::Vec2{x:0.,y:0.};for id in face {let v=vertices.iter().find(|v|v["id"]==*id).unwrap();point.x+=v["rest"]["x"].as_f64().unwrap()/3.;point.y+=v["rest"]["y"].as_f64().unwrap()/3.;}let out=meshes.inherited_world(&data,&frame,1,&[point]).unwrap();assert!((out[0].x-point.x-1.).abs()<1e-8);assert!((out[0].y-point.y).abs()<1e-8);assert_eq!(meshes.inherited_world(&data,&frame,0,&[point]).unwrap().len(),1);
+        let mut moved=Frame::default();moved.objects.insert("source".into(),std::collections::BTreeMap::from([("x".into(),10000.)]));let out=meshes.inherited_world(&data,&moved,1,&[point]).unwrap();assert!((out[0].x-point.x).abs()<1e-8);moved.objects.get_mut("source").unwrap().insert("x".into(),f64::NAN);assert!(meshes.inherited_world(&data,&moved,1,&[point]).is_err());
+    }
     #[test] fn fixture_real_rig_frame_drives_mesh_and_preserves_uv() {
         let data=crate::project_inspect::inspect_reader(&include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")[..]).unwrap();
         let meshes=AnimatedMeshes::compile(&data).unwrap();let mut motion=ProjectMotion::from_inspection(&data).unwrap();
