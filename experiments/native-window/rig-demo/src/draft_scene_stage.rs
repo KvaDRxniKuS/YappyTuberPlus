@@ -19,6 +19,7 @@ pub struct StagedScene {
 /// No mask cache, live playback or GPU state is modified by preparation.
 pub struct StagedFrame {
     pub points:Vec<crate::fixture_preview::Point>,
+    pub pick_modes:Vec<crate::preview_hit::PickMode>,
     pub order:Vec<u32>,
     pub masks:Vec<crate::animated_masks::MaskUpdate>,
     pub selection:Option<(String,[[f32;2];4])>,
@@ -60,10 +61,11 @@ impl StagedScene {
         if !frame.diagnostics.is_empty() {return Err(format!("animation diagnostics: {}",frame.diagnostics.join("; ")));}
         let mut points=crate::animated_scene::evaluate(&self.scene,&self.inspection,&self.meshes,frame)?;
         visibility.apply(&self.scene,&mut points)?;
+        let pick_modes=crate::preview_hit::editor_modes(&self.scene,&self.inspection,frame,&visibility)?;
         let selection=crate::selection_frame::for_selection(&self.scene,&self.inspection,frame,&points,&visibility);
         let order=self.order.order(frame)?;
         let masks=self.masks.prepare(frame)?;
-        Ok(StagedFrame{points,order,masks,selection})
+        Ok(StagedFrame{points,order,masks,selection,pick_modes})
     }
     /// Project revisions must be unique for every replacement, including a
     /// reopen of identical content; equal poses alone cannot distinguish ABA.

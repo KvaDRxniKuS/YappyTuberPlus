@@ -1100,7 +1100,7 @@ fn select_canvas_at(view:&View,x:i32,y:i32)->bool {
     let Some([x,y])=point else{return false;};
     PROJECT_ANIMATION.with(|slot| {
         let mut slot=slot.borrow_mut();let Some(a)=slot.as_mut().filter(|a|a.running && !a.failed) else{return false;};
-        let hit=native_window_rig_demo::preview_hit::hit(&scene.draws,&scene.images,&a.frame.order,&a.frame.points,x,y,|index| {
+        let hit=native_window_rig_demo::preview_hit::hit_editor(&scene.draws,&scene.images,&a.frame.order,&a.frame.points,&a.frame.pick_modes,x,y,|index| {
             a.frame.masks.iter().find(|m|m.index==index).map(|m|m.image.as_ref()).or_else(||a.playback.mask_image(index))
         });
         match hit {Ok(Some(i))=>a.playback.preview_visibility().select_index(i),Ok(None)=>{a.playback.preview_visibility().clear_selection();true},Err(_)=>false}

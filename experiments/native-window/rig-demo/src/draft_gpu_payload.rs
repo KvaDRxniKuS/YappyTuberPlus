@@ -8,13 +8,13 @@ use std::{collections::HashSet,rc::Rc};
 /// Image and vertex bytes also stay alive until the staging call returns.
 pub struct GpuPayload {
     scene:Rc<StaticProject>,images:Vec<Rc<Image>>,points:Vec<Point>,order:Vec<u32>,
-    selection:Option<(String,[[f32;2];4])>,mask_updates:Vec<crate::animated_masks::MaskUpdate>,
+    selection:Option<(String,[[f32;2];4])>,pick_modes:Vec<crate::preview_hit::PickMode>,mask_updates:Vec<crate::animated_masks::MaskUpdate>,
 }
 impl GpuPayload {
     pub(crate) fn build(stage:&StagedScene,frame:StagedFrame)->Result<Self,String>{
         let scene=stage.scene.clone();
         let draws=&scene.draws;let count=draws.len();let vertices=frame.points.len();
-        if count==0 || vertices==0 || vertices%3!=0 || frame.order.len()!=count ||
+        if count==0 || vertices==0 || vertices%3!=0 || frame.order.len()!=count || frame.pick_modes.len()!=count ||
            u32::try_from(count).is_err() || u32::try_from(vertices).is_err() || u32::try_from(scene.images.len()).is_err(){return Err("invalid GPU stage counts".into());}
         let mut seen=vec![false;count];
         for &index in &frame.order {let seen=seen.get_mut(index as usize).ok_or("invalid GPU draw order")?;if *seen{return Err("duplicate GPU draw order".into());}*seen=true;}
@@ -38,7 +38,7 @@ impl GpuPayload {
             let bytes=(image.width as usize).checked_mul(image.height as usize).and_then(|n|n.checked_mul(4)).ok_or("invalid GPU image dimensions")?;
             if image.width==0 || image.height==0 || image.width>u32::MAX/4 || image.rgba.len()!=bytes {return Err("invalid GPU image bytes".into());}
         }
-        Ok(Self{scene,images,points:frame.points,order:frame.order,selection:frame.selection,mask_updates:frame.masks})
+        Ok(Self{scene,images,points:frame.points,order:frame.order,selection:frame.selection,pick_modes:frame.pick_modes,mask_updates:frame.masks})
     }
     pub fn scene(&self)->&StaticProject{&self.scene}
     /// Shared owner for the exact scene whose draw array the GPU borrows.
@@ -50,6 +50,7 @@ impl GpuPayload {
     pub fn draws(&self)->&[Draw]{&self.scene.draws}
     pub fn order(&self)->&[u32]{&self.order}
     pub fn mask_updates(&self)->&[crate::animated_masks::MaskUpdate]{&self.mask_updates}
+    pub fn pick_modes(&self)->&[crate::preview_hit::PickMode]{&self.pick_modes}
     pub fn selection(&self)->Option<&(String,[[f32;2];4])>{self.selection.as_ref()}
 }
 #[cfg(test)] mod tests {
@@ -75,6 +76,7 @@ impl GpuPayload {
     let draw=payload.draws().as_ptr();let order=payload.order().as_ptr();let points=payload.points().as_ptr();let image=payload.images()[mask].rgba.as_ptr();
     drop(stage);let payload=Box::new(payload);
     assert_eq!(payload.draws().as_ptr(),draw);assert_eq!(payload.order().as_ptr(),order);assert_eq!(payload.points().as_ptr(),points);assert_eq!(payload.images()[mask].rgba.as_ptr(),image);
+    assert_eq!(payload.pick_modes(),[crate::preview_hit::PickMode::Geometry]);
     assert_eq!(payload.order(),[0]);assert_eq!(payload.points().len(),6);
  }
  #[test] fn invalid_payloads_rejected_before_gpu(){
@@ -83,6 +85,7 @@ impl GpuPayload {
     let mut missing=make();missing.masks.clear();assert!(GpuPayload::build(&stage,missing).is_err());
     let mut duplicate=make();duplicate.masks.append(&mut make().masks);assert!(GpuPayload::build(&stage,duplicate).is_err());
     let mut order=make();order.order[0]=1;assert!(GpuPayload::build(&stage,order).is_err());
+    let mut modes=make();modes.pick_modes.clear();assert!(GpuPayload::build(&stage,modes).is_err());
     let mut point=make();point.points[0].uv[0]=f32::NAN;assert!(GpuPayload::build(&stage,point).is_err());
     let mut empty=make();empty.points.clear();assert!(GpuPayload::build(&stage,empty).is_err());
  }

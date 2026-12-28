@@ -10,6 +10,31 @@ use std::rc::Rc;
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum PickMode {Hidden,Geometry,Alpha}
 
+/// Build policies for the evaluated frame, not the current UI state after it.
+/// Disabled descendants are already excluded by StaticProject; preview hides
+/// are applied separately. Shape selection remains alpha-aware until its
+/// WebView bounds and selected-shape handle are implemented.
+pub fn editor_modes(scene:&crate::static_project::StaticProject,inspection:&crate::project_inspect::Inspection,frame:&rig_core::Frame,visibility:&crate::preview_visibility::PreviewVisibility)->Result<Vec<PickMode>,String>{
+    use std::collections::HashMap;
+    if scene.draws.len()!=scene.draw_ids.len() || visibility.len()!=scene.draws.len(){return Err("pick metadata mismatch".into());}
+    let objects=inspection.raw()["objects"].as_array().ok_or("missing pick objects")?;
+    let mut by_id=HashMap::new();for object in objects {let id=object["id"].as_str().ok_or("missing pick object id")?;if by_id.insert(id,object).is_some(){return Err("duplicate pick object id".into());}}
+    let mut result=Vec::with_capacity(scene.draws.len());
+    for (i,id) in scene.draw_ids.iter().enumerate(){
+        let object=by_id.get(id.as_str()).ok_or("pick object missing")?;let values=frame.objects.get(id).ok_or("pick frame missing object")?;
+        let visible=values.get("visible").copied().unwrap_or(1.);if !visible.is_finite(){return Err("invalid pick visibility".into());}
+        if visibility.item(i).ok_or("pick visibility mismatch")?.1 || visible==0. {result.push(PickMode::Hidden);continue;}
+        let mode=match object["kind"].as_str(){
+            Some("sprite"|"media")=>{
+                let empty_mesh=object.get("artMesh").filter(|m|!m.is_null()).is_some_and(|m|m["triangles"].as_array().is_none_or(|t|t.is_empty()));
+                if empty_mesh{PickMode::Hidden}else{PickMode::Geometry}
+            },
+            Some("shape")=>PickMode::Alpha,
+            _=>return Err("unsupported pick object".into()),
+        };result.push(mode);
+    }Ok(result)
+}
+
 const HIT_ALPHA:f64=1.0/255.0;
 /// WebView draws the masked copy first, then the plain copy source-over it.
 /// Both samples have the same RGB, so their combined alpha can be tested here.
@@ -38,8 +63,7 @@ pub fn hit<'a>(draws:&[Draw],images:&'a [Rc<Image>],order:&[u32],points:&[Point]
 }
 /// Limited WebView-style editor picking. Sprites and image media use the
 /// evaluated geometry; callers must supply visibility policy themselves. This
-/// primitive is not connected to the editor and does not provide shape bounds,
-/// ghost selection, or disabled-ancestor handling.
+/// Shape bounds and ghost selection are not yet implemented.
 pub fn hit_editor<'a>(draws:&[Draw],images:&'a [Rc<Image>],order:&[u32],points:&[Point],modes:&[PickMode],x:f64,y:f64,current_mask:impl Fn(u32)->Option<&'a Image>)->Result<Option<usize>,String>{
     if modes.len()!=draws.len(){return Err("invalid pick modes".into());}hit_impl(draws,images,order,points,x,y,Some(modes),current_mask)
 }

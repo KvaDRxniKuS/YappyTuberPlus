@@ -4,7 +4,7 @@ use crate::{twitch_events::TwitchEvents,mouse_input::{MouseInputs,MouseSample,Sc
 use rig_core::InputValues;
 use std::rc::Rc;
 
-pub struct PreparedFrame {pub points:Vec<Point>,pub order:Vec<u32>,pub masks:Vec<MaskUpdate>,pub selection:Option<(String,[[f32;2];4])>,pub cost:crate::playback_diagnostics::FrameCost,pending_mask_count:usize}
+pub struct PreparedFrame {pub pick_modes:Vec<crate::preview_hit::PickMode>,pub points:Vec<Point>,pub order:Vec<u32>,pub masks:Vec<MaskUpdate>,pub selection:Option<(String,[[f32;2];4])>,pub cost:crate::playback_diagnostics::FrameCost,pending_mask_count:usize}
 /// A token covers only changes routed through this playback. The host must
 /// additionally guard external queues, project replacement, time and GPU/window
 /// membership. Holding the Rc prevents identity reuse while a token is alive.
@@ -68,7 +68,7 @@ impl<'a> GuardedGpuPayload<'a> {
         // identity and allow equal-index updates from a different project.
         let mut masks=self.guard.stage.masks.fork_initial()?;
         masks.commit(self.payload.mask_updates().to_vec())?;
-        let frame=PreparedFrame{points:self.payload.points().to_vec(),order:self.payload.order().to_vec(),masks:Vec::new(),selection:self.payload.selection().cloned(),cost:Default::default(),pending_mask_count:0};
+        let frame=PreparedFrame{pick_modes:self.payload.pick_modes().to_vec(),points:self.payload.points().to_vec(),order:self.payload.order().to_vec(),masks:Vec::new(),selection:self.payload.selection().cloned(),cost:Default::default(),pending_mask_count:0};
         let cpu=PreparedCpu{scene,inspection,visibility,meshes,masks,order,motion:self.next_motion,adapters:self.next_adapters,frame,now:self.now};
         if !self.guard.matches(playback,revision){return Err("stale playback candidate".into());}
         Ok(PreparedCpuCandidate{guard:self.guard,gpu:self.payload,cpu})
@@ -244,12 +244,13 @@ impl ProjectPlayback {
         let input_done=std::time::Instant::now();let frame=next_motion.tick(now,inputs)?;
         if !frame.diagnostics.is_empty(){return Err(format!("animation diagnostics: {}",frame.diagnostics.join("; ")));}
         let rig_done=std::time::Instant::now();let mut points=animated_scene::evaluate(&self.scene,&self.inspection,&self.meshes,&frame)?;self.visibility.apply(&self.scene,&mut points)?;
+        let pick_modes=crate::preview_hit::editor_modes(&self.scene,&self.inspection,&frame,&self.visibility)?;
         let selection=crate::selection_frame::for_selection(&self.scene,&self.inspection,&frame,&points,&self.visibility);
         let order=self.order.order(&frame)?;let geometry_done=std::time::Instant::now();let masks=self.masks.prepare(&frame)?;let masks_done=std::time::Instant::now();
         let ms=|a:std::time::Instant,b:std::time::Instant|b.duration_since(a).as_secs_f64()*1000.;
         let cost=crate::playback_diagnostics::FrameCost{inputs_ms:ms(started,input_done),rig_ms:ms(input_done,rig_done),geometry_ms:ms(rig_done,geometry_done),masks_ms:ms(geometry_done,masks_done),mask_updates:masks.len() as u64,mask_bytes:masks.iter().map(|m|m.image.rgba.len() as u64).sum()};
         self.motion=next_motion;self.blink=next_adapters.blink;self.vtube=next_adapters.vtube;self.twitch=next_adapters.twitch;self.last_time=Some(now);
-        let pending_mask_count=masks.len();Ok(PreparedFrame{points,order,masks,selection,cost,pending_mask_count})
+        let pending_mask_count=masks.len();Ok(PreparedFrame{points,order,masks,selection,pick_modes,cost,pending_mask_count})
     }
     /// Check CPU mask state before any GPU writes; not a GPU transaction.
     pub fn validate_masks(&self,masks:&[MaskUpdate])->Result<(),String>{self.masks.validate(masks)}
@@ -267,6 +268,19 @@ impl ProjectPlayback {
 }
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn editor_picking_uses_visibility_not_sprite_alpha_for_live_frames(){
+    use crate::preview_hit::{self,PickMode};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["base"]["opacity"]=0.into();sprite["script"]="".into();raw["objects"]=serde_json::json!([sprite]);
+    let inspection=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&inspection).unwrap());let mut live=ProjectPlayback::new(scene.clone(),inspection).unwrap();
+    let first=live.prepare(0.,Default::default()).unwrap();assert_eq!(first.pick_modes,vec![PickMode::Geometry]);
+    let tri=&first.points[..3];let x=tri.iter().map(|p|p.x as f64).sum::<f64>()/3.;let y=tri.iter().map(|p|p.y as f64).sum::<f64>()/3.;
+    assert_eq!(preview_hit::hit(&scene.draws,&scene.images,&first.order,&first.points,x,y,|_|None).unwrap(),None);
+    assert_eq!(preview_hit::hit_editor(&scene.draws,&scene.images,&first.order,&first.points,&first.pick_modes,x,y,|_|None).unwrap(),Some(0));
+    live.preview_visibility().toggle_index(0);let hidden=live.prepare(1.,Default::default()).unwrap();assert_eq!(hidden.pick_modes,vec![PickMode::Hidden]);
+    assert_eq!(preview_hit::hit_editor(&scene.draws,&scene.images,&hidden.order,&hidden.points,&hidden.pick_modes,x,y,|_|None).unwrap(),None);
+    assert_eq!(first.pick_modes,vec![PickMode::Geometry]); // old frame remains an independent snapshot
+ }
  #[test] fn failed_frame_does_not_advance_clock_or_consume_rig_state(){
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
     let mut item=raw["objects"][0].clone();item.as_object_mut().unwrap().remove("artMesh");item["script"]="x = mouse.x\ny = time".into();raw["objects"]=serde_json::json!([item]);
