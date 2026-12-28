@@ -1957,8 +1957,18 @@ proof of complete ordering, hierarchy, blend or frame parity.
 User confirmed the manual panel shows its one input, +/-/R work, playback
 continues, value is bounded, and the old shortcuts and two-window behavior
 work. Flag/enum modes and several input selection remain unconfirmed manually.
-The user also requested word wrapping in all text/expression input blocks; that
-is future UI work, not implemented by these rendering changes. The full scene
+The user also requested wrapping in all text/expression input blocks. The
+experimental base-property inspector now soft-wraps its numeric/expression
+fields and picker search using measured grapheme boundaries, expands row/search
+height, and maps pointer, selection and IME-preview geometry to visual lines.
+Wrapped layout does not insert newline characters or change Enter confirmation.
+The SDL dummy/fake GPU tests exercise editing, selection, numeric confirmation,
+search and synthetic preedit; CI 52392281744 passed. With the picker closed,
+Up/Down move between wrapped base-field rows; while open they retain picker
+navigation. Long fields use bounded vertical caret scrolling. The ordinary demo
+text field and other future inputs are not yet wrapped; real Windows IME,
+font shaping, DPI, performance and GUI behavior have not been verified. This
+is not completion of the user's all-input requirement. The full scene
 parity block remains open: feather masks, inherited deformations, drawable
 shapes, media, color handling, frame timing, real GPU/GUI and further project
 compatibility still need implementation and verification. Defender was disabled
