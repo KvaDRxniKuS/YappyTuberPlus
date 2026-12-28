@@ -14,13 +14,14 @@ fn color(value:&str)->Result<[u8;4],String>{
     }Ok(result)
 }
 fn text<'a>(spec:&'a Value,key:&str,default:&'static str)->Result<&'a str,String>{match spec.get(key){None|Some(Value::Null)=>Ok(default),Some(v)=>v.as_str().ok_or_else(||format!("invalid shape {key}"))}}
+fn default_spec(object:&Value)->Value {serde_json::json!({"draw":true,"fill":"#6bc0aa","stroke":"#e8eef4","strokeWidth":0,"items":[{"kind":"rect","x":0,"y":0,"width":object.get("width"),"height":object.get("height")} ]})}
 fn paint(c:[u8;4])->Paint<'static>{let mut p=Paint::default();p.set_color_rgba8(c[0],c[1],c[2],c[3]);p.anti_alias=true;p}
 pub fn rasterize(object:&Value)->Result<Image,String>{rasterize_at(object,None)}
 /// Rasterize a vector shape with enough local-space padding to include contours
 /// and joins outside the object's box. Pixel resolution is one canvas unit;
 /// unlike Canvas vector drawing, zoom-dependent pixel parity is not guaranteed.
 pub fn rasterize_expanded(object:&Value)->Result<(Image,[f64;4]),String>{
-    let spec=object.get("shape").filter(|v|!v.is_null()).ok_or("shape specification missing")?;
+    let default=default_spec(object);let spec=object.get("shape").filter(|v|!v.is_null()).unwrap_or(&default);
     let items=spec.get("items").and_then(Value::as_array).ok_or("shape items missing")?;if items.len()>4096{return Err("shape raster work budget exceeded".into());}
     let mut count=0usize;let mut bounds:Option<[f64;4]>=None;
     for item in items {count=count.checked_add(item.get("points").and_then(Value::as_array).map_or(0,Vec::len)).filter(|n|*n<=131_072).ok_or("shape point budget exceeded")?;let mut b=PathBuilder::new();static_masks::add_path(&mut b,item)?;if let Some(path)=b.finish(){let r=path.bounds();let next=[r.left() as f64,r.top() as f64,r.right() as f64,r.bottom() as f64];bounds=Some(match bounds {None=>next,Some(a)=>[a[0].min(next[0]),a[1].min(next[1]),a[2].max(next[2]),a[3].max(next[3])]});}}
@@ -35,7 +36,7 @@ pub fn rasterize_expanded(object:&Value)->Result<(Image,[f64;4]),String>{
 fn rasterize_at(object:&Value,rect:Option<[f64;4]>)->Result<Image,String>{
     let dimension=|key:&str|->Result<u32,String>{let n=object.get(key).and_then(Value::as_f64).filter(|v|v.is_finite()&&*v>0.&&*v<=8192.).ok_or("invalid shape dimension")?;Ok(n.ceil() as u32)};
     let (original_w,original_h)=(dimension("width")?,dimension("height")?);let rect=rect.unwrap_or([0.,0.,original_w as f64,original_h as f64]);let (w,h)=((rect[2]-rect[0]) as u32,(rect[3]-rect[1]) as u32);if w==0||h==0||(w as usize).checked_mul(h as usize).and_then(|n|n.checked_mul(4)).is_none_or(|n|n>MAX_BYTES){return Err("shape surface exceeds preview memory budget".into());}
-    let spec=object.get("shape").filter(|v|!v.is_null()).ok_or("shape specification missing")?;
+    let default=default_spec(object);let spec=object.get("shape").filter(|v|!v.is_null()).unwrap_or(&default);
     let draw=match spec.get("draw"){None|Some(Value::Null)=>true,Some(v)=>v.as_bool().ok_or("invalid shape draw flag")?};
     let mut pixmap=Pixmap::new(w,h).ok_or("shape surface allocation failed")?;
     if draw {
@@ -60,6 +61,7 @@ fn rasterize_at(object:&Value,rect:Option<[f64;4]>)->Result<Image,String>{
     let object=serde_json::json!({"width":10,"height":10,"shape":{"draw":true,"fill":"#00ff00","stroke":"","strokeWidth":0,"items":[{"kind":"rect","x":-5,"y":-5,"width":4,"height":4}]}});let (image,rect)=rasterize_expanded(&object).unwrap();assert_eq!(rect,[-7.,-7.,1.,1.]);assert_eq!((image.width,image.height),(8,8));let offset=(3*8+3)*4;assert_eq!(&image.rgba[offset..offset+4],&[0,255,0,255]);
     let mut bad=object.clone();bad["shape"]["items"][0]["x"]=2_000_000.into();assert!(rasterize_expanded(&bad).is_err());
  }
+ #[test] fn missing_shape_uses_default_rectangle(){let o=serde_json::json!({"width":4,"height":4});let image=rasterize(&o).unwrap();assert_eq!(&image.rgba[0..4],&[107,192,170,255]);let (expanded,rect)=rasterize_expanded(&o).unwrap();assert_eq!(rect,[-2.,-2.,6.,6.]);assert_eq!(&expanded.rgba[(3*8+3)*4..(3*8+4)*4],&[107,192,170,255]);}
  #[test] fn rgba_color_formats_and_bad_values(){assert_eq!(color("#f08").unwrap(),[255,0,136,255]);assert_eq!(color("#1234").unwrap(),[17,34,51,68]);assert_eq!(color("#10203080").unwrap(),[16,32,48,128]);assert!(color("red").is_err());assert!(color("#xyz").is_err());}
  #[test] fn stroke_uses_canvas_miter_and_rejects_bad_style(){
     let o=serde_json::json!({"width":10,"height":10,"shape":{"draw":true,"fill":"#ff0000","stroke":"#0000ff","strokeWidth":2,"items":[{"kind":"rect","x":2,"y":2,"width":6,"height":6}]}});let image=rasterize(&o).unwrap();let pixel=|x:usize,y:usize|&image.rgba[(y*10+x)*4..(y*10+x+1)*4];assert_eq!(pixel(4,4),&[255,0,0,255]);assert_eq!(pixel(2,4),&[0,0,255,255]);let mut bad=o.clone();bad["shape"]["stroke"]="not-a-color".into();assert!(rasterize(&bad).is_err());bad["shape"]["strokeWidth"]=(-1).into();assert!(rasterize(&bad).is_err());

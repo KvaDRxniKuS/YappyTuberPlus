@@ -1979,3 +1979,11 @@ world-space source sampling, and narrow WebView comparisons. This does not
 establish visual or full hierarchy parity: deformed shape masks, singular source
 transforms, large workloads, real projects and GPU rendering remain unverified or
 explicitly rejected. Defender was disabled on the runner.
+
+Windows CI 52269864732 and 52270583605 passed experimental drawable shape
+preparation for mesh-backed and bounded non-mesh rect/ellipse/path contours,
+with hexadecimal fill/stroke colors and static/live geometry. Non-mesh shapes
+are rasterized at one pixel per canvas unit, so edge quality at other zooms can
+differ from WebView vector rendering. Other CSS colors, feathered masks and
+deformed shape masks remain unsupported; no real-scene or GPU visual comparison
+has been performed. Hosted Defender was disabled.
