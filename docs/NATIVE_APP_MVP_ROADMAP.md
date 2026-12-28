@@ -1973,6 +1973,9 @@ and budget, transformed with the object, and updated transactionally. Video,
 feather, exact browser filtering and real-scene/GPU visual parity are not
 verified. Defender was disabled on both runners.
 
-An independent bounded CPU source sampler and hierarchy resolver are being
-built for inherited meshes, with narrow WebView reference cases. They are not
-wired to scene rendering: inheritance is still rejected where unsupported.
+Windows CI 52263117840 passed the experimental CPU path for inherited sprite
+meshes, including neutral scene geometry, animated frame preparation, bounded
+world-space source sampling, and narrow WebView comparisons. This does not
+establish visual or full hierarchy parity: deformed shape masks, singular source
+transforms, large workloads, real projects and GPU rendering remain unverified or
+explicitly rejected. Defender was disabled on the runner.
