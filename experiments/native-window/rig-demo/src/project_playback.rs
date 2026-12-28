@@ -263,6 +263,11 @@ impl ProjectPlayback {
     let recovered=live.prepare(0.5,normal()).unwrap();let expected=control.prepare(0.5,normal()).unwrap();assert_eq!(live.last_time,Some(0.5));assert_eq!(recovered.points.len(),expected.points.len());
     for (a,b) in recovered.points.iter().zip(expected.points.iter()){assert_eq!((a.x,a.y,a.color,a.uv),(b.x,b.y,b.color,b.uv));}
  }
+ #[test] fn frame_diagnostic_does_not_commit_clock(){
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut item=raw["objects"][0].clone();item.as_object_mut().unwrap().remove("artMesh");item["script"]="visible = mouse.x\ny = time".into();raw["objects"]=serde_json::json!([item]);
+    let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&data).unwrap());let mut live=ProjectPlayback::new(scene,data).unwrap();
+    let value=|x|{let mut i=InputValues::default();i.values.insert("mouse.x".into(),x);i};live.prepare(0.,value(1.)).unwrap();assert!(live.prepare(2.,value(0.5)).is_err());assert_eq!(live.last_time,Some(0.));assert!(live.prepare(1.,value(1.)).is_ok());assert_eq!(live.last_time,Some(1.));
+ }
  #[test] fn speculative_guard_tracks_playback_and_preserves_live_state(){
     use crate::{draft_scene_stage,project_properties::{Draft,Field},mouse_input::{MouseSample,Rect,Screen}};
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();

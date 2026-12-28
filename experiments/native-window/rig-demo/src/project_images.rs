@@ -112,12 +112,16 @@ impl Sidecar {
 }
 /// No partial result on failure. The caller retains ownership of the source file.
 pub fn embedded_pngs(inspection:&Inspection)->Result<ProjectImages,ImageError>{project_pngs(inspection,None)}
-pub fn project_pngs(inspection:&Inspection,project:Option<&Path>)->Result<ProjectImages,ImageError>{load_images(inspection,project,false)}
+pub fn project_pngs(inspection:&Inspection,project:Option<&Path>)->Result<ProjectImages,ImageError>{load_images(inspection,project,false,None)}
 /// Resolve file-mask resources too, using the same bounded cache and checks as
 /// sprite images. This stays separate from read-only image-inspection callers.
-pub fn images_with_masks(inspection:&Inspection,project:Option<&Path>)->Result<ProjectImages,ImageError>{load_images(inspection,project,true)}
-fn load_images(inspection:&Inspection,project:Option<&Path>,include_masks:bool)->Result<ProjectImages,ImageError>{
+pub fn images_with_masks(inspection:&Inspection,project:Option<&Path>)->Result<ProjectImages,ImageError>{load_images(inspection,project,true,None)}
+/// Decode only drawable sprites selected by the validated static hierarchy.
+/// Slots remain aligned with the original objects, including skipped objects.
+pub fn drawable_images(inspection:&Inspection,project:Option<&Path>,drawable:&[bool])->Result<ProjectImages,ImageError>{load_images(inspection,project,true,Some(drawable))}
+fn load_images(inspection:&Inspection,project:Option<&Path>,include_masks:bool,drawable:Option<&[bool]>)->Result<ProjectImages,ImageError>{
     let objects=inspection.raw()["objects"].as_array().expect("inspection validates objects");
+    if drawable.is_some_and(|v|v.len()!=objects.len()){return Err(ImageError{object:0,reason:"invalid drawable image selection"});}
     let mut images=Vec::with_capacity(objects.len());let mut masks=Vec::with_capacity(objects.len());let mut cache:HashMap<String,Rc<Image>>=HashMap::new();let mut total=0usize;let mut sidecar=None;
     let mut load=|source:&str,i:usize|->Result<Rc<Image>,ImageError>{
         if let Some(image)=cache.get(source) {return Ok(image.clone());}
@@ -131,6 +135,7 @@ fn load_images(inspection:&Inspection,project:Option<&Path>,include_masks:bool)-
         cache.insert(source.to_owned(),image.clone());Ok(image)
     };
     for (i,object) in objects.iter().enumerate() {
+        if drawable.is_some_and(|v|!v[i]) {images.push(None);masks.push(None);continue;}
         let source=match object.get("image") {None|Some(serde_json::Value::Null)=>None,Some(v)=>Some(v.as_str().filter(|s|!s.is_empty()).ok_or(ImageError{object:i,reason:"invalid image reference"})?)};
         images.push(source.map(|s|load(s,i)).transpose()?);
         let mask=object.get("mask").filter(|m|include_masks && !matches!(object.get("kind").and_then(serde_json::Value::as_str),Some("shape"|"group")) && m.get("kind").and_then(serde_json::Value::as_str)==Some("file")).and_then(|m|m.get("file"));
@@ -200,6 +205,13 @@ fn load_images(inspection:&Inspection,project:Option<&Path>,include_masks:bool)-
         assert!(project_pngs(&inspection,Some(&project)).unwrap_err().reason.contains("размер"));
         #[cfg(unix)] {use std::os::unix::fs::symlink;std::fs::remove_file(dir.join("one.png")).unwrap();symlink(&project,dir.join("one.png")).unwrap();invalid["assets"][0]["size"]=png.len().into();std::fs::write(dir.join("index.json"),serde_json::to_vec(&invalid).unwrap()).unwrap();assert!(project_pngs(&inspection,Some(&project)).unwrap_err().reason.contains("ссылки"));}
         std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test] fn drawable_selection_skips_unused_assets_without_losing_slot_alignment(){
+        let fixture:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let image=fixture["objects"][0]["image"].clone();
+        let raw=serde_json::json!({"objects":[{"image":"asset:absent","mask":{"kind":"file","file":"asset:also-absent"}},{"image":image,"mask":{"kind":"file","file":image}},{"image":"data:image/png;base64,!!"}]});
+        let bytes=serde_json::to_vec(&raw).unwrap();let inspection=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let result=drawable_images(&inspection,None,&[false,true,false]).unwrap();
+        assert_eq!(result.images.len(),3);assert!(result.images[0].is_none()&&result.images[2].is_none());assert!(result.masks[0].is_none()&&result.masks[2].is_none());assert_eq!(result.unique,1);assert!(Rc::ptr_eq(result.images[1].as_ref().unwrap(),result.masks[1].as_ref().unwrap()));
+        assert!(drawable_images(&inspection,None,&[true,true,false]).is_err());assert!(drawable_images(&inspection,None,&[false]).is_err());assert_eq!(inspection.raw(),&raw);
     }
     #[test] fn mask_images_share_budget_and_cache_with_sprite_images() {
         let value:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let img=value["objects"][0]["image"].clone();

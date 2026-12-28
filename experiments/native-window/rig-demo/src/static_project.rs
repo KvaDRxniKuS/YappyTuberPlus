@@ -73,7 +73,11 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
     let parents=objects.iter().map(|o|parent_index(o,&ids)).collect::<Result<Vec<_>,_>>()?;
     let mut paths=Vec::with_capacity(objects.len());let mut path_entries=0usize;
     for i in 0..objects.len() {let path=path_for(i,&parents,&enabled)?;path_entries=path_entries.checked_add(path.0.len()).filter(|n|*n<=4_000_000).ok_or("hierarchy exceeds preview memory budget")?;paths.push(path);}
-    let images=project_images::images_with_masks(inspection,project).map_err(|e|format!("image object {}: {}",e.object,e.reason))?;
+    // A disabled hierarchy cannot draw. Do not decode stale references on
+    // groups, shapes or disabled sprites; enabled sprites still fail closed if
+    // their actual image or file mask is unavailable.
+    let drawable:Vec<_>=objects.iter().enumerate().map(|(i,o)|paths[i].1 && o["kind"].as_str()==Some("sprite")).collect();
+    let images=project_images::drawable_images(inspection,project,&drawable).map_err(|e|format!("image object {}: {}",e.object,e.reason))?;
     let mut items=Vec::new();let mut shape_images:Vec<Option<Rc<Image>>>=vec![None;objects.len()];let mut shape_rects:Vec<Option<[f64;4]>>=vec![None;objects.len()];let mut shape_bytes=0usize;
     for (i,o) in objects.iter().enumerate(){
         let kind=o["kind"].as_str().ok_or("invalid object kind")?;
@@ -206,6 +210,13 @@ pub fn from_bytes_at(bytes:&[u8],path:Option<&std::path::Path>)->Result<StaticPr
  }
  #[test] fn polygon_uses_normalized_points_before_mask_readiness(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=p["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["mask"]=serde_json::json!({"kind":"points","points":[{"x":0,"y":0},{"x":10,"y":0},{"x":"bad","y":10}],"feather":5});p["objects"]=serde_json::json!([sprite]);let scene=from_bytes(&serde_json::to_vec(&p).unwrap()).unwrap();assert_eq!(scene.draws[0].mask,0);p["objects"][0]["mask"]["points"]="0,0; 10,0; 0,10".into();p["objects"][0]["mask"]["feather"]=0.into();let scene=from_bytes(&serde_json::to_vec(&p).unwrap()).unwrap();assert_ne!(scene.draws[0].mask,0);
+ }
+ #[test] fn inactive_images_do_not_block_enabled_sprite_but_enabled_files_still_fail(){
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=p["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["id"]="live".into();
+    let mut inactive=sprite.clone();inactive["id"]="inactive".into();inactive["enabled"]=false.into();inactive["image"]="asset:missing".into();inactive["mask"]=serde_json::json!({"kind":"file","file":"asset:missing-mask"});
+    let mut group=inactive.clone();group["id"]="group".into();group["kind"]="group".into();group["enabled"]=true.into();let mut child=inactive.clone();child["id"]="child".into();child["enabled"]=true.into();child["parentId"]="inactive".into();
+    p["objects"]=serde_json::json!([sprite,inactive,group,child]);let data=serde_json::to_vec(&p).unwrap();let scene=from_bytes(&data).unwrap();assert_eq!(scene.draw_ids,vec!["live"]);
+    p["objects"][1]["enabled"]=true.into();assert!(from_bytes(&serde_json::to_vec(&p).unwrap()).is_err());
  }
  #[test] fn mask_loader_normalizes_scalar_values_and_unknown_kinds(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=p["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["mask"]=serde_json::json!({"kind":"points","points":[{"x":0,"y":0},{"x":10,"y":0},{"x":0,"y":10}],"feather":"bad","invert":"true"});p["objects"]=serde_json::json!([sprite]);let scene=from_bytes(&serde_json::to_vec(&p).unwrap()).unwrap();assert_ne!(scene.draws[0].mask,0);assert_eq!(scene.geometry.triangles[0].color[2],0.);p["objects"][0]["mask"]["feather"]="1".into();assert!(from_bytes(&serde_json::to_vec(&p).unwrap()).is_err());p["objects"][0]["mask"]["kind"]="unknown".into();let scene=from_bytes(&serde_json::to_vec(&p).unwrap()).unwrap();assert_eq!(scene.draws[0].mask,0);assert_eq!(scene.geometry.triangles[0].color[2],-1.);
