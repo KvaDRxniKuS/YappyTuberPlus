@@ -15,7 +15,7 @@ pub(crate) fn ensure_same_sprite_images(before:&StaticProject,after:&StaticProje
     if before.draw_ids.len()!=before.draws.len()||after.draw_ids.len()!=after.draws.len()||before.draws.len()!=after.draws.len(){return Err("sprite image layout changed".into());}
     let mut by_id=HashMap::with_capacity(before.draws.len());
     for (index,id) in before.draw_ids.iter().enumerate(){if by_id.insert(id.as_str(),index).is_some(){return Err("duplicate source sprite ID".into());}}
-    let mut seen=HashSet::new();let mut compared=HashSet::new();
+    let mut seen=HashSet::new();let mut compared=HashSet::new();let mut compared_masks=HashSet::new();
     for (index,id) in after.draw_ids.iter().enumerate(){
         if !seen.insert(id.as_str()){return Err("duplicate candidate sprite ID".into());}
         let source=*by_id.get(id.as_str()).ok_or("sprite image layout changed")?;
@@ -23,7 +23,10 @@ pub(crate) fn ensure_same_sprite_images(before:&StaticProject,after:&StaticProje
         let a=before.images.get(left).ok_or("invalid source sprite image")?;let b=after.images.get(right).ok_or("invalid candidate sprite image")?;
         if compared.insert((left,right))&&!Rc::ptr_eq(a,b)&&(a.width!=b.width||a.height!=b.height||a.rgba!=b.rgba){return Err(format!("sprite image changed while preparing edit: {id}"));}
         match (before.mask_sources.get(&before.draws[source].mask),after.mask_sources.get(&after.draws[index].mask)) {
-            (None,None)=>{},(Some(a),Some(b)) if Rc::ptr_eq(a,b)||(a.width==b.width&&a.height==b.height&&a.rgba==b.rgba)=>{},
+            (None,None)=>{},(Some(a),Some(b))=>{
+                let key=(Rc::as_ptr(a),Rc::as_ptr(b));
+                if compared_masks.insert(key)&&!Rc::ptr_eq(a,b)&&(a.width!=b.width||a.height!=b.height||a.rgba!=b.rgba){return Err(format!("mask image changed while preparing edit: {id}"));}
+            },
             _=>return Err(format!("mask image changed while preparing edit: {id}")),
         }
     }
@@ -182,6 +185,10 @@ pub fn from_bytes(bytes:&[u8])->Result<StaticProject,String>{from_bytes_at(bytes
 pub fn from_bytes_at(bytes:&[u8],path:Option<&std::path::Path>)->Result<StaticProject,String>{let inspection=project_inspect::inspect_reader(bytes).map_err(|e|format!("project inspection: {e:?}"))?;from_inspection_at(&inspection,path)}
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn image_mask_sources_cannot_change_during_staged_edit(){
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut o=p["objects"][0].clone();o.as_object_mut().unwrap().remove("artMesh");o["mask"]=serde_json::json!({"kind":"file","file":o["image"].clone(),"feather":0});p["canvas"]=serde_json::json!({"width":100,"height":100});p["objects"]=serde_json::json!([o]);let inspection=project_inspect::inspect_reader(serde_json::to_vec(&p).unwrap().as_slice()).unwrap();let before=from_inspection(&inspection).unwrap();let mut after=from_inspection(&inspection).unwrap();assert!(ensure_same_sprite_images(&before,&after).is_ok());
+    let index=after.draws[0].mask;let original=after.mask_sources.get(&index).unwrap();let (width,height)=(original.width,original.height);let mut rgba=original.rgba.clone();rgba[0]^=1;after.mask_sources.insert(index,Rc::new(Image{width,height,rgba}));assert!(ensure_same_sprite_images(&before,&after).unwrap_err().contains("mask image changed"));
+ }
  #[test] fn shape_masks_share_canvas_texture_and_keep_inversion(){
     assert_eq!(std::mem::size_of::<Draw>(),16);
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
