@@ -1,17 +1,18 @@
 //! Bounded local surface for mesh-backed shapes in the experimental preview.
-//! Color syntax outside hexadecimal forms fails closed.
+//! Unsupported/contextual CSS colors fail closed.
 use crate::{project_images::Image,static_masks};
 use serde_json::Value;
 use tiny_skia::{FillRule,Paint,PathBuilder,Pixmap,Stroke,Transform};
 const MAX_BYTES:usize=64*1024*1024;
+/// Parse the browser-facing common CSS color forms. Unrecognized and contextual
+/// colors fail closed; this does not claim display-profile color parity.
 fn color(value:&str)->Result<[u8;4],String>{
-    let digits=value.strip_prefix('#').ok_or("unsupported shape color")?;
-    let nibble=|c:u8|->Result<u8,String>{(c as char).to_digit(16).map(|n|n as u8).ok_or_else(||"invalid shape color".into())};
-    let mut result=[0,0,0,255];let bytes=digits.as_bytes();match bytes.len(){
-        3|4=>for i in 0..bytes.len(){let n=nibble(bytes[i])?;result[i]=n*17;},
-        6|8=>for i in 0..bytes.len()/2{result[i]=nibble(bytes[i*2])?*16+nibble(bytes[i*2+1])?;},
-        _=>return Err("unsupported shape color".into()),
-    }Ok(result)
+    let value=value.trim();if value.is_empty()||value.len()>256||!value.is_ascii(){return Err("unsupported shape color".into());}
+    let lower=value.to_ascii_lowercase();
+    let hex=lower.starts_with('#');let named=lower.bytes().all(|b|b.is_ascii_alphabetic()) && !(matches!(lower.len(),3|4|6|8)&&lower.bytes().all(|b|b.is_ascii_hexdigit()));
+    let functional=["rgb(","rgba(","hsl(","hsla(","hwb(","lab(","lch(","oklab(","oklch(","color("].iter().any(|prefix|lower.starts_with(prefix));
+    if !hex&&!named&&!functional{return Err("unsupported shape color".into());}
+    csscolorparser::parse(&lower).map(|c|c.to_rgba8()).map_err(|_|"invalid shape color".into())
 }
 fn text<'a>(spec:&'a Value,key:&str,default:&'static str)->Result<&'a str,String>{match spec.get(key){None|Some(Value::Null)=>Ok(default),Some(v)=>v.as_str().ok_or_else(||format!("invalid shape {key}"))}}
 fn default_spec(object:&Value)->Value {serde_json::json!({"draw":true,"fill":"#6bc0aa","stroke":"#e8eef4","strokeWidth":0,"items":[{"kind":"rect","x":0,"y":0,"width":object.get("width"),"height":object.get("height")} ]})}
@@ -62,7 +63,7 @@ fn rasterize_at(object:&Value,rect:Option<[f64;4]>)->Result<Image,String>{
     let mut bad=object.clone();bad["shape"]["items"][0]["x"]=2_000_000.into();assert!(rasterize_expanded(&bad).is_err());
  }
  #[test] fn missing_shape_uses_default_rectangle(){let o=serde_json::json!({"width":4,"height":4});let image=rasterize(&o).unwrap();assert_eq!(&image.rgba[0..4],&[107,192,170,255]);let (expanded,rect)=rasterize_expanded(&o).unwrap();assert_eq!(rect,[-2.,-2.,6.,6.]);assert_eq!(&expanded.rgba[(3*8+3)*4..(3*8+4)*4],&[107,192,170,255]);}
- #[test] fn rgba_color_formats_and_bad_values(){assert_eq!(color("#f08").unwrap(),[255,0,136,255]);assert_eq!(color("#1234").unwrap(),[17,34,51,68]);assert_eq!(color("#10203080").unwrap(),[16,32,48,128]);assert!(color("red").is_err());assert!(color("#xyz").is_err());}
+ #[test] fn rgba_color_formats_and_bad_values(){assert_eq!(color("#f08").unwrap(),[255,0,136,255]);assert_eq!(color("#1234").unwrap(),[17,34,51,68]);assert_eq!(color("#10203080").unwrap(),[16,32,48,128]);assert_eq!(color("red").unwrap(),[255,0,0,255]);assert_eq!(color("rgba(255, 0, 0, 0.5)").unwrap(),[255,0,0,128]);assert_eq!(color("transparent").unwrap(),[0,0,0,0]);assert!(color("#xyz").is_err());assert!(color("abc").is_err());assert!(color("hsv(0, 100%, 100%)").is_err());}
  #[test] fn stroke_uses_canvas_miter_and_rejects_bad_style(){
     let o=serde_json::json!({"width":10,"height":10,"shape":{"draw":true,"fill":"#ff0000","stroke":"#0000ff","strokeWidth":2,"items":[{"kind":"rect","x":2,"y":2,"width":6,"height":6}]}});let image=rasterize(&o).unwrap();let pixel=|x:usize,y:usize|&image.rgba[(y*10+x)*4..(y*10+x+1)*4];assert_eq!(pixel(4,4),&[255,0,0,255]);assert_eq!(pixel(2,4),&[0,0,255,255]);let mut bad=o.clone();bad["shape"]["stroke"]="not-a-color".into();assert!(rasterize(&bad).is_err());bad["shape"]["strokeWidth"]=(-1).into();assert!(rasterize(&bad).is_err());
  }
