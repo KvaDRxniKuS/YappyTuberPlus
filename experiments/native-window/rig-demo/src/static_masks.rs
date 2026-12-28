@@ -7,6 +7,10 @@ const MAX_MASK_BYTES:usize=64*1024*1024;
 fn number(v:&Value,k:&str)->Result<f64,String>{v.get(k).and_then(Value::as_f64).filter(|x|x.is_finite()).ok_or_else(||format!("mask: invalid {k}"))}
 fn as_f32(v:f64)->Result<f32,String>{let v=v as f32;if v.is_finite(){Ok(v)}else{Err("mask: coordinate out of range".into())}}
 fn point(v:&Value)->Result<(f64,f64),String>{Ok((number(v,"x")?,number(v,"y")?))}
+fn smoothing_number(value:&Value)->Result<Option<f64>,String>{
+    let n=match value {Value::Null=>Some(0.),Value::Bool(b)=>Some(if *b{1.}else{0.}),Value::Number(n)=>n.as_f64(),Value::String(s)=>{let s=s.trim();if s.is_empty(){Some(0.)}else if let Some((digits,radix))=s.strip_prefix("0x").or_else(||s.strip_prefix("0X")).map(|x|(x,16)).or_else(||s.strip_prefix("0b").or_else(||s.strip_prefix("0B")).map(|x|(x,2))).or_else(||s.strip_prefix("0o").or_else(||s.strip_prefix("0O")).map(|x|(x,8))){if digits.is_empty(){None}else{digits.chars().try_fold(0.,|n,c|c.to_digit(radix).map(|d|n*radix as f64+d as f64))}}else{s.parse::<f64>().ok()}},Value::Array(_)|Value::Object(_)=>return Err("mask: unsupported smoothing value".into())};
+    Ok(n.filter(|n|n.is_finite()))
+}
 pub(crate) fn add_path(builder:&mut PathBuilder,item:&Value)->Result<(),String>{
     let kind=item.get("kind").and_then(Value::as_str).ok_or("mask: invalid shape item")?;
     if kind=="rect"||kind=="ellipse" {
@@ -20,12 +24,12 @@ pub(crate) fn add_path(builder:&mut PathBuilder,item:&Value)->Result<(),String>{
     if points.is_empty(){return Ok(());}let count=points.len();
     let closed=item.get("closed").and_then(Value::as_bool).unwrap_or(true);
     let legacy=item.get("smooth").and_then(Value::as_bool).unwrap_or(false);
-    let strength=|i:usize|item.get("smoothPoints").and_then(Value::as_array).and_then(|a|a.get(i)).and_then(Value::as_f64).filter(|v|v.is_finite()).unwrap_or(if legacy {100.} else {0.}).clamp(0.,100.)/100.;
+    let strength=|i:usize|->Result<f64,String>{let value=match item.get("smoothPoints").and_then(Value::as_array).and_then(|a|a.get(i)){Some(v)=>smoothing_number(v)?,None=>None};Ok(value.unwrap_or(if legacy {100.} else {0.}).clamp(0.,100.)/100.)};
     builder.move_to(as_f32(points[0].0)?,as_f32(points[0].1)?);
     let segments=if count==1{0}else if closed{count}else{count-1};
     for i in 0..segments {
-        let p1=points[i];let p2=points[(i+1)%count];let start=strength(i);let end=strength((i+1)%count);
-        if start<=0.000001 && end<=0.000001 {builder.line_to(as_f32(p2.0)?,as_f32(p2.1)?);continue;}
+        let p1=points[i];let p2=points[(i+1)%count];let start=strength(i)?;let end=strength((i+1)%count)?;
+        if start<=0.0001 && end<=0.0001 {builder.line_to(as_f32(p2.0)?,as_f32(p2.1)?);continue;}
         let p0=if closed||i>0{points[(i+count-1)%count]}else{p1};let p3=if closed||i+2<count{points[(i+2)%count]}else{p2};
         let c1=(p1.0+(p2.0-p0.0)*start/6.,p1.1+(p2.1-p0.1)*start/6.);
         let c2=(p2.0-(p3.0-p1.0)*end/6.,p2.1-(p3.1-p1.1)*end/6.);
@@ -107,6 +111,10 @@ fn rasterize_path(canvas:[f32;2],matrix:[f64;6],pb:PathBuilder,rule:FillRule)->R
     let values=std::collections::BTreeMap::from([("x".into(),5.),("visible".into(),0.)]);
     let image=rasterize_frame(&shape,[16.,16.],&values).unwrap();let alpha=|x:usize,y:usize|image.rgba[(y*16+x)*4+3];
     assert_eq!(alpha(4,3),0);assert_eq!(alpha(9,3),255);assert_eq!(alpha(15,15),0);
+ }
+ #[test] fn smoothing_null_and_small_strength_match_legacy_path_tracing(){
+    let mut item=serde_json::json!({"kind":"path","points":[{"x":0,"y":0},{"x":10,"y":0},{"x":10,"y":10}],"closed":false,"smooth":true,"smoothPoints":[null,"",false]});let path=|v:&Value|{let mut b=PathBuilder::new();add_path(&mut b,v).unwrap();b.finish().unwrap()};let straight=path(&item);assert!(!straight.segments().any(|s|matches!(s,tiny_skia::PathSegment::CubicTo(..))));
+    item["smoothPoints"]=serde_json::json!([0.005,0.005,0.005]);let tiny=path(&item);assert!(!tiny.segments().any(|s|matches!(s,tiny_skia::PathSegment::CubicTo(..))));item["smoothPoints"]=serde_json::json!(["50",0,0]);assert!(path(&item).segments().any(|s|matches!(s,tiny_skia::PathSegment::CubicTo(..))));item["smoothPoints"]=serde_json::json!([[50]]);let mut b=PathBuilder::new();assert!(add_path(&mut b,&item).is_err());
  }
  #[test] fn shape_mask_defaults_to_object_rectangle(){
     let shape=serde_json::json!({"width":4,"height":4,"pivot":{"x":0,"y":0},"base":{"x":2,"y":3,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1}});let image=rasterize_shape(&shape,[12.,12.]).unwrap();let alpha=|x:usize,y:usize|image.rgba[(y*12+x)*4+3];assert_eq!(alpha(3,4),255);assert_eq!(alpha(8,4),0);
