@@ -83,6 +83,24 @@ impl TextField {
             if !prev.is_finite()||!next.is_finite(){return false;}if x-prev<=next-x{index-=1;}}
         self.caret=boundaries[index];if !extend {self.anchor=self.caret;}true
     }
+    /// Map a visual wrapped line/column to a committed grapheme boundary.
+    /// The layout is rebuilt from the current value so edits cannot leave a
+    /// stale hit map. IME keeps ownership of the caret during composition.
+    pub fn move_to_wrapped(&mut self,line:usize,x:f32,extend:bool,width:f32,measure:impl FnMut(&str)->f32)->bool {
+        if !self.focused||self.composition.is_some(){return false;}
+        let Ok(layout)=crate::wrapped_text::WrappedText::new(&self.text,width,measure) else{return false;};
+        let Some(offset)=layout.hit(line,x) else{return false;};self.caret=offset;if !extend{self.anchor=offset;}true
+    }
+    /// Move one visual line while retaining the current measured x position.
+    /// This helper does not yet retain a preferred column across repeated moves.
+    pub fn move_wrapped_vertical(&mut self,down:bool,extend:bool,width:f32,measure:impl FnMut(&str)->f32)->bool {
+        if !self.focused||self.composition.is_some(){return false;}
+        let Ok(layout)=crate::wrapped_text::WrappedText::new(&self.text,width,measure) else{return false;};
+        let Some((line,x))=layout.caret(self.caret) else{return false;};
+        let target=if down {line.checked_add(1)}else{line.checked_sub(1)};
+        let Some(offset)=target.and_then(|i|layout.hit(i,x)) else{return false;};
+        self.caret=offset;if !extend{self.anchor=offset;}true
+    }
     pub fn left(&mut self,select:bool) {
         if !self.focused || self.composition.is_some(){return;}
         let (a,b)=self.selection();
@@ -113,6 +131,16 @@ impl TextField {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn wrapped_pointer_and_vertical_moves_respect_graphemes_selection_and_ime(){
+        let measure=|s:&str|s.graphemes(true).count() as f32;let mut t=TextField::new("ёж🙂ab");
+        assert!(!t.move_to_wrapped(1,0.,false,2.,measure));t.focus();
+        assert!(t.move_to_wrapped(0,1.,false,2.,measure));assert_eq!(t.caret(),"ё".len());
+        assert!(t.move_wrapped_vertical(true,true,2.,measure));assert_eq!(t.selected_text(),Some("ж🙂"));
+        assert!(t.move_wrapped_vertical(true,false,2.,measure));assert_eq!(t.caret(),t.text().len());
+        assert!(!t.move_wrapped_vertical(true,false,2.,measure));
+        t.preedit("語",0,0);let old=t.caret();assert!(!t.move_to_wrapped(0,0.,false,2.,measure));assert!(!t.move_wrapped_vertical(false,false,2.,measure));assert_eq!(t.caret(),old);
+        t.preedit("",0,0);assert!(!t.move_to_wrapped(5,0.,false,2.,measure));assert_eq!(t.caret(),old);
+    }
     #[test] fn local_history_preserves_unicode_selection_and_rejects_ime(){
         let mut t=TextField::new("ёж🙂");t.focus();t.left(true);t.commit("A");assert_eq!(t.text(),"ёжA");
         assert!(t.undo());assert_eq!(t.text(),"ёж🙂");assert_eq!(t.selected_text(),Some("🙂"));assert!(t.redo());assert_eq!(t.text(),"ёжA");
