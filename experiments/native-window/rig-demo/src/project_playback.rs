@@ -230,24 +230,39 @@ impl ProjectPlayback {
     }
     pub fn pause(&mut self)->Result<(),String>{self.invalidate_speculation();self.motion.pause()}
     pub fn play(&mut self)->Result<(),String>{self.invalidate_speculation();self.motion.play()}
-    pub fn prepare(&mut self,now:f64,mut inputs:InputValues)->Result<PreparedFrame,String> {
+    /// Prepare on isolated rig/adapter snapshots. A failed CPU frame must not
+    /// consume input edges, advance clocks or change the live animation. GPU
+    /// upload is still a separate host operation and is not transactional here.
+    pub fn prepare(&mut self,now:f64,inputs:InputValues)->Result<PreparedFrame,String> {
         self.invalidate_speculation();
-        if !now.is_finite() || now<0. || self.last_time.is_some_and(|t|now<t) {return Err("animation: invalid or backward time".into());}
         let started=std::time::Instant::now();
-        inputs.values.extend(self.mouse_values.values.clone());self.manual.apply(&mut inputs);self.loudness.apply(&mut inputs);self.viseme.apply(&mut inputs);for tracker in &mut self.vtube {tracker.apply(now,&mut inputs)?;}for twitch in &mut self.twitch {twitch.apply(now,&mut inputs)?;}self.blink.apply(now*1000.,&mut inputs)?;
-        let input_done=std::time::Instant::now();let frame=self.motion.tick(now,inputs)?;self.last_time=Some(now);
+        let (inputs,next_adapters)=self.speculative_inputs(now,inputs)?;
+        let mut next_motion=self.motion.fork()?;
+        let input_done=std::time::Instant::now();let frame=next_motion.tick(now,inputs)?;
         if !frame.diagnostics.is_empty(){return Err(format!("animation diagnostics: {}",frame.diagnostics.join("; ")));}
         let rig_done=std::time::Instant::now();let mut points=animated_scene::evaluate(&self.scene,&self.inspection,&self.meshes,&frame)?;self.visibility.apply(&self.scene,&mut points)?;
         let selection=crate::selection_frame::for_selection(&self.scene,&self.inspection,&frame,&points,&self.visibility);
         let order=self.order.order(&frame)?;let geometry_done=std::time::Instant::now();let masks=self.masks.prepare(&frame)?;let masks_done=std::time::Instant::now();
         let ms=|a:std::time::Instant,b:std::time::Instant|b.duration_since(a).as_secs_f64()*1000.;
         let cost=crate::playback_diagnostics::FrameCost{inputs_ms:ms(started,input_done),rig_ms:ms(input_done,rig_done),geometry_ms:ms(rig_done,geometry_done),masks_ms:ms(geometry_done,masks_done),mask_updates:masks.len() as u64,mask_bytes:masks.iter().map(|m|m.image.rgba.len() as u64).sum()};
+        self.motion=next_motion;self.blink=next_adapters.blink;self.vtube=next_adapters.vtube;self.twitch=next_adapters.twitch;self.last_time=Some(now);
         Ok(PreparedFrame{points,order,masks,selection,cost})
     }
     pub fn commit_masks(&mut self,masks:Vec<MaskUpdate>)->Result<(),String>{self.invalidate_speculation();self.masks.commit(masks)}
 }
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn failed_frame_does_not_advance_clock_or_consume_rig_state(){
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut item=raw["objects"][0].clone();item.as_object_mut().unwrap().remove("artMesh");item["script"]="x = mouse.x\ny = time".into();raw["objects"]=serde_json::json!([item]);
+    let bytes=serde_json::to_vec(&raw).unwrap();let inspection=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&inspection).unwrap());
+    let mut live=ProjectPlayback::new(scene.clone(),inspection.clone()).unwrap();let mut control=ProjectPlayback::new(scene,inspection).unwrap();
+    let normal=||{let mut v=InputValues::default();v.values.insert("mouse.x".into(),0.);v};
+    live.prepare(0.,normal()).unwrap();control.prepare(0.,normal()).unwrap();
+    let mut too_large=normal();too_large.values.insert("mouse.x".into(),1e100);assert!(live.prepare(1.,too_large).is_err());assert_eq!(live.last_time,Some(0.));
+    let recovered=live.prepare(0.5,normal()).unwrap();let expected=control.prepare(0.5,normal()).unwrap();assert_eq!(live.last_time,Some(0.5));assert_eq!(recovered.points.len(),expected.points.len());
+    for (a,b) in recovered.points.iter().zip(expected.points.iter()){assert_eq!((a.x,a.y,a.color,a.uv),(b.x,b.y,b.color,b.uv));}
+ }
  #[test] fn speculative_guard_tracks_playback_and_preserves_live_state(){
     use crate::{draft_scene_stage,project_properties::{Draft,Field},mouse_input::{MouseSample,Rect,Screen}};
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();

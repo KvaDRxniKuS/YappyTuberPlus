@@ -1997,3 +1997,8 @@ not a browser rasterization test. The preview shader
 and CPU hit test use that composition, and shapes ignore their own masks as in
 WebView. This is not a GPU/Canvas pixel readback: filtering, edge coverage and
 real-device rendering remain to be checked. Defender was disabled.
+
+CPU playback preparation now forks the rig and snapshots time-dependent input
+adapters before evaluating a frame. A rejected CPU frame does not publish that
+advanced state. This copies rig state every frame and has not been benchmarked
+on real projects; GPU submission is still a separate, non-transactional step.
