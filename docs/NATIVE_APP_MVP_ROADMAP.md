@@ -1965,8 +1965,11 @@ Wrapped layout does not insert newline characters or change Enter confirmation.
 The SDL dummy/fake GPU tests exercise editing, selection, numeric confirmation,
 search and synthetic preedit; CI 52392281744 passed. With the picker closed,
 Up/Down move between wrapped base-field rows; while open they retain picker
-navigation. Long fields use bounded vertical caret scrolling. The ordinary demo
-text field and other future inputs are not yet wrapped; real Windows IME,
+navigation. Long fields use bounded vertical caret scrolling. Windows CI
+52399127298 also checks soft-wrap caret affinity and preserves the preferred
+column through shorter visual lines; the live pointer test uses an SDL dummy
+window and fake GPU. The ordinary demo text field and other future inputs are
+not yet wrapped; real Windows IME,
 font shaping, DPI, performance and GUI behavior have not been verified. This
 is not completion of the user's all-input requirement. The full scene
 parity block remains open: feather masks, inherited deformations, drawable
