@@ -24,6 +24,9 @@ pub(crate) fn add_path(builder:&mut PathBuilder,item:&Value)->Result<(),String>{
     let kind=match item.get("kind").and_then(Value::as_str){Some("ellipse")=>"ellipse",Some("path")=>"path",_=>"rect"};
     if kind=="rect"||kind=="ellipse" {
         let (x,y,w,h)=(item_number(item,"x")?,item_number(item,"y")?,item_number(item,"width")?,item_number(item,"height")?);
+        // Canvas rect() can be degenerate; it may still contribute a stroked
+        // line, while its fill contributes no area.
+        if kind=="rect" && (w==0.||h==0.) {let(x,y,xx,yy)=(as_f32(x)?,as_f32(y)?,as_f32(x+w)?,as_f32(y+h)?);builder.move_to(x,y);builder.line_to(xx,y);builder.line_to(xx,yy);builder.line_to(x,yy);builder.close();return Ok(());}
         // Canvas accepts negative rectangle dimensions; normalize for tiny-skia.
         let rect=Rect::from_xywh(as_f32(x.min(x+w))?,as_f32(y.min(y+h))?,as_f32(w.abs())?,as_f32(h.abs())?).ok_or("mask: invalid rectangle")?;
         if kind=="rect"{builder.push_rect(rect)}else{builder.push_oval(rect)}return Ok(());
@@ -121,6 +124,9 @@ fn rasterize_path(canvas:[f32;2],matrix:[f64;6],pb:PathBuilder,rule:FillRule)->R
     let values=std::collections::BTreeMap::from([("x".into(),5.),("visible".into(),0.)]);
     let image=rasterize_frame(&shape,[16.,16.],&values).unwrap();let alpha=|x:usize,y:usize|image.rgba[(y*16+x)*4+3];
     assert_eq!(alpha(4,3),0);assert_eq!(alpha(9,3),255);assert_eq!(alpha(15,15),0);
+ }
+ #[test] fn degenerate_rect_is_accepted_without_inventing_area(){
+    let mut b=PathBuilder::new();add_path(&mut b,&serde_json::json!({"kind":"rect","x":2,"y":3,"width":0,"height":4})).unwrap();let path=b.finish().unwrap();let bounds=path.bounds();assert_eq!((bounds.left(),bounds.right(),bounds.top(),bounds.bottom()),(2.,2.,3.,7.));
  }
  #[test] fn unknown_item_kind_and_numeric_strings_use_legacy_defaults(){
     let item=serde_json::json!({"kind":"unknown","x":"2","y":null,"width":"4","height":3});let mut b=PathBuilder::new();add_path(&mut b,&item).unwrap();let path=b.finish().unwrap();let bounds=path.bounds();assert_eq!((bounds.left(),bounds.top(),bounds.right(),bounds.bottom()),(2.,0.,6.,3.));
