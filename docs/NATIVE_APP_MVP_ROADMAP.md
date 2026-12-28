@@ -2013,9 +2013,12 @@ has a synthetic Chromium edge reference. It is not connected to the renderer:
 per-window projection, GPU publication and picking still need integration.
 A separate rasterization primitive can prepare an off-scene crop at a chosen
 screen scale, and a CPU stage maps per-window mask UVs without changing the
-shared frame. A transactional CPU cache now prepares these masks separately
-for windows with different zoom. None of these stages or padding is wired to
-the preview GPU or picking yet. Feathered masks remain explicitly unsupported in preview.
+shared frame. A transactional CPU cache prepares masks separately for windows
+with different zoom, preserving offscreen coverage before blur and bounding
+aggregate batch work. A CPU candidate can give shared masks independent draw
+slots and exercise the existing hit tester; it is not connected to live
+selection or GPU publication. Feathered masks remain explicitly unsupported
+in preview.
 
 Animated GIF decoding/timeline is being developed separately with explicit
 frame, memory and input budgets. It is not connected to scene playback yet;
