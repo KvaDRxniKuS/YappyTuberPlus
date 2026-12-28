@@ -5,6 +5,7 @@
 #include <assert.h>
 static int surfaces,stages,commits,aborts,stage_fail,commit_fail,last_count,forgotten,checking_close;
 static int panel_uploads,panel_fail,panel_inside,panel_outside,popup_uploads,popup_fail;
+static int project_order_writes,project_frame_writes,project_mask_writes;
 #ifdef HOST_STAGE_RUST_TEST
 #include "gpu_fault_signal.h"
 /* Fake-device policy only. Never reset: a real callback could arrive late. */
@@ -81,14 +82,16 @@ void surface_forget_project(void *c){assert(c);if(checking_close)assert(aborts==
 #endif
 }
 int surface_project(void *c,const ProjectImageInput *p,uint32_t n,uint64_t r,const ProjectDraw *d,uint32_t dn){(void)c;(void)p;(void)n;(void)r;(void)d;(void)dn;return 1;}
-int surface_project_order(void *c,const uint32_t *p,uint32_t n,uint64_t r){(void)c;(void)p;(void)n;(void)r;return 1;}
-int surface_project_masks(void *c,const ProjectMaskUpdate *p,uint32_t n,uint64_t r){(void)c;(void)p;(void)n;(void)r;return 1;}
-int surface_project_frame(void *c,const float *p,uint32_t n,uint64_t r,const float *t){(void)c;(void)p;(void)n;(void)r;(void)t;return 1;}
+int surface_project_order(void *c,const uint32_t *p,uint32_t n,uint64_t r){(void)c;(void)p;(void)n;(void)r;project_order_writes++;return 1;}
+int surface_project_masks(void *c,const ProjectMaskUpdate *p,uint32_t n,uint64_t r){(void)c;(void)p;(void)n;(void)r;project_mask_writes++;return 1;}
+int surface_project_frame(void *c,const float *p,uint32_t n,uint64_t r,const float *t){(void)c;(void)p;(void)n;(void)r;(void)t;project_frame_writes++;return 1;}
 int surface_fixture_frame(void *c,const float *p,uint32_t n,uint64_t r,const float *t){(void)c;(void)p;(void)n;(void)r;(void)t;return 1;}
 int surface_fixture_textures(void *c,const uint8_t *p,size_t n,int e){(void)c;(void)p;(void)n;(void)e;return 1;}
 void surface_ui_overlay(void *c,uint32_t n){(void)c;(void)n;}
 void surface_scene_clip(void *c,uint32_t a,uint32_t b,int x,int y,int w,int h){(void)c;(void)a;(void)b;(void)x;(void)y;(void)w;(void)h;}
 #ifdef HOST_STAGE_RUST_TEST
+void test_rust_reset_project_writes(void){project_order_writes=project_frame_writes=project_mask_writes=0;}
+int test_rust_project_writes(void){return project_order_writes+project_frame_writes+project_mask_writes;}
 int test_rust_inject_gpu_fault(void){WGPUStringView msg={0};native_gpu_fault_uncaptured(NULL,WGPUErrorType_Validation,msg,&fake_fault,NULL);return native_gpu_fault_read(&fake_fault);}
 int test_rust_host_start(void){
     if(windows || surfaces)return 0;stages=commits=aborts=stage_fail=commit_fail=last_count=forgotten=checking_close=0;

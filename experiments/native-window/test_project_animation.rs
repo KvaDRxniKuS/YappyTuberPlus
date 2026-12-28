@@ -5,6 +5,7 @@ use native_window_rig_demo::{project_properties::BindingField,project_playback::
 use std::rc::Rc;
 unsafe extern "C" {
     fn test_rust_host_start()->i32;
+    fn test_rust_reset_project_writes();fn test_rust_project_writes()->i32;
     fn test_rust_host_add()->u32;
     fn test_rust_selected_id()->u32;
     fn test_rust_commit_fail(fail:i32);
@@ -495,6 +496,17 @@ fn inspector_drag_selects_text_and_replaces_selection(){
 }
 
 #[test]
+fn incomplete_frame_mask_is_rejected_before_fake_gpu_frame_writes(){
+    assert_eq!(unsafe{test_rust_host_start()},1);let _host=Host;assert_eq!(unsafe{test_rust_panel_spans()},1);let id=unsafe{test_rust_selected_id()};let mut window=WindowView::new(id,Rc::new(std::cell::RefCell::new(native_window_rig_demo::text::TextField::new(""))));window.view.fixture_mode=true;
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut object=raw["objects"][0].clone();object.as_object_mut().unwrap().remove("artMesh");object["mask"]=serde_json::json!({"kind":"points","points":[{"x":0,"y":0},{"x":20,"y":0},{"x":0,"y":20}],"feather":0});raw["objects"]=serde_json::json!([object]);raw["canvas"]=serde_json::json!({"width":100,"height":100});let inspection=native_window_rig_demo::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();let scene=Rc::new(native_window_rig_demo::static_project::from_inspection(&inspection).unwrap());let mut playback=ProjectPlayback::new(scene.clone(),inspection).unwrap();let frame=playback.prepare(0.,Default::default()).unwrap();assert_eq!(frame.masks.len(),1);
+    PROJECT_STATIC.with(|slot|*slot.borrow_mut()=Some((777,scene)));PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);PROJECT_ANIMATION.with(|slot|*slot.borrow_mut()=Some(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone:None,trackers:vec![],mouse:None,twitch:None,diagnostic_sample:None,costs:Default::default(),project_revision:777,project_path:std::path::PathBuf::new(),host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,copy_origin:None,selection_history:None,published_gpu:None}));
+    let saved=PROJECT_ANIMATION.with(|slot|std::mem::take(&mut slot.borrow_mut().as_mut().unwrap().frame.masks));unsafe{test_rust_reset_project_writes()};let error=window.view.draw().unwrap_err();assert!(error.contains("incomplete frame mask"),"{error}");assert_eq!(unsafe{test_rust_project_writes()},0);
+    PROJECT_ANIMATION.with(|slot|slot.borrow_mut().as_mut().unwrap().frame.masks=saved);assert!(window.view.draw().unwrap());assert_eq!(unsafe{test_rust_project_writes()},3);assert!(window.view.draw().unwrap());assert_eq!(unsafe{test_rust_project_writes()},6);
+    unsafe{host_forget_project_gpu()};PROJECT_ANIMATION.with(|slot|*slot.borrow_mut()=None);PROJECT_STATIC.with(|slot|*slot.borrow_mut()=None);PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);
+}
+
+#[test]
+fn ordinary_text_block_handles_clipboard_without_inspector_focus(){#[test]
 fn ordinary_text_block_handles_clipboard_without_inspector_focus(){
     assert_eq!(unsafe{test_rust_host_start()},1);let _host=Host;let id=unsafe{test_rust_selected_id()};
     let field=Rc::new(std::cell::RefCell::new(native_window_rig_demo::text::TextField::new("Привет")));
