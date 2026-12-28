@@ -506,7 +506,6 @@ fn incomplete_frame_mask_is_rejected_before_fake_gpu_frame_writes(){
 }
 
 #[test]
-fn ordinary_text_block_handles_clipboard_without_inspector_focus(){#[test]
 fn ordinary_text_block_handles_clipboard_without_inspector_focus(){
     assert_eq!(unsafe{test_rust_host_start()},1);let _host=Host;let id=unsafe{test_rust_selected_id()};
     let field=Rc::new(std::cell::RefCell::new(native_window_rig_demo::text::TextField::new("Привет")));
