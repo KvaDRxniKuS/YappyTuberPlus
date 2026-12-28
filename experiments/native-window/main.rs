@@ -355,7 +355,10 @@ fn inspector_view_frame(animation:&ProjectAnimation,viewport:Rect,window:Rect,gr
             heights[i/3]=heights[i/3].max((8.+wrapped.lines.len() as f32*18.).min(512.));
         }
     }
-    let layout=native_ui_core::inspector_interaction::InspectorLayout::with_row_heights(viewport,window,grid_scroll,12.,popup_input,heights).ok_or("invalid inspector layout")?;
+    let popup_width=(window.width-16.).min(320f32.max(text_width+32.));
+    let search_width=(popup_width-16.).max(1.);
+    let search_height=native_window_rig_demo::wrapped_text::WrappedText::new(search,search_width,inspector_coordinator::measure_text).map(|wrapped|(8.+wrapped.lines.len() as f32*18.).clamp(26.,128.)).unwrap_or(26.);
+    let layout=native_ui_core::inspector_interaction::InspectorLayout::with_text_heights(viewport,window,grid_scroll,12.,popup_input,heights,search_height).ok_or("invalid inspector layout")?;
     let names:Vec<&str>=choices.iter().map(|item|item.name.as_str()).collect();
     let mut paint=native_ui_core::inspector_paint::frame(window,&layout,values,active.map(|(field,_)|field),&names,selected_choice,category,search).map_err(|e|format!("inspector paint: {e:?}"))?;
     // Render inactive fields from their first visual line; the active field

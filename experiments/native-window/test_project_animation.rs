@@ -511,6 +511,14 @@ fn inspector_wraps_live_numeric_input_and_selects_across_visual_lines(){
     let input=cell.input;let x=input.x+4.;let y=input.y+5.;let next_x=x+inspector_coordinator::measure_text(&text[wrapped.lines[1].start..wrapped.lines[1].stops[1].0]);
     ui.event(&click(3,x,y,0),&mut animation,&owner,&mut slot,vp,win).unwrap();ui.event(&click(5,x,y,0),&mut animation,&owner,&mut slot,vp,win).unwrap();ui.event(&click(3,next_x,y+18.,1),&mut animation,&owner,&mut slot,vp,win).unwrap();ui.event(&click(5,next_x,y+18.,1),&mut animation,&owner,&mut slot,vp,win).unwrap();
     ui.event(&key(34,""),&mut animation,&owner,&mut slot,vp,win).unwrap();let mut clipboard=[0u8;128];let n=unsafe{host_clipboard_get(clipboard.as_mut_ptr() as *mut i8,128)};assert_eq!(&clipboard[..n as usize],&text.as_bytes()[..wrapped.lines[1].stops[1].0]);
+    // The popup search is also wrapped; focus, pointer mapping and IME
+    // preview use the same expanded search geometry as its paint plan.
+    let search=ui.frame(&animation,vp,win).unwrap().layout.popup.unwrap().search;
+    ui.event(&click(3,search.x+5.,search.y+5.,0),&mut animation,&owner,&mut slot,vp,win).unwrap();ui.event(&click(5,search.x+5.,search.y+5.,0),&mut animation,&owner,&mut slot,vp,win).unwrap();
+    let chunk="abcdefghijklmnopqrstuvwx";ui.event(&key(10,chunk),&mut animation,&owner,&mut slot,vp,win).unwrap();ui.event(&key(10,chunk),&mut animation,&owner,&mut slot,vp,win).unwrap();
+    let query=format!("{chunk}{chunk}");let (view,caret)=ui.render_frame(&animation,vp,win).unwrap();let search=view.layout.popup.as_ref().unwrap().search;assert!(search.height>26.);assert!(caret.is_some());let query_layout=native_window_rig_demo::wrapped_text::WrappedText::new(&query,search.width-8.,inspector_coordinator::measure_text).unwrap();assert!(query_layout.lines.len()>1);assert!(view.paint.popup_text.iter().any(|s|s.text.as_str()==&query[..query_layout.lines[0].end]));
+    ui.event(&key(11,"я"),&mut animation,&owner,&mut slot,vp,win).unwrap();assert!(ui.render_frame(&animation,vp,win).unwrap().1.is_some());ui.event(&key(10,""),&mut animation,&owner,&mut slot,vp,win).unwrap();
+    ui.event(&click(3,x,y,0),&mut animation,&owner,&mut slot,vp,win).unwrap();ui.event(&click(5,x,y,0),&mut animation,&owner,&mut slot,vp,win).unwrap();
     // Up/down remain picker navigation when open; closing it exposes visual
     // line navigation without changing Enter confirmation or authored text.
     let toggle_x=input.x+input.width-5.;ui.event(&click(3,toggle_x,y,0),&mut animation,&owner,&mut slot,vp,win).unwrap();ui.event(&click(5,toggle_x,y,0),&mut animation,&owner,&mut slot,vp,win).unwrap();assert!(ui.frame(&animation,vp,win).unwrap().layout.popup.is_none());

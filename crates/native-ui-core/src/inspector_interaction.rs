@@ -27,7 +27,12 @@ impl InspectorLayout {
     /// Expanded rows are opt-in. Popup anchoring and clipping use the same
     /// resulting grid as drawing and hit testing.
     pub fn with_row_heights(viewport:Rect,window:Rect,scroll:f32,label_height:f32,open:Option<(BaseField,usize,usize)>,input_heights:[f32;3])->Option<Self>{
-        if !window.valid() || window.width<=0. || window.height<=0. {return None;}
+        Self::with_text_heights(viewport,window,scroll,label_height,open,input_heights,26.)
+    }
+    /// Popup search can grow independently; it never overlaps category tabs.
+    /// Short windows cap the expansion rather than place controls offscreen.
+    pub fn with_text_heights(viewport:Rect,window:Rect,scroll:f32,label_height:f32,open:Option<(BaseField,usize,usize)>,input_heights:[f32;3],search_height:f32)->Option<Self>{
+        if !window.valid() || window.width<=0. || window.height<=0. || !search_height.is_finite() || !(26. ..=128.).contains(&search_height) {return None;}
         let viewport=viewport.intersect(window)?;
         let grid=Grid::with_row_heights(viewport,scroll,label_height,input_heights)?;
         let popup=if let Some((field,count,requested_scroll))=open {
@@ -36,8 +41,9 @@ impl InspectorLayout {
                 let local=Rect{x:cell.input.x-window.x,y:cell.input.y-window.y,..cell.input};
                 let p=inspector_popup::place(local,window.width,window.height)?;
                 let bounds=Rect{x:window.x+p.left,y:window.y+p.top,width:p.width,height:p.max_height}.intersect(window)?;
-                let search=Rect{x:bounds.x+4.,y:bounds.y+4.,width:(bounds.width-8.).max(0.),height:26.};
-                let tabs_y=search.y+30.;let tab_width=(bounds.width-8.).max(0.)/4.;
+                let height=search_height.min((bounds.height-64.).max(26.));
+                let search=Rect{x:bounds.x+4.,y:bounds.y+4.,width:(bounds.width-8.).max(0.),height};
+                let tabs_y=search.y+search.height+4.;let tab_width=(bounds.width-8.).max(0.)/4.;
                 let tabs=std::array::from_fn(|i|Rect{x:bounds.x+4.+i as f32*tab_width,y:tabs_y,width:tab_width,height:24.});
                 let list_y=tabs_y+28.;let list=Rect{x:bounds.x+4.,y:list_y,width:(bounds.width-8.).max(0.),height:(bounds.y+bounds.height-list_y-4.).max(0.)};
                 let capacity=(list.height/26.).ceil() as usize;
@@ -100,6 +106,12 @@ impl PointerCapture {
         let p=l.popup.as_ref().unwrap();assert!(p.bounds.y>=l.grid.cells[0].input.y+l.grid.cells[0].input.height);assert_eq!(l.hit(10.,100.),Target::PopupBackground);
         let l=InspectorLayout::with_row_heights(viewport,window,0.,12.,None,[62.,26.,26.]).unwrap();assert_eq!(l.hit(10.,70.),Target::Field(BaseField::X));assert_eq!(l.hit(10.,101.),Target::Field(BaseField::SizeX));
         assert!(InspectorLayout::with_row_heights(viewport,window,0.,12.,None,[26.,-1.,26.]).is_none());
+    }
+    #[test] fn expanded_popup_search_keeps_tabs_and_choices_below_it(){
+        let viewport=r(0.,0.,300.,250.);let window=r(0.,0.,800.,600.);
+        let layout=InspectorLayout::with_text_heights(viewport,window,0.,12.,Some((BaseField::X,20,0)),[26.;3],80.).unwrap();let popup=layout.popup.unwrap();
+        assert_eq!(popup.search.height,80.);assert_eq!(popup.tabs[0].y,popup.search.y+84.);assert_eq!(popup.list.y,popup.tabs[0].y+28.);assert!(popup.rows.iter().all(|r|r.bounds.y>=popup.list.y));
+        let small=InspectorLayout::with_text_heights(viewport,r(0.,0.,400.,120.),0.,12.,Some((BaseField::X,20,0)),[26.;3],128.).unwrap().popup.unwrap();assert!(small.search.height<=small.bounds.height-4.);assert!(InspectorLayout::with_text_heights(viewport,window,0.,12.,None,[26.;3],129.).is_none());
     }
     #[test] fn capture_cannot_activate_stale_or_moved_targets(){
         let l=InspectorLayout::new(r(0.,0.,300.,180.),r(0.,0.,800.,600.),0.,12.,None).unwrap();let mut p=PointerCapture::default();

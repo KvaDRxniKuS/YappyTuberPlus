@@ -54,12 +54,12 @@ impl InspectorCoordinator {
     pub(super) fn render_frame(&self,animation:&ProjectAnimation,viewport:Rect,window:Rect)->Result<(InspectorViewFrame,Option<Rect>),String>{
         let mut frame=self.frame(animation,viewport,window)?;let mut caret=None;
         if let Some((field,controller))=&self.pointer.session {if let Some(session)=&controller.session {
-            caret=inspector_text_edit::decorate_wrapped(&mut frame,window,*field,session.edit.text(),self.focus==Focus::Field,18.,measure_text).ok().flatten();
+            caret=inspector_text_edit::decorate_wrapped(&mut frame,window,inspector_text_edit::TextTarget::Field(*field),session.edit.text(),self.focus==Focus::Field,18.,measure_text).ok().flatten();
             if self.focus==Focus::Search {
-                caret=inspector_text_edit::decorate(&mut frame,window,inspector_text_edit::TextTarget::Search,&self.search,|s|{
-                    let text=std::ffi::CString::new(s).map_err(|_|"invalid inspector text".to_string())?;
-                    let width=unsafe{host_text_measure(text.as_ptr())};if width<0{Err("font measurement failed".into())}else{Ok(width as f32)}
-                }).ok().flatten();
+                caret=inspector_text_edit::decorate_wrapped(&mut frame,window,inspector_text_edit::TextTarget::Search,&self.search,true,18.,measure_text).ok().flatten();
+            }else if frame.layout.popup.is_some(){
+                let mut search=TextField::new(&self.search.display());search.focus();
+                let _=inspector_text_edit::decorate_wrapped(&mut frame,window,inspector_text_edit::TextTarget::Search,&search,false,18.,measure_text);
             }
         }}
         Ok((frame,caret))
@@ -103,7 +103,7 @@ impl InspectorCoordinator {
                 let target=self.drag.as_ref().unwrap().target;let frame=self.frame(animation,viewport,window)?;
                 match target {
                     Target::Field(field)=>if let Some(cell)=frame.layout.grid.cells.iter().find(|c|c.field==field){if let (Some(visible),Some((active,controller)))=(cell.visible_input,self.pointer.session.as_mut()){if *active==field {if let Some(session)=controller.session.as_mut(){inspector_text_edit::pointer_caret_wrapped(session.edit.text_mut(),cell.input,visible,24.,18.,e.x as f32,e.y as f32,true,false,measure_text);}}}},
-                    Target::Search=>if let Some(p)=&frame.layout.popup {if let Some(visible)=p.search.intersect(p.bounds){inspector_text_edit::pointer_caret(&mut self.search,p.search,visible,0.,e.x as f32,true,false,measure_text);}},
+                    Target::Search=>if let Some(p)=&frame.layout.popup {if let Some(visible)=p.search.intersect(p.bounds){inspector_text_edit::pointer_caret_wrapped(&mut self.search,p.search,visible,0.,18.,e.x as f32,e.y as f32,true,false,measure_text);}},
                     _=>{}
                 }
                 if e.kind==5{self.drag=None;}self.invalidate()?;return Ok(Outcome::Consumed);
@@ -227,7 +227,7 @@ impl InspectorCoordinator {
                 Target::Search=>{
                     if self.search.composition().is_some(){return Err("inspector composition pending".into());}
                     self.search.focus();self.focus=Focus::Search;
-                    if let (Some(p),Some((extend,all)))=(&frame.layout.popup,click){if let Some(visible)=p.search.intersect(p.bounds){inspector_text_edit::pointer_caret(&mut self.search,p.search,visible,0.,e.x as f32,extend,all,measure_text);}}
+                    if let (Some(p),Some((extend,all)))=(&frame.layout.popup,click){if let Some(visible)=p.search.intersect(p.bounds){inspector_text_edit::pointer_caret_wrapped(&mut self.search,p.search,visible,0.,18.,e.x as f32,e.y as f32,extend,all,measure_text);}}
                     self.invalidate()?;Ok(Outcome::Consumed)
                 },
                 Target::Category(index)=>{

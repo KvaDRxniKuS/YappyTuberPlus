@@ -85,21 +85,31 @@ pub(super) fn wrapped_plan(display:&str,caret:usize,selection:(usize,usize),inpu
 /// check succeeds. Painting, pointer mapping and IME placement use this same
 /// geometry for the active inspector field.
 #[allow(dead_code)]
-pub(super) fn decorate_wrapped(frame:&mut InspectorViewFrame,window:Rect,field:BaseField,text:&TextField,show_caret:bool,line_height:f32,measure:impl FnMut(&str)->f32)->Result<Option<Rect>,String>{
+pub(super) fn decorate_wrapped(frame:&mut InspectorViewFrame,window:Rect,target:TextTarget,text:&TextField,show_caret:bool,line_height:f32,measure:impl FnMut(&str)->f32)->Result<Option<Rect>,String>{
     if !text.focused(){return Ok(None);}
-    let cell=frame.layout.grid.cells.iter().find(|cell|cell.field==field).ok_or("missing inspector field")?;
-    let Some(visible)=cell.visible_input else{return Ok(None)};let input=cell.input;
+    let (input,visible,reserved,spans,vertices)=match target {
+        TextTarget::Field(field)=>{
+            let cell=frame.layout.grid.cells.iter().find(|cell|cell.field==field).ok_or("missing inspector field")?;
+            let Some(visible)=cell.visible_input else{return Ok(None)};
+            (cell.input,visible,24.,&mut frame.paint.base_text,&mut frame.paint.base)
+        },
+        TextTarget::Search=>{
+            let popup=frame.layout.popup.as_ref().ok_or("missing inspector popup")?;
+            let Some(visible)=popup.search.intersect(popup.bounds) else{return Ok(None)};
+            (popup.search,visible,0.,&mut frame.paint.popup_text,&mut frame.paint.overlay)
+        }
+    };
     let (display,caret,selection)=text.display_parts();
-    let Some(plan)=wrapped_plan(&display,caret,selection,input,visible,24.,line_height,measure)? else{return Ok(None)};
-    let original=[input.x+4.,input.y+4.];let index=frame.paint.base_text.iter().position(|span|span.origin==original&&span.text==display).ok_or("inspector text span missing")?;
+    let Some(plan)=wrapped_plan(&display,caret,selection,input,visible,reserved,line_height,measure)? else{return Ok(None)};
+    let original=[input.x+4.,input.y+4.];let index=spans.iter().position(|span|span.origin==original&&span.text==display).ok_or("inspector text span missing")?;
     let mut nodes=Vec::new();let mut commands=Vec::new();
     let selection=if show_caret{plan.selection.as_slice()}else{&[]};let caret=if show_caret{plan.caret}else{None};
     for (bounds,color) in selection.iter().copied().map(|r|(r,[0.27,0.39,0.59,1.])).chain(caret.into_iter().map(|r|(r,[0.96,0.96,0.96,1.]))) {
         let index=nodes.len();nodes.push(node(index as u64+1,None,bounds,PointerBehavior::PassThrough));commands.push(Rectangle{node:index,color});
     }
     let layer=Layout::new(window,nodes).map_err(|e|format!("invalid wrapped text geometry: {e:?}"))?;
-    let vertices=paint::rectangles(&layer,&commands).map_err(|e|format!("invalid wrapped text paint: {e:?}"))?;
-    frame.paint.base_text.splice(index..=index,plan.spans);frame.paint.base.extend(vertices);Ok(caret)
+    let added=paint::rectangles(&layer,&commands).map_err(|e|format!("invalid wrapped text paint: {e:?}"))?;
+    spans.splice(index..=index,plan.spans);vertices.extend(added);Ok(caret)
 }
 /// Hit-test the same wrapped geometry, including vertical caret scrolling.
 /// Drag coordinates may leave the input; nearest first/last line is selected.
@@ -128,7 +138,7 @@ pub(super) fn pointer_caret_wrapped(text:&mut TextField,input:Rect,visible:Rect,
         let win=rect(0.,0.,800.,600.);let layout=native_ui_core::inspector_interaction::InspectorLayout::with_row_heights(rect(0.,0.,300.,180.),win,0.,12.,None,[62.,26.,26.]).unwrap();
         let mut frame=InspectorViewFrame{paint:native_ui_core::inspector_paint::frame(win,&layout,["abcdefghijkl","0","0","0","0","0","0","0","0"],Some(BaseField::X),&[],None,0,"").unwrap(),layout,omitted_modules:vec![]};
         let mut value=TextField::new("abcdefghijkl");value.focus();value.home(false);value.end(true);let input=frame.layout.grid.cells[0].input;let visible=frame.layout.grid.cells[0].visible_input.unwrap();
-        let measure=|s:&str|s.chars().count() as f32*10.;let old=frame.paint.base.len();let caret=decorate_wrapped(&mut frame,win,BaseField::X,&value,true,18.,measure).unwrap().unwrap();
+        let measure=|s:&str|s.chars().count() as f32*10.;let old=frame.paint.base.len();let caret=decorate_wrapped(&mut frame,win,TextTarget::Field(BaseField::X),&value,true,18.,measure).unwrap().unwrap();
         assert!(frame.paint.base.len()>old);assert!(frame.paint.base_text.iter().any(|s|s.text=="abcdef"));assert!(frame.paint.base_text.iter().any(|s|s.text=="ghijkl"));assert_eq!(caret.y,input.y+22.);
         assert!(pointer_caret_wrapped(&mut value,input,visible,24.,18.,input.x+14.,input.y+24.,false,false,measure));assert_eq!(value.caret(),7);
         assert!(pointer_caret_wrapped(&mut value,input,visible,24.,18.,input.x+24.,input.y+5.,true,false,measure));assert_eq!(value.selected_text(),Some("cdefg"));
