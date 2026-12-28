@@ -7,6 +7,7 @@ use rig_core::Frame;
 use serde_json::Value;
 use std::rc::Rc;
 const MAX_UPDATES:usize=128*1024*1024;
+const MAX_BATCH_WORK:usize=120_000_000;
 
 pub enum WindowMaskGeometry {Shape(Value),Points(Value),File(Value,Rc<Image>)}
 pub struct WindowMaskSource {pub index:u32,pub object_id:String,pub geometry:WindowMaskGeometry,pub feather:f64}
@@ -30,23 +31,28 @@ impl WindowMasks {
     if regions.len()!=self.entries.len(){return Err("window masks: region count mismatch".into());}
     // Bound the whole retained cache, not just this batch of changed images.
     let mut total=0usize;for (entry,(index,region)) in self.entries.iter().zip(regions){if entry.source.index!=*index{return Err("window masks: region order mismatch".into());}total=total.checked_add(region.pixel_bytes()).filter(|n|*n<=MAX_UPDATES).ok_or("window masks: cache budget exceeded")?;}
-    let mut bytes=0usize;let mut updates=Vec::new();
+    // Preflight every changed entry, including all temporary padded images,
+    // before doing any expensive work. A bounded per-image blur alone does
+    // not bound a batch containing thousands of masks.
+    let mut plans=Vec::new();plans.try_reserve_exact(self.entries.len()).map_err(|_|"window masks: allocation failed")?;let mut work=0usize;
     for (entry,(index,region)) in self.entries.iter().zip(regions){
-        if entry.source.index!=*index{return Err("window masks: region order mismatch".into());}
         let values=frame.objects.get(&entry.source.object_id).ok_or("window masks: missing frame object")?;
         let object=match &entry.source.geometry {WindowMaskGeometry::Shape(v)|WindowMaskGeometry::Points(v)|WindowMaskGeometry::File(v,_)=>v};
         let matrix=Transform::from_frame(object,values)?.matrix();let key=Key{matrix,region:*region};if entry.key==Some(key){continue;}
+        let pad=(3.*entry.source.feather).ceil() as u32;let padded=region.padded(pad)?;let [width,height]=padded.dimensions();
+        work=work.checked_add(mask_blur::estimated_work(width,height,entry.source.feather)?).filter(|n|*n<=MAX_BATCH_WORK).ok_or("window masks: batch work budget exceeded")?;
+        plans.push((entry,*index,*region,key,padded,pad,values));
+    }
+    let mut updates=Vec::new();updates.try_reserve_exact(plans.len()).map_err(|_|"window masks: allocation failed")?;
+    for (entry,index,region,key,padded,pad,values) in plans {
         // A viewport-clipped crop alone loses mask geometry just outside the
         // viewport. Rasterize an additional full kernel radius, blur, then
         // crop so every visible sample receives its off-screen contribution.
-        let pad=(3.*entry.source.feather).ceil() as u32;
-        let padded=region.padded(pad)?;
         let raw=match &entry.source.geometry {WindowMaskGeometry::Shape(v)=>static_masks::rasterize_shape_region(v,padded,values)?,WindowMaskGeometry::Points(v)=>static_masks::rasterize_points_region(v,padded,values)?,WindowMaskGeometry::File(v,image)=>static_masks::rasterize_file_region(v,image,padded,values)?};
         let blurred=mask_blur::gaussian_alpha(&raw,entry.source.feather)?;
         let [width,height]=region.dimensions();
         let image=Rc::new(if pad==0 {blurred}else{mask_blur::crop(&blurred,pad,pad,width,height)?});
-        bytes=bytes.checked_add(image.rgba.len()).filter(|n|*n<=MAX_UPDATES).ok_or("window masks: update budget exceeded")?;
-        updates.push(WindowMaskUpdate{index:*index,region:*region,image,before:entry.key,after:key});
+        updates.push(WindowMaskUpdate{index,region,image,before:entry.key,after:key});
     }
     Ok(WindowMaskBatch{revision:self.revision,token:self.token.clone(),updates})
  }
@@ -70,6 +76,13 @@ impl WindowMasks {
     let samples=|image:&Image,zoom:u32|[-8i32,-4,-1,0,3,7].map(|dx|{let x=(30*zoom) as i32+dx;image.rgba[(((20*zoom)*image.width+x as u32)*4+3) as usize]});let left=samples(&p1.updates()[0].image,1);let right=samples(&p2.updates()[0].image,2);assert_eq!(left,right);for(a,b)in left.into_iter().zip([254i16,220,143,112,35,1]){assert!((a as i16-b).abs()<=7);}
     assert!(a.commit(b.prepare(&frame(0.),&[(3,r2)]).unwrap()).is_err());a.commit(p1).unwrap();b.commit(p2).unwrap();assert!(a.prepare(&frame(0.),&[(3,r1)]).unwrap().updates().is_empty());assert!(b.prepare(&frame(2.),&[(3,r2)]).unwrap().updates().len()==1);
  }
+ #[test] fn staged_window_coordinates_and_masks_feed_existing_hit_tester(){
+    use crate::{animated_masks::window_mask_coordinates_many,fixture_preview::Point,preview_hit,static_project::Draw};
+    let p=|x,y|Point{x,y,color:[0.,0.,3.,1.],uv:[0.5,0.5]};let points=vec![p(0.,0.),p(50.,0.),p(0.,40.),p(50.,0.),p(50.,40.),p(0.,40.)];let draws=[Draw{first:0,count:6,image:0,mask:3}];let opaque=Rc::new(Image{width:1,height:1,rgba:vec![255;4]});let images=vec![opaque.clone(),opaque.clone(),opaque.clone(),opaque];
+    let r1=MaskRegion::new([0.,0.],[1.,1.],[80,48]).unwrap();let r2=MaskRegion::new([0.,0.],[2.,2.],[160,96]).unwrap();let mut a=WindowMasks::new(vec![source()]).unwrap();let mut b=WindowMasks::new(vec![source()]).unwrap();let ba=a.prepare(&frame(0.),&[(3,r1)]).unwrap();let bb=b.prepare(&frame(0.),&[(3,r2)]).unwrap();a.commit(ba).unwrap();b.commit(bb).unwrap();let pa=window_mask_coordinates_many(&points,&draws,&[(0,r1)]).unwrap();let pb=window_mask_coordinates_many(&points,&draws,&[(0,r2)]).unwrap();
+    let hit=|vertices:&[Point],cache:&WindowMasks,x|preview_hit::hit(&draws,&images,&[0],vertices,x,20.,|index|cache.image(index).map(|pair|pair.0)).unwrap();
+    assert_eq!(hit(&pa,&a,20.),Some(0));assert_eq!(hit(&pb,&b,20.),Some(0));assert_eq!(hit(&pa,&a,35.),Some(0));assert_eq!(hit(&pb,&b,35.),None);assert_eq!(hit(&pa,&a,45.),None);assert_eq!(&points[0].color[..2],&[0.,0.]);
+ }
  #[test] fn shape_and_file_sources_prepare_matching_screen_masks(){
     let mut shape=object();shape["shape"]=serde_json::json!({"items":[{"kind":"rect","x":0,"y":0,"width":20,"height":32}]});let mut rgba=vec![0;40*32*4];for y in 0..32{for x in 0..20{rgba[(y*40+x)*4..(y*40+x)*4+4].fill(255);}}let file=Rc::new(Image{width:40,height:32,rgba});let sources=vec![WindowMaskSource{index:1,object_id:"mask".into(),geometry:WindowMaskGeometry::Shape(shape),feather:3.},WindowMaskSource{index:2,object_id:"mask".into(),geometry:WindowMaskGeometry::File(object(),file),feather:3.}];let state=WindowMasks::new(sources).unwrap();let region=MaskRegion::new([0.,0.],[1.,1.],[80,48]).unwrap();let batch=state.prepare(&frame(0.),&[(1,region),(2,region)]).unwrap();let a=&batch.updates()[0].image;let b=&batch.updates()[1].image;for x in [22,26,29,30,33,37]{let i=(20*80+x)*4+3;assert!((a.rgba[i] as i16-b.rgba[i] as i16).abs()<=4);}
  }
@@ -82,6 +95,9 @@ impl WindowMasks {
     let a=state.prepare(&frame(0.),&[(3,full)]).unwrap();let b=state.prepare(&frame(0.),&[(3,clipped)]).unwrap();let full=&a.updates()[0].image;let cropped=&b.updates()[0].image;
     for y in 0..48usize{for x in 0..20usize{let actual=cropped.rgba[(y*20+x)*4+3];let expected=full.rgba[(y*80+x+30)*4+3];assert_eq!(actual,expected,"at {x},{y}");}}
     assert!(cropped.rgba[(20*20)*4+3]>100);
+ }
+ #[test] fn aggregate_blur_work_is_checked_before_allocating_masks(){
+    let mut a=source();let mut b=source();a.index=1;b.index=2;a.feather=8.;b.feather=8.;let state=WindowMasks::new(vec![a,b]).unwrap();let region=MaskRegion::new([0.,0.],[1.,1.],[1000,1000]).unwrap();let err=match state.prepare(&frame(0.),&[(1,region),(2,region)]){Ok(_)=>panic!("oversized batch accepted"),Err(e)=>e};assert!(err.contains("batch work budget"),"{err}");assert!(state.image(1).is_none());assert!(state.image(2).is_none());
  }
  #[test] fn retained_cache_budget_is_checked_before_rasterization(){
     let mut a=source();let mut b=source();let mut c=source();a.index=1;b.index=2;c.index=3;let state=WindowMasks::new(vec![a,b,c]).unwrap();let huge=MaskRegion::new([0.,0.],[1.,1.],[4096,4096]).unwrap();assert!(state.prepare(&frame(0.),&[(1,huge),(2,huge),(3,huge)]).is_err());assert!(state.image(1).is_none());let mut bad=source();bad.feather=33.;assert!(WindowMasks::new(vec![bad]).is_err());

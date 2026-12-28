@@ -9,6 +9,15 @@ const MAX_BYTES:usize=64*1024*1024;
 const MAX_TAPS:usize=193; // sigma <= 32, support of 3 sigma on each side
 const MAX_WORK:usize=120_000_000;
 
+/// Conservative kernel work for one mask; callers may sum this across a
+/// batch to bound aggregate CPU time before starting any rasterization.
+pub fn estimated_work(width:u32,height:u32,sigma:f64)->Result<usize,String>{
+    if width==0||height==0||!sigma.is_finite()||!(0.0..=32.0).contains(&sigma){return Err("blur: invalid dimensions or radius".into());}
+    let pixels=(width as usize).checked_mul(height as usize).filter(|n|n.checked_mul(4).is_some_and(|b|b<=MAX_BYTES)).ok_or("blur: image budget exceeded")?;
+    let taps=if sigma==0. {1}else{(3.*sigma).ceil() as usize*2+1};
+    pixels.checked_mul(taps).and_then(|n|n.checked_mul(if sigma==0. {1}else{2})).filter(|n|*n<=MAX_WORK).ok_or("blur: work budget exceeded".into())
+}
+
 /// Return a white premultiplied alpha mask. Pixels beyond the input extent are
 /// transparent. Callers must provide adequate padding, not a prematurely
 /// clipped scene-space mask. Does not mutate the input on any error.
@@ -55,6 +64,9 @@ pub fn crop(source:&Image,left:u32,top:u32,width:u32,height:u32)->Result<Image,S
  }
  #[test] fn rejects_invalid_inputs_before_allocating(){
     let image=rectangle();for radius in [-1.,f64::NAN,f64::INFINITY,33.]{assert!(gaussian_alpha(&image,radius).is_err());}assert!(gaussian_alpha(&Image{width:0,height:1,rgba:vec![]},1.).is_err());assert!(gaussian_alpha(&Image{width:2,height:2,rgba:vec![0;3]},1.).is_err());
+ }
+ #[test] fn work_estimate_rejects_over_budget_before_blur(){
+    assert_eq!(estimated_work(10,10,0.).unwrap(),100);assert_eq!(estimated_work(10,10,1.).unwrap(),1400);assert!(estimated_work(8192,8192,1.).is_err());assert!(estimated_work(1,1,33.).is_err());assert!(estimated_work(0,1,0.).is_err());
  }
  #[test] fn crop_copies_exact_rows_and_rejects_invalid_bounds(){
     let image=rectangle();let cropped=crop(&image,8,3,25,35).unwrap();assert_eq!((cropped.width,cropped.height),(25,35));for y in 0..35usize{for x in 0..25usize{assert_eq!(&cropped.rgba[(y*25+x)*4..(y*25+x)*4+4],&image.rgba[((y+3)*80+x+8)*4..((y+3)*80+x+8)*4+4]);}}assert!(crop(&image,79,0,2,1).is_err());assert!(crop(&image,0,47,1,2).is_err());assert!(crop(&image,u32::MAX,0,2,1).is_err());assert!(crop(&image,0,0,0,1).is_err());
