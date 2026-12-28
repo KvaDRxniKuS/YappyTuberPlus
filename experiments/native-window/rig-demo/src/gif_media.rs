@@ -35,7 +35,7 @@ impl GifMedia {
   let mut limits=image::Limits::default();limits.max_image_width=Some(8192);limits.max_image_height=Some(8192);limits.max_alloc=Some(MAX_RGBA as u64);decoder.set_limits(limits).map_err(|_|"GIF: image budget exceeded")?;
   let mut frames=Vec::new();let mut ends=Vec::new();let mut total=0.;
   for frame in decoder.into_frames(){let frame=frame.map_err(|_|"GIF: invalid frame")?;let(n,d)=frame.delay().numer_denom_ms();if d==0{return Err("GIF: invalid delay".into());}let delay=n as f64/d as f64;
-   // Blink uses 100 ms for GIF delays below 11 ms; longer delays are kept.
+   // Tentative browser-compatible delay floor; requires real WebView timing verification.
    total+=if delay<11. {100.}else{delay};if !total.is_finite(){return Err("GIF: invalid duration".into());}
    let rgba=frame.into_buffer();if rgba.dimensions()!=(w,h) || rgba.as_raw().len()!=len{return Err("GIF: invalid frame dimensions".into());}
    frames.push(Rc::new(Image{width:w,height:h,rgba:rgba.into_raw()}));ends.push(total);
@@ -51,8 +51,37 @@ impl GifMedia {
   let t=elapsed_ms%duration;Ok(self.ends_ms.partition_point(|end|*end<=t).min(self.frames.len()-1))
  }
 }
+/// CPU-side staging for texture updates; no GPU calls are made here. The
+/// caller must publish the entire batch before committing it and separately
+/// guard device loss, window membership and project replacement.
+pub struct GifFrameState {entries:Vec<GifEntry>,origin_ms:f64,last_ms:f64,revision:u64,token:Rc<()>}
+struct GifEntry {index:u32,gif:Rc<GifMedia>,current:Option<usize>}
+pub struct GifFrameBatch {revision:u64,now_ms:f64,updates:Vec<GifFrameUpdate>,token:Rc<()>}
+pub struct GifFrameUpdate {pub index:u32,pub image:Rc<Image>,before:Option<usize>,after:usize}
+impl GifFrameBatch {pub fn updates(&self)->&[GifFrameUpdate]{&self.updates}}
+impl GifFrameState {
+ pub fn new(mut sources:Vec<(u32,Rc<GifMedia>)>,origin_ms:f64)->Result<Self,String>{
+  if !origin_ms.is_finite()||origin_ms<0.||sources.len()>MAX_FRAMES{return Err("GIF: invalid frame sources".into());}sources.sort_by_key(|v|v.0);if sources.windows(2).any(|w|w[0].0==w[1].0){return Err("GIF: duplicate texture index".into());}
+  Ok(Self{entries:sources.into_iter().map(|(index,gif)|GifEntry{index,gif,current:None}).collect(),origin_ms,last_ms:origin_ms,revision:0,token:Rc::new(())})
+ }
+ pub fn prepare(&self,now_ms:f64)->Result<GifFrameBatch,String>{
+  if !now_ms.is_finite()||now_ms<self.last_ms{return Err("GIF: invalid or backward time".into());}let mut updates=Vec::new();let mut bytes=0usize;
+  for entry in &self.entries {let after=entry.gif.frame_at(now_ms-self.origin_ms)?;if entry.current==Some(after){continue;}let image=entry.gif.frames.get(after).ok_or("GIF: missing frame")?.clone();bytes=bytes.checked_add(image.rgba.len()).filter(|n|*n<=MAX_RGBA).ok_or("GIF: update budget exceeded")?;updates.push(GifFrameUpdate{index:entry.index,image,before:entry.current,after});}
+  Ok(GifFrameBatch{revision:self.revision,now_ms,updates,token:self.token.clone()})
+ }
+ pub fn commit(&mut self,batch:GifFrameBatch)->Result<(),String>{
+  if !Rc::ptr_eq(&batch.token,&self.token)||batch.revision!=self.revision||!batch.now_ms.is_finite()||batch.now_ms<self.last_ms{return Err("GIF: stale frame batch".into());}
+  let next=self.revision.checked_add(1).ok_or("GIF: revision exhausted")?;
+  for update in &batch.updates {let entry=self.entries.binary_search_by_key(&update.index,|e|e.index).ok().and_then(|i|self.entries.get(i)).ok_or("GIF: unknown frame source")?;if entry.current!=update.before||entry.gif.frame_at(batch.now_ms-self.origin_ms)?!=update.after||!Rc::ptr_eq(entry.gif.frames.get(update.after).ok_or("GIF: missing frame")?,&update.image){return Err("GIF: stale frame update".into());}}
+  for update in batch.updates {let i=self.entries.binary_search_by_key(&update.index,|e|e.index).map_err(|_|"GIF: unknown frame source")?;self.entries[i].current=Some(update.after);}
+  self.last_ms=batch.now_ms;self.revision=next;Ok(())
+ }
+}
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn frame_batches_are_sorted_transactional_and_reject_stale_work(){
+  let gif=Rc::new(GifMedia::decode(include_bytes!("../tests/fixtures/media-loop.gif")).unwrap());assert!(GifFrameState::new(vec![(3,gif.clone()),(3,gif.clone())],0.).is_err());let mut state=GifFrameState::new(vec![(9,gif.clone()),(2,gif)],10.).unwrap();let stale=state.prepare(10.).unwrap();let other=GifFrameState::new(vec![],10.).unwrap();assert!(state.commit(other.prepare(10.).unwrap()).is_err());let first=state.prepare(10.).unwrap();assert_eq!(first.updates().iter().map(|v|v.index).collect::<Vec<_>>(),vec![2,9]);state.commit(first).unwrap();assert!(state.commit(stale).is_err());let unchanged=state.prepare(100.).unwrap();assert!(unchanged.updates().is_empty());state.commit(unchanged).unwrap();assert!(state.prepare(99.).is_err());let next=state.prepare(160.).unwrap();assert_eq!(next.updates().len(),2);assert_eq!(&next.updates()[0].image.rgba[..4],&[0,0,255,255]);state.commit(next).unwrap();assert!(state.prepare(170.).unwrap().updates().is_empty());
+ }
  #[test] fn decoded_frames_and_infinite_timeline(){let gif=GifMedia::decode(include_bytes!("../tests/fixtures/media-loop.gif")).unwrap();assert_eq!(gif.frames.len(),2);assert_eq!(&gif.frames[0].rgba[..4],&[255,0,0,255]);assert_eq!(&gif.frames[1].rgba[..4],&[0,0,255,255]);for(t,expected)in [(0.,0),(149.,0),(150.,1),(399.,1),(400.,0),(550.,1)]{assert_eq!(gif.frame_at(t).unwrap(),expected);}}
  #[test] fn finite_loops_hold_the_last_frame(){let once=GifMedia::decode(include_bytes!("../tests/fixtures/media-once.gif")).unwrap();assert_eq!(once.frame_at(400.).unwrap(),1);let twice=GifMedia::decode(include_bytes!("../tests/fixtures/media-twice.gif")).unwrap();assert_eq!(twice.frame_at(400.).unwrap(),0);assert_eq!(twice.frame_at(800.).unwrap(),1);}
  #[test] fn short_delays_and_bad_data_fail_safely(){let gif=GifMedia::decode(include_bytes!("../tests/fixtures/media-short.gif")).unwrap();assert_eq!(gif.frame_at(99.).unwrap(),0);assert_eq!(gif.frame_at(100.).unwrap(),1);assert_eq!(gif.frame_at(200.).unwrap(),0);assert!(gif.frame_at(f64::NAN).is_err());assert!(gif.frame_at(-1.).is_err());let input=include_bytes!("../tests/fixtures/media-loop.gif");for n in [0,6,12,input.len()-1]{assert!(GifMedia::decode(&input[..n]).is_err());}let mut corrupt=input.to_vec();corrupt[0]=0;assert!(GifMedia::decode(&corrupt).is_err());}
