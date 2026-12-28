@@ -1,6 +1,7 @@
 //! A deliberately tiny synthetic rig, not an existing project loader.
 pub mod text;
 pub mod wrapped_text;
+pub mod ordinary_field;
 pub mod frame_stats;
 pub mod diagnostic_log;
 pub mod project_inspect;
