@@ -77,11 +77,12 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
     let mut items=Vec::new();let mut shape_images:Vec<Option<Rc<Image>>>=vec![None;objects.len()];let mut shape_rects:Vec<Option<[f64;4]>>=vec![None;objects.len()];let mut shape_bytes=0usize;
     for (i,o) in objects.iter().enumerate(){
         let kind=o["kind"].as_str().ok_or("invalid object kind")?;
+        // Disabled objects and their descendants never draw. Check this before
+        // rejecting a kind whose rendering we do not support yet.
+        if !paths[i].1 {continue;}
         if kind=="group" || (kind=="shape" && o.get("shape").and_then(|s|s.get("draw")).and_then(|v|v.as_bool())==Some(false)){continue;}
         if kind!="sprite" && kind!="shape"{return Err(format!("object {i}: object kind {kind} not supported"));}
-        // Keep base-hidden sprites in the scene: live scripts may reveal them.
-        // Disabled objects/ancestors are excluded as in WebView applyEnabled.
-        if !paths[i].1 {continue;}
+        // Keep base-hidden drawables: live scripts may reveal them.
         let _=num(&o["base"],"visible")?;
         if o.get("artMesh").is_none_or(|m|m.is_null()) && o.get("artPose").and_then(|v|v.as_object()).is_some_and(|p|!p.is_empty()) {return Err(format!("object {i}: pose without mesh"));}
         for key in ["material","normal","colors","effects"] {
@@ -255,5 +256,6 @@ pub fn from_bytes_at(bytes:&[u8],path:Option<&std::path::Path>)->Result<StaticPr
     assert!((projected[6].x+0.9).abs()<1e-5 && (projected[6].y-0.8).abs()<1e-5);
     let mut bad:serde_json::Value=serde_json::from_slice(&input).unwrap();bad["objects"][0]["kind"]="light".into();
     assert!(from_bytes(&serde_json::to_vec(&bad).unwrap()).err().unwrap().contains("object kind light not supported"));
+    let mut disabled:serde_json::Value=serde_json::from_slice(&input).unwrap();disabled["objects"][3]["kind"]="light".into();assert_eq!(from_bytes(&serde_json::to_vec(&disabled).unwrap()).unwrap().draws.len(),2);disabled["objects"][2]["enabled"]=true.into();assert!(from_bytes(&serde_json::to_vec(&disabled).unwrap()).err().unwrap().contains("object kind light not supported"));
  }
 }
