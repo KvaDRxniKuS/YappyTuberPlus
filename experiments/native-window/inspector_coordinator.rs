@@ -129,6 +129,23 @@ impl InspectorCoordinator {
             }
             self.invalidate()?;return Ok(Outcome::Consumed);
         }
+        // Preserve the picker's existing Up/Down navigation while it is open.
+        // With the picker closed, a multi-line field uses the keys to move its
+        // caret between visual rows; no authored text or confirmation changes.
+        if self.focus==Focus::Field && !self.popup && matches!(e.kind,30|31) && self.active(){
+            let frame=self.frame(animation,viewport,window)?;
+            if let Some((field,controller))=self.pointer.session.as_mut(){if let Some(session)=controller.session.as_mut(){
+                session.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch)?;
+                if let Some(cell)=frame.layout.grid.cells.iter().find(|cell|cell.field==*field){
+                    let width=(cell.input.width-32.).max(1.);
+                    let layout=native_window_rig_demo::wrapped_text::WrappedText::new(session.edit.text().text(),width,measure_text);
+                    if layout.as_ref().is_ok_and(|layout|layout.lines.len()>1){
+                        session.edit.text_mut().move_wrapped_vertical(e.kind==31,e.shift!=0,width,measure_text);
+                        self.invalidate()?;return Ok(Outcome::Consumed);
+                    }
+                }
+            }}
+        }
         if matches!(e.kind,10..=15|25..=33) {
             let Some((_,controller))=self.pointer.session.as_mut() else{return Ok(Outcome::Ignored);};
             let result=if self.focus==Focus::Field{controller.key(e,animation,owner,slot)}else{controller.search_key(e,&mut self.search,animation,owner,slot)};

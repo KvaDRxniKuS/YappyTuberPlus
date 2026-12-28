@@ -511,6 +511,10 @@ fn inspector_wraps_live_numeric_input_and_selects_across_visual_lines(){
     let input=cell.input;let x=input.x+4.;let y=input.y+5.;let next_x=x+inspector_coordinator::measure_text(&text[wrapped.lines[1].start..wrapped.lines[1].stops[1].0]);
     ui.event(&click(3,x,y,0),&mut animation,&owner,&mut slot,vp,win).unwrap();ui.event(&click(5,x,y,0),&mut animation,&owner,&mut slot,vp,win).unwrap();ui.event(&click(3,next_x,y+18.,1),&mut animation,&owner,&mut slot,vp,win).unwrap();ui.event(&click(5,next_x,y+18.,1),&mut animation,&owner,&mut slot,vp,win).unwrap();
     ui.event(&key(34,""),&mut animation,&owner,&mut slot,vp,win).unwrap();let mut clipboard=[0u8;128];let n=unsafe{host_clipboard_get(clipboard.as_mut_ptr() as *mut i8,128)};assert_eq!(&clipboard[..n as usize],&text.as_bytes()[..wrapped.lines[1].stops[1].0]);
+    // Up/down remain picker navigation when open; closing it exposes visual
+    // line navigation without changing Enter confirmation or authored text.
+    let toggle_x=input.x+input.width-5.;ui.event(&click(3,toggle_x,y,0),&mut animation,&owner,&mut slot,vp,win).unwrap();ui.event(&click(5,toggle_x,y,0),&mut animation,&owner,&mut slot,vp,win).unwrap();assert!(ui.frame(&animation,vp,win).unwrap().layout.popup.is_none());
+    ui.event(&key(27,""),&mut animation,&owner,&mut slot,vp,win).unwrap();let mut down=key(31,"");down.shift=1;ui.event(&down,&mut animation,&owner,&mut slot,vp,win).unwrap();ui.event(&key(34,""),&mut animation,&owner,&mut slot,vp,win).unwrap();let n=unsafe{host_clipboard_get(clipboard.as_mut_ptr() as *mut i8,128)};assert_eq!(&clipboard[..n as usize],&text.as_bytes()[..wrapped.lines[1].start]);
     ui.event(&key(29,""),&mut animation,&owner,&mut slot,vp,win).unwrap();ui.event(&key(10,"123"),&mut animation,&owner,&mut slot,vp,win).unwrap();assert_eq!(ui.event(&key(25,""),&mut animation,&owner,&mut slot,vp,win).unwrap(),Outcome::Closed{published:true});assert_eq!(animation.editor_draft.as_ref().unwrap().raw()["objects"][0]["base"]["x"],123.);
     unsafe{host_forget_project_gpu()};drop(animation);
 }
