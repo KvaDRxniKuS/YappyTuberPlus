@@ -61,6 +61,23 @@ pub fn rasterize_shape(shape:&Value,canvas:[f32;2])->Result<Image,String>{
     let (left,top)=(-number(&shape["pivot"],"x")?*number(shape,"width")?,-number(&shape["pivot"],"y")?*number(shape,"height")?);
     rasterize_with_matrix(shape,canvas,[a,bb,c,d,x+a*left+c*top,y+bb*left+d*top])
 }
+/// A per-window raster crop. The origin is in scene units; dimensions and
+/// scales are in physical screen pixels. Regions may extend outside the scene,
+/// which is essential when blur reaches the viewport from outside its edge.
+#[derive(Clone,Copy,Debug)]
+pub struct MaskRegion {origin:[f64;2],scale:[f64;2],size:[f32;2]}
+impl MaskRegion {
+    pub fn new(origin:[f64;2],scale:[f64;2],size:[u32;2])->Result<Self,String>{
+        if origin.iter().any(|n|!n.is_finite()) || scale.iter().any(|n|!n.is_finite()||*n<=0.){return Err("mask region: invalid projection".into());}
+        let size=[size[0] as f32,size[1] as f32];canvas_size(size)?;Ok(Self{origin,scale,size})
+    }
+    fn matrix(&self,m:[f64;6])->Result<[f64;6],String>{let x=self.scale[0];let y=self.scale[1];let result=[m[0]*x,m[1]*y,m[2]*x,m[3]*y,(m[4]-self.origin[0])*x,(m[5]-self.origin[1])*y];if result.iter().any(|n|!n.is_finite()){return Err("mask region: invalid matrix".into());}Ok(result)}
+}
+/// Rasterize a shape directly into a screen-space crop, including off-scene
+/// content. This CPU primitive is not connected to the native preview yet.
+pub fn rasterize_shape_region(shape:&Value,region:MaskRegion,values:&std::collections::BTreeMap<String,f64>)->Result<Image,String>{
+    let matrix=crate::frame_transform::Transform::from_frame(shape,values)?.matrix();rasterize_with_matrix(shape,region.size,region.matrix(matrix)?)
+}
 /// Rasterize a shape at its evaluated frame pose. It remains a CPU building
 /// block; callers must stage GPU resources transactionally before display.
 pub fn rasterize_frame(shape:&Value,canvas:[f32;2],values:&std::collections::BTreeMap<String,f64>)->Result<Image,String>{
@@ -79,6 +96,13 @@ fn rasterize_with_matrix(shape:&Value,canvas:[f32;2],matrix:[f64;6])->Result<Ima
 /// sprite has a mesh. The original renderer uses the nonzero fill rule here.
 pub fn rasterize_points(object:&Value,canvas:[f32;2],values:&std::collections::BTreeMap<String,f64>)->Result<Image,String>{
     let matrix=crate::frame_transform::Transform::from_frame(object,values)?.matrix();
+    rasterize_points_with_matrix(object,canvas,matrix)
+}
+/// Rasterize polygon masks into a per-window crop before screen-pixel blur.
+pub fn rasterize_points_region(object:&Value,region:MaskRegion,values:&std::collections::BTreeMap<String,f64>)->Result<Image,String>{
+    let matrix=crate::frame_transform::Transform::from_frame(object,values)?.matrix();rasterize_points_with_matrix(object,region.size,region.matrix(matrix)?)
+}
+fn rasterize_points_with_matrix(object:&Value,canvas:[f32;2],matrix:[f64;6])->Result<Image,String>{
     let points=normalized_points(object.get("mask").and_then(|m|m.get("points")))?;
     if points.len()<3 {return Err("mask: invalid polygon length".into());}
     let mut pb=PathBuilder::new();for (i,(x,y)) in points.into_iter().enumerate(){if i==0{pb.move_to(as_f32(x)?,as_f32(y)?);}else{pb.line_to(as_f32(x)?,as_f32(y)?);}}pb.close();
@@ -87,13 +111,19 @@ pub fn rasterize_points(object:&Value,canvas:[f32;2],values:&std::collections::B
 /// Rasterize an alpha-only image mask in object-local coordinates. RGB is not
 /// used by the legacy image mask; alpha is premultiplied for tiny-skia.
 pub fn rasterize_file(object:&Value,source:&Image,canvas:[f32;2],values:&std::collections::BTreeMap<String,f64>)->Result<Image,String>{
+    let matrix=crate::frame_transform::Transform::from_frame(object,values)?.matrix();rasterize_file_with_matrix(object,source,canvas,matrix)
+}
+/// Rasterize image masks into a per-window crop before screen-pixel blur.
+pub fn rasterize_file_region(object:&Value,source:&Image,region:MaskRegion,values:&std::collections::BTreeMap<String,f64>)->Result<Image,String>{
+    let matrix=crate::frame_transform::Transform::from_frame(object,values)?.matrix();rasterize_file_with_matrix(object,source,region.size,region.matrix(matrix)?)
+}
+fn rasterize_file_with_matrix(object:&Value,source:&Image,canvas:[f32;2],matrix:[f64;6])->Result<Image,String>{
     let(cw,ch)=canvas_size(canvas)?;let (w,h)=(source.width,source.height);
     let len=(w as usize).checked_mul(h as usize).and_then(|n|n.checked_mul(4)).filter(|n|*n<=MAX_MASK_BYTES).ok_or("mask image exceeds memory budget")?;
     if w==0||h==0||source.rgba.len()!=len{return Err("invalid mask image".into());}
     let mut data=Vec::new();data.try_reserve_exact(len).map_err(|_|"mask image allocation failed")?;
     for px in source.rgba.chunks_exact(4){let a=px[3];data.extend_from_slice(&[a,a,a,a]);}
     let size=tiny_skia::IntSize::from_wh(w,h).ok_or("invalid mask image dimensions")?;let source=Pixmap::from_vec(data,size).ok_or("invalid mask image")?;
-    let matrix=crate::frame_transform::Transform::from_frame(object,values)?.matrix();
     let sx=number(object,"width")?/w as f64;let sy=number(object,"height")?/h as f64;
     let transform=Transform::from_row(as_f32(matrix[0]*sx)?,as_f32(matrix[1]*sx)?,as_f32(matrix[2]*sy)?,as_f32(matrix[3]*sy)?,as_f32(matrix[4])?,as_f32(matrix[5])?);
     let mut result=Pixmap::new(cw,ch).ok_or("mask allocation failed")?;let paint=tiny_skia::PixmapPaint{quality:tiny_skia::FilterQuality::Bilinear,..Default::default()};result.draw_pixmap(0,0,source.as_ref(),&paint,transform,None);
@@ -112,6 +142,17 @@ fn rasterize_path(canvas:[f32;2],matrix:[f64;6],pb:PathBuilder,rule:FillRule)->R
 }
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn region_rasterization_preserves_offscene_content_and_screen_scale(){
+    let object=serde_json::json!({"width":20,"height":32,"pivot":{"x":0,"y":0},"base":{"x":-5,"y":4,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1},"mask":{"points":[{"x":0,"y":0},{"x":20,"y":0},{"x":20,"y":32},{"x":0,"y":32}]}});
+    let region=MaskRegion::new([-10.,0.],[2.,2.],[100,96]).unwrap();let image=rasterize_points_region(&object,region,&Default::default()).unwrap();let alpha=|x:usize,y:usize|image.rgba[(y*100+x)*4+3];assert_eq!(alpha(5,40),0);assert_eq!(alpha(15,40),255);assert_eq!(alpha(55,40),0);
+    let source=Image{width:1,height:1,rgba:vec![255;4]};let file=rasterize_file_region(&object,&source,region,&Default::default()).unwrap();assert_eq!(file.rgba[(40*100+15)*4+3],255);assert_eq!(file.rgba[(40*100+55)*4+3],0);
+    let mut shape=object.clone();shape["shape"]=serde_json::json!({"items":[{"kind":"rect","x":0,"y":0,"width":20,"height":32}]});let mask=rasterize_shape_region(&shape,region,&Default::default()).unwrap();assert_eq!(mask.rgba[(40*100+15)*4+3],255);assert_eq!(mask.rgba[(40*100+55)*4+3],0);
+    assert!(MaskRegion::new([f64::NAN,0.],[1.,1.],[100,100]).is_err());assert!(MaskRegion::new([0.,0.],[0.,1.],[100,100]).is_err());assert!(MaskRegion::new([0.,0.],[1.,1.],[9000,100]).is_err());
+ }
+ #[test] fn screen_space_blur_agrees_with_chromium_edge_at_two_zooms(){
+    let object=serde_json::json!({"width":40,"height":32,"pivot":{"x":0,"y":0},"base":{"x":10,"y":4,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1},"mask":{"points":[{"x":0,"y":0},{"x":20,"y":0},{"x":20,"y":32},{"x":0,"y":32}]}});let expected=[254i16,220,143,112,35,1];
+    for zoom in [1u32,2] {let region=MaskRegion::new([0.,0.],[zoom as f64,zoom as f64],[80*zoom,48*zoom]).unwrap();let image=rasterize_points_region(&object,region,&Default::default()).unwrap();let blur=crate::mask_blur::gaussian_alpha(&image,3.).unwrap();for(dx,want)in [-8i32,-4,-1,0,3,7].into_iter().zip(expected){let x=(30*zoom) as i32+dx;let y=20*zoom;let a=blur.rgba[((y*80*zoom+x as u32)*4+3) as usize] as i16;assert!((a-want).abs()<=7,"zoom={zoom} x={x}: {a} vs {want}");}}
+ }
  #[test] fn image_mask_uses_only_alpha_and_follows_sprite_transform(){
     let object=serde_json::json!({"width":8,"height":8,"pivot":{"x":0,"y":0},"base":{"x":2,"y":2,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1}});
     let source=Image{width:2,height:1,rgba:vec![0,0,0,255,255,255,255,0]};let values=std::collections::BTreeMap::from([("x".into(),2.)]);let image=rasterize_file(&object,&source,[20.,20.],&values).unwrap();let alpha=|x:usize,y:usize|image.rgba[(y*20+x)*4+3];assert_eq!(alpha(1,4),0);assert!(alpha(5,4)>200);assert!(alpha(11,4)<55);

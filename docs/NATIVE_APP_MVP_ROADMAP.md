@@ -2009,8 +2009,9 @@ playback remain unsupported. This does not establish real-scene visual parity.
 
 A bounded, screen-pixel CPU Gaussian alpha primitive is under development and
 has a synthetic Chromium edge reference. It is not connected to the renderer:
-per-window projection, unclipped padded masks, GPU publication and picking still
-need integration. Feathered masks remain explicitly unsupported in preview.
+per-window projection, GPU publication and picking still need integration.
+A separate rasterization primitive can prepare an off-scene crop at a chosen
+screen scale; neither that primitive nor its padding is wired to the preview. Feathered masks remain explicitly unsupported in preview.
 
 Animated GIF decoding/timeline is being developed separately with explicit
 frame, memory and input budgets. It is not connected to scene playback yet;
