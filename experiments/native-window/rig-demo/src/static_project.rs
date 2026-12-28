@@ -5,7 +5,7 @@ use crate::{project_images::{self,Image},project_inspect::{self,Inspection},fixt
 use std::{cmp::Ordering,collections::HashMap,rc::Rc};
 #[repr(C)]
 #[derive(Debug,Clone,Copy)] pub struct Draw {pub first:u32,pub count:u32,pub image:u32,pub mask:u32}
-pub struct StaticProject {pub geometry:FixtureGeometry,pub draws:Vec<Draw>,pub images:Vec<Rc<Image>>,pub draw_ids:Vec<String>,pub mask_sources:HashMap<u32,Rc<Image>>}
+pub struct StaticProject {pub geometry:FixtureGeometry,pub draws:Vec<Draw>,pub images:Vec<Rc<Image>>,pub draw_ids:Vec<String>,pub local_rects:Vec<Option<[f64;4]>>,pub mask_sources:HashMap<u32,Rc<Image>>}
 /// A base edit must not silently reload a changed sidecar image. Compare the
 /// decoded sprite inputs by object ID, independent of draw order; shape-mask
 /// images are intentionally excluded because edited transforms may change
@@ -72,12 +72,11 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
     let mut paths=Vec::with_capacity(objects.len());let mut path_entries=0usize;
     for i in 0..objects.len() {let path=path_for(i,&parents,&enabled)?;path_entries=path_entries.checked_add(path.0.len()).filter(|n|*n<=4_000_000).ok_or("hierarchy exceeds preview memory budget")?;paths.push(path);}
     let images=project_images::images_with_masks(inspection,project).map_err(|e|format!("image object {}: {}",e.object,e.reason))?;
-    let mut items=Vec::new();let mut shape_images:Vec<Option<Rc<Image>>>=vec![None;objects.len()];let mut shape_bytes=0usize;
+    let mut items=Vec::new();let mut shape_images:Vec<Option<Rc<Image>>>=vec![None;objects.len()];let mut shape_rects:Vec<Option<[f64;4]>>=vec![None;objects.len()];let mut shape_bytes=0usize;
     for (i,o) in objects.iter().enumerate(){
         let kind=o["kind"].as_str().ok_or("invalid object kind")?;
         if kind=="group" || (kind=="shape" && o.get("shape").and_then(|s|s.get("draw")).and_then(|v|v.as_bool())==Some(false)){continue;}
         if kind!="sprite" && kind!="shape"{return Err(format!("object {i}: object kind {kind} not supported"));}
-        if kind=="shape" && o.get("artMesh").is_none_or(|v|v.is_null()){return Err(format!("object {i}: vector shape without mesh not supported"));}
         // Keep base-hidden sprites in the scene: live scripts may reveal them.
         // Disabled objects/ancestors are excluded as in WebView applyEnabled.
         if !paths[i].1 {continue;}
@@ -87,12 +86,12 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
             if o.get(key).is_some_and(|v|!v.is_null() && v!=false && !v.as_array().is_some_and(|a|a.is_empty()) && !v.as_object().is_some_and(|o|o.is_empty())) {return Err(format!("object {i}: {key} not supported"));}
         }
         if kind=="shape" {
-            let image=Rc::new(crate::shape_content::rasterize(o)?);shape_bytes=shape_bytes.checked_add(image.rgba.len()).filter(|n|*n<=128*1024*1024).ok_or("shape surfaces exceed preview memory budget")?;shape_images[i]=Some(image);
+            let image=if o.get("artMesh").is_some_and(|v|!v.is_null()){crate::shape_content::rasterize(o)?}else{let (image,rect)=crate::shape_content::rasterize_expanded(o)?;shape_rects[i]=Some(rect);image};let image=Rc::new(image);shape_bytes=shape_bytes.checked_add(image.rgba.len()).filter(|n|*n<=128*1024*1024).ok_or("shape surfaces exceed preview memory budget")?;shape_images[i]=Some(image);
         }else if images.images[i].is_none(){return Err(format!("object {i}: image missing"));}
         items.push((i,layer_for(i,objects,&parents)?));
     }
     items.sort_by(|(a,la),(b,lb)|la.total_cmp(lb).then_with(||frontness(&paths[*a].0,&paths[*b].0)));
-    let mut triangles=Vec::new();let mut draws=Vec::new();let mut draw_ids=Vec::new();
+    let mut triangles=Vec::new();let mut draws=Vec::new();let mut draw_ids=Vec::new();let mut local_rects=Vec::new();
     // A harmless dummy binding is used for draws without a mask.
     let mut unique=vec![Rc::new(Image{width:1,height:1,rgba:vec![255,255,255,255]})];
     let mut mask_cache=HashMap::<usize,usize>::new();let mut mask_sources=HashMap::new();let mut mask_bytes=0usize;
@@ -173,17 +172,17 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
             for &j in evaluated.triangles {let p=evaluated.targets[j];let uv=evaluated.uv[j];local.push((p.x,p.y,uv.x,uv.y));}
             // Loose editor points without faces do not clip the image.
             if evaluated.triangles.is_empty(){local.extend([(0.,0.,0.,0.),(w,0.,1.,0.),(w,h,1.,1.),(0.,0.,0.,0.),(w,h,1.,1.),(0.,h,0.,1.)]);}
-        }else{local.extend([(0.,0.,0.,0.),(w,0.,1.,0.),(w,h,1.,1.),(0.,0.,0.,0.),(w,h,1.,1.),(0.,h,0.,1.)]);}
+        }else{let [x0,y0,x1,y1]=shape_rects[i].unwrap_or([0.,0.,w,h]);local.extend([(x0,y0,0.,0.),(x1,y0,1.,0.),(x1,y1,1.,1.),(x0,y0,0.,0.),(x1,y1,1.,1.),(x0,y1,0.,1.)]);}
         triangles.try_reserve(local.len()).map_err(|_|"preview vertex allocation failed")?;
         for (vertex,(u,v,tx,ty)) in local.into_iter().enumerate() {
             let(px,py)=(left+u,top+v);let world=if let Some(points)=&deformed_world {*points.get(vertex).ok_or("invalid inherited geometry")?}else{rig_core::Vec2{x:a*px+c*py+x,y:b*px+d*py+y}};let point=Point{x:world.x as f32,y:world.y as f32,color:[0.,0.,mode,alpha],uv:[tx as f32,ty as f32]};
             if !point.x.is_finite()||!point.y.is_finite()||!point.uv[0].is_finite()||!point.uv[1].is_finite(){return Err(format!("object {i}: nonfinite transform or UV"));}triangles.push(point);
         }
         let count=u32::try_from(triangles.len()).map_err(|_|"too many preview vertices")?.checked_sub(first).ok_or("invalid preview draw")?;
-        draw_ids.push(o["id"].as_str().ok_or("invalid object id")?.to_owned());
+        draw_ids.push(o["id"].as_str().ok_or("invalid object id")?.to_owned());local_rects.push(shape_rects[i]);
         draws.push(Draw{first,count,image:u32::try_from(image_index).map_err(|_|"too many images")?,mask:u32::try_from(mask_index).map_err(|_|"too many masks")?});
     }
-    Ok(StaticProject{geometry:FixtureGeometry{canvas:[cw as f32,ch as f32],triangles,meshes:draws.len()},draws,images:unique,draw_ids,mask_sources})
+    Ok(StaticProject{geometry:FixtureGeometry{canvas:[cw as f32,ch as f32],triangles,meshes:draws.len()},draws,images:unique,draw_ids,local_rects,mask_sources})
 }
 pub fn project(scene:&StaticProject,viewport:[f32;2],panel:crate::fixture_preview::Panel,scale:f64)->Result<Vec<Point>,String>{
     let t=crate::fixture_preview::clip_transform(&scene.geometry,viewport,panel,scale)?;

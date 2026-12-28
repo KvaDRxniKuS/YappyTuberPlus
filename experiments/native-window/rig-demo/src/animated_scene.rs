@@ -6,13 +6,13 @@ use rig_core::{Frame,Vec2};
 use std::collections::HashMap;
 
 pub fn evaluate(scene:&StaticProject,inspection:&Inspection,meshes:&AnimatedMeshes,frame:&Frame)->Result<Vec<Point>,String> {
-    if scene.draw_ids.len()!=scene.draws.len(){return Err("draw metadata mismatch".into());}
+    if scene.draw_ids.len()!=scene.draws.len()||scene.local_rects.len()!=scene.draws.len(){return Err("draw metadata mismatch".into());}
     let objects=inspection.raw()["objects"].as_array().ok_or("missing objects")?;
     let lookup:HashMap<&str,&serde_json::Value>=objects.iter().filter_map(|o|o["id"].as_str().map(|id|(id,o))).collect();
     let shapes=meshes.evaluate(frame)?;
     let evaluated:HashMap<&str,_>=shapes.iter().map(|m|(m.id.as_str(),m)).collect();
     let mut result=scene.geometry.triangles.clone();
-    for (draw,id) in scene.draws.iter().zip(&scene.draw_ids) {
+    for ((draw,id),rect) in scene.draws.iter().zip(&scene.draw_ids).zip(&scene.local_rects) {
         let object=lookup.get(id.as_str()).ok_or("draw object missing")?;
         let values=frame.objects.get(id).ok_or_else(||format!("object {id}: missing frame"))?;
         let t=Transform::from_frame(object,values)?;
@@ -35,7 +35,7 @@ pub fn evaluate(scene:&StaticProject,inspection:&Inspection,meshes:&AnimatedMesh
         } else {
             if points.len()!=6{return Err("unsupported non-mesh draw".into());}
             let w=object["width"].as_f64().ok_or("invalid width")?;let h=object["height"].as_f64().ok_or("invalid height")?;
-            let mut quad=Vec::with_capacity(4);for (x,y) in [(0.,0.),(w,0.),(w,h),(0.,h)] {quad.push(t.point(Vec2{x,y})?);}
+            let [x0,y0,x1,y1]=rect.unwrap_or([0.,0.,w,h]);let mut quad=Vec::with_capacity(4);for (x,y) in [(x0,y0),(x1,y0),(x1,y1),(x0,y1)] {quad.push(t.point(Vec2{x,y})?);}
             if object.get("artMesh").is_some_and(|m|!m.is_null()) && object.get("deformParent").and_then(serde_json::Value::as_bool)==Some(true) {
                 let index=objects.iter().position(|o|o["id"].as_str()==Some(id.as_str())).ok_or("draw object missing")?;
                 quad=meshes.inherited_world(inspection,frame,index,&quad)?;
@@ -64,7 +64,7 @@ pub fn evaluate(scene:&StaticProject,inspection:&Inspection,meshes:&AnimatedMesh
         let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut shape=raw["objects"][0].clone();shape["id"]="shape".into();shape["kind"]="shape".into();shape["image"]=serde_json::Value::Null;shape["width"]=10.into();shape["height"]=10.into();shape["pivot"]=serde_json::json!({"x":0,"y":0});shape["base"]["x"]=0.into();shape["base"]["y"]=0.into();shape["script"]="x = time * 5".into();shape["artPose"]=serde_json::json!({});shape["artMesh"]=serde_json::json!({"schema":1,"nextId":3,"vertices":[{"id":"v0","rest":{"x":0,"y":0},"uv":{"x":0,"y":0}},{"id":"v1","rest":{"x":10,"y":0},"uv":{"x":1,"y":0}},{"id":"v2","rest":{"x":0,"y":10},"uv":{"x":0,"y":1}}],"triangles":[["v0","v1","v2"]]});shape["shape"]=serde_json::json!({"draw":true,"fill":"#ff0000","stroke":"","strokeWidth":0,"items":[{"kind":"rect","x":0,"y":0,"width":10,"height":10}]});raw["objects"]=serde_json::json!([shape]);let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();let scene=crate::static_project::from_inspection(&data).unwrap();let image=&scene.images[scene.draws[0].image as usize];assert_eq!((image.width,image.height),(10,10));assert_eq!(&image.rgba[0..4],&[255,0,0,255]);let mesh=AnimatedMeshes::compile(&data).unwrap();let mut frame=Frame::default();frame.objects.insert("shape".into(),std::collections::BTreeMap::from([("x".into(),5.)]));let points=evaluate(&scene,&data,&mesh,&frame).unwrap();assert!((points[0].x-scene.geometry.triangles[0].x-5.).abs()<1e-5);
         let mut visibility=crate::preview_visibility::PreviewVisibility::new(&scene,&data).unwrap();assert!(visibility.row_item(0).unwrap().3);assert!(visibility.toggle_row(0));let mut hidden=points.clone();visibility.apply(&scene,&mut hidden).unwrap();assert!(hidden.iter().all(|p|p.color[3]==0.));
         let mut playback=crate::project_playback::ProjectPlayback::new(std::rc::Rc::new(scene),data).unwrap();let a=playback.prepare(0.,Default::default()).unwrap();let b=playback.prepare(1.,Default::default()).unwrap();assert!((b.points[0].x-a.points[0].x-5.).abs()<1e-5);
-        let mut unsupported=raw.clone();unsupported["objects"][0]["artMesh"]=serde_json::Value::Null;assert!(crate::static_project::from_inspection(&crate::project_inspect::inspect_reader(serde_json::to_vec(&unsupported).unwrap().as_slice()).unwrap()).is_err());
+        let mut vector=raw.clone();vector["objects"][0]["artMesh"]=serde_json::Value::Null;let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&vector).unwrap().as_slice()).unwrap();let scene=crate::static_project::from_inspection(&data).unwrap();assert_eq!(scene.local_rects[0],Some([-2.,-2.,12.,12.]));let mesh=AnimatedMeshes::compile(&data).unwrap();let mut frame=Frame::default();frame.objects.insert("shape".into(),std::collections::BTreeMap::from([("x".into(),5.)]));let points=evaluate(&scene,&data,&mesh,&frame).unwrap();assert!((points[0].x-scene.geometry.triangles[0].x-5.).abs()<1e-5);
     }
     #[test] fn evaluated_state_and_object_transform_share_frame() {
         let bytes=include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json");
