@@ -2007,6 +2007,11 @@ CPU playback preparation now forks the rig and snapshots time-dependent input
 adapters before evaluating a frame. A rejected CPU frame does not publish that
 advanced state. This copies rig state every frame and has not been benchmarked
 on real projects; GPU submission is still a separate, non-transactional step.
+Live mask batches now reject foreign caches, mixed/partial updates, stale ABA
+states and substituted image buffers. The host validates the expected pending
+mask count before per-frame GPU writes; Windows CI 52376554784 exercises this
+with SDL dummy windows and a fake GPU. This is synchronous CPU protection,
+not rollback of GPU queue writes, asynchronous faults or a real-device test.
 
 Still-image media objects use the same bounded PNG/JPEG/WebP/BMP preview path
 as sprites, with synthetic embedded, sidecar, mask and frame tests in Windows
