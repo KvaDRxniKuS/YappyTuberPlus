@@ -15,7 +15,7 @@ typedef struct { int kind, x, y, width, height; uint32_t window_id; char text[32
 typedef struct WindowSlot {
     SDL_Window *window; SDL_Renderer *renderer; void *surface;
     SDL_Texture *text_texture; char *text_cache,*panel_cache; unsigned char *panel_spans_key,*popup_spans_key; size_t panel_spans_key_len,popup_spans_key_len;
-    int text_width,text_height,panel_width,panel_height;
+    int text_width,text_height,panel_width,panel_height,text_mode;
     Uint32 id; int captured; struct WindowSlot *next;
 } WindowSlot;
 static WindowSlot *windows, *selected;
@@ -691,7 +691,7 @@ int host_rect(float x,float y,float w,float h,uint8_t r,uint8_t g,uint8_t b) {
 int host_text(const char *text,int clip_x,int clip_y,int clip_w,int clip_h) {
 #ifndef HOST_WGPU
     if(!selected || !selected->renderer || !font || !text)return 0;
-    if(!selected->text_cache || SDL_strcmp(selected->text_cache,text)!=0) {
+    if(selected->text_mode!=0 || !selected->text_cache || SDL_strcmp(selected->text_cache,text)!=0) {
         SDL_Surface *image=NULL;SDL_Texture *texture=NULL;
         if(*text) {
             raster_count++;image=TTF_RenderUTF8_Blended(font,text,(SDL_Color){245,245,245,255});
@@ -702,7 +702,7 @@ int host_text(const char *text,int clip_x,int clip_y,int clip_w,int clip_h) {
         char *copy=SDL_strdup(text);if(!copy){if(texture)SDL_DestroyTexture(texture);if(image)SDL_FreeSurface(image);return 0;}
         if(selected->text_texture)SDL_DestroyTexture(selected->text_texture);
         SDL_free(selected->text_cache);
-        selected->text_texture=texture;selected->text_cache=copy;
+        selected->text_texture=texture;selected->text_cache=copy;selected->text_mode=0;
         selected->text_width=image?image->w:0;selected->text_height=image?image->h:0;if(image)SDL_FreeSurface(image);
     }
     if(!selected->text_texture || clip_w<=0 || clip_h<=0)return 1;
@@ -713,7 +713,7 @@ int host_text(const char *text,int clip_x,int clip_y,int clip_w,int clip_h) {
     return ok;
 #else
     if(!selected || !selected->surface || !font || !text)return 0;
-    if(!selected->text_cache || SDL_strcmp(selected->text_cache,text)!=0) {
+    if(selected->text_mode!=0 || !selected->text_cache || SDL_strcmp(selected->text_cache,text)!=0) {
         SDL_Surface *image=NULL,*rgba=NULL;char *copy=SDL_strdup(text);if(!copy)return 0;
         if(*text) {
             raster_count++;image=TTF_RenderUTF8_Blended(font,text,(SDL_Color){245,245,245,255});
@@ -726,8 +726,54 @@ int host_text(const char *text,int clip_x,int clip_y,int clip_w,int clip_h) {
             }
             SDL_FreeSurface(rgba);
         } else if(!surface_set_text(selected->surface,NULL,0,0)){SDL_free(copy);return 0;}
-        SDL_free(selected->text_cache);selected->text_cache=copy;
+        SDL_free(selected->text_cache);selected->text_cache=copy;selected->text_mode=0;
     }
+    surface_text_position(selected->surface,clip_x,clip_y,clip_w,clip_h);return 1;
+#endif
+}
+/* Visual wrapped lines, already measured and selected by Rust. The canvas is
+ * bounded to the padded field and may be positioned independently per window.
+ * The newline separators are layout metadata, never committed user input. */
+int host_wrapped_text(const char *lines,int clip_x,int clip_y,int clip_w,int clip_h) {
+    if(!selected || !font || !lines || clip_w<=8 || clip_h<=8)return 0;
+#ifndef HOST_WGPU
+    if(!selected->renderer)return 0;
+#else
+    if(!selected->surface)return 0;
+#endif
+    int width=clip_w-8,height=clip_h-8;if(width>4096)width=4096;if(height>4096)height=4096;
+    size_t len=strlen(lines);if(len>65536)return 0;
+    char header[64];int n=SDL_snprintf(header,sizeof(header),"%d,%d:",width,height);if(n<0 || (size_t)n>=sizeof(header))return 0;
+    char *key=SDL_malloc((size_t)n+len+1);if(!key)return 0;SDL_memcpy(key,header,(size_t)n);SDL_memcpy(key+n,lines,len+1);
+    if(selected->text_mode!=1 || !selected->text_cache || SDL_strcmp(selected->text_cache,key)!=0) {
+        SDL_Surface *canvas=SDL_CreateRGBSurfaceWithFormat(0,width,height,32,SDL_PIXELFORMAT_RGBA32);if(!canvas){SDL_free(key);return 0;}
+        SDL_FillRect(canvas,NULL,0);const char *start=lines;int row=0,ok=1;
+        while(*start && row*24<height) {
+            const char *end=strchr(start,'\n');size_t size=end?(size_t)(end-start):strlen(start);
+            if(size) {
+                char *part=SDL_malloc(size+1);if(!part){ok=0;break;}SDL_memcpy(part,start,size);part[size]=0;
+                raster_count++;SDL_Surface *glyph=TTF_RenderUTF8_Blended(font,part,(SDL_Color){245,245,245,255});SDL_free(part);
+                if(!glyph){ok=0;break;}SDL_SetSurfaceBlendMode(glyph,SDL_BLENDMODE_NONE);
+                SDL_Rect dest={0,row*24,0,0};if(SDL_BlitSurface(glyph,NULL,canvas,&dest)!=0)ok=0;SDL_FreeSurface(glyph);if(!ok)break;
+            }
+            row++;if(!end)break;start=end+1;
+        }
+        if(!ok || canvas->pitch!=width*4){SDL_FreeSurface(canvas);SDL_free(key);return 0;}
+#ifndef HOST_WGPU
+        SDL_Texture *texture=SDL_CreateTextureFromSurface(selected->renderer,canvas);if(!texture){SDL_FreeSurface(canvas);SDL_free(key);return 0;}
+        if(selected->text_texture)SDL_DestroyTexture(selected->text_texture);selected->text_texture=texture;
+        selected->text_width=width;selected->text_height=height;
+#else
+        if(!surface_set_text(selected->surface,canvas->pixels,(uint32_t)width,(uint32_t)height)){SDL_FreeSurface(canvas);SDL_free(key);return 0;}
+#endif
+        SDL_FreeSurface(canvas);SDL_free(selected->text_cache);selected->text_cache=key;selected->text_mode=1;
+    } else SDL_free(key);
+#ifndef HOST_WGPU
+    SDL_Rect clip={clip_x,clip_y,clip_w,clip_h},dest={clip_x+4,clip_y+4,selected->text_width,selected->text_height};
+    if(SDL_RenderSetClipRect(selected->renderer,&clip)<0)return 0;
+    int ok=SDL_RenderCopy(selected->renderer,selected->text_texture,NULL,&dest)==0;
+    if(SDL_RenderSetClipRect(selected->renderer,NULL)<0)return 0;return ok;
+#else
     surface_text_position(selected->surface,clip_x,clip_y,clip_w,clip_h);return 1;
 #endif
 }

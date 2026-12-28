@@ -557,6 +557,22 @@ fn ordinary_text_block_handles_clipboard_without_inspector_focus(){
 }
 
 #[test]
+fn ordinary_field_wrap_uses_one_geometry_for_paint_events_and_tabs(){
+    assert_eq!(unsafe{test_rust_host_start()},1);let _host=Host;let id=unsafe{test_rust_selected_id()};
+    let value="abcdefghijёж🙂".repeat(12);let field=Rc::new(std::cell::RefCell::new(native_window_rig_demo::text::TextField::new(&value)));
+    let mut window=WindowView::new(id,field.clone());window.view.width=400;window.view.height=400;window.view.ratio=0.25;window.view.active_tab=Some(101);window.view.tabs=vec![101];field.borrow_mut().focus();
+    let plan=window.view.field_plan().unwrap();assert_eq!(plan.lines.len(),4);assert!(plan.first_line>0);assert_eq!(plan.height,104.);assert_eq!(window.view.tab_y(),120.);
+    let (layout,_)=window.view.layout();assert_eq!(layout.clip(layout.len()-3).unwrap().height,104.);assert_eq!(project_panel_bounds(&window.view).y,154.);
+    let expected=plan.layout.lines[plan.first_line].start;let mut down=Event::default();down.kind=3;down.window_id=id;down.x=12;down.y=13;assert!(window.view.event(&down));assert_eq!(field.borrow().caret(),expected);
+    let mut up=Event::default();up.kind=5;up.window_id=id;up.x=12;up.y=13;assert!(window.view.event(&up));
+    let mut next=Event::default();next.kind=31;next.shift=1;next.window_id=id;assert!(window.view.event(&next));assert!(field.borrow().selected_text().is_some());
+    let current=window.view.field_plan().unwrap();assert!(!current.selection.is_empty());assert!(!window.view.field_decorations(&window.view.layout().0).is_empty());
+    assert!(window.view.draw().unwrap());let measured=unsafe{host_test_measure_count()};let raster=unsafe{host_test_raster_count()};assert!(window.view.draw().unwrap());assert_eq!(unsafe{host_test_measure_count()},measured);assert_eq!(unsafe{host_test_raster_count()},raster);
+    field.borrow_mut().preedit("я",0,0);let during=window.view.field_plan().unwrap();assert!(!during.selection.is_empty());let old=field.borrow().caret();assert!(window.view.event(&next));assert_eq!(field.borrow().caret(),old);field.borrow_mut().preedit("",0,0);
+    assert_eq!(field.borrow().text(),value);let y=window.view.tab_y() as i32;assert!(tab_target(std::slice::from_ref(&window),id,12,y).is_some());assert!(tab_target(std::slice::from_ref(&window),id,12,48).is_none());
+}
+
+#[test]
 fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     assert_eq!(unsafe{test_rust_host_start()},1);let _host=Host;assert_eq!(unsafe{test_rust_panel_spans()},1);
     let id=unsafe{test_rust_selected_id()};let old=std::env::var_os("NATIVE_INSPECTOR_EXPERIMENT");std::env::set_var("NATIVE_INSPECTOR_EXPERIMENT","1");

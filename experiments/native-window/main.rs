@@ -50,6 +50,7 @@ unsafe extern "C" {
     fn host_text_measure(text:*const i8)->c_int; fn host_ime_rect(x:c_int,y:c_int,w:c_int,h:c_int);
     fn host_begin(w:c_int,h:c_int)->c_int; fn host_rect(x:f32,y:f32,w:f32,h:f32,r:u8,g:u8,b:u8)->c_int;
     fn host_text(text:*const i8,x:c_int,y:c_int,w:c_int,h:c_int)->c_int;
+    fn host_wrapped_text(text:*const i8,x:c_int,y:c_int,w:c_int,h:c_int)->c_int;
     fn host_present(); fn host_pixel(x:c_int,y:c_int,rgba:*mut u8)->c_int;
     fn host_test_mouse(kind:c_int,x:c_int,y:c_int)->c_int;
     #[cfg(not(surface))] fn host_test_mouse_clicks(x:c_int,y:c_int,clicks:c_int)->c_int;
@@ -680,8 +681,10 @@ struct FixtureAnimation {rig:native_window_rig_demo::fixture_motion::FixtureMoti
 thread_local! {static FIXTURE_MOTION:std::cell::RefCell<Option<FixtureAnimation>>=const {std::cell::RefCell::new(None)};}
 #[cfg(surface)]
 struct FixtureCache {viewport:[f32;2],panel:native_window_rig_demo::fixture_preview::Panel,points:Vec<native_window_rig_demo::fixture_preview::Point>}
+struct FieldCache {display:String,caret:usize,selection:(usize,usize),width:f32,upstream:bool,plan:Option<native_window_rig_demo::ordinary_field::FieldLayout>}
+fn field_measure(s:&str)->f32 {std::ffi::CString::new(s).ok().map(|s|unsafe{host_text_measure(s.as_ptr())}.max(0) as f32).unwrap_or(0.)}
 struct View { ratio:f32, router:Router, width:i32, height:i32, text:std::rc::Rc<std::cell::RefCell<native_window_rig_demo::text::TextField>>,
-    text_metrics:std::cell::RefCell<Option<(String,usize,usize,usize,[f32;3])>>,
+    text_metrics:std::cell::RefCell<Option<FieldCache>>,
     tabs:Vec<u64>,active_tab:Option<u64>,hint:Option<usize>,text_dragging:bool,
     motions:std::collections::HashMap<u64,Motion>,ghosts:Vec<Ghost>,motion_start:Option<Instant>,
     #[cfg(surface)] pose_x:f32,
@@ -710,10 +713,31 @@ impl View {
         #[cfg(surface)] canvas_press:None,
         #[cfg(surface)] inspector:std::cell::RefCell::new(None),} }
     fn refresh_size(&mut self) { unsafe { host_size(&mut self.width,&mut self.height) } }
+    fn field_plan_for(&self,active:Option<u64>)->Option<native_window_rig_demo::ordinary_field::FieldLayout>{
+        if active!=Some(101){return None;}let width=(self.width.max(0) as f32*self.ratio-16.).max(0.);if width<=8.{return None;}
+        let text=self.text.borrow();let (display,caret,selection)=text.display_parts();let upstream=text.caret_upstream_for(width-8.);drop(text);
+        let mut cache=self.text_metrics.borrow_mut();
+        if !cache.as_ref().is_some_and(|c|c.display==display&&c.caret==caret&&c.selection==selection&&c.width==width&&c.upstream==upstream){
+            let first=cache.as_ref().filter(|c|c.width==width).and_then(|c|c.plan.as_ref()).map_or(0,|p|p.first_line);
+            let plan=native_window_rig_demo::ordinary_field::FieldLayout::with_scroll(&display,caret,selection,upstream,width,first,field_measure).ok();
+            *cache=Some(FieldCache{display,caret,selection,width,upstream,plan});
+        }cache.as_ref().and_then(|c|c.plan.clone())
+    }
+    fn field_plan(&self)->Option<native_window_rig_demo::ordinary_field::FieldLayout>{self.field_plan_for(self.active_tab)}
+    fn tab_y_for(&self,active:Option<u64>)->f32 {self.field_plan_for(active).map_or(48.,|p|16.+p.height)}
+    fn tab_y(&self)->f32 {self.tab_y_for(self.active_tab)}
+    /// Decorations are clipped to the same field/panel as text, including when
+    /// a small or resized window exposes only part of the field.
+    fn field_decorations(&self,layout:&Layout)->Vec<(Rect,[f32;4])>{
+        if !self.text.borrow().focused(){return Vec::new();}let Some(plan)=self.field_plan() else{return Vec::new();};let Some(clip)=layout.clip(layout.len()-3) else{return Vec::new();};
+        let mut out=Vec::new();for (b,color) in plan.selection.into_iter().map(|r|(r,[0.27,0.39,0.59,1.])).chain(std::iter::once((plan.caret,[0.96,0.96,0.96,1.]))) {
+            let bounds=rect(8.+b[0],8.+b[1],b[2],b[3]);if let Some(visible)=bounds.intersect(clip){out.push((visible,color));}
+        }out
+    }
     fn tab_position(&self,id:u64,index:usize,now:Instant)->Point {
-        let target=Point{x:8.+index as f32*64.,y:48.};
+        let target=Point{x:8.+index as f32*64.,y:self.tab_y()};
         match (self.motion_start,self.motions.get(&id)) {
-            (Some(start),Some(m))=>m.sample(now.saturating_duration_since(start).as_secs_f32()/TAB_MOTION.as_secs_f32()),
+            (Some(start),Some(m))=>Motion{from:m.from,to:target}.sample(now.saturating_duration_since(start).as_secs_f32()/TAB_MOTION.as_secs_f32()),
             _=>target,
         }
     }
@@ -744,30 +768,22 @@ impl View {
                 nodes.push(node(*id,Some(1),rect(p.x,p.y,60.,24.),PointerBehavior::Target));
             }
             let hint_x=self.hint.map(|i|8.+i as f32*64.).unwrap_or(0.);
-            let hint=if self.hint.is_some(){rect(hint_x-1.,48.,3.,24.)}else{rect(0.,0.,0.,0.)};
+            let hint=if self.hint.is_some(){rect(hint_x-1.,self.tab_y(),3.,24.)}else{rect(0.,0.,0.,0.)};
             nodes.push(node(9,Some(1),hint,PointerBehavior::PassThrough));
-            let field=if self.active_tab==Some(101) {rect(8.,8.,(left.width-16.).max(0.),32.)} else {rect(0.,0.,0.,0.)};let field_idx=nodes.len();
+            let plan=self.field_plan();let field=if self.active_tab==Some(101) {rect(8.,8.,(left.width-16.).max(0.),plan.as_ref().map_or(32.,|p|p.height))} else {rect(0.,0.,0.,0.)};let field_idx=nodes.len();
             nodes.push(node(6,Some(1),field,PointerBehavior::Target));
-            let (display,caret,(a,b))=self.text.borrow().display_parts();
-            let mut cache=self.text_metrics.borrow_mut();
-            if !cache.as_ref().is_some_and(|(s,c,x,y,_)|s==&display && *c==caret && *x==a && *y==b) {
-                let measure=|end:usize|->f32 {std::ffi::CString::new(&display[..end]).ok()
-                    .map(|part|unsafe{host_text_measure(part.as_ptr())}.max(0) as f32).unwrap_or(0.)};
-                *cache=Some((display.clone(),caret,a,b,[measure(a),measure(b),measure(caret)]));
-            }
-            let [start,end,cursor]=cache.as_ref().unwrap().4;
-            let selection=if self.text.borrow().focused() {rect(field.x+4.+start,field.y+4.,(end-start).max(0.),24.)}else{rect(0.,0.,0.,0.)};
-            let caret=if self.text.borrow().focused() {rect(field.x+4.+cursor,field.y+4.,1.,24.)}else{rect(0.,0.,0.,0.)};
-            nodes.push(node(7,Some(field_idx),selection,PointerBehavior::PassThrough));
+            // Keep the stable suffix used by tab routing; multi-row highlights
+            // are painted from the same field plan outside this node list.
+            nodes.push(node(7,Some(field_idx),rect(0.,0.,0.,0.),PointerBehavior::PassThrough));
+            let caret=if self.text.borrow().focused() {plan.as_ref().map(|p|rect(field.x+p.caret[0],field.y+p.caret[1],p.caret[2],p.caret[3])).unwrap_or(rect(0.,0.,0.,0.))}else{rect(0.,0.,0.,0.)};
             nodes.push(node(8,Some(field_idx),caret,PointerBehavior::PassThrough));nodes};
         let layout=Layout::new(vp,nodes).unwrap();
         (layout,vec![bounds[1],bounds[2],divider])
     }
-    fn text_cursor_at(&mut self,x:f32,extend:bool) {
-        let (layout,_)=self.layout();let Some(field)=layout.clip(layout.len()-3) else{return;};
-        let relative=x-field.x-4.;self.text.borrow_mut().move_to_x(relative,extend,|prefix|{
-            std::ffi::CString::new(prefix).ok().map(|s|unsafe{host_text_measure(s.as_ptr())}.max(0) as f32).unwrap_or(0.)
-        });
+    fn text_cursor_at(&mut self,x:f32,y:f32,extend:bool) {
+        let Some(plan)=self.field_plan() else{return;};let Some((mut line,x))=plan.pointer(x-8.,y-8.) else{return;};
+        if extend && y<12. {line=plan.first_line.saturating_sub(1);}else if extend && y>=8.+plan.height-4. {line=(plan.first_line+plan.lines.len()).min(plan.layout.lines.len()-1);}
+        self.text.borrow_mut().move_to_wrapped(line,x,extend,plan.content_width,field_measure);
     }
     fn event(&mut self,e:&Event)->bool {
         if e.kind==6 {self.text_dragging=false;self.router.cancel_all();if self.active_tab==Some(101){self.text.borrow_mut().blur();unsafe{host_text_focus(0)}};unsafe{host_capture(0)};return true;}
@@ -778,13 +794,13 @@ impl View {
             if matches!(layout.hit_test(e.x as f32,e.y as f32),Some(native_ui_core::Hit::Target(6))) {
                 self.text.borrow_mut().focus();unsafe{host_text_focus(1)};
                 if e.length>=2 {self.text_dragging=false;self.text.borrow_mut().select_all();unsafe{host_capture(0)};}
-                else {self.text_cursor_at(e.x as f32,false);self.text_dragging=true;unsafe{host_capture(1)};}
+                else {self.text_cursor_at(e.x as f32,e.y as f32,false);self.text_dragging=true;unsafe{host_capture(1)};}
                 return true;
             }
             if self.active_tab==Some(101) && self.text.borrow().focused(){self.text.borrow_mut().blur();unsafe{host_text_focus(0)};changed=true;}
         }
         if self.text_dragging && (e.kind==4 || e.kind==5) {
-            self.text_cursor_at(e.x as f32,true);
+            self.text_cursor_at(e.x as f32,e.y as f32,true);
             if e.kind==5 {self.text_dragging=false;unsafe{host_capture(0)};}
             return true;
         }
@@ -811,7 +827,8 @@ impl View {
                 11=>if let Ok(text)=std::str::from_utf8(&e.text[..end]){text_state.preedit(text,e.start,e.length)},
                 12=>text_state.left(e.shift!=0),13=>text_state.right(e.shift!=0),
                 14=>text_state.backspace(),15=>text_state.delete(),
-                27|30=>text_state.home(e.shift!=0),28|31=>text_state.end(e.shift!=0),29=>text_state.select_all(),32=>{text_state.undo();},33=>{text_state.redo();},_=>{}
+                27=>text_state.home(e.shift!=0),28=>text_state.end(e.shift!=0),
+                30|31=>{let width=(self.width.max(0) as f32*self.ratio-24.).max(0.);text_state.move_wrapped_vertical(e.kind==31,e.shift!=0,width,field_measure);},29=>text_state.select_all(),32=>{text_state.undo();},33=>{text_state.redo();},_=>{}
             }
             return true;
         }
@@ -853,12 +870,10 @@ impl View {
         if let Some(b)=layout.clip(layout.len()-3) {
             if unsafe{host_rect(b.x,b.y,b.width,b.height,if self.text.borrow().focused(){80}else{55},70,80)}==0{return Err("SDL text field failed".into());}
         }
-        for (i,color) in [(layout.len()-2,(70,100,150)),(layout.len()-1,(245,245,245))] {
-            if let Some(b)=layout.clip(i) {if unsafe{host_rect(b.x,b.y,b.width,b.height,color.0,color.1,color.2)}==0{return Err("SDL text decoration failed".into());}}
-        }
-        if let Some(b)=layout.clip(layout.len()-3) {
-            let text=std::ffi::CString::new(self.text.borrow().display()).map_err(|_|"invalid text")?;
-            if unsafe{host_text(text.as_ptr(),b.x as i32,b.y as i32,b.width as i32,b.height as i32)}==0{return Err("SDL text drawing failed".into());}
+        for (b,color) in self.field_decorations(&layout) {if unsafe{host_rect(b.x,b.y,b.width,b.height,(color[0]*255.) as u8,(color[1]*255.) as u8,(color[2]*255.) as u8)}==0{return Err("SDL text decoration failed".into());}}
+        if let Some(b)=layout.clip(layout.len()-3).filter(|b|b.width>8.&&b.height>8.) {
+            let text=std::ffi::CString::new(self.field_plan().map_or_else(||"[text too long to wrap]".to_owned(),|p|p.lines.join("\n"))).map_err(|_|"invalid text")?;
+            if unsafe{host_wrapped_text(text.as_ptr(),b.x as i32,b.y as i32,b.width as i32,b.height as i32)}==0{return Err("SDL text drawing failed".into());}
         }
         if let Some(c)=layout.clip(layout.len()-1) {unsafe{host_ime_rect(c.x as i32,c.y as i32,c.width.max(1.) as i32,c.height as i32)};}
         Ok(true)
@@ -879,9 +894,11 @@ impl View {
             color:if Some(*id)==self.active_tab {[0.35,0.51,0.71,1.]}else{[0.22,0.29,0.39,1.]}});}
         commands.push(Rectangle{node:layout.len()-4,color:[0.94,0.75,0.24,1.]});
         commands.push(Rectangle{node:layout.len()-3,color:if self.text.borrow().focused(){[0.32,0.27,0.31,1.]}else{[0.22,0.27,0.31,1.]}});
-        commands.push(Rectangle{node:layout.len()-2,color:[0.27,0.39,0.59,1.]});
-        commands.push(Rectangle{node:layout.len()-1,color:[0.96,0.96,0.96,1.]});
         let mut vertices=rectangles(&layout,&commands).map_err(|e|format!("invalid UI geometry: {e:?}"))?;
+        let decorations=self.field_decorations(&layout);let mut nodes=Vec::new();let mut commands=Vec::new();
+        for (i,(bounds,color)) in decorations.into_iter().enumerate(){nodes.push(node(i as u64+1,None,bounds,PointerBehavior::PassThrough));commands.push(Rectangle{node:i,color});}
+        let decoration_layout=Layout::new(layout.viewport(),nodes).map_err(|e|format!("invalid field decorations: {e:?}"))?;
+        vertices.extend(rectangles(&decoration_layout,&commands).map_err(|e|format!("invalid field paint: {e:?}"))?);
         let list=project_list(self);
         let mut panel_text=None;
         let mut inspector_text=None;
@@ -1011,9 +1028,9 @@ impl View {
             } else {unsafe{host_panel_hide()};}
             if let Some((spans,region))=inspector_text {let popup=!self.manual_panel;inspector_host_text::upload(&spans,region,popup).map_err(|e|format!("panel text: {e}"))?;if !popup {unsafe{host_popup_hide()};}}else{unsafe{host_popup_hide()};}
         }
-        if let Some(b)=layout.clip(layout.len()-3) {
-            let text=std::ffi::CString::new(self.text.borrow().display()).map_err(|_|"invalid text")?;
-            if unsafe{host_text(text.as_ptr(),b.x as i32,b.y as i32,b.width as i32,b.height as i32)}==0{return Err("wgpu text preparation failed".into());}
+        if let Some(b)=layout.clip(layout.len()-3).filter(|b|b.width>8.&&b.height>8.) {
+            let text=std::ffi::CString::new(self.field_plan().map_or_else(||"[text too long to wrap]".to_owned(),|p|p.lines.join("\n"))).map_err(|_|"invalid text")?;
+            if unsafe{host_wrapped_text(text.as_ptr(),b.x as i32,b.y as i32,b.width as i32,b.height as i32)}==0{return Err("wgpu text preparation failed".into());}
         } else if unsafe{host_text(c"".as_ptr(),0,0,0,0)}==0 {return Err("wgpu text clear failed".into());}
         if let Some(c)=layout.clip(layout.len()-1) {unsafe{host_ime_rect(c.x as i32,c.y as i32,c.width.max(1.) as i32,c.height as i32)};}
         if let Some(c)=interactive_plan.as_ref().and_then(|p|p.caret) {unsafe{host_ime_rect(c.x as i32,c.y as i32,c.width.max(1.) as i32,c.height.max(1.) as i32)};}
@@ -1038,7 +1055,7 @@ fn inspector_readonly_plan(animation:&ProjectAnimation,full:Rect,list:Rect,windo
 #[cfg(surface)]
 fn project_panel_bounds(view:&View)->Rect {
     let (_,bounds)=view.layout();let left=bounds[0];
-    rect(left.x+8.,82.,(left.width-16.).clamp(0.,4096.),(left.height-90.).clamp(0.,4096.))
+    let top=view.tab_y()+34.;rect(left.x+8.,top,(left.width-16.).clamp(0.,4096.),(left.height-top-8.).clamp(0.,4096.))
 }
 #[cfg(surface)]
 fn manual_panel_bounds(view:&View)->Rect {
@@ -1133,7 +1150,7 @@ fn sync_tabs(windows:&mut [WindowView],workspace:&Workspace) {
         if unsafe{host_window_position(w.id,&mut x,&mut y)}==0 {continue;}
         if let Some(g)=workspace.group(group(w.id)) {
             for (i,id) in g.tabs().iter().enumerate() {
-                destinations.insert(*id,Point{x:x as f32+8.+i as f32*64.,y:y as f32+48.});
+                destinations.insert(*id,Point{x:x as f32+8.+i as f32*64.,y:y as f32+w.view.tab_y_for(g.active())});
             }
         }
     }
@@ -1143,7 +1160,7 @@ fn sync_tabs(windows:&mut [WindowView],workspace:&Workspace) {
                 let(mut wx,mut wy)=(0,0);let positioned=unsafe{host_window_position(w.id,&mut wx,&mut wy)}!=0;
                 let mut motions=std::collections::HashMap::new();
                 for (i,id) in g.tabs().iter().enumerate() {
-                    let to=Point{x:8.+i as f32*64.,y:48.};
+                    let to=Point{x:8.+i as f32*64.,y:w.view.tab_y_for(g.active())};
                     let from=old.get(id).filter(|_|positioned).map(|p|Point{x:p.x-wx as f32,y:p.y-wy as f32}).unwrap_or(to);
                     if (from.x-to.x).abs()>0.01 || (from.y-to.y).abs()>0.01 {motions.insert(*id,Motion{from,to});}
                 }
@@ -1166,7 +1183,7 @@ fn sync_tabs(windows:&mut [WindowView],workspace:&Workspace) {
 fn tab_target(windows:&[WindowView],id:u32,x:i32,y:i32)->Option<Target> {
     let w=windows.iter().find(|w|w.id==id && w.active())?;
     let (layout,_)=w.view.layout();let panel=layout.clip(1)?;
-    if y<48 || y>=72 || x<8 || x as f32>=panel.x+panel.width {return None;}
+    let tab_y=w.view.tab_y();if (y as f32)<tab_y || (y as f32)>=tab_y+24. || x<8 || x as f32>=panel.x+panel.width {return None;}
     let index=(((x-8+32)/64) as usize).min(w.view.tabs.len());
     Some(Target{group:group(id),index})
 }
