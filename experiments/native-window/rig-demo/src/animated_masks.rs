@@ -13,14 +13,21 @@ pub struct MaskUpdate {pub index:u32,pub image:Rc<Image>,entry:usize,before:Opti
 impl AnimatedMasks {
     pub fn compile(scene:&StaticProject,inspection:&Inspection)->Result<Self,String>{
         let objects=inspection.raw()["objects"].as_array().ok_or("missing objects")?;
-        let by_id:HashMap<&str,&Value>=objects.iter().filter_map(|v|v["id"].as_str().map(|id|(id,v))).collect();
+        if scene.draw_ids.len()!=scene.draws.len(){return Err("mask draw metadata mismatch".into());}
+        let mut by_id:HashMap<&str,&Value>=HashMap::new();
+        for object in objects {let id=object["id"].as_str().filter(|id|!id.is_empty()).ok_or("missing mask object id")?;if by_id.insert(id,object).is_some(){return Err("duplicate mask object id".into());}}
         let mut masks:BTreeMap<u32,(&Value,bool)>=BTreeMap::new();
         for (id,draw) in scene.draw_ids.iter().zip(&scene.draws) {
-            if draw.mask==0 {continue;}
+            if draw.mask==0 {continue;}if draw.mask as usize>=scene.images.len(){return Err("invalid mask image index".into());}
             let object=by_id.get(id.as_str()).ok_or("missing draw object")?;
-            let polygon=object["mask"]["kind"].as_str()==Some("points");
-            let local=polygon || object["mask"]["kind"].as_str()==Some("file");
-            let shape=if local {*object}else{let shape_id=object["mask"]["shapeId"].as_str().ok_or("missing mask shape id")?;*by_id.get(shape_id).ok_or("missing mask shape")?};
+            let kind=object["mask"]["kind"].as_str().ok_or("missing mask kind")?;
+            let polygon=kind=="points";
+            let shape=match kind {
+                "points"=>{if scene.mask_sources.contains_key(&draw.mask){return Err("conflicting mask source".into());}*object},
+                "file"=>{if !scene.mask_sources.contains_key(&draw.mask){return Err("missing file mask source".into());}*object},
+                "shape"=>{if scene.mask_sources.contains_key(&draw.mask){return Err("conflicting mask source".into());}let shape_id=object["mask"]["shapeId"].as_str().ok_or("missing mask shape id")?;let shape=*by_id.get(shape_id).ok_or("missing mask shape")?;if shape["kind"].as_str()!=Some("shape"){return Err("invalid mask shape source".into());}shape},
+                _=>return Err("invalid mask kind".into()),
+            };
             if let Some((previous,old_polygon))=masks.insert(draw.mask,(shape,polygon)) {if previous["id"]!=shape["id"] || old_polygon!=polygon {return Err("conflicting mask index".into());}}
         }
         Ok(Self{canvas:scene.geometry.canvas,entries:masks.into_iter().map(|(index,(shape,polygon))|Entry{shape:shape.clone(),polygon,source:scene.mask_sources.get(&index).cloned(),index,matrix:None,image:None}).collect(),token:Rc::new(()),revision:0})
@@ -123,6 +130,9 @@ pub fn window_mask_coordinates_many(points:&[crate::fixture_preview::Point],draw
     }
     #[test] fn several_window_crops_stage_together_and_reject_aliasing(){
         use crate::{fixture_preview::Point,static_project::Draw};let p=|x,y|Point{x,y,color:[0.,0.,3.,1.],uv:[0.,0.]};let points=vec![p(0.,0.),p(10.,0.),p(0.,10.),p(30.,30.),p(40.,30.),p(30.,40.)];let draws=[Draw{first:0,count:3,image:0,mask:1},Draw{first:3,count:3,image:0,mask:2}];let a=static_masks::MaskRegion::new([-10.,-10.],[1.,1.],[40,40]).unwrap();let b=static_masks::MaskRegion::new([30.,30.],[2.,2.],[40,40]).unwrap();let mapped=window_mask_coordinates_many(&points,&draws,&[(0,a),(1,b)]).unwrap();assert_eq!(&mapped[0].color[..2],&[0.25,0.25]);assert_eq!(&mapped[3].color[..2],&[0.,0.]);assert_eq!(&mapped[4].color[..2],&[0.5,0.]);assert_eq!(&points[0].color[..2],&[0.,0.]);assert!(window_mask_coordinates_many(&points,&draws,&[(1,b),(0,a)]).is_err());assert!(window_mask_coordinates_many(&points,&draws,&[(2,a)]).is_err());let shared=[draws[0],Draw{mask:1,..draws[1]}];assert!(window_mask_coordinates_many(&points,&shared,&[(0,a),(1,b)]).is_err());let overlap=[draws[0],Draw{first:0,..draws[1]}];assert!(window_mask_coordinates_many(&points,&overlap,&[(0,a),(1,b)]).is_err());
+    }
+    #[test] fn mask_compilation_rejects_missing_source_and_misaligned_metadata(){
+        let mut p:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["id"]="a".into();a["mask"]=serde_json::json!({"kind":"file","file":a["image"].clone(),"feather":0});p["canvas"]=serde_json::json!({"width":100,"height":100});p["objects"]=serde_json::json!([a]);let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&p).unwrap().as_slice()).unwrap();let mut scene=crate::static_project::from_inspection(&data).unwrap();assert!(AnimatedMasks::compile(&scene,&data).is_ok());let index=scene.draws[0].mask;let source=scene.mask_sources.remove(&index).unwrap();assert!(AnimatedMasks::compile(&scene,&data).is_err());scene.mask_sources.insert(index,source);let saved=scene.draw_ids.pop().unwrap();assert!(AnimatedMasks::compile(&scene,&data).is_err());scene.draw_ids.push(saved);scene.draws[0].mask=u32::MAX;assert!(AnimatedMasks::compile(&scene,&data).is_err());
     }
     #[test] fn live_mask_commits_require_one_complete_prepared_batch(){
         let mut p:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["id"]="a".into();a["mask"]=serde_json::json!({"kind":"points","points":[{"x":0,"y":0},{"x":20,"y":0},{"x":0,"y":20}],"feather":0});let mut b=a.clone();b["id"]="b".into();p["canvas"]=serde_json::json!({"width":100,"height":100});p["objects"]=serde_json::json!([a,b]);let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&p).unwrap().as_slice()).unwrap();let scene=crate::static_project::from_inspection(&data).unwrap();let mut cache=AnimatedMasks::compile(&scene,&data).unwrap();let mut f=Frame::default();f.objects.insert("a".into(),BTreeMap::new());f.objects.insert("b".into(),BTreeMap::new());let first=cache.prepare(&f).unwrap();let other=cache.prepare(&f).unwrap();assert_eq!(first.len(),2);assert!(cache.validate(&first).is_ok());assert!(cache.validate(&first[..1]).is_err());assert!(cache.commit(vec![first[0].clone()]).is_err());assert!(cache.commit(vec![first[0].clone(),other[1].clone()]).is_err());assert!(cache.image(first[0].index).is_none());assert!(cache.image(first[1].index).is_none());cache.commit(first).unwrap();assert!(cache.commit(other).is_err());

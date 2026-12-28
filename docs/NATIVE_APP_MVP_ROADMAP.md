@@ -1997,6 +1997,11 @@ not a browser rasterization test. The preview shader
 and CPU hit test use that composition, and shapes ignore their own masks as in
 WebView. This is not a GPU/Canvas pixel readback: filtering, edge coverage and
 real-device rendering remain to be checked. Defender was disabled.
+Native preview picking currently tests texture and mask alpha, whereas the
+legacy editor's `Scene.tsx::hitTest` selects non-mesh sprites by their object
+rectangle and meshes by geometry without testing image/mask alpha. This is a
+known interaction difference, not proven selection parity; hidden shapes,
+ghosts and selection handles also need comparison before final acceptance.
 
 CPU playback preparation now forks the rig and snapshots time-dependent input
 adapters before evaluating a frame. A rejected CPU frame does not publish that
