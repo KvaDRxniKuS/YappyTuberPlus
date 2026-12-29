@@ -216,12 +216,20 @@ void host_popup_hide(void) {if(selected && selected->surface)surface_popup_posit
 void host_panel_hide(void) {if(selected && selected->surface)surface_panel_position(selected->surface,0,0,0,0);}
 typedef struct {const uint8_t *rgba;uint32_t width,height;} ProjectImageInput;
 typedef struct {uint32_t first,count,image,mask;} ProjectDraw;
+typedef struct {uint32_t index;const uint8_t *rgba;uint32_t width,height;} ProjectMaskUpdate;
+typedef struct {const ProjectMaskUpdate *masks;uint32_t mask_count;const float *points;} ProjectWindowInput;
+/* Window IDs identify inputs independently of the linked-list ordering. Width
+ * and height are SDL window coordinates, matching the current GPU surface. */
+typedef struct {uint32_t id;int width,height;ProjectWindowInput input;} HostWindowProjectInput;
+static WindowSlot *find_window(Uint32 id);
 #include "host_stage_slot.h"
 static HostStageSlot host_project_stage;
+static struct {uint32_t count;struct {uint32_t id;int width,height;} windows[64];} host_stage_view;
+void *surface_stage_project_windows(void *const *contexts,uint32_t count,const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const ProjectWindowInput *inputs,uint32_t point_count,uint64_t revision,uint64_t frame_revision);
 void *surface_stage_project(void *const *contexts,uint32_t count,const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const float *points,uint32_t point_count,uint64_t revision,uint64_t frame_revision);
 int surface_commit_staged_project(void *candidate);
 void surface_abort_staged_project(void *candidate);
-static void host_cancel_project_stage(void){void *p=host_stage_take_any(&host_project_stage);if(p)surface_abort_staged_project(p);}
+static void host_cancel_project_stage(void){void *p=host_stage_take_any(&host_project_stage);host_stage_view.count=0;if(p)surface_abort_staged_project(p);}
 /* Draw/order arrays must remain immutable and alive through commit and as long
  * as the published scene uses them. CPU project epoch is checked by caller. */
 uint64_t host_stage_project_gpu(const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const float *points,uint32_t point_count,uint64_t revision,uint64_t frame_revision){
@@ -231,15 +239,41 @@ uint64_t host_stage_project_gpu(const ProjectImageInput *images,uint32_t image_c
     void *candidate=surface_stage_project(surfaces,count,images,image_count,draws,order,draw_count,points,point_count,revision,frame_revision);if(!candidate)return 0;
     uint64_t token=host_stage_install(&host_project_stage,candidate);if(!token)surface_abort_staged_project(candidate);return token;
 }
+/* Stage an exact set of live windows; never rely on linked-list order. The
+ * caller must retain immutable draws/order after commit and independently
+ * guard project epoch, CPU masks, camera/clip and asynchronous device loss.
+ * No SDL events are pumped during stage/commit. */
+uint64_t host_stage_project_windows(const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const HostWindowProjectInput *views,uint32_t count,uint32_t point_count,uint64_t revision,uint64_t frame_revision){
+    if(host_project_stage.candidate||host_project_stage.next==UINT64_MAX||!views||!count||count>64)return 0;
+    uint32_t live=0;for(WindowSlot *w=windows;w;w=w->next)live++;if(live!=count)return 0;
+    void *surfaces[64];ProjectWindowInput inputs[64];
+    for(uint32_t i=0;i<count;i++){
+        WindowSlot *w=find_window(views[i].id);int width=0,height=0;
+        if(!w||!w->surface||!w->window||views[i].width<=0||views[i].height<=0)return 0;
+        for(uint32_t j=0;j<i;j++)if(views[j].id==views[i].id)return 0;
+        SDL_GetWindowSize(w->window,&width,&height);if(width!=views[i].width||height!=views[i].height)return 0;
+        surfaces[i]=w->surface;inputs[i]=views[i].input;
+    }
+    void *candidate=surface_stage_project_windows(surfaces,count,images,image_count,draws,order,draw_count,inputs,point_count,revision,frame_revision);if(!candidate)return 0;
+    uint64_t token=host_stage_install(&host_project_stage,candidate);if(!token){surface_abort_staged_project(candidate);return 0;}
+    host_stage_view.count=count;for(uint32_t i=0;i<count;i++){host_stage_view.windows[i].id=views[i].id;host_stage_view.windows[i].width=views[i].width;host_stage_view.windows[i].height=views[i].height;}
+    return token;
+}
 /* Event-thread query of the host slot only. This cannot detect GPU device loss
  * or validate CPU state, external events, or asynchronous backend errors. */
 int host_project_gpu_pending(uint64_t token){return host_stage_contains(&host_project_stage,token);}
 int host_commit_project_gpu(uint64_t token){
     void *candidate=host_stage_take(&host_project_stage,token);if(!candidate)return 0;
-    if(surface_commit_staged_project(candidate))return 1;
+    int valid=1;for(uint32_t i=0;i<host_stage_view.count;i++){
+        WindowSlot *w=find_window(host_stage_view.windows[i].id);int width=0,height=0;
+        if(!w||!w->surface||!w->window){valid=0;break;}
+        SDL_GetWindowSize(w->window,&width,&height);if(width!=host_stage_view.windows[i].width||height!=host_stage_view.windows[i].height){valid=0;break;}
+    }
+    host_stage_view.count=0;
+    if(valid&&surface_commit_staged_project(candidate))return 1;
     surface_abort_staged_project(candidate);return 0;
 }
-int host_abort_project_gpu(uint64_t token){void *p=host_stage_take(&host_project_stage,token);if(!p)return 0;surface_abort_staged_project(p);return 1;}
+int host_abort_project_gpu(uint64_t token){void *p=host_stage_take(&host_project_stage,token);if(!p)return 0;host_stage_view.count=0;surface_abort_staged_project(p);return 1;}
 // Event-thread-only teardown for the future editor publication owner. Abort
 // any pending transaction first, then clear borrowed project pointers on every
 // surface, including hidden windows, before the owner may be released. This
@@ -253,7 +287,6 @@ int surface_project(void *ctx,const ProjectImageInput *images,uint32_t count,uin
 int host_gpu_project(const ProjectImageInput *images,uint32_t count,uint64_t revision,const ProjectDraw *draws,uint32_t draw_count){return selected?surface_project(selected->surface,images,count,revision,draws,draw_count):0;}
 int surface_project_order(void *ctx,const uint32_t *order,uint32_t count,uint64_t revision);
 int host_gpu_project_order(const uint32_t *order,uint32_t count,uint64_t revision) {return selected?surface_project_order(selected->surface,order,count,revision):0;}
-typedef struct {uint32_t index;const uint8_t *rgba;uint32_t width,height;} ProjectMaskUpdate;
 int surface_project_masks(void *ctx,const ProjectMaskUpdate *updates,uint32_t count,uint64_t revision);
 int host_gpu_project_masks(const ProjectMaskUpdate *updates,uint32_t count,uint64_t revision) {return selected?surface_project_masks(selected->surface,updates,count,revision):0;}
 int surface_project_frame(void *ctx,const float *points,uint32_t count,uint64_t revision,const float *transform);

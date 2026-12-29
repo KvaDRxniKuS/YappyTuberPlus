@@ -7,6 +7,7 @@ static int surfaces,stages,commits,aborts,stage_fail,commit_fail,last_count,forg
 static int panel_uploads,panel_fail,panel_inside,panel_outside,popup_uploads,popup_fail;
 static int text_uploads,text_lines;
 static int project_order_writes,project_frame_writes,project_mask_writes;
+static void *expected_window_surfaces[2];static int window_stage_calls;
 #ifdef HOST_STAGE_RUST_TEST
 #include "gpu_fault_signal.h"
 /* Fake-device policy only. Never reset: a real callback could arrive late. */
@@ -67,6 +68,11 @@ void *surface_stage_project(void *const *contexts,uint32_t count,const ProjectIm
         for(uint32_t i=0;i<draw_count;i++)assert(order[i]<draw_count&&draws[i].image<image_count&&draws[i].mask<image_count&&draws[i].first+draws[i].count<=point_count);
     }
     FakeCandidate *candidate=malloc(sizeof(*candidate));assert(candidate);candidate->draws=draws;candidate->order=order;candidate->draw_count=draw_count;stages++;return candidate;
+}
+void *surface_stage_project_windows(void *const *contexts,uint32_t count,const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const ProjectWindowInput *inputs,uint32_t point_count,uint64_t revision,uint64_t frame_revision){
+    assert(count==2&&contexts[0]==expected_window_surfaces[0]&&contexts[1]==expected_window_surfaces[1]);
+    assert(inputs&&inputs[0].points&&inputs[1].points&&inputs[0].points[0]==10.f&&inputs[1].points[0]==20.f);window_stage_calls++;
+    return surface_stage_project(contexts,count,images,image_count,draws,order,draw_count,inputs[0].points,point_count,revision,frame_revision);
 }
 int surface_commit_staged_project(void *p){assert(p);if(commit_fail)return 0;
 #ifdef HOST_STAGE_RUST_TEST
@@ -153,6 +159,21 @@ static uint64_t stage(void){return host_stage_project_gpu(NULL,0,NULL,NULL,0,NUL
 int main(void){
     SDL_SetMainReady();SDL_setenv("SDL_VIDEODRIVER","dummy",1);assert(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)==0);
     uint32_t a=new_window("a",0,0),b=new_window("b",0,0);assert(a&&b&&surfaces==2);
+    /* Reverse the host list order: inputs follow explicit IDs, not SDL list
+       order. Incomplete, duplicate and resized views must fail closed. */
+    float pa[24]={10},pb[24]={20};HostWindowProjectInput views[2]={{a,800,600,{NULL,0,pa}},{b,800,600,{NULL,0,pb}}};
+    expected_window_surfaces[0]=find_window(a)->surface;expected_window_surfaces[1]=find_window(b)->surface;
+    assert(!host_stage_project_windows(NULL,0,NULL,NULL,0,views,1,3,1,1));
+    views[1].id=a;assert(!host_stage_project_windows(NULL,0,NULL,NULL,0,views,2,3,1,1));views[1].id=b;
+    views[1].width=799;assert(!host_stage_project_windows(NULL,0,NULL,NULL,0,views,2,3,1,1));views[1].width=800;
+    assert(window_stage_calls==0);
+    uint64_t q=host_stage_project_windows(NULL,0,NULL,NULL,0,views,2,3,1,1);assert(q&&window_stage_calls==1&&host_project_gpu_pending(q));
+    assert(!host_commit_project_gpu(q+1)&&host_project_gpu_pending(q));
+    SDL_SetWindowSize(find_window(b)->window,640,480);assert(!host_commit_project_gpu(q)&&!host_project_gpu_pending(q)&&aborts==1&&commits==0);
+    SDL_SetWindowSize(find_window(b)->window,800,600);
+    q=host_stage_project_windows(NULL,0,NULL,NULL,0,views,2,3,1,1);assert(q&&host_commit_project_gpu(q)&&commits==1);
+    q=host_stage_project_windows(NULL,0,NULL,NULL,0,views,2,3,1,1);assert(q&&host_abort_project_gpu(q)&&aborts==2);
+    stages=commits=aborts=0;
     uint64_t x=stage();assert(x&&last_count==2&&stages==1);assert(!stage());assert(!host_abort_project_gpu(x+1));
     uint32_t c=new_window("c",0,0);assert(c&&aborts==1&&surfaces==3);assert(!host_commit_project_gpu(x));
     uint64_t y=stage();assert(y>x&&last_count==3);commit_fail=1;assert(!host_commit_project_gpu(y));assert(aborts==2&&!host_commit_project_gpu(y));commit_fail=0;

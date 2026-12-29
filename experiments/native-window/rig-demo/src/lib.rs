@@ -10,6 +10,7 @@ pub mod static_project;
 pub mod static_masks;
 pub mod mask_blur;
 pub mod window_masks;
+pub mod window_gpu_payload;
 pub mod gif_media;
 pub mod shape_content;
 #[cfg(test)] mod shader_tests;
