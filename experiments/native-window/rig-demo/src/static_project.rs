@@ -5,7 +5,7 @@ use crate::{project_images::{self,Image},project_inspect::{self,Inspection},fixt
 use std::{cmp::Ordering,collections::HashMap,rc::Rc};
 #[repr(C)]
 #[derive(Debug,Clone,Copy)] pub struct Draw {pub first:u32,pub count:u32,pub image:u32,pub mask:u32}
-pub struct StaticProject {pub geometry:FixtureGeometry,pub draws:Vec<Draw>,pub images:Vec<Rc<Image>>,pub draw_ids:Vec<String>,pub local_rects:Vec<Option<[f64;4]>>,pub mask_sources:HashMap<u32,Rc<Image>>}
+pub struct StaticProject {pub requires_window_masks:bool,pub geometry:FixtureGeometry,pub draws:Vec<Draw>,pub images:Vec<Rc<Image>>,pub draw_ids:Vec<String>,pub local_rects:Vec<Option<[f64;4]>>,pub mask_sources:HashMap<u32,Rc<Image>>}
 /// A base edit must not silently reload a changed sidecar image. Compare the
 /// decoded sprite and shape inputs by object ID, independent of draw order.
 /// Rasterized mask outputs are excluded because transforms may change them;
@@ -60,7 +60,13 @@ fn frontness(a:&[usize],b:&[usize])->Ordering{
     a.len().cmp(&b.len())
 }
 pub fn from_inspection(inspection:&Inspection)->Result<StaticProject,String>{from_inspection_at(inspection,None)}
-pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path>)->Result<StaticProject,String>{
+pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path>)->Result<StaticProject,String>{from_inspection_at_inner(inspection,project,false)}
+/// Experimental scene compilation only: feathered masks are placeholders
+/// until the per-window playback path stages and publishes the matching frame.
+/// Callers must never display this scene through the static/legacy GPU path.
+pub fn from_inspection_at_with_window_masks(inspection:&Inspection,project:Option<&std::path::Path>)->Result<StaticProject,String>{from_inspection_at_inner(inspection,project,true)}
+fn from_inspection_at_inner(inspection:&Inspection,project:Option<&std::path::Path>,allow_window_masks:bool)->Result<StaticProject,String>{
+    let mut requires_window_masks=false;
     let schema=if inspection.summary().version==Some(crate::draft_export::NATIVE_COPY_VERSION){
         crate::draft_export::validate_native_discriminator(inspection.raw())?
     }else{inspection.summary().version};
@@ -124,7 +130,11 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
             if insufficient {(0,-1.)} else {
                 let feather=match mask.get("feather") {None=>0.,Some(v)=>crate::static_masks::smoothing_number(v)?.unwrap_or(0.)};
                 // The legacy loader clamps negative feather values to zero.
-                if feather>0. {return Err(format!("object {i}: feathered mask not supported"));}
+                if feather>0. {
+                    if !allow_window_masks{return Err(format!("object {i}: feathered mask not supported"));}
+                    if feather>32. {return Err(format!("object {i}: mask feather exceeds experimental budget"));}
+                    requires_window_masks=true;
+                }
                 let inverted=mask.get("invert").and_then(|v|v.as_bool())==Some(true);
                 let index=match kind {
                     "shape"=>{
@@ -194,7 +204,7 @@ pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path
         draw_ids.push(o["id"].as_str().ok_or("invalid object id")?.to_owned());local_rects.push(shape_rects[i]);
         draws.push(Draw{first,count,image:u32::try_from(image_index).map_err(|_|"too many images")?,mask:u32::try_from(mask_index).map_err(|_|"too many masks")?});
     }
-    Ok(StaticProject{geometry:FixtureGeometry{canvas:[cw as f32,ch as f32],triangles,meshes:draws.len()},draws,images:unique,draw_ids,local_rects,mask_sources})
+    Ok(StaticProject{requires_window_masks,geometry:FixtureGeometry{canvas:[cw as f32,ch as f32],triangles,meshes:draws.len()},draws,images:unique,draw_ids,local_rects,mask_sources})
 }
 pub fn project(scene:&StaticProject,viewport:[f32;2],panel:crate::fixture_preview::Panel,scale:f64)->Result<Vec<Point>,String>{
     let t=crate::fixture_preview::clip_transform(&scene.geometry,viewport,panel,scale)?;
@@ -204,8 +214,17 @@ pub fn project(scene:&StaticProject,viewport:[f32;2],panel:crate::fixture_previe
 }
 pub fn from_bytes(bytes:&[u8])->Result<StaticProject,String>{from_bytes_at(bytes,None)}
 pub fn from_bytes_at(bytes:&[u8],path:Option<&std::path::Path>)->Result<StaticProject,String>{let inspection=project_inspect::inspect_reader(bytes).map_err(|e|format!("project inspection: {e:?}"))?;from_inspection_at(&inspection,path)}
+/// Opt-in decoder; feathered projects require per-window GPU publication.
+pub fn from_bytes_at_with_window_masks(bytes:&[u8],path:Option<&std::path::Path>)->Result<StaticProject,String>{let inspection=project_inspect::inspect_reader(bytes).map_err(|e|format!("project inspection: {e:?}"))?;from_inspection_at_with_window_masks(&inspection,path)}
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn feathered_scenes_require_explicit_window_publication_and_bounded_radius(){
+    let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=p["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["id"]="masked".into();sprite["mask"]=serde_json::json!({"kind":"points","points":[{"x":0,"y":0},{"x":20,"y":0},{"x":0,"y":20}],"feather":3});p["canvas"]=serde_json::json!({"width":100,"height":100});p["objects"]=serde_json::json!([sprite]);let bytes=serde_json::to_vec(&p).unwrap();
+    assert!(from_bytes(&bytes).err().unwrap().contains("feathered mask"));let scene=from_bytes_at_with_window_masks(&bytes,None).unwrap();assert!(scene.requires_window_masks);assert_ne!(scene.draws[0].mask,0);
+    let inspect=project_inspect::inspect_reader(bytes.as_slice()).unwrap();let playback=crate::project_playback::ProjectPlayback::new(Rc::new(scene),inspect).unwrap();assert!(crate::window_playback::WindowPlaybackMasks::new(&playback,&[1,2]).is_ok());
+    p["objects"][0]["mask"]["feather"]=33.into();assert!(from_bytes_at_with_window_masks(&serde_json::to_vec(&p).unwrap(),None).is_err());
+    p["objects"][0]["mask"]["feather"]=0.into();assert!(!from_bytes(&serde_json::to_vec(&p).unwrap()).unwrap().requires_window_masks);
+ }
  #[test] fn image_mask_sources_cannot_change_during_staged_edit(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut o=p["objects"][0].clone();o.as_object_mut().unwrap().remove("artMesh");o["mask"]=serde_json::json!({"kind":"file","file":o["image"].clone(),"feather":0});p["canvas"]=serde_json::json!({"width":100,"height":100});p["objects"]=serde_json::json!([o]);let inspection=project_inspect::inspect_reader(serde_json::to_vec(&p).unwrap().as_slice()).unwrap();let before=from_inspection(&inspection).unwrap();let mut after=from_inspection(&inspection).unwrap();assert!(ensure_same_sprite_images(&before,&after).is_ok());
     let index=after.draws[0].mask;let original=after.mask_sources.get(&index).unwrap();let (width,height)=(original.width,original.height);let mut rgba=original.rgba.clone();rgba[0]^=1;after.mask_sources.insert(index,Rc::new(Image{width,height,rgba}));assert!(ensure_same_sprite_images(&before,&after).unwrap_err().contains("mask image changed"));

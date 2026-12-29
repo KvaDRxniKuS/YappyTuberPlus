@@ -680,7 +680,8 @@ impl ProjectAnimation {
     /// scene will be rebuilt on the next draw without dropping the draft.
     fn disable_window_masks(&mut self,reason:&str){
         unsafe{host_forget_project_gpu()};self.window_gpu=None;self.window_masks=None;self.window_masks_failed=true;
-        set_project_status(format!("Экспериментальные маски отключены: {reason}. Продолжается обычный ограниченный просмотр."));
+        let message=if self.playback.scene_owner().requires_window_masks {"Сцена скрыта, чтобы не показать маски без растушёвки."}else{"Продолжается обычный ограниченный просмотр."};
+        set_project_status(format!("Экспериментальные маски отключены: {reason}. {message}"));
     }
     /// Experimental opt-in event-thread path. All windows participate, even
     /// hidden ones; scene owners remain alive until the replacement succeeds.
@@ -992,12 +993,13 @@ impl View {
         let mut scene_overlay=Vec::new();
         let static_project=if self.fixture_mode {PROJECT_STATIC.with(|p|p.borrow().clone())} else {None};
         let window_staged=self.fixture_mode && PROJECT_ANIMATION.with(|slot|slot.borrow().as_ref().is_some_and(|a|a.window_gpu.is_some()));
-        if let Some((revision,ref project))=static_project {
-            if !window_staged{prepare_project_gpu(revision,project)?;}
+        let scene_blocked=static_project.as_ref().is_some_and(|(_,project)|project.requires_window_masks&&!window_staged);
+        if let Some((revision,ref project))=static_project.as_ref().filter(|_|!scene_blocked) {
+            if !window_staged{prepare_project_gpu(*revision,project)?;}
         } else if unsafe{host_gpu_project(std::ptr::null(),0,0,std::ptr::null(),0)}==0{return Err("project GPU reset failed".into());}
         let textured=self.fixture_mode && !PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed);
         if unsafe{host_gpu_fixture_textures(FIXTURE_RGBA.as_ptr(),FIXTURE_RGBA.len(),textured as c_int)}==0 {return Err("fixture texture initialization failed".into());}
-        if self.fixture_mode {
+        if self.fixture_mode && !scene_blocked {
             use native_window_rig_demo::fixture_preview::{self,Panel};
             use native_ui_core::paint::Vertex;
             let project=PROJECT_SOURCE.with(|source|source.borrow().current());
@@ -1447,7 +1449,9 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
             match cpath.to_str() {
                 Ok(path)=>native_window_rig_demo::preview_source::read_file(std::path::Path::new(path)).and_then(|bytes|{
                     if bytes.as_slice()==include_bytes!("../../benchmarks/mesh-stress-100x100.yappy.json") {return Ok(Loaded::Fixture);}
-                    match native_window_rig_demo::static_project::from_bytes_at(&bytes,Some(std::path::Path::new(path))) {
+                    let project_path=Some(std::path::Path::new(path));
+                    let decoded=if std::env::var("NATIVE_WINDOW_MASKS").as_deref()==Ok("1"){native_window_rig_demo::static_project::from_bytes_at_with_window_masks(&bytes,project_path)}else{native_window_rig_demo::static_project::from_bytes_at(&bytes,project_path)};
+                    match decoded {
                         Ok(scene)=>native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).map(|i|Loaded::Static(scene,i,std::path::PathBuf::from(path))).map_err(|e|format!("project inspection: {e:?}")),
                         Err(static_error)=>native_window_rig_demo::fixture_preview::from_bytes(&bytes).map(Loaded::Legacy).map_err(|legacy|format!("Изображения: {static_error}. Геометрия: {legacy}")),
                     }
@@ -1468,7 +1472,8 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                     }
                     Loaded::Static(scene,inspection,project_path)=>{
                         let revision=PROJECT_REVISION.with(|r|{let n=r.get().checked_add(1).expect("project revision exhausted");r.set(n);n});
-                        if let Err(e)=prepare_project_gpu(revision,&scene) {
+                        let gpu_ready=if scene.requires_window_masks {if unsafe{host_prepare_project_windows()}==0{Err("не удалось подготовить GPU окон".to_owned())}else{Ok(())}}else{prepare_project_gpu(revision,&scene)};
+                        if let Err(e)=gpu_ready {
                             if let Ok(msg)=std::ffi::CString::new(format!("Предыдущая сцена сохранена. Проект не загружен: {e}")) {unsafe{host_preview_notice(1,msg.as_ptr())};}
                             return true;
                         }
@@ -1512,11 +1517,13 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                         PROJECT_PENDING.with(|s|*s.borrow_mut()=None);PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);
                         if pending {PROJECT_PENDING.with(|s|*s.borrow_mut()=animation);}else{PROJECT_ANIMATION.with(|s|*s.borrow_mut()=animation);}
                         PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
-                        if pending {std::ffi::CString::new("Ожидание Twitch: пока показан статический проект. Код входа появится отдельно. F9 продолжает без Twitch, F7 закрывает проект. Файл не изменяется.").unwrap()}
-                        else if animated {let prefix=twitch_offline.as_ref().map(|reason|format!("Twitch не подключён: {reason}. События Twitch недоступны; остальные входы продолжают работать.\n\n")).unwrap_or_default();std::ffi::CString::new(format!("{prefix}Экспериментальная анимация ограниченного проекта: скрипты, меши и маски-фигуры без растушёвки. Мышь, микрофон по умолчанию, виземы и VTube Studio поддерживаются экспериментально; прочие внешние источники пока не подключены. В экспериментальном инспекторе Ctrl+M открывает панель ручных входов; Ctrl+PgUp/PgDn выбирают ручной вход, PgUp/PgDn меняют значение, Ctrl+Shift+PgDn сбрасывает его. Значение временное; файл не изменяется.")).unwrap()} else {
+                        if pending {std::ffi::CString::new(if PROJECT_STATIC.with(|s|s.borrow().as_ref().is_some_and(|(_,p)|p.requires_window_masks)){"Ожидание Twitch: сцена с растушёвкой будет показана после подготовки анимации. F9 продолжает без Twitch, F7 закрывает проект. Файл не изменяется."}else{"Ожидание Twitch: пока показан статический проект. Код входа появится отдельно. F9 продолжает без Twitch, F7 закрывает проект. Файл не изменяется."}).unwrap()}
+                        else if animated {let prefix=twitch_offline.as_ref().map(|reason|format!("Twitch не подключён: {reason}. События Twitch недоступны; остальные входы продолжают работать.\n\n")).unwrap_or_default();std::ffi::CString::new(format!("{prefix}Экспериментальная анимация ограниченного проекта: скрипты, меши и маски (растушёвка только в отдельном экспериментальном режиме). Мышь, микрофон по умолчанию, виземы и VTube Studio поддерживаются экспериментально; прочие внешние источники пока не подключены. В экспериментальном инспекторе Ctrl+M открывает панель ручных входов; Ctrl+PgUp/PgDn выбирают ручной вход, PgUp/PgDn меняют значение, Ctrl+Shift+PgDn сбрасывает его. Значение временное; файл не изменяется.")).unwrap()} else {
                             let reason=animation_error.unwrap_or_else(||"неизвестная причина".into());
                             let reason:String=reason.chars().filter(|c|*c!='\0').take(1000).collect();
-                            std::ffi::CString::new(format!("Статический просмотр: анимация недоступна ({reason}). Скрипты, состояния и модули не выполняются. Файл не изменяется.")).unwrap()
+                            let blocked=PROJECT_STATIC.with(|s|s.borrow().as_ref().is_some_and(|(_,p)|p.requires_window_masks));
+                            let prefix=if blocked {"Сцена скрыта: для растушёвки необходима работающая анимация"}else{"Статический просмотр: анимация недоступна"};
+                            std::ffi::CString::new(format!("{prefix} ({reason}). Скрипты, состояния и модули не выполняются. Файл не изменяется.")).unwrap()
                         }
                     }
                     Loaded::Legacy(scene)=>{
