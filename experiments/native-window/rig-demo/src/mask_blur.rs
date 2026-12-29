@@ -59,6 +59,17 @@ pub fn crop(source:&Image,left:u32,top:u32,width:u32,height:u32)->Result<Image,S
     let output=gaussian_alpha(&rectangle(),3.).unwrap();let browser=[254i16,220,143,112,35,1];
     for (x,want) in [22,26,29,30,33,37].into_iter().zip(browser){let a=output.rgba[(20*80+x)*4+3] as i16;assert!((a-want).abs()<=7,"x={x}: {a} vs {want}");}
  }
+ #[test] fn browser_reference_covers_radii_edges_transparency_and_impulse(){
+    // The browser uses a different approximate blur implementation. This
+    // bounds sampled alpha error; it is not a pixel-perfect parity claim.
+    let cases:serde_json::Value=serde_json::from_slice(include_bytes!("../tests/fixtures/mask-blur-reference.json")).unwrap();let cases=cases.as_array().unwrap();assert_eq!(cases.len(),28);
+    for case in cases {
+        let rect=case["rect"].as_array().unwrap();let n=|i:usize|rect[i].as_u64().unwrap() as usize;let (x,y,w,h)=(n(0),n(1),n(2),n(3));let alpha=case["alpha"].as_u64().unwrap() as u8;let radius=case["radius"].as_f64().unwrap();
+        let mut source=Image{width:80,height:80,rgba:vec![0;80*80*4]};for row in y..y+h{for column in x..x+w{source.rgba[(row*80+column)*4..(row*80+column)*4+4].fill(alpha);}}
+        let out=gaussian_alpha(&source,radius).unwrap();let points=case["points"].as_array().unwrap();let expected=case["expected"].as_array().unwrap();assert_eq!(points.len(),expected.len());
+        for (point,want) in points.iter().zip(expected){let point=point.as_array().unwrap();let x=point[0].as_u64().unwrap() as usize;let y=point[1].as_u64().unwrap() as usize;let actual=out.rgba[(y*80+x)*4+3] as i16;let want=want.as_u64().unwrap() as i16;let tolerance=if radius<=1. {2}else{14};assert!((actual-want).abs()<=tolerance,"{} radius {radius} at {x},{y}: {actual} vs {want}",case["name"]);}
+    }
+ }
  #[test] fn transparent_padding_and_zero_radius_are_well_defined(){
     let image=rectangle();let copy=gaussian_alpha(&image,0.).unwrap();assert_eq!(copy.rgba,image.rgba);let blurred=gaussian_alpha(&image,3.).unwrap();assert_eq!(blurred.rgba[3],0);for p in blurred.rgba.chunks_exact(4){assert_eq!(p,[p[3],p[3],p[3],p[3]]);}
  }
