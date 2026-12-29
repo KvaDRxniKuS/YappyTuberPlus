@@ -44,5 +44,16 @@ impl GifScene {
   let a=left.stage_with_sources(&frame,&scene.geometry.triangles,&regions1,&first_sources).unwrap();let b=right.stage_with_sources(&frame,&scene.geometry.triangles,&regions2,&first_sources).unwrap();commit_window_frames(vec![(&mut left,a),(&mut right,b)]).unwrap();project.commit_cpu(initial).unwrap();
   let next=project.prepare(150.).unwrap();assert_eq!(next.updates().len(),2);let next_sources=map(&next);assert!(!Rc::ptr_eq(first_sources.get(&mask_index).unwrap(),next_sources.get(&mask_index).unwrap()));
   let a=left.stage_with_sources(&frame,&project.scene.geometry.triangles,&regions1,&next_sources).unwrap();let b=right.stage_with_sources(&frame,&project.scene.geometry.triangles,&regions2,&next_sources).unwrap();assert_eq!(a.updates().len(),1);assert_eq!(b.updates().len(),1);assert!(project.validate(&next).is_ok());commit_window_frames(vec![(&mut left,a),(&mut right,b)]).unwrap();project.commit_cpu(next).unwrap();let restored=project.prepare(151.).unwrap();assert!(restored.updates().is_empty());let restored_sources=restored.snapshot().iter().filter_map(|u|if let GifTarget::MaskSource(i)=u.target(){Some((i,u.image().clone()))}else{None}).collect::<HashMap<_,_>>();assert!(Rc::ptr_eq(restored_sources.get(&mask_index).unwrap(),next_sources.get(&mask_index).unwrap()));let mut new_window=WindowMasks::independent_layout(&project.scene,&inspection).unwrap();let fresh=new_window.stage_with_sources(&frame,&project.scene.geometry.triangles,&regions1,&restored_sources).unwrap();assert_eq!(fresh.updates().len(),1);new_window.commit(fresh).unwrap();assert!(new_window.stage_with_sources(&frame,&project.scene.geometry.triangles,&regions1,&restored_sources).unwrap().updates().is_empty());assert_eq!(inspection.raw(),&raw);
+ #[test] fn truncated_animated_source_fails_without_a_first_frame_scene(){
+  // A header-only GIF must not become a static first frame in the
+  // experimental path; the error names the broken object.
+  let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+  let bytes=include_bytes!("../tests/fixtures/media-loop.gif");let source=format!("data:image/gif;base64,{}",STANDARD.encode(&bytes[..13]));
+  let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["id"]="sprite".into();sprite["image"]=source.into();sprite["mask"]=serde_json::Value::Null;
+  raw["canvas"]=serde_json::json!({"width":100,"height":100});raw["objects"]=serde_json::json!([sprite]);
+  let inspection=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();
+  let err=GifScene::compile(&inspection,None,0.).err().unwrap();assert!(err.contains("image object 0"),"{err}");assert!(err.contains("invalid GIF image"),"{err}");
+  assert!(crate::static_project::from_inspection(&inspection).is_err());
+ }
  }
 }
