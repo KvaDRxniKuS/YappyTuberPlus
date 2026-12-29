@@ -52,7 +52,10 @@ impl RasterPlan {
  /// Estimated subpixel triangle tests, not a CPU-time guarantee.
  pub fn work(&self)->usize{self.work}
  fn storage_bytes(&self)->usize{self.faces.capacity()*std::mem::size_of::<Face>()}
- pub fn render(&self,source:&Image)->Result<Image,String>{
+ pub fn render(&self,source:&Image)->Result<Image,String>{self.render_pattern(source,[(0.25,0.25),(0.75,0.25),(0.25,0.75),(0.75,0.75)])}
+ // Alternative patterns are tested offline against saved browser samples;
+ // the application must not assume all GPU backends use the same MSAA grid.
+ fn render_pattern(&self,source:&Image,pattern:[(f64,f64);4])->Result<Image,String>{
     let source_pixels=(source.width as usize).checked_mul(source.height as usize).filter(|n|*n>0).ok_or("mesh mask raster: invalid source")?;
     let source_len=source_pixels.checked_mul(4).filter(|n|*n<=MAX_SOURCE_BYTES).ok_or("mesh mask raster: invalid source")?;
     if source.rgba.len()!=source_len{return Err("mesh mask raster: invalid source".into());}
@@ -68,7 +71,7 @@ impl RasterPlan {
             // itself lies just outside a partially covered triangle.
             let centre=[x as f64+0.5,y as f64+0.5];let weights=[edge(b,c,centre),edge(c,a,centre),edge(a,b,centre)].map(|v|v/face.area);
             let u=(0..3).map(|i|weights[i]*face.uv[i][0]).sum();let v=(0..3).map(|i|weights[i]*face.uv[i][1]).sum();let value=alpha(source,u,v) as f32;
-            for (i,(dx,dy)) in [(0.25,0.25),(0.75,0.25),(0.25,0.75),(0.75,0.75)].into_iter().enumerate(){
+            for (i,(dx,dy)) in pattern.into_iter().enumerate(){
                 let p=[x as f64+dx,y as f64+dy];let e=[edge(b,c,p),edge(c,a,p),edge(a,b,p)];let include=[top_left(b,c),top_left(c,a),top_left(a,b)];
                 if !(0..3).all(|i|e[i]>0.||(e[i]==0.&&include[i])){continue;}
                 let old=&mut samples[y*w+x][i];*old=value+*old*(1.-value);
@@ -108,6 +111,9 @@ impl<'a> CandidatePlan<'a>{
  pub fn work(&self)->usize{self.work}
  pub fn output_bytes(&self)->usize{self.region.pixel_bytes()}
  pub(crate) fn plan_bytes(&self)->usize{self.raster.storage_bytes()}
+ #[cfg(test)] fn render_pattern(&self,pattern:[(f64,f64);4])->Result<Image,String>{
+    let source=crate::static_masks::rasterize_mesh_mask_surface(self.shape)?;let raw=self.raster.render_pattern(&source,pattern)?;let blurred=crate::mask_blur::gaussian_alpha(&raw,self.feather)?;let [w,h]=self.region.dimensions();if self.pad==0{Ok(blurred)}else{crate::mask_blur::crop(&blurred,self.pad,self.pad,w,h)}
+ }
  pub fn render(&self)->Result<Image,String>{
     let source=crate::static_masks::rasterize_mesh_mask_surface(self.shape)?;
     let raw=self.raster.render(&source)?;let blurred=crate::mask_blur::gaussian_alpha(&raw,self.feather)?;
@@ -149,9 +155,9 @@ pub fn prepare_candidate(inspection:&crate::project_inspect::Inspection,frame:&r
     // thresholds preserve known antialiasing differences, not pixel parity.
     let cases:serde_json::Value=serde_json::from_slice(include_bytes!("../tests/fixtures/mask-mesh-raster-reference.json")).unwrap();assert_eq!(cases.as_array().unwrap().len(),24);
     for case in cases.as_array().unwrap(){let mut objects=Vec::new();if !case["parent"].is_null(){objects.push(case["parent"].clone());}let index=objects.len();objects.push(case["shape"].clone());let raw=serde_json::json!({"objects":objects});let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();let mut frame=rig_core::Frame::default();if let Some(vars)=case["vars"]["shape"].as_object(){for (name,value) in vars{frame.vars.entry("shape".into()).or_default().insert(name.clone(),value.as_f64().unwrap());}}
-        let scale=case["scale"].as_u64().unwrap() as u32;let region=MaskRegion::new([0.,0.],[scale as f64,scale as f64],[80*scale,48*scale]).unwrap();let image=prepare_candidate(&data,&frame,index,region,0.).unwrap();let samples=case["boundary"].as_array().unwrap();assert!(samples.len()>20);let mut total=0u64;let mut max=0u8;let mut above16=0usize;
-        for sample in samples{let x=sample[0].as_u64().unwrap() as usize;let y=sample[1].as_u64().unwrap() as usize;assert!(x<image.width as usize&&y<image.height as usize);let delta=image.rgba[(y*image.width as usize+x)*4+3].abs_diff(sample[2].as_u64().unwrap() as u8);total+=delta as u64;max=max.max(delta);if delta>16{above16+=1;}}
-        let mean=total as f64/samples.len() as f64;println!("mesh boundary {} scale {scale}: n {}, mean {mean:.2}/255, max {max}/255, >16 {}",case["name"],samples.len(),above16);assert!(mean<=5.,"mesh boundary {} scale {scale}: mean {mean}",case["name"]);assert!(max<=70,"mesh boundary {} scale {scale}: max {max}",case["name"]);
+        let scale=case["scale"].as_u64().unwrap() as u32;let region=MaskRegion::new([0.,0.],[scale as f64,scale as f64],[80*scale,48*scale]).unwrap();let plan=CandidatePlan::new(&data,&frame,index,region,0.).unwrap();let image=plan.render().unwrap();let rotated=plan.render_pattern([(0.375,0.125),(0.875,0.375),(0.125,0.625),(0.625,0.875)]).unwrap();let samples=case["boundary"].as_array().unwrap();assert!(samples.len()>20);let mut total=0u64;let mut alternate_total=0u64;let mut max=0u8;let mut alternate_max=0u8;let mut above16=0usize;
+        for sample in samples{let x=sample[0].as_u64().unwrap() as usize;let y=sample[1].as_u64().unwrap() as usize;assert!(x<image.width as usize&&y<image.height as usize);let i=(y*image.width as usize+x)*4+3;let expected=sample[2].as_u64().unwrap() as u8;let delta=image.rgba[i].abs_diff(expected);let alt=rotated.rgba[i].abs_diff(expected);total+=delta as u64;alternate_total+=alt as u64;max=max.max(delta);alternate_max=alternate_max.max(alt);if delta>16{above16+=1;}}
+        let mean=total as f64/samples.len() as f64;let alternate_mean=alternate_total as f64/samples.len() as f64;println!("mesh boundary {} scale {scale}: n {}, mean {mean:.2}/255, max {max}/255, >16 {}, rotated mean {alternate_mean:.2}/255, max {alternate_max}/255",case["name"],samples.len(),above16);assert!(mean<=5.,"mesh boundary {} scale {scale}: mean {mean}",case["name"]);assert!(max<=70,"mesh boundary {} scale {scale}: max {max}",case["name"]);
     }
  }
  #[test] fn chromium_mesh_edges_and_feather_have_bounded_synthetic_differences(){
