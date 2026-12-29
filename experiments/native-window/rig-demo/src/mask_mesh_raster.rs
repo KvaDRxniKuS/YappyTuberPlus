@@ -134,6 +134,23 @@ pub fn prepare_candidate(inspection:&crate::project_inspect::Inspection,frame:&r
         for sample in samples{let x=sample[0].as_u64().unwrap() as usize;let y=sample[1].as_u64().unwrap() as usize;let expected=sample[2].as_u64().unwrap() as i16;let actual=image.rgba[(y*image.width as usize+x)*4+3] as i16;assert!((actual-expected).abs()<=4,"{} scale {} at {},{}: {} vs {}",case["name"],scale,x,y,actual,expected);}
     }
  }
+ #[test] fn chromium_mesh_edges_and_feather_have_bounded_synthetic_differences(){
+    // Texture supersampling and the blur approximation differ from WebGL and
+    // Canvas. Keep this loose diagnostic separate from the interior parity
+    // test: a passing bound is not permission to enable mesh masks in preview.
+    let cases:serde_json::Value=serde_json::from_slice(include_bytes!("../tests/fixtures/mask-mesh-blur-reference.json")).unwrap();assert_eq!(cases.as_array().unwrap().len(),28);let mut hard_max=0i16;let mut soft_max=0i16;
+    for case in cases.as_array().unwrap(){let raw=serde_json::json!({"objects":[case["shape"].clone()]});let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();let frame=rig_core::Frame::default();let scale=case["scale"].as_u64().unwrap() as u32;let feather=case["feather"].as_f64().unwrap();let shift=case["shift"].as_u64().unwrap() as u32;let region=MaskRegion::new([0.,0.],[scale as f64,scale as f64],[80*scale,48*scale]).unwrap();let image=prepare_candidate(&data,&frame,0,region,feather).unwrap();
+        for (dx,want) in [-8i32,-4,-1,0,3,7].into_iter().zip(case["alpha"].as_array().unwrap()){let x=((30+shift)*scale) as i32+dx;let y=20*scale;let actual=image.rgba[((y*image.width+x as u32)*4+3) as usize] as i16;let difference=(actual-want.as_u64().unwrap() as i16).abs();if feather==0.{hard_max=hard_max.max(difference)}else{soft_max=soft_max.max(difference)}assert!(difference<=75,"shift {shift}, feather {feather}, scale {scale}, offset {dx}: delta {difference}");}
+    }
+    // The current 4-sample CPU texture filter is observably different from
+    // Chromium at hard edges; don't accidentally describe these as exact.
+    assert!(hard_max>=20);println!("mesh-mask synthetic edge maximum delta: hard {hard_max}/255, blurred {soft_max}/255");
+ }
+ #[test] fn mesh_mask_crop_keeps_feather_from_outside_the_view(){
+    let cases:serde_json::Value=serde_json::from_slice(include_bytes!("../tests/fixtures/mask-mesh-blur-reference.json")).unwrap();for case in cases.as_array().unwrap().iter().filter(|c|c["shift"]==5&&c["feather"]==3.){let raw=serde_json::json!({"objects":[case["shape"].clone()]});let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();let frame=rig_core::Frame::default();let scale=case["scale"].as_u64().unwrap() as u32;let zoom=scale as f64;let full=MaskRegion::new([0.,0.],[zoom,zoom],[80*scale,48*scale]).unwrap();let crop=MaskRegion::new([35.,0.],[zoom,zoom],[12*scale,48*scale]).unwrap();let a=prepare_candidate(&data,&frame,0,full,3.).unwrap();let b=prepare_candidate(&data,&frame,0,crop,3.).unwrap();
+        for y in 0..b.height{for x in 0..b.width{assert_eq!(a.rgba[((y*a.width+x+35*scale)*4+3) as usize],b.rgba[((y*b.width+x)*4+3) as usize],"scale {scale} at {x},{y}");}}assert!(b.rgba[((20*scale*b.width)*4+3) as usize]>0);
+    }
+ }
  #[test] fn crop_raster_matches_browser_interior_and_hole_samples(){
     let shape=serde_json::json!({"width":40,"height":32,"artMesh":{},"shape":{"draw":false,"items":[{"kind":"rect","x":0,"y":0,"width":40,"height":32},{"kind":"rect","x":10,"y":8,"width":10,"height":10}]}});let source=crate::static_masks::rasterize_mesh_mask_surface(&shape).unwrap();let region=MaskRegion::new([0.,0.],[1.,1.],[80,48]).unwrap();let result=rasterize(&source,&quad(),region).unwrap();let a=|x:usize,y:usize|result.rgba[(y*80+x)*4+3];assert_eq!([a(15,8),a(24,16),a(45,8),a(55,8)],[255,0,255,0]);assert_eq!(a(12,6),255);assert_eq!(a(33,20),255);
     let crop=MaskRegion::new([10.,4.],[2.,2.],[80,64]).unwrap();let zoom=rasterize(&source,&quad(),crop).unwrap();assert_eq!(zoom.rgba[(24*80+28)*4+3],0);assert_eq!(zoom.rgba[(8*80+10)*4+3],255);

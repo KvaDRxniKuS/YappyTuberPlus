@@ -67,6 +67,9 @@ jobs:
           $meshRasterOutput = & node experiments/native-window/check-mask-mesh-raster-reference.mjs 2>&1 | Out-String
           if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Browser mesh mask::'+$meshRasterOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')); throw 'Browser mesh mask reference mismatch'}
           Write-Output $meshRasterOutput
+          $meshBlurOutput = & node experiments/native-window/check-mask-mesh-blur-reference.mjs 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Browser mesh blur::'+$meshBlurOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')); throw 'Browser mesh blur reference mismatch'}
+          Write-Output $meshBlurOutput
           $blurOutput = & node experiments/native-window/check-mask-blur-reference.mjs --check 2>&1 | Out-String
           if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Browser blur::'+$blurOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')); throw 'Browser blur reference mismatch'}
           Write-Output $blurOutput
