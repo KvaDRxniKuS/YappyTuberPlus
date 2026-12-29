@@ -121,7 +121,7 @@ fn from_inspection_at_inner(inspection:&Inspection,project:Option<&std::path::Pa
             if o.get(key).is_some_and(|v|!v.is_null() && v!=false && !v.as_array().is_some_and(|a|a.is_empty()) && !v.as_object().is_some_and(|o|o.is_empty())) {return Err(format!("object {i}: {key} not supported"));}
         }
         if kind=="shape" {
-            let image=if o.get("artMesh").is_some_and(|v|!v.is_null()){crate::shape_content::rasterize(o)?}else{let (image,rect)=crate::shape_content::rasterize_expanded(o)?;shape_rects[i]=Some(rect);image};let image=Rc::new(image);shape_bytes=shape_bytes.checked_add(image.rgba.len()).filter(|n|*n<=128*1024*1024).ok_or("shape surfaces exceed preview memory budget")?;shape_images[i]=Some(image);
+            let remaining=(128usize*1024*1024).checked_sub(shape_bytes).ok_or("shape surfaces exceed preview memory budget")?;let image=if o.get("artMesh").is_some_and(|v|!v.is_null()){crate::shape_content::rasterize_with_budget(o,remaining)?}else{let (image,rect)=crate::shape_content::rasterize_expanded_with_budget(o,remaining)?;shape_rects[i]=Some(rect);image};let image=Rc::new(image);shape_bytes=shape_bytes.checked_add(image.rgba.len()).filter(|n|*n<=128*1024*1024).ok_or("shape surfaces exceed preview memory budget")?;shape_images[i]=Some(image);
         }else if images.images[i].is_none(){return Err(format!("object {i}: image missing"));}
         items.push((i,layer_for(i,objects,&parents)?));
     }
