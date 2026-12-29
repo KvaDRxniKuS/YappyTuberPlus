@@ -189,7 +189,7 @@ impl WindowMasks {
         let (source_id,geometry)=match mask["kind"].as_str(){
             Some("points")=>(id.clone(),WindowMaskGeometry::Points(object.clone())),
             Some("file")=>{let image=scene.mask_sources.get(&draw.mask).ok_or("window masks: missing file source")?;(id.clone(),WindowMaskGeometry::File(object.clone(),image.clone()))},
-            Some("shape")=>{let shape_id=mask["shapeId"].as_str().ok_or("window masks: missing shape id")?;let shape=*by_id.get(shape_id).ok_or("window masks: missing shape source")?;if shape["kind"].as_str()!=Some("shape"){return Err("window masks: invalid shape source".into());}(shape_id.to_owned(),WindowMaskGeometry::Shape(shape.clone()))},
+            Some("shape")=>{let shape_id=mask["shapeId"].as_str().ok_or("window masks: missing shape id")?;let shape=*by_id.get(shape_id).ok_or("window masks: missing shape source")?;if shape["kind"].as_str()!=Some("shape"){return Err("window masks: invalid shape source".into());}static_masks::reject_meshed_shape(shape)?;(shape_id.to_owned(),WindowMaskGeometry::Shape(shape.clone()))},
             _=>return Err("window masks: invalid mask kind".into()),
         };
         sources.push(WindowMaskSource{index:target,object_id:source_id,geometry,feather});

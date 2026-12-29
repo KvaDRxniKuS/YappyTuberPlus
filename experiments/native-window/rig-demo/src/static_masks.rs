@@ -108,7 +108,7 @@ pub fn rasterize_frame(shape:&Value,canvas:[f32;2],values:&std::collections::BTr
     let matrix=crate::frame_transform::Transform::from_frame(shape,values)?.matrix();
     rasterize_with_matrix(shape,canvas,matrix)
 }
-fn reject_meshed_shape(shape:&Value)->Result<(),String>{
+pub(crate) fn reject_meshed_shape(shape:&Value)->Result<(),String>{
     // A meshless vector shape cannot inherit deformation in WebView.
     if shape.get("artMesh").is_some_and(|v|!v.is_null()){return Err("mask: deformed shape not supported".into());}Ok(())
 }

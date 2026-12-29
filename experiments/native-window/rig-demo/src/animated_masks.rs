@@ -25,7 +25,7 @@ impl AnimatedMasks {
             let shape=match kind {
                 "points"=>{if scene.mask_sources.contains_key(&draw.mask){return Err("conflicting mask source".into());}*object},
                 "file"=>{if !scene.mask_sources.contains_key(&draw.mask){return Err("missing file mask source".into());}*object},
-                "shape"=>{if scene.mask_sources.contains_key(&draw.mask){return Err("conflicting mask source".into());}let shape_id=object["mask"]["shapeId"].as_str().ok_or("missing mask shape id")?;let shape=*by_id.get(shape_id).ok_or("missing mask shape")?;if shape["kind"].as_str()!=Some("shape"){return Err("invalid mask shape source".into());}shape},
+                "shape"=>{if scene.mask_sources.contains_key(&draw.mask){return Err("conflicting mask source".into());}let shape_id=object["mask"]["shapeId"].as_str().ok_or("missing mask shape id")?;let shape=*by_id.get(shape_id).ok_or("missing mask shape")?;if shape["kind"].as_str()!=Some("shape"){return Err("invalid mask shape source".into());}static_masks::reject_meshed_shape(shape)?;shape},
                 _=>return Err("invalid mask kind".into()),
             };
             if let Some((previous,old_polygon))=masks.insert(draw.mask,(shape,polygon)) {if previous["id"]!=shape["id"] || old_polygon!=polygon {return Err("conflicting mask index".into());}}
