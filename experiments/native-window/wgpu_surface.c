@@ -680,21 +680,21 @@ static NativeScopeBarrier stage_barrier;
 /* Host adapter. The host owns window and borrowed array lifetimes; staging
  * must be aborted before any participating surface is destroyed. */
 static void *surface_stage_project_impl(void *const *contexts,uint32_t n,const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const float *points,uint32_t point_count,uint64_t revision,uint64_t frame_revision,const ProjectWindowInput *inputs) {
-    if(!contexts||!n||n>64)return NULL;Gpu *surfaces[64];for(uint32_t i=0;i<n;i++)surfaces[i]=(Gpu*)contexts[i];
+    if(!contexts||!n||n>64)STAGE_REJECT();Gpu *surfaces[64];for(uint32_t i=0;i<n;i++)surfaces[i]=(Gpu*)contexts[i];
 #ifdef NATIVE_GPU_FAULT_MONITOR
-    if(native_gpu_fault_read(&monitored_fault)!=NATIVE_GPU_HEALTHY)return NULL;
+    if(native_gpu_fault_read(&monitored_fault)!=NATIVE_GPU_HEALTHY)STAGE_REJECT();
 #endif
 #ifndef NATIVE_PROBE_QUEUE_GATE
-    Gpu *first=surfaces[0];if(!first||!first->device||!first->instance)return NULL;
-    if(!native_scope_begin(&stage_barrier,first->device))return NULL;
+    Gpu *first=surfaces[0];if(!first||!first->device||!first->instance)STAGE_REJECT();
+    if(!native_scope_begin(&stage_barrier,first->device))STAGE_REJECT();
     StagedProjectGpu *candidate=stage_project_gpu_impl(surfaces,n,images,image_count,draws,order,draw_count,points,point_count,revision,frame_revision,inputs);
     /* Pinned wgpu-native 29 invokes pop callbacks synchronously. Never pump
      * events or wait inside the host's non-reentrant staging transaction; if
      * callbacks are unexpectedly deferred, poison and fail closed instead. */
     NativeScopeOutcome outcome=native_scope_finish(&stage_barrier,first->instance,first->device,0);
-    if(outcome!=NATIVE_SCOPE_CLEAN){discard_staged_project(candidate);return NULL;}
+    if(outcome!=NATIVE_SCOPE_CLEAN){discard_staged_project(candidate);STAGE_REJECT();}
 #ifdef NATIVE_GPU_FAULT_MONITOR
-    if(native_gpu_fault_read(&monitored_fault)!=NATIVE_GPU_HEALTHY){discard_staged_project(candidate);return NULL;}
+    if(native_gpu_fault_read(&monitored_fault)!=NATIVE_GPU_HEALTHY){discard_staged_project(candidate);STAGE_REJECT();}
 #endif
     return candidate;
 #else

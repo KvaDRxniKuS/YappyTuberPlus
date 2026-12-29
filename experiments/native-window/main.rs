@@ -880,11 +880,18 @@ impl View {
             if e.kind==5 {self.text_dragging=false;unsafe{host_capture(0)};}
             return true;
         }
-        if matches!(e.kind,34|35) {
+        if matches!(e.kind,34|35|46) {
             if self.active_tab!=Some(101) || !self.text.borrow().focused(){return false;}
             let mut state=self.text.borrow_mut();
             if state.composition().is_some(){return true;}
-            if e.kind==34 {
+            if e.kind==46 {
+                // Cut: copy first; remove the selection only after the copy succeeds.
+                let selected=state.selected_text().map(str::to_owned);
+                if let Some(value)=selected {match std::ffi::CString::new(value) {
+                    Ok(value)=>{if unsafe{host_clipboard_set(value.as_ptr())}==0{eprintln!("text: clipboard cut failed");}else{state.cut_selection();}}
+                    Err(_)=>eprintln!("text: clipboard cut failed: text contains NUL"),
+                }}
+            } else if e.kind==34 {
                 if let Some(value)=state.selected_text(){if let Ok(value)=std::ffi::CString::new(value){if unsafe{host_clipboard_set(value.as_ptr())}==0{eprintln!("text: clipboard copy failed");}}}
             } else {
                 let mut data=vec![0u8;65537];let len=unsafe{host_clipboard_get(data.as_mut_ptr() as *mut i8,data.len() as i32)};

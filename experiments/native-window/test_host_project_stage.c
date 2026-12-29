@@ -57,6 +57,7 @@ void surface_popup_position(void *c,int x,int y,int w,int h){(void)c;(void)x;(vo
 void surface_panel_position(void *c,int x,int y,int w,int h){(void)c;(void)x;(void)y;(void)w;(void)h;}
 void surface_panel_span_position(void *c,int x,int y,int w,int h){(void)c;(void)x;(void)y;(void)w;(void)h;}
 void surface_text_position(void *c,int x,int y,int w,int h){(void)c;(void)x;(void)y;(void)w;(void)h;}
+const char *surface_stage_reject_where(void){return "stub:0";}
 void *surface_stage_project(void *const *contexts,uint32_t count,const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const float *points,uint32_t point_count,uint64_t revision,uint64_t frame_revision){
     last_count=(int)count;for(uint32_t i=0;i<count;i++)assert(contexts[i]);if(stage_fail)return NULL;
 #ifdef HOST_STAGE_RUST_TEST

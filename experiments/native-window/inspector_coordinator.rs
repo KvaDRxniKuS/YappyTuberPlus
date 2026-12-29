@@ -82,7 +82,7 @@ impl InspectorCoordinator {
     }
     pub(super) fn event(&mut self,e:&Event,animation:&mut ProjectAnimation,owner:&WindowView,slot:&mut Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>,viewport:Rect,window:Rect)->Result<Outcome,String>{
         if e.window_id!=self.pointer.owner||owner.id!=self.pointer.owner{return Ok(Outcome::Ignored);}
-        if matches!(e.kind,3|10|14|15|25|26|34|35){self.error=None;}
+        if matches!(e.kind,3|10|14|15|25|26|34|35|46){self.error=None;}
         if e.kind==2{self.geometry_changed()?;return Ok(Outcome::Ignored);}
         if e.kind==1{self.cancel();self.invalidate()?;return Ok(Outcome::Consumed);}
         if matches!(e.kind,6|7|38){self.suspend()?;return Ok(Outcome::Consumed);}
@@ -109,7 +109,7 @@ impl InspectorCoordinator {
                 if e.kind==5{self.drag=None;}self.invalidate()?;return Ok(Outcome::Consumed);
             }
         }
-        if matches!(e.kind,34|35) {
+        if matches!(e.kind,34|35|46) {
             let Some((_,controller))=self.pointer.session.as_mut() else{return Ok(Outcome::Ignored)};
             let Some(session)=controller.session.as_mut() else{return Ok(Outcome::Ignored)};
             session.picker.choices(animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch)?;
@@ -119,10 +119,19 @@ impl InspectorCoordinator {
                 if let Some(selected)=text.selected_text(){let value=std::ffi::CString::new(selected).map_err(|_|"invalid clipboard text")?;
                     if unsafe{host_clipboard_set(value.as_ptr())}==0{return Err("clipboard copy failed".into());}}
             } else {
-                let mut bytes=[0u8;513];let len=unsafe{host_clipboard_get(bytes.as_mut_ptr() as *mut i8,bytes.len() as i32)};
-                if len<0{return Err("clipboard unavailable or exceeds 512 bytes".into());}
-                let value=std::str::from_utf8(&bytes[..len as usize]).map_err(|_|"clipboard is not UTF-8")?;
-                let mut candidate=text.clone();candidate.commit(value);
+                let mut candidate=text.clone();
+                if e.kind==46 {
+                    // Cut: copy first; the removal is kept only after a successful copy.
+                    let Some(selected)=text.selected_text().map(str::to_owned) else{return Ok(Outcome::Consumed)};
+                    let value=std::ffi::CString::new(selected).map_err(|_|"invalid clipboard text")?;
+                    if unsafe{host_clipboard_set(value.as_ptr())}==0{return Err("clipboard cut failed".into());}
+                    candidate.cut_selection();
+                } else {
+                    let mut bytes=[0u8;513];let len=unsafe{host_clipboard_get(bytes.as_mut_ptr() as *mut i8,bytes.len() as i32)};
+                    if len<0{return Err("clipboard unavailable or exceeds 512 bytes".into());}
+                    let value=std::str::from_utf8(&bytes[..len as usize]).map_err(|_|"clipboard is not UTF-8")?;
+                    candidate.commit(value);
+                }
                 if self.focus==Focus::Search {session.picker.search_changed(candidate.text(),animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch)?;}
                 else {session.picker.input_changed(candidate.text(),animation.playback.inspection(),animation.project_revision,animation.playback.selected_id(),&animation.catalog_epoch)?;self.popup=true;}
                 *text=candidate;

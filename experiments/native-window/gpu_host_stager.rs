@@ -10,6 +10,14 @@ unsafe extern "C" {
     fn host_abort_project_gpu(token:u64)->std::ffi::c_int;
     fn host_commit_project_gpu(token:u64)->std::ffi::c_int;
     fn host_project_gpu_pending(token:u64)->std::ffi::c_int;
+    fn host_stage_failure_text()->*const std::ffi::c_char;
+}
+/// Event-thread diagnostic for the last rejected staging call. The host keeps
+/// the text in static storage; it names the first failed check.
+fn stage_failure(prefix:&str)->String {
+    // SAFETY: the host returns a non-null pointer to static NUL-terminated text.
+    let reason=unsafe{std::ffi::CStr::from_ptr(host_stage_failure_text())};
+    format!("{prefix}: {}",reason.to_string_lossy())
 }
 /// Event-thread adapter. Not used by the editor: lifecycle invalidation,
 /// async GPU faults, and ownership after commit still require host integration.
@@ -27,7 +35,7 @@ impl native_window_rig_demo::draft_gpu_transaction::GpuStager for SdlGpuStager {
         // The host copies image bytes and points during this call; the payload
         // keeps draw/order arrays alive until the host candidate is aborted.
         let token=unsafe{host_stage_project_gpu(images.as_ptr(),image_count,payload.draws().as_ptr(),payload.order().as_ptr(),draw_count,payload.points().as_ptr().cast(),point_count,revision,frame_revision)};
-        if token==0 {Err("GPU candidate staging failed".into())}else{Ok(token)}
+        if token==0 {Err(stage_failure("GPU candidate staging failed"))}else{Ok(token)}
     }
     fn is_pending(&self,token:&u64)->bool{unsafe{host_project_gpu_pending(*token)!=0}}
     fn abort(&mut self,token:u64){unsafe{host_abort_project_gpu(token);}}
@@ -49,7 +57,7 @@ pub unsafe fn stage_window_payload(payload:&native_window_rig_demo::window_gpu_p
     let image_count=u32::try_from(images.len()).map_err(|_|"too many images")?;let draw_count=u32::try_from(payload.draws().len()).map_err(|_|"too many draws")?;
     let count=u32::try_from(views.len()).map_err(|_|"too many windows")?;let point_count=u32::try_from(payload.views().first().ok_or("no windows")?.points.len()).map_err(|_|"too many vertices")?;
     let token=unsafe{host_stage_project_windows(images.as_ptr(),image_count,payload.draws().as_ptr(),payload.order().as_ptr(),draw_count,views.as_ptr(),count,point_count,revision,frame_revision)};
-    if token==0{Err("window GPU candidate staging failed".into())}else{Ok(token)}
+    if token==0{Err(stage_failure("window GPU candidate staging failed"))}else{Ok(token)}
 }
 
 // The C host validates every surface and resource before an all-or-nothing

@@ -131,6 +131,11 @@ impl TextField {
         let (a,b)=self.selection();if a==b {self.right(true);}
         self.replace_selection("");
     }
+    /// Remove the committed selection and return it. Callers copy the returned
+    /// text to the clipboard first and only keep the removal if the copy worked.
+    pub fn cut_selection(&mut self)->Option<String> {
+        let value=self.selected_text()?.to_owned();self.replace_selection("");Some(value)
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -196,6 +201,17 @@ mod tests {
         assert!(t.move_to_x(14.,false,width));assert_eq!(t.caret(),"а".len());
         assert!(t.move_to_x(32.,true,width));assert_eq!(t.selection(),("а".len(),"аe\u{301}👩‍💻".len()));
         t.commit("X");assert_eq!(t.text(),"аXб");t.preedit("ж",0,0);assert!(!t.move_to_x(0.,false,width));
+    }
+    #[test] fn cut_removes_only_the_committed_selection_and_is_undoable() {
+        let mut t=TextField::new("ab🙂cd");assert_eq!(t.cut_selection(),None);
+        t.focus();assert_eq!(t.cut_selection(),None);
+        t.left(false);t.left(false);t.left(true);
+        assert_eq!(t.selected_text(),Some("🙂"));
+        assert_eq!(t.cut_selection(),Some("🙂".to_owned()));
+        assert_eq!(t.text(),"abcd");assert_eq!(t.caret(),2);assert_eq!(t.selected_text(),None);
+        assert!(t.undo());assert_eq!(t.text(),"ab🙂cd");
+        t.preedit("ж",0,1);assert_eq!(t.cut_selection(),None);assert_eq!(t.text(),"ab🙂cd");
+        t.preedit("",0,0);t.blur();assert_eq!(t.cut_selection(),None);assert_eq!(t.text(),"ab🙂cd");
     }
     #[test] fn filters_single_line_controls_and_ignores_unfocused_input() {
         let mut t=TextField::new("x\ny");t.commit("bad");assert_eq!(t.text(),"xy");

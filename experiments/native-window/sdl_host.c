@@ -38,6 +38,7 @@ void surface_popup_position(void *ctx,int x,int y,int w,int h);
 void surface_panel_position(void *ctx,int x,int y,int w,int h);
 void surface_panel_span_position(void *ctx,int x,int y,int w,int h);
 void surface_text_position(void *ctx,int x,int y,int w,int h);
+const char *surface_stage_reject_where(void);
 /* Dialog runs only in response to explicit user input, on the SDL thread. */
 int host_choose_project(char *out,int cap) {
     if(!out || cap<=0 || !selected)return -1;
@@ -230,14 +231,23 @@ void *surface_stage_project(void *const *contexts,uint32_t count,const ProjectIm
 int surface_commit_staged_project(void *candidate);
 void surface_abort_staged_project(void *candidate);
 static void host_cancel_project_stage(void){void *p=host_stage_take_any(&host_project_stage);host_stage_view.count=0;if(p)surface_abort_staged_project(p);}
+/* Diagnostic reason for the most recent staging rejection. Read on the event
+ * thread immediately after a 0 token; never used for control flow. */
+static char host_stage_reason_text[160];
+static const char *host_stage_reason="ok";
+static uint64_t host_stage_fail(const char *why){host_stage_reason=why;return 0;}
+static uint64_t host_stage_fail_surface(void){snprintf(host_stage_reason_text,sizeof(host_stage_reason_text),"surface rejected at %s",surface_stage_reject_where());host_stage_reason=host_stage_reason_text;return 0;}
+const char *host_stage_failure_text(void){return host_stage_reason;}
 /* Draw/order arrays must remain immutable and alive through commit and as long
  * as the published scene uses them. CPU project epoch is checked by caller. */
 uint64_t host_stage_project_gpu(const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const float *points,uint32_t point_count,uint64_t revision,uint64_t frame_revision){
-    if(host_project_stage.candidate||host_project_stage.next==UINT64_MAX)return 0;
-    void *surfaces[64];uint32_t count=0;for(WindowSlot *w=windows;w;w=w->next){if(!w->surface||count==64)return 0;surfaces[count++]=w->surface;}
-    if(!count)return 0;
-    void *candidate=surface_stage_project(surfaces,count,images,image_count,draws,order,draw_count,points,point_count,revision,frame_revision);if(!candidate)return 0;
-    uint64_t token=host_stage_install(&host_project_stage,candidate);if(!token)surface_abort_staged_project(candidate);return token;
+    host_stage_reason="ok";
+    if(host_project_stage.candidate)return host_stage_fail("previous candidate still staged");
+    if(host_project_stage.next==UINT64_MAX)return host_stage_fail("token counter exhausted");
+    void *surfaces[64];uint32_t count=0;for(WindowSlot *w=windows;w;w=w->next){if(!w->surface||count==64)return host_stage_fail("window without surface or more than 64 windows");surfaces[count++]=w->surface;}
+    if(!count)return host_stage_fail("no windows");
+    void *candidate=surface_stage_project(surfaces,count,images,image_count,draws,order,draw_count,points,point_count,revision,frame_revision);if(!candidate)return host_stage_fail_surface();
+    uint64_t token=host_stage_install(&host_project_stage,candidate);if(!token){surface_abort_staged_project(candidate);return host_stage_fail("candidate install failed");}return token;
 }
 int surface_prepare_project(void *ctx);
 /* Allocate only missing per-window pipelines. An error leaves every current
@@ -252,18 +262,21 @@ int host_prepare_project_windows(void){
  * guard project epoch, CPU masks, camera/clip and asynchronous device loss.
  * No SDL events are pumped during stage/commit. */
 uint64_t host_stage_project_windows(const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const HostWindowProjectInput *views,uint32_t count,uint32_t point_count,uint64_t revision,uint64_t frame_revision){
-    if(host_project_stage.candidate||host_project_stage.next==UINT64_MAX||!views||!count||count>64)return 0;
-    uint32_t live=0;for(WindowSlot *w=windows;w;w=w->next)live++;if(live!=count)return 0;
+    host_stage_reason="ok";
+    if(host_project_stage.candidate)return host_stage_fail("previous candidate still staged");
+    if(host_project_stage.next==UINT64_MAX)return host_stage_fail("token counter exhausted");
+    if(!views||!count||count>64)return host_stage_fail("invalid view set");
+    uint32_t live=0;for(WindowSlot *w=windows;w;w=w->next)live++;if(live!=count)return host_stage_fail("live window count differs from view set");
     void *surfaces[64];ProjectWindowInput inputs[64];
     for(uint32_t i=0;i<count;i++){
         WindowSlot *w=find_window(views[i].id);int width=0,height=0;
-        if(!w||!w->surface||!w->window||views[i].width<=0||views[i].height<=0)return 0;
-        for(uint32_t j=0;j<i;j++)if(views[j].id==views[i].id)return 0;
-        SDL_GetWindowSize(w->window,&width,&height);if(width!=views[i].width||height!=views[i].height)return 0;
+        if(!w||!w->surface||!w->window||views[i].width<=0||views[i].height<=0)return host_stage_fail("view window missing or invalid size");
+        for(uint32_t j=0;j<i;j++)if(views[j].id==views[i].id)return host_stage_fail("duplicate view id");
+        SDL_GetWindowSize(w->window,&width,&height);if(width!=views[i].width||height!=views[i].height)return host_stage_fail("window size differs from view");
         surfaces[i]=w->surface;inputs[i]=views[i].input;
     }
-    void *candidate=surface_stage_project_windows(surfaces,count,images,image_count,draws,order,draw_count,inputs,point_count,revision,frame_revision);if(!candidate)return 0;
-    uint64_t token=host_stage_install(&host_project_stage,candidate);if(!token){surface_abort_staged_project(candidate);return 0;}
+    void *candidate=surface_stage_project_windows(surfaces,count,images,image_count,draws,order,draw_count,inputs,point_count,revision,frame_revision);if(!candidate)return host_stage_fail_surface();
+    uint64_t token=host_stage_install(&host_project_stage,candidate);if(!token){surface_abort_staged_project(candidate);return host_stage_fail("candidate install failed");}
     host_stage_view.count=count;for(uint32_t i=0;i<count;i++){host_stage_view.windows[i].id=views[i].id;host_stage_view.windows[i].width=views[i].width;host_stage_view.windows[i].height=views[i].height;}
     return token;
 }
@@ -587,6 +600,7 @@ int host_event(HostEvent *out,int timeout) {
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_a && (e.key.keysym.mod & KMOD_CTRL))out->kind=29;
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_c && (e.key.keysym.mod & KMOD_CTRL))out->kind=34;
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_v && (e.key.keysym.mod & KMOD_CTRL))out->kind=35;
+        else if(!e.key.repeat && e.key.keysym.sym==SDLK_x && (e.key.keysym.mod & KMOD_CTRL))out->kind=46;
 #ifdef HOST_WGPU
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_z && (e.key.keysym.mod & KMOD_CTRL))out->kind=(e.key.keysym.mod & KMOD_SHIFT)?33:32;
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_y && (e.key.keysym.mod & KMOD_CTRL))out->kind=33;
