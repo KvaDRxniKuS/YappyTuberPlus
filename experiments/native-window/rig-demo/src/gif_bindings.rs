@@ -44,6 +44,7 @@ impl GifBindings {
  }
  /// Bind the table to its immutable scene identity for GPU publication.
  pub fn compile_for_scene(animations:&HashMap<String,Rc<GifMedia>>,scene:Rc<crate::static_project::StaticProject>,origin_ms:f64)->Result<Self,String>{
+  if animations.len()!=scene.gif_assets.len()||animations.iter().any(|(name,media)|scene.gif_assets.get(name).is_none_or(|expected|!Rc::ptr_eq(expected,media)))||scene.requires_media != !animations.is_empty(){return Err("GIF bindings: incomplete or foreign media sources".into());}
   let mut bindings=Self::compile(animations,&scene.images,&scene.mask_sources,origin_ms)?;bindings.scene_owner=Some(scene);Ok(bindings)
  }
  /// Verify the exact scene tables used to compile all consumers, including

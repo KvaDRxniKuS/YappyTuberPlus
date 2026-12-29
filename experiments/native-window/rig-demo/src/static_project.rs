@@ -5,7 +5,7 @@ use crate::{project_images::{self,Image},project_inspect::{self,Inspection},fixt
 use std::{cmp::Ordering,collections::HashMap,rc::Rc};
 #[repr(C)]
 #[derive(Debug,Clone,Copy)] pub struct Draw {pub first:u32,pub count:u32,pub image:u32,pub mask:u32}
-pub struct StaticProject {pub requires_window_masks:bool,pub requires_media:bool,pub geometry:FixtureGeometry,pub draws:Vec<Draw>,pub images:Vec<Rc<Image>>,pub draw_ids:Vec<String>,pub local_rects:Vec<Option<[f64;4]>>,pub mask_sources:HashMap<u32,Rc<Image>>}
+pub struct StaticProject {pub requires_window_masks:bool,pub requires_media:bool,pub geometry:FixtureGeometry,pub draws:Vec<Draw>,pub images:Vec<Rc<Image>>,pub draw_ids:Vec<String>,pub local_rects:Vec<Option<[f64;4]>>,pub mask_sources:HashMap<u32,Rc<Image>>,pub(crate) gif_assets:HashMap<String,Rc<crate::gif_media::GifMedia>>}
 /// A base edit must not silently reload a changed sidecar image. Compare the
 /// decoded sprite and shape inputs by object ID, independent of draw order.
 /// Rasterized mask outputs are excluded because transforms may change them;
@@ -208,7 +208,7 @@ fn from_inspection_at_inner(inspection:&Inspection,project:Option<&std::path::Pa
         draw_ids.push(o["id"].as_str().ok_or("invalid object id")?.to_owned());local_rects.push(shape_rects[i]);
         draws.push(Draw{first,count,image:u32::try_from(image_index).map_err(|_|"too many images")?,mask:u32::try_from(mask_index).map_err(|_|"too many masks")?});
     }
-    let scene=StaticProject{requires_window_masks,requires_media:!images.animations.is_empty(),geometry:FixtureGeometry{canvas:[cw as f32,ch as f32],triangles,meshes:draws.len()},draws,images:unique,draw_ids,local_rects,mask_sources};
+    let scene=StaticProject{requires_window_masks,requires_media:!images.animations.is_empty(),geometry:FixtureGeometry{canvas:[cw as f32,ch as f32],triangles,meshes:draws.len()},draws,images:unique,draw_ids,local_rects,mask_sources,gif_assets:images.animations.clone()};
     Ok((scene,images.animations))
 }
 pub fn project(scene:&StaticProject,viewport:[f32;2],panel:crate::fixture_preview::Panel,scale:f64)->Result<Vec<Point>,String>{
