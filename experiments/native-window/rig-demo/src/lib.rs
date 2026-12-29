@@ -10,6 +10,7 @@ pub mod static_project;
 pub mod static_masks;
 pub mod mask_blur;
 pub mod mask_mesh_geometry;
+pub mod mask_mesh_raster;
 pub mod window_masks;
 pub mod window_gpu_payload;
 pub mod window_playback;

@@ -73,6 +73,11 @@ impl MaskRegion {
         let size=[size[0] as f32,size[1] as f32];canvas_size(size)?;Ok(Self{origin,scale,size})
     }
     pub fn pixel_bytes(&self)->usize {(self.size[0] as usize)*(self.size[1] as usize)*4}
+    /// Transform a world-space point to physical crop pixels without rounding.
+    pub fn scene_pixel(&self,point:[f64;2])->Result<[f64;2],String>{
+        let output=[(point[0]-self.origin[0])*self.scale[0],(point[1]-self.origin[1])*self.scale[1]];
+        if output.iter().any(|n|!n.is_finite()){return Err("mask region: invalid position".into());}Ok(output)
+    }
     /// Expand in physical pixels before rasterization: clipping first would
     /// discard off-screen mask coverage that must contribute to the blur.
     pub fn padded(&self,pixels:u32)->Result<Self,String>{
