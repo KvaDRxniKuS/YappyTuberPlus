@@ -4,9 +4,11 @@
 use crate::{fixture_preview::Point,project_images::Image,static_project::Draw};
 use std::rc::Rc;
 
-/// Editor picking is intentionally distinct from pixel-accurate preview
-/// picking: the WebView selects sprites/media by geometry even when their
-/// texture, mask or opacity is transparent. Shape handling is still approximate.
+/// Editor picking selects what is visibly drawn. `Alpha` uses texture alpha,
+/// shape masks and opacity, as the preview does. `Geometry` ignores them and is
+/// kept only as an explicit policy for tests and diagnostics; the native editor
+/// no longer uses it for sprites or media. This deliberately differs from the
+/// WebView hit test, which selects sprites and media by geometry.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum PickMode {Hidden,Geometry,Alpha}
 
@@ -27,7 +29,7 @@ pub fn editor_modes(scene:&crate::static_project::StaticProject,inspection:&crat
         let mode=match object["kind"].as_str(){
             Some("sprite"|"media")=>{
                 let empty_mesh=object.get("artMesh").filter(|m|!m.is_null()).is_some_and(|m|m["triangles"].as_array().is_none_or(|t|t.is_empty()));
-                if empty_mesh{PickMode::Hidden}else{PickMode::Geometry}
+                if empty_mesh{PickMode::Hidden}else{PickMode::Alpha}
             },
             Some("shape")=>PickMode::Alpha,
             _=>return Err("unsupported pick object".into()),
@@ -61,9 +63,8 @@ fn alpha(image:&Image,u:f64,v:f64)->Result<f64,String> {
 pub fn hit<'a>(draws:&[Draw],images:&'a [Rc<Image>],order:&[u32],points:&[Point],x:f64,y:f64,current_mask:impl Fn(u32)->Option<&'a Image>)->Result<Option<usize>,String>{
     hit_impl(draws,images,order,points,x,y,None,current_mask)
 }
-/// Limited WebView-style editor picking. Sprites and image media use the
-/// evaluated geometry; callers must supply visibility policy themselves. This
-/// Shape bounds and ghost selection are not yet implemented.
+/// Editor picking with one explicit policy per draw. Callers supply visibility
+/// policy themselves. Shape bounds and ghost selection are not yet implemented.
 pub fn hit_editor<'a>(draws:&[Draw],images:&'a [Rc<Image>],order:&[u32],points:&[Point],modes:&[PickMode],x:f64,y:f64,current_mask:impl Fn(u32)->Option<&'a Image>)->Result<Option<usize>,String>{
     if modes.len()!=draws.len(){return Err("invalid pick modes".into());}hit_impl(draws,images,order,points,x,y,Some(modes),current_mask)
 }
@@ -154,12 +155,28 @@ fn hit_impl<'a>(draws:&[Draw],images:&'a [Rc<Image>],order:&[u32],points:&[Point
     assert_eq!(hit_editor(&draws,&images,&[0,1],&points,&modes,1.,1.,|_|None).unwrap(),Some(0));
     assert_eq!(hit_editor(&draws,&images,&[0,1],&points,&modes,21.,1.,|_|None).unwrap(),Some(1));
  }
+ #[test] fn editor_alpha_mode_selects_visible_pixels_under_masks_and_opacity(){
+    let mut points=vec![point(0.,0.,1.),point(10.,0.,1.),point(0.,10.,1.),point(0.,0.,1.),point(10.,0.,1.),point(0.,10.,1.)];
+    // Top sprite is masked out (transparent mask at the sampled point): the bottom sprite is visible there.
+    let draws=[Draw{first:0,count:3,image:0,mask:0},Draw{first:3,count:3,image:1,mask:2}];
+    let masked=[image(&[255]),image(&[255]),image(&[0])];
+    for p in &mut points[3..]{p.color[2]=3.;} // mask at full strength
+    assert_eq!(hit_editor(&draws,&masked,&[0,1],&points,&[PickMode::Alpha,PickMode::Alpha],1.,1.,|_|None).unwrap(),Some(0));
+    assert_eq!(hit_editor(&draws,&masked,&[0,1],&points,&[PickMode::Alpha,PickMode::Geometry],1.,1.,|_|None).unwrap(),Some(1)); // explicit legacy policy
+    // A transparent texture without a mask is skipped as well.
+    let transparent=[image(&[255]),image(&[0]),image(&[255])];
+    for p in &mut points[3..]{p.color[2]=-1.;}
+    assert_eq!(hit_editor(&draws,&transparent,&[0,1],&points,&[PickMode::Alpha,PickMode::Alpha],1.,1.,|_|None).unwrap(),Some(0));
+    // Zero opacity is invisible, so nothing is selected there.
+    for p in &mut points {p.color[3]=0.;}
+    assert_eq!(hit_editor(&draws,&transparent,&[0,1],&points,&[PickMode::Alpha,PickMode::Alpha],1.,1.,|_|None).unwrap(),None);
+ }
  #[test] fn evaluated_pick_policy_distinguishes_hidden_and_transparent_sprites(){
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["base"]["opacity"]=0.into();sprite["base"]["visible"]=0.into();sprite["script"]="".into();raw["objects"]=serde_json::json!([sprite]);
     let inspection=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();let scene=crate::static_project::from_inspection(&inspection).unwrap();let id=scene.draw_ids[0].clone();let mut visibility=crate::preview_visibility::PreviewVisibility::new(&scene,&inspection).unwrap();let mut frame=rig_core::Frame::default();
     assert!(editor_modes(&scene,&inspection,&frame,&visibility).is_err());
     frame.objects.insert(id.clone(),std::collections::BTreeMap::from([("visible".into(),0.)]));assert_eq!(editor_modes(&scene,&inspection,&frame,&visibility).unwrap(),vec![PickMode::Hidden]);
-    frame.objects.get_mut(&id).unwrap().insert("visible".into(),1.);assert_eq!(editor_modes(&scene,&inspection,&frame,&visibility).unwrap(),vec![PickMode::Geometry]);
+    frame.objects.get_mut(&id).unwrap().insert("visible".into(),1.);assert_eq!(editor_modes(&scene,&inspection,&frame,&visibility).unwrap(),vec![PickMode::Alpha]);
     visibility.toggle_index(0);assert_eq!(editor_modes(&scene,&inspection,&frame,&visibility).unwrap(),vec![PickMode::Hidden]);
     frame.objects.get_mut(&id).unwrap().insert("visible".into(),f64::NAN);assert!(editor_modes(&scene,&inspection,&frame,&visibility).is_err());
  }

@@ -76,7 +76,7 @@ impl GpuPayload {
     let draw=payload.draws().as_ptr();let order=payload.order().as_ptr();let points=payload.points().as_ptr();let image=payload.images()[mask].rgba.as_ptr();
     drop(stage);let payload=Box::new(payload);
     assert_eq!(payload.draws().as_ptr(),draw);assert_eq!(payload.order().as_ptr(),order);assert_eq!(payload.points().as_ptr(),points);assert_eq!(payload.images()[mask].rgba.as_ptr(),image);
-    assert_eq!(payload.pick_modes(),[crate::preview_hit::PickMode::Geometry]);
+    assert_eq!(payload.pick_modes(),[crate::preview_hit::PickMode::Alpha]);
     assert_eq!(payload.order(),[0]);assert_eq!(payload.points().len(),6);
  }
  #[test] fn invalid_payloads_rejected_before_gpu(){

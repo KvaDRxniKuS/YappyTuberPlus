@@ -283,18 +283,19 @@ impl ProjectPlayback {
 }
 #[cfg(test)] mod tests {
  use super::*;
- #[test] fn editor_picking_uses_visibility_not_sprite_alpha_for_live_frames(){
+ #[test] fn editor_picking_uses_visible_alpha_for_live_frames(){
     use crate::preview_hit::{self,PickMode};
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
     let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["base"]["opacity"]=0.into();sprite["script"]="".into();raw["objects"]=serde_json::json!([sprite]);
     let inspection=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&inspection).unwrap());let mut live=ProjectPlayback::new(scene.clone(),inspection).unwrap();
-    let first=live.prepare(0.,Default::default()).unwrap();assert_eq!(first.pick_modes,vec![PickMode::Geometry]);
+    // Opacity 0 is invisible: editor picking must not select it, even though its geometry is there.
+    let first=live.prepare(0.,Default::default()).unwrap();assert_eq!(first.pick_modes,vec![PickMode::Alpha]);
     let tri=&first.points[..3];let x=tri.iter().map(|p|p.x as f64).sum::<f64>()/3.;let y=tri.iter().map(|p|p.y as f64).sum::<f64>()/3.;
     assert_eq!(preview_hit::hit(&scene.draws,&scene.images,&first.order,&first.points,x,y,|_|None).unwrap(),None);
-    assert_eq!(preview_hit::hit_editor(&scene.draws,&scene.images,&first.order,&first.points,&first.pick_modes,x,y,|_|None).unwrap(),Some(0));
+    assert_eq!(preview_hit::hit_editor(&scene.draws,&scene.images,&first.order,&first.points,&first.pick_modes,x,y,|_|None).unwrap(),None);
     live.preview_visibility().toggle_index(0);let hidden=live.prepare(1.,Default::default()).unwrap();assert_eq!(hidden.pick_modes,vec![PickMode::Hidden]);
     assert_eq!(preview_hit::hit_editor(&scene.draws,&scene.images,&hidden.order,&hidden.points,&hidden.pick_modes,x,y,|_|None).unwrap(),None);
-    assert_eq!(first.pick_modes,vec![PickMode::Geometry]); // old frame remains an independent snapshot
+    assert_eq!(first.pick_modes,vec![PickMode::Alpha]); // old frame remains an independent snapshot
  }
  #[test] fn failed_frame_does_not_advance_clock_or_consume_rig_state(){
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
