@@ -82,4 +82,19 @@ impl AnimatedOrder {
     assert_eq!(ids(order.order(&f).unwrap()),["detail_1","detail_0"]);f.objects.get_mut("detail_0").unwrap().insert("layer".into(),0.);
     assert_eq!(ids(order.order(&f).unwrap()),["detail_0","detail_1"]);
  }
+ #[test] fn equal_layers_follow_structure_not_array_position(){
+    // WebView sorts equal layers by structure (children after parents, later
+    // siblings in front). Array position alone must not change that result.
+    let template:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut base=template["objects"][0].clone();base.as_object_mut().unwrap().remove("artMesh");base["script"]="".into();base["enabled"]=true.into();base["base"]["layer"]=0.into();
+    let object=|id:&str,parent:Option<&str>|{let mut o=base.clone();o["id"]=id.into();o["parentId"]=parent.map_or(Value::Null,|p|p.into());o};
+    let mut raw=template.clone();raw["objects"]=serde_json::json!([object("P",None),object("C",Some("P")),object("S",None)]);
+    let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();let scene=crate::static_project::from_inspection(&data).unwrap();
+    let order=AnimatedOrder::compile(&scene,&data).unwrap();let names=|f:&Frame|order.order(f).unwrap().into_iter().map(|i|scene.draw_ids[i as usize].clone()).collect::<Vec<_>>();
+    let mut f=Frame::default();assert_eq!(names(&f),["S","P","C"]);
+    f.objects.insert("P".into(),[("layer".into(),1.)].into());assert_eq!(names(&f),["S","C","P"]);
+    // Cyclic parents are refused before any order is compiled.
+    let mut cyclic=template.clone();cyclic["objects"]=serde_json::json!([object("A",Some("B")),object("B",Some("A"))]);
+    let bytes=serde_json::to_vec(&cyclic).unwrap();let inspected=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();assert!(crate::static_project::from_inspection(&inspected).is_err());
+ }
 }
