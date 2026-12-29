@@ -34,6 +34,13 @@ pub(crate) fn ensure_same_sprite_images(before:&StaticProject,after:&StaticProje
     }
     Ok(())
 }
+// Account for each retained full-canvas mask before constructing its pixels.
+// The previous frame and temporary raster buffers are separate from this cap.
+fn reserve_mask_surface(total:&mut usize,canvas:[f32;2],limit:usize)->Result<(),String>{
+    let (width,height)=crate::static_masks::canvas_size(canvas)?;
+    let bytes=(width as usize).checked_mul(height as usize).and_then(|n|n.checked_mul(4)).ok_or("masks exceed preview memory budget")?;
+    *total=total.checked_add(bytes).filter(|n|*n<=limit).ok_or("masks exceed preview memory budget")?;Ok(())
+}
 fn num(v:&serde_json::Value,key:&str)->Result<f64,String>{v.get(key).and_then(|x|x.as_f64()).filter(|x|x.is_finite()).ok_or_else(||format!("invalid {key}"))}
 fn parent_index(v:&serde_json::Value,ids:&HashMap<String,usize>)->Result<Option<usize>,String>{
     match v.get("parentId") {None|Some(serde_json::Value::Null)=>Ok(None),Some(p)=>{let id=p.as_str().ok_or("invalid parent")?;Ok(Some(*ids.get(id).ok_or("missing parent")?))}}
@@ -146,20 +153,20 @@ fn from_inspection_at_inner(inspection:&Inspection,project:Option<&std::path::Pa
                         let shape_index=*ids.get(shape_id).ok_or_else(||format!("object {i}: missing mask shape"))?;
                         if objects[shape_index]["kind"].as_str()!=Some("shape"){return Err(format!("object {i}: mask source is not a shape"));}
                         if let Some(&index)=mask_cache.get(&shape_index){index}else{
+                            reserve_mask_surface(&mut mask_bytes,[cw as f32,ch as f32],128*1024*1024)?;
                             let image=Rc::new(crate::static_masks::rasterize_shape(&objects[shape_index],[cw as f32,ch as f32])?);
-                            mask_bytes=mask_bytes.checked_add(image.rgba.len()).filter(|n|*n<=128*1024*1024).ok_or("masks exceed preview memory budget")?;
                             let index=unique.len();unique.push(image);mask_cache.insert(shape_index,index);index
                         }
                     },
                     "points"=>{
+                        reserve_mask_surface(&mut mask_bytes,[cw as f32,ch as f32],128*1024*1024)?;
                         let image=Rc::new(crate::static_masks::rasterize_points(o,[cw as f32,ch as f32],&Default::default())?);
-                        mask_bytes=mask_bytes.checked_add(image.rgba.len()).filter(|n|*n<=128*1024*1024).ok_or("masks exceed preview memory budget")?;
                         let index=unique.len();unique.push(image);index
                     },
                     "file"=>{
                         let source=images.masks[i].as_ref().ok_or_else(||format!("object {i}: mask image missing"))?;
+                        reserve_mask_surface(&mut mask_bytes,[cw as f32,ch as f32],128*1024*1024)?;
                         let image=Rc::new(crate::static_masks::rasterize_file(o,source,[cw as f32,ch as f32],&Default::default())?);
-                        mask_bytes=mask_bytes.checked_add(image.rgba.len()).filter(|n|*n<=128*1024*1024).ok_or("masks exceed preview memory budget")?;
                         let index=unique.len();unique.push(image);mask_sources.insert(u32::try_from(index).map_err(|_|"too many masks")?,source.clone());index
                     },
                     _=>return Err(format!("object {i}: mask kind {kind} not supported")),
@@ -223,6 +230,9 @@ pub fn from_bytes_at(bytes:&[u8],path:Option<&std::path::Path>)->Result<StaticPr
 pub fn from_bytes_at_with_window_masks(bytes:&[u8],path:Option<&std::path::Path>)->Result<StaticProject,String>{let inspection=project_inspect::inspect_reader(bytes).map_err(|e|format!("project inspection: {e:?}"))?;from_inspection_at_with_window_masks(&inspection,path)}
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn static_mask_surface_budget_is_checked_before_rasterization(){
+    let mut used=0;reserve_mask_surface(&mut used,[10.1,20.],1760).unwrap();assert_eq!(used,880);reserve_mask_surface(&mut used,[10.1,20.],1760).unwrap();assert_eq!(used,1760);assert!(reserve_mask_surface(&mut used,[1.,1.],1760).is_err());assert_eq!(used,1760);assert!(reserve_mask_surface(&mut used,[f32::NAN,1.],usize::MAX).is_err());assert_eq!(used,1760);
+ }
  #[test] fn feathered_scenes_require_explicit_window_publication_and_bounded_radius(){
     let mut p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut sprite=p["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["id"]="masked".into();sprite["mask"]=serde_json::json!({"kind":"points","points":[{"x":0,"y":0},{"x":20,"y":0},{"x":0,"y":20}],"feather":3});p["canvas"]=serde_json::json!({"width":100,"height":100});p["objects"]=serde_json::json!([sprite]);let bytes=serde_json::to_vec(&p).unwrap();
     assert!(from_bytes(&bytes).err().unwrap().contains("feathered mask"));let scene=from_bytes_at_with_window_masks(&bytes,None).unwrap();assert!(scene.requires_window_masks);assert_ne!(scene.draws[0].mask,0);
