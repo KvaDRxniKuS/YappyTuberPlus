@@ -82,6 +82,23 @@ impl WindowMaskLayout {
  }
  pub fn commit(&mut self,frame:WindowMaskFrame)->Result<(),String>{self.validate(&frame)?;self.masks.commit(frame.batch)}
 }
+/// Preflight a whole set of independent window candidates before asking the
+/// GPU to publish. Duplicate windows and cross-cache/stale frames fail closed.
+/// This covers CPU mask caches only, not device loss or GPU atomicity.
+pub fn validate_window_frames(frames:&[(&WindowMaskLayout,&WindowMaskFrame)])->Result<(),String>{
+ if frames.is_empty()||frames.len()>64{return Err("window masks: invalid window count".into());}
+ let mut seen=std::collections::HashSet::new();
+ for (layout,frame) in frames {if !seen.insert(Rc::as_ptr(&layout.masks.token)){return Err("window masks: duplicate window".into());}layout.validate(frame)?;}Ok(())
+}
+/// Revalidate every CPU candidate before changing any cache. There are no
+/// callbacks, allocations or fallible operations after this validation pass.
+/// The caller still has to coordinate actual GPU publication and window epochs.
+pub fn commit_window_frames(frames:Vec<(&mut WindowMaskLayout,WindowMaskFrame)>)->Result<(),String>{
+ if frames.is_empty()||frames.len()>64{return Err("window masks: invalid window count".into());}
+ let mut seen=std::collections::HashSet::new();
+ for (layout,frame) in &frames {if !seen.insert(Rc::as_ptr(&layout.masks.token)){return Err("window masks: duplicate window".into());}layout.validate(frame)?;}
+ for (layout,frame) in frames {layout.masks.commit_prevalidated(frame.batch);}Ok(())
+}
 impl WindowMaskBatch {pub fn updates(&self)->&[WindowMaskUpdate]{&self.updates}}
 impl WindowMasks {
  /// Construct independent per-window CPU sources from a scene and the same
@@ -180,9 +197,11 @@ impl WindowMasks {
     Ok(())
  }
  pub fn commit(&mut self,batch:WindowMaskBatch)->Result<(),String>{
-    self.validate(&batch)?;let next=self.revision+1;
-    for update in batch.updates {let i=self.entries.binary_search_by_key(&update.index,|e|e.source.index).map_err(|_|"window masks: source missing")?;let e=&mut self.entries[i];e.key=Some(update.after);e.image=Some(update.image);}
-    self.revision=next;Ok(())
+    self.validate(&batch)?;self.commit_prevalidated(batch);Ok(())
+ }
+ fn commit_prevalidated(&mut self,batch:WindowMaskBatch){
+    for update in batch.updates {let i=self.entries.binary_search_by_key(&update.index,|e|e.source.index).expect("validated mask source");let e=&mut self.entries[i];e.key=Some(update.after);e.image=Some(update.image);}
+    self.revision+=1;
  }
 }
 #[cfg(test)] mod tests {
@@ -206,8 +225,10 @@ impl WindowMasks {
     let visible=scene.draw_ids.iter().position(|id|id=="visible").unwrap();let outside=scene.draw_ids.iter().position(|id|id=="outside").unwrap();let points=&scene.geometry.triangles;
     let regions=state.regions_for_view(&frame,points,[1.,1.],[0.,0.],[0.,0.,100.,100.]).unwrap();assert_eq!(regions.len(),2);assert!(regions.iter().find(|p|p.0==visible).unwrap().1.pixel_bytes()>4);assert_eq!(regions.iter().find(|p|p.0==outside).unwrap().1.pixel_bytes(),4);
     let first=state.stage_for_view(&frame,points,[1.,1.],[0.,0.],[0.,0.,100.,100.]).unwrap();let stale=state.stage_for_view(&frame,points,[1.,1.],[0.,0.],[0.,0.,100.,100.]).unwrap();assert!(state.validate(&first).is_ok());assert_eq!(first.points().len(),points.len());assert_eq!(first.images().len(),state.images.len());assert_eq!(first.updates().len(),2);assert_eq!(first.images[state.draws[outside].mask as usize].rgba.len(),4);assert_eq!(points[0].color,scene.geometry.triangles[0].color);state.commit(first).unwrap();assert!(state.validate(&stale).is_err());assert!(state.commit(stale).is_err());
-    let zoomed=state.stage_for_view(&frame,points,[2.,2.],[0.,0.],[0.,0.,100.,100.]).unwrap();assert!(zoomed.images[state.draws[visible].mask as usize].rgba.len()>4);state.commit(zoomed).unwrap();
-    let mut other=WindowMasks::independent_layout(&scene,&inspection).unwrap();let foreign=state.stage_for_view(&frame,points,[2.,2.],[0.,0.],[0.,0.,100.,100.]).unwrap();assert!(state.validate(&foreign).is_ok());assert!(other.validate(&foreign).is_err());let candidate=other.stage_for_view(&frame,points,[1.,1.],[-1000.,0.],[0.,0.,100.,100.]).unwrap();assert_eq!(candidate.images[other.draws[visible].mask as usize].rgba.len(),4);assert!(candidate.images[other.draws[outside].mask as usize].rgba.len()>4);other.commit(candidate).unwrap();assert!(!std::ptr::eq(state.masks.image(state.draws[visible].mask).unwrap().0,other.masks.image(other.draws[visible].mask).unwrap().0));
+    let zoomed=state.stage_for_view(&frame,points,[2.,2.],[0.,0.],[0.,0.,100.,100.]).unwrap();assert!(zoomed.images[state.draws[visible].mask as usize].rgba.len()>4);
+    let mut other=WindowMasks::independent_layout(&scene,&inspection).unwrap();let foreign=state.stage_for_view(&frame,points,[2.,2.],[0.,0.],[0.,0.,100.,100.]).unwrap();assert!(state.validate(&foreign).is_ok());assert!(other.validate(&foreign).is_err());let candidate=other.stage_for_view(&frame,points,[1.,1.],[-1000.,0.],[0.,0.,100.,100.]).unwrap();assert_eq!(candidate.images[other.draws[visible].mask as usize].rgba.len(),4);assert!(candidate.images[other.draws[outside].mask as usize].rgba.len()>4);
+    assert!(validate_window_frames(&[(&state,&zoomed),(&other,&candidate)]).is_ok());assert!(validate_window_frames(&[(&state,&zoomed),(&state,&foreign)]).is_err());assert!(validate_window_frames(&[]).is_err());commit_window_frames(vec![(&mut state,zoomed),(&mut other,candidate)]).unwrap();assert!(!std::ptr::eq(state.masks.image(state.draws[visible].mask).unwrap().0,other.masks.image(other.draws[visible].mask).unwrap().0));
+    let stale=state.stage_for_view(&frame,points,[2.,2.],[0.,0.],[0.,0.,100.,100.]).unwrap();let pending=other.stage_for_view(&frame,points,[1.,1.],[-1000.,0.],[0.,0.,100.,100.]).unwrap();let current=state.stage_for_view(&frame,points,[2.,2.],[0.,0.],[0.,0.,100.,100.]).unwrap();state.commit(current).unwrap();let before=other.masks.image(other.draws[outside].mask).unwrap().0 as *const Image;assert!(commit_window_frames(vec![(&mut other,pending),(&mut state,stale)]).is_err());assert_eq!(other.masks.image(other.draws[outside].mask).unwrap().0 as *const Image,before);
     assert!(state.regions_for_view(&frame,points,[1.,1.],[0.,0.],[0.5,0.,100.,100.]).is_err());assert!(state.regions_for_view(&frame,points,[0.,1.],[0.,0.],[0.,0.,100.,100.]).is_err());let old=state.draws[visible].mask;state.draws[visible].mask=0;assert!(state.regions_for_view(&frame,points,[1.,1.],[0.,0.],[0.,0.,100.,100.]).is_err());state.draws[visible].mask=old;
     frame.objects.remove("visible");assert!(state.stage_for_view(&frame,points,[1.,1.],[0.,0.],[0.,0.,100.,100.]).is_err());
  }
