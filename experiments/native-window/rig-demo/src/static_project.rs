@@ -76,16 +76,20 @@ fn frontness(a:&[usize],b:&[usize])->Ordering{
     a.len().cmp(&b.len())
 }
 pub fn from_inspection(inspection:&Inspection)->Result<StaticProject,String>{from_inspection_at(inspection,None)}
-pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path>)->Result<StaticProject,String>{from_inspection_at_inner(inspection,project,false,false).map(|(scene,_)|scene)}
+pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path>)->Result<StaticProject,String>{from_inspection_at_inner(inspection,project,false,false,false).map(|(scene,_)|scene)}
 /// Experimental scene compilation only: feathered masks are placeholders
 /// until the per-window playback path stages and publishes the matching frame.
 /// Callers must never display this scene through the static/legacy GPU path.
-pub fn from_inspection_at_with_window_masks(inspection:&Inspection,project:Option<&std::path::Path>)->Result<StaticProject,String>{from_inspection_at_inner(inspection,project,true,false).map(|(scene,_)|scene)}
+pub fn from_inspection_at_with_window_masks(inspection:&Inspection,project:Option<&std::path::Path>)->Result<StaticProject,String>{from_inspection_at_inner(inspection,project,true,false,false).map(|(scene,_)|scene)}
 /// Experimental CPU-only scene compilation. The returned first-frame scene is
 /// intentionally crate-private and must never be given to any renderer before
 /// every GIF texture and dependent mask can be published atomically.
-pub(crate) fn from_inspection_at_with_gifs(inspection:&Inspection,project:Option<&std::path::Path>)->Result<(StaticProject,HashMap<String,Rc<crate::gif_media::GifMedia>>),String>{from_inspection_at_inner(inspection,project,true,true)}
-fn from_inspection_at_inner(inspection:&Inspection,project:Option<&std::path::Path>,allow_window_masks:bool,allow_gif:bool)->Result<(StaticProject,HashMap<String,Rc<crate::gif_media::GifMedia>>),String>{
+pub(crate) fn from_inspection_at_with_gifs(inspection:&Inspection,project:Option<&std::path::Path>)->Result<(StaticProject,HashMap<String,Rc<crate::gif_media::GifMedia>>),String>{from_inspection_at_inner(inspection,project,true,true,false)}
+/// CPU-only mesh-mask preparation. This internal entry point is not a preview
+/// loader; any mesh source forces per-window placeholders and the ordinary
+/// playback/cache constructors continue to reject the scene.
+pub(crate) fn from_inspection_for_mesh_cpu(inspection:&Inspection,project:Option<&std::path::Path>)->Result<StaticProject,String>{from_inspection_at_inner(inspection,project,true,false,true).map(|(scene,_)|scene)}
+fn from_inspection_at_inner(inspection:&Inspection,project:Option<&std::path::Path>,allow_window_masks:bool,allow_gif:bool,allow_mesh_cpu:bool)->Result<(StaticProject,HashMap<String,Rc<crate::gif_media::GifMedia>>),String>{
     let mut requires_window_masks=false;
     let schema=if inspection.summary().version==Some(crate::draft_export::NATIVE_COPY_VERSION){
         crate::draft_export::validate_native_discriminator(inspection.raw())?
@@ -135,7 +139,7 @@ fn from_inspection_at_inner(inspection:&Inspection,project:Option<&std::path::Pa
         // Deferred window/GIF textures are placeholders. Validate their shape
         // source now too: otherwise mesh-backed masks appear to load but only
         // fail on the first frame, after a host may have allocated resources.
-        if mask["kind"].as_str()==Some("shape") {let shape=mask["shapeId"].as_str().and_then(|id|ids.get(id)).and_then(|&index|objects.get(index)).ok_or("missing mask shape")?;crate::static_masks::reject_meshed_shape(shape)?;}
+        if mask["kind"].as_str()==Some("shape") {let shape=mask["shapeId"].as_str().and_then(|id|ids.get(id)).and_then(|&index|objects.get(index)).ok_or("missing mask shape")?;if shape.get("artMesh").is_some_and(|v|!v.is_null())&&allow_mesh_cpu{requires_window_masks=true;}else{crate::static_masks::reject_meshed_shape(shape)?;}}
         let feather=match mask.get("feather"){None=>0.,Some(v)=>crate::static_masks::smoothing_number(v)?.unwrap_or(0.)};
         if feather>0. {
             if !allow_window_masks{return Err(format!("object {i}: feathered mask not supported"));}

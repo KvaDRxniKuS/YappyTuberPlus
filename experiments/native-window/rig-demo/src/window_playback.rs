@@ -24,13 +24,13 @@ impl WindowViewSpec {
 const MAX_WINDOW_MASK_BYTES:usize=128*1024*1024;
 const MAX_WINDOW_VERTEX_BYTES:usize=512*1024*1024;
 const MAX_WINDOW_SLOTS:usize=1_000_000;
-fn preflight_window_counts(windows:usize,draws:usize,images:usize,points:usize)->Result<(),String>{
+pub(crate) fn preflight_window_counts(windows:usize,draws:usize,images:usize,points:usize)->Result<(),String>{
     if windows==0||windows>64||draws.checked_mul(windows).is_none_or(|n|n>MAX_WINDOW_SLOTS)||images.checked_mul(windows).is_none_or(|n|n>MAX_WINDOW_SLOTS)||points.checked_mul(std::mem::size_of::<Point>()).and_then(|n|n.checked_mul(windows)).is_none_or(|n|n>MAX_WINDOW_VERTEX_BYTES){return Err("window playback: aggregate geometry budget exceeded".into());}Ok(())
 }
-fn add_mask_regions(total:&mut usize,regions:&[(usize,crate::static_masks::MaskRegion)])->Result<(),String>{
+pub(crate) fn add_mask_regions(total:&mut usize,regions:&[(usize,crate::static_masks::MaskRegion)])->Result<(),String>{
     let mut next=*total;for (_,region) in regions {next=next.checked_add(region.pixel_bytes()).filter(|n|*n<=MAX_WINDOW_MASK_BYTES).ok_or("window playback: aggregate mask budget exceeded")?;}*total=next;Ok(())
 }
-fn add_mask_work(total:&mut usize,work:usize)->Result<(),String>{*total=total.checked_add(work).filter(|n|*n<=crate::window_masks::MAX_BATCH_WORK).ok_or("window playback: aggregate mask work budget exceeded")?;Ok(())}
+pub(crate) fn add_mask_work(total:&mut usize,work:usize)->Result<(),String>{*total=total.checked_add(work).filter(|n|*n<=crate::window_masks::MAX_BATCH_WORK).ok_or("window playback: aggregate mask work budget exceeded")?;Ok(())}
 struct WindowCache {id:u32,layout:WindowMaskLayout}
 pub struct WindowPlaybackMasks {scene:Rc<StaticProject>,windows:Vec<WindowCache>}
 pub struct WindowPlaybackCandidate {frames:Vec<WindowMaskFrame>,payload:WindowGpuPayload,source_points:Vec<Point>,source_order:Vec<u32>,media_unpublished:bool}

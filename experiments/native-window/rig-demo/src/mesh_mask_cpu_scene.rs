@@ -1,0 +1,65 @@
+//! Isolated CPU-only project experiment for mesh-backed shape masks.
+//! No preview, GPU payload, host window, media timeline, or picking is
+//! exposed by this type. Ordinary scene/playback constructors remain closed.
+use crate::{animated_meshes::AnimatedMeshes,animated_scene,project_inspect::Inspection,project_motion::ProjectMotion,static_masks::MaskRegion,static_project::StaticProject,window_masks::{WindowMaskFrame,WindowMaskLayout,WindowMasks,commit_window_frames,validate_window_frames},window_playback::{add_mask_regions,add_mask_work,preflight_window_counts}};
+use rig_core::{Frame,InputValues};
+use std::{collections::{HashMap,HashSet},path::Path,rc::Rc};
+
+pub(crate) struct MeshCpuScene {inspection:Rc<Inspection>,scene:StaticProject,meshes:AnimatedMeshes,motion:ProjectMotion,windows:Vec<(u32,WindowMaskLayout)>,token:Rc<()>,revision:u64}
+pub(crate) struct MeshCpuCandidate {token:Rc<()>,revision:u64,frames:Vec<WindowMaskFrame>,evaluated:Frame,next_motion:ProjectMotion}
+pub(crate) struct MeshCpuView<'a> {pub id:u32,pub regions:&'a [(usize,MaskRegion)]}
+impl MeshCpuCandidate {
+ pub fn evaluated(&self)->&Frame{&self.evaluated}
+ pub fn windows(&self)->&[WindowMaskFrame]{&self.frames}
+}
+impl MeshCpuScene {
+ pub fn compile(inspection:Inspection,path:Option<&Path>,ids:&[u32])->Result<Self,String>{
+    let inspection=Rc::new(inspection);let scene=crate::static_project::from_inspection_for_mesh_cpu(&inspection,path)?;
+    let slots=scene.images.len().checked_add(scene.draws.iter().filter(|d|d.mask!=0).count()).ok_or("mesh CPU: slot overflow")?;
+    preflight_window_counts(ids.len(),scene.draws.len(),slots,scene.geometry.triangles.len())?;
+    let meshes=AnimatedMeshes::compile(&inspection)?;let motion=ProjectMotion::with_physics(&inspection)?;
+    let mut seen=HashSet::new();let mut windows=Vec::new();windows.try_reserve_exact(ids.len()).map_err(|_|"mesh CPU: allocation failed")?;
+    for &id in ids{if id==0||!seen.insert(id){return Err("mesh CPU: invalid window identity".into());}windows.push((id,WindowMasks::experimental_mesh_layout(&scene,inspection.clone())?));}
+    Ok(Self{inspection,scene,meshes,motion,windows,token:Rc::new(()),revision:0})
+ }
+ /// Prepare from a fork of the committed rig. A rejected candidate, including
+ /// any budget failure, cannot advance the committed timeline or mask caches.
+ pub fn prepare(&self,now:f64,inputs:InputValues,views:&[MeshCpuView<'_>])->Result<MeshCpuCandidate,String>{
+    if views.len()!=self.windows.len(){return Err("mesh CPU: window count mismatch".into());}
+    let slots=self.scene.images.len().checked_add(self.scene.draws.iter().filter(|d|d.mask!=0).count()).ok_or("mesh CPU: slot overflow")?;
+    preflight_window_counts(views.len(),self.scene.draws.len(),slots,self.scene.geometry.triangles.len())?;
+    let mut next_motion=self.motion.fork()?;let evaluated=next_motion.tick(now,inputs)?;
+    let points=animated_scene::evaluate(&self.scene,&self.inspection,&self.meshes,&evaluated)?;
+    let mut bytes=0usize;let mut work=0usize;let replacements=HashMap::new();
+    for ((id,layout),view) in self.windows.iter().zip(views){if *id!=view.id{return Err("mesh CPU: invalid window order".into());}add_mask_regions(&mut bytes,view.regions)?;add_mask_work(&mut work,layout.preflight_work(&evaluated,view.regions,&replacements)?)?;}
+    let mut frames=Vec::new();frames.try_reserve_exact(views.len()).map_err(|_|"mesh CPU: allocation failed")?;
+    for ((_,layout),view) in self.windows.iter().zip(views){frames.push(layout.stage(&evaluated,&points,view.regions)?);}
+    Ok(MeshCpuCandidate{token:self.token.clone(),revision:self.revision,frames,evaluated,next_motion})
+ }
+ pub fn validate(&self,candidate:&MeshCpuCandidate)->Result<(),String>{
+    if !Rc::ptr_eq(&self.token,&candidate.token)||self.revision!=candidate.revision||candidate.frames.len()!=self.windows.len(){return Err("mesh CPU: stale candidate".into());}
+    self.revision.checked_add(1).ok_or("mesh CPU: revision exhausted")?;
+    let pairs:Vec<_>=self.windows.iter().zip(&candidate.frames).map(|((_,layout),frame)|(layout,frame)).collect();validate_window_frames(&pairs)
+ }
+ /// Atomically commits only this isolated CPU rig and mask caches. Host/GPU
+ /// state, asynchronous device errors and project edits are not covered.
+ pub fn commit_cpu(&mut self,candidate:MeshCpuCandidate)->Result<(),String>{
+    self.validate(&candidate)?;let MeshCpuCandidate{frames,next_motion,..}=candidate;
+    let pairs=self.windows.iter_mut().zip(frames).map(|((_,layout),frame)|(layout,frame)).collect();commit_window_frames(pairs)?;
+    self.motion=next_motion;self.revision+=1;Ok(())
+ }
+}
+
+#[cfg(test)] mod tests {
+ use super::*;
+ use serde_json::{Value,json};
+ #[test] fn actual_mesh_project_prepares_two_cpu_windows_and_rolls_back(){
+    let cases:Value=serde_json::from_slice(include_bytes!("../tests/fixtures/mask-mesh-raster-reference.json")).unwrap();let mut shape=cases.as_array().unwrap().iter().find(|c|c["name"]=="state-one"&&c["scale"]==1).unwrap()["shape"].clone();shape["script"]=format!("states_art_w0_0 = time\n{}",shape["script"].as_str().unwrap()).into();
+    let mut raw:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut a=raw["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["id"]="a".into();a["parentId"]=Value::Null;a["script"]="".into();a["base"]["x"]=0.into();a["base"]["y"]=0.into();a["width"]=80.into();a["height"]=48.into();a["pivot"]=json!({"x":0,"y":0});a["mask"]=json!({"kind":"shape","shapeId":"shape","feather":0});let mut b=a.clone();b["id"]="b".into();b["mask"]["feather"]=2.into();raw["canvas"]=json!({"width":80,"height":48});raw["objects"]=json!([a,b,shape]);let inspect=||crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();
+    assert!(crate::static_project::from_inspection(&inspect()).is_err());assert!(crate::static_project::from_inspection_at_with_window_masks(&inspect(),None).is_err());let restricted=Rc::new(crate::static_project::from_inspection_for_mesh_cpu(&inspect(),None).unwrap());assert!(restricted.requires_window_masks);assert!(crate::project_playback::ProjectPlayback::new(restricted,inspect()).is_err());
+    assert!(MeshCpuScene::compile(inspect(),None,&[]).is_err());assert!(MeshCpuScene::compile(inspect(),None,&[1,1]).is_err());let mut scene=MeshCpuScene::compile(inspect(),None,&[1,2]).unwrap();let other=MeshCpuScene::compile(inspect(),None,&[1,2]).unwrap();
+    let r1=MaskRegion::new([0.,0.],[1.,1.],[80,48]).unwrap();let r2=MaskRegion::new([0.,0.],[2.,2.],[160,96]).unwrap();let a=[(0,r1),(1,r1)];let b=[(0,r2),(1,r2)];let views=[MeshCpuView{id:1,regions:&a},MeshCpuView{id:2,regions:&b}];let reversed=[MeshCpuView{id:2,regions:&b},MeshCpuView{id:1,regions:&a}];assert!(scene.prepare(0.,InputValues::default(),&reversed).is_err());assert_eq!(scene.revision,0);
+    let first=scene.prepare(0.,InputValues::default(),&views).unwrap();assert_eq!(first.evaluated().vars["shape"]["states_art_w0_0"],0.);assert_eq!(first.windows().len(),2);assert_eq!(first.windows()[0].updates().len(),2);assert_eq!(first.windows()[1].updates().len(),2);assert!(other.validate(&first).is_err());let old=first.windows()[0].updates()[0].image.rgba.clone();let stale=scene.prepare(0.,InputValues::default(),&views).unwrap();scene.commit_cpu(first).unwrap();assert!(scene.commit_cpu(stale).is_err());assert_eq!(scene.revision,1);
+    let bad=[MeshCpuView{id:1,regions:&a[..1]},MeshCpuView{id:2,regions:&b}];assert!(scene.prepare(1.,InputValues::default(),&bad).is_err());assert_eq!(scene.revision,1);let next=scene.prepare(1.,InputValues::default(),&views).unwrap();assert_eq!(next.evaluated().vars["shape"]["states_art_w0_0"],1.);assert_ne!(next.windows()[0].updates()[0].image.rgba,old);assert_eq!(scene.inspection.raw(),&raw);scene.commit_cpu(next).unwrap();assert_eq!(scene.revision,2);
+ }
+}

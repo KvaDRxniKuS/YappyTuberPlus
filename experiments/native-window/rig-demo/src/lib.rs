@@ -12,6 +12,7 @@ pub mod mask_blur;
 pub mod mask_mesh_geometry;
 pub mod mask_mesh_raster;
 pub mod window_masks;
+pub(crate) mod mesh_mask_cpu_scene;
 pub mod window_gpu_payload;
 pub mod window_playback;
 pub mod gif_media;
