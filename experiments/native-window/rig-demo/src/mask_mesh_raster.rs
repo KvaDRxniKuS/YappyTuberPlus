@@ -69,7 +69,14 @@ pub fn rasterize(source:&Image,mesh:&MaskMeshGeometry,region:MaskRegion)->Result
  }
  #[test] fn rejects_invalid_data_and_work_without_mutating_inputs(){
     let source=Image{width:1,height:1,rgba:vec![255;4]};let mut mesh=quad();let region=MaskRegion::new([0.,0.],[1.,1.],[80,48]).unwrap();mesh.triangles[0]=99;assert!(rasterize(&source,&mesh,region).is_err());mesh=quad();mesh.uv[0].x=f64::NAN;assert!(rasterize(&source,&mesh,region).is_err());mesh=quad();mesh.targets[0].x=f64::INFINITY;assert!(rasterize(&source,&mesh,region).is_err());assert!(rasterize(&Image{width:1,height:1,rgba:vec![]},&quad(),region).is_err());
-    let huge=MaskRegion::new([0.,0.],[1.,1.],[4096,4096]).unwrap();assert!(rasterize(&source,&quad(),huge).is_err());let mut many=quad();many.triangles=vec![0,1,2].into_iter().cycle().take(3*10000).collect();let big=MaskRegion::new([0.,0.],[100.,100.],[1000,1000]).unwrap();assert!(rasterize(&source,&many,big).is_err());assert_eq!(source.rgba,vec![255;4]);
+    let huge=MaskRegion::new([0.,0.],[1.,1.],[4096,4096]).unwrap();assert!(rasterize(&source,&quad(),huge).is_err());let mut many=quad();many.triangles=vec![0,1,2].into_iter().cycle().take(3*10000).collect();let big=MaskRegion::new([10.,4.],[100.,100.],[1000,1000]).unwrap();assert!(rasterize(&source,&many,big).is_err());assert_eq!(source.rgba,vec![255;4]);
+ }
+ #[test] fn bilinear_sampling_and_transparent_border_follow_shader_contract(){
+    let source=Image{width:2,height:2,rgba:vec![0,0,0,0,255,255,255,255,0,0,0,0,255,255,255,255]};assert_eq!(alpha(&source,0.25,0.5),0.);assert_eq!(alpha(&source,0.75,0.5),1.);assert!((alpha(&source,0.5,0.5)-0.5).abs()<1e-12);assert!((alpha(&source,1.,0.5)-0.5).abs()<1e-12);assert_eq!(alpha(&source,1.25,0.5),0.);
+ }
+ #[test] fn shared_edges_winding_and_empty_geometry_are_stable(){
+    let source=Image{width:40,height:32,rgba:vec![255;40*32*4]};let region=MaskRegion::new([0.,0.],[1.,1.],[80,48]).unwrap();let mesh=quad();let baseline=rasterize(&source,&mesh,region).unwrap();for (x,y) in [(15,8),(20,12),(30,20),(40,28)]{assert_eq!(baseline.rgba[(y*80+x)*4+3],255);}
+    let mut reverse=quad();for face in reverse.triangles.chunks_exact_mut(3){face.swap(1,2);}assert_eq!(rasterize(&source,&reverse,region).unwrap().rgba,baseline.rgba);reverse.triangles.clear();assert!(rasterize(&source,&reverse,region).unwrap().rgba.iter().all(|a|*a==0));
  }
  #[test] fn overlapping_faces_blend_per_sample_and_degenerate_faces_do_not_draw(){
     let source=Image{width:40,height:32,rgba:vec![128;40*32*4]};let mut mesh=quad();mesh.triangles.extend([0,1,2]);mesh.triangles.extend([0,0,0]);let region=MaskRegion::new([0.,0.],[1.,1.],[80,48]).unwrap();let image=rasterize(&source,&mesh,region).unwrap();let alpha=|x:usize,y:usize|image.rgba[(y*80+x)*4+3];assert!((alpha(40,10) as i32-192).abs()<=1);assert!((alpha(15,30) as i32-128).abs()<=1);assert_eq!(alpha(5,5),0);
