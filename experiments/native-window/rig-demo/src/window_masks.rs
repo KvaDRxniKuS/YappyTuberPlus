@@ -41,6 +41,17 @@ impl WindowMaskLayout {
         if d.first!=old.first||d.count!=old.count||d.image!=old.image||d.mask!=old.mask||self.images.get(d.image as usize).is_none()||self.images.get(d.mask as usize).is_none(){return Err("window masks: draw layout changed".into());}}
     Ok(())
  }
+ /// Build the complete, sorted per-window mask upload list, including cached
+ /// masks absent from `updates()`. GPU staging creates new textures, so sending
+ /// changed entries alone would silently substitute placeholder images.
+ /// References remain valid only while the immutable candidate is alive.
+ pub fn upload_masks<'a>(&self,frame:&'a WindowMaskFrame)->Result<Vec<(u32,&'a Image)>,String>{
+    self.validate(frame)?;let mut masks=Vec::new();masks.try_reserve_exact(self.targets.len()).map_err(|_|"window masks: allocation failed")?;
+    for target in &self.targets {let index=target.draw.mask;let image=frame.images.get(index as usize).ok_or("window masks: missing candidate image")?;
+        let expected=(image.width as usize).checked_mul(image.height as usize).and_then(|n|n.checked_mul(4)).ok_or("window masks: invalid image dimensions")?;
+        if image.width==0||image.height==0||image.rgba.len()!=expected{return Err("window masks: invalid image bytes".into());}masks.push((index,image.as_ref()));}
+    masks.sort_unstable_by_key(|pair|pair.0);if masks.windows(2).any(|pair|pair[0].0==pair[1].0){return Err("window masks: duplicate upload slot".into());}Ok(masks)
+ }
  /// Derive every crop from one evaluated frame and a physical-pixel view.
  /// An entirely offscreen draw still receives a bounded one-pixel binding:
  /// it cannot cover this clip, but keeping the slot avoids publishing an
@@ -228,6 +239,7 @@ impl WindowMasks {
     let zoomed=state.stage_for_view(&frame,points,[2.,2.],[0.,0.],[0.,0.,100.,100.]).unwrap();assert!(zoomed.images[state.draws[visible].mask as usize].rgba.len()>4);
     let mut other=WindowMasks::independent_layout(&scene,&inspection).unwrap();let foreign=state.stage_for_view(&frame,points,[2.,2.],[0.,0.],[0.,0.,100.,100.]).unwrap();assert!(state.validate(&foreign).is_ok());assert!(other.validate(&foreign).is_err());let candidate=other.stage_for_view(&frame,points,[1.,1.],[-1000.,0.],[0.,0.,100.,100.]).unwrap();assert_eq!(candidate.images[other.draws[visible].mask as usize].rgba.len(),4);assert!(candidate.images[other.draws[outside].mask as usize].rgba.len()>4);
     assert!(validate_window_frames(&[(&state,&zoomed),(&other,&candidate)]).is_ok());assert!(validate_window_frames(&[(&state,&zoomed),(&state,&foreign)]).is_err());assert!(validate_window_frames(&[]).is_err());commit_window_frames(vec![(&mut state,zoomed),(&mut other,candidate)]).unwrap();assert!(!std::ptr::eq(state.masks.image(state.draws[visible].mask).unwrap().0,other.masks.image(other.draws[visible].mask).unwrap().0));
+    let unchanged=state.stage_for_view(&frame,points,[2.,2.],[0.,0.],[0.,0.,100.,100.]).unwrap();assert!(unchanged.updates().is_empty());let uploads=state.upload_masks(&unchanged).unwrap();assert_eq!(uploads.len(),2);assert!(uploads.windows(2).all(|p|p[0].0<p[1].0));for (index,image) in uploads{assert!(std::ptr::eq(image,unchanged.images()[index as usize].as_ref()));}assert!(other.upload_masks(&unchanged).is_err());
     let stale=state.stage_for_view(&frame,points,[2.,2.],[0.,0.],[0.,0.,100.,100.]).unwrap();let pending=other.stage_for_view(&frame,points,[1.,1.],[-1000.,0.],[0.,0.,100.,100.]).unwrap();let current=state.stage_for_view(&frame,points,[2.,2.],[0.,0.],[0.,0.,100.,100.]).unwrap();state.commit(current).unwrap();let before=other.masks.image(other.draws[outside].mask).unwrap().0 as *const Image;assert!(commit_window_frames(vec![(&mut other,pending),(&mut state,stale)]).is_err());assert_eq!(other.masks.image(other.draws[outside].mask).unwrap().0 as *const Image,before);
     assert!(state.regions_for_view(&frame,points,[1.,1.],[0.,0.],[0.5,0.,100.,100.]).is_err());assert!(state.regions_for_view(&frame,points,[0.,1.],[0.,0.],[0.,0.,100.,100.]).is_err());let old=state.draws[visible].mask;state.draws[visible].mask=0;assert!(state.regions_for_view(&frame,points,[1.,1.],[0.,0.],[0.,0.,100.,100.]).is_err());state.draws[visible].mask=old;
     frame.objects.remove("visible");assert!(state.stage_for_view(&frame,points,[1.,1.],[0.,0.],[0.,0.,100.,100.]).is_err());
