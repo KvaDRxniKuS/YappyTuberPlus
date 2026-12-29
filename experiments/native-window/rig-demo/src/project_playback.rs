@@ -4,7 +4,15 @@ use crate::{twitch_events::TwitchEvents,mouse_input::{MouseInputs,MouseSample,Sc
 use rig_core::InputValues;
 use std::rc::Rc;
 
-pub struct PreparedFrame {pub pick_modes:Vec<crate::preview_hit::PickMode>,pub points:Vec<Point>,pub order:Vec<u32>,pub masks:Vec<MaskUpdate>,pub selection:Option<(String,[[f32;2];4])>,pub cost:crate::playback_diagnostics::FrameCost,pending_mask_count:usize}
+pub struct PreparedFrame {pub pick_modes:Vec<crate::preview_hit::PickMode>,pub points:Vec<Point>,pub order:Vec<u32>,pub masks:Vec<MaskUpdate>,pub selection:Option<(String,[[f32;2];4])>,pub cost:crate::playback_diagnostics::FrameCost,pending_mask_count:usize,evaluated:rig_core::Frame,scene:Rc<StaticProject>,token:Rc<()>}
+impl PreparedFrame {
+    /// The exact rig evaluation used for geometry and ordering. The frame is
+    /// immutable and does not rerun scripts, inputs or advance clocks.
+    pub fn evaluated(&self)->&rig_core::Frame{&self.evaluated}
+    /// Only playback frame identity/scene are covered. Window geometry, camera,
+    /// external events and project ownership need independent host guards.
+    pub fn is_current(&self,playback:&ProjectPlayback)->bool{Rc::ptr_eq(&self.scene,&playback.scene)&&playback.current_frame.as_ref().is_some_and(|token|Rc::ptr_eq(token,&self.token))}
+}
 /// A token covers only changes routed through this playback. The host must
 /// additionally guard external queues, project replacement, time and GPU/window
 /// membership. Holding the Rc prevents identity reuse while a token is alive.
@@ -18,9 +26,9 @@ impl PlaybackGuard<'_> {
 /// A separate rig prepared from the live state; never publishes or mutates it.
 pub struct SpeculativeEdit<'a> {guard:PlaybackGuard<'a>,motion:ProjectMotion,selection_override:Option<Option<String>>}
 /// A speculative result remains bound to its live source and exact scene.
-pub struct SpeculativeFrame<'a> {guard:PlaybackGuard<'a>,frame:crate::draft_scene_stage::StagedFrame,next_motion:ProjectMotion,next_adapters:AdvancedAdapters,now:f64,selection_override:Option<Option<String>>}
+pub struct SpeculativeFrame<'a> {guard:PlaybackGuard<'a>,frame:crate::draft_scene_stage::StagedFrame,evaluated:rig_core::Frame,next_motion:ProjectMotion,next_adapters:AdvancedAdapters,now:f64,selection_override:Option<Option<String>>}
 /// Owner for arrays borrowed by GPU staging and later by the active surfaces.
-pub struct GuardedGpuPayload<'a> {guard:PlaybackGuard<'a>,payload:crate::draft_gpu_payload::GpuPayload,next_motion:ProjectMotion,next_adapters:AdvancedAdapters,now:f64,selection_override:Option<Option<String>>}
+pub struct GuardedGpuPayload<'a> {guard:PlaybackGuard<'a>,payload:crate::draft_gpu_payload::GpuPayload,evaluated:rig_core::Frame,next_motion:ProjectMotion,next_adapters:AdvancedAdapters,now:f64,selection_override:Option<Option<String>>}
 /// All fallible CPU preparation is complete, but no publication is performed.
 /// The GPU, external input queues, wall time and window set need separate guards.
 pub struct PreparedCpuCandidate<'a> {guard:PlaybackGuard<'a>,gpu:crate::draft_gpu_payload::GpuPayload,cpu:PreparedCpu}
@@ -36,7 +44,7 @@ impl PreparedCpu {
     #[allow(dead_code)]
     fn install_prevalidated(self,live:&mut ProjectPlayback)->PreparedFrame{
         let Self{scene,inspection,visibility,meshes,masks,order,motion,adapters,frame,now}=self;
-        live.invalidate_speculation();live.scene=scene;live.inspection=inspection;live.visibility=visibility;live.meshes=meshes;live.masks=masks;live.order=order;
+        live.invalidate_speculation();live.current_frame=Some(frame.token.clone());live.scene=scene;live.inspection=inspection;live.visibility=visibility;live.meshes=meshes;live.masks=masks;live.order=order;
         live.motion=motion;live.blink=adapters.blink;live.vtube=adapters.vtube;live.twitch=adapters.twitch;live.last_time=Some(now);
         frame
     }
@@ -68,7 +76,7 @@ impl<'a> GuardedGpuPayload<'a> {
         // identity and allow equal-index updates from a different project.
         let mut masks=self.guard.stage.masks.fork_initial()?;
         masks.commit(self.payload.mask_updates().to_vec())?;
-        let frame=PreparedFrame{pick_modes:self.payload.pick_modes().to_vec(),points:self.payload.points().to_vec(),order:self.payload.order().to_vec(),masks:Vec::new(),selection:self.payload.selection().cloned(),cost:Default::default(),pending_mask_count:0};
+        let frame=PreparedFrame{pick_modes:self.payload.pick_modes().to_vec(),points:self.payload.points().to_vec(),order:self.payload.order().to_vec(),masks:Vec::new(),selection:self.payload.selection().cloned(),cost:Default::default(),pending_mask_count:0,evaluated:self.evaluated,scene:scene.clone(),token:Rc::new(())};
         let cpu=PreparedCpu{scene,inspection,visibility,meshes,masks,order,motion:self.next_motion,adapters:self.next_adapters,frame,now:self.now};
         if !self.guard.matches(playback,revision){return Err("stale playback candidate".into());}
         Ok(PreparedCpuCandidate{guard:self.guard,gpu:self.payload,cpu})
@@ -87,9 +95,9 @@ impl<'a> SpeculativeEdit<'a> {
     pub fn render(mut self,playback:&ProjectPlayback,revision:u64,now:f64,inputs:InputValues)->Result<SpeculativeFrame<'a>,String>{
         if !self.guard.matches(playback,revision){return Err("stale playback candidate".into());}
         let (inputs,next_adapters)=playback.speculative_inputs(now,inputs)?;
-        let frame=self.motion.tick(now,inputs)?;
-        let frame=self.guard.stage.render_frame_with_selection(&playback.scene,&playback.visibility,&frame,self.selection_override.as_ref().map(|v|v.as_deref()))?;
-        Ok(SpeculativeFrame{guard:self.guard,frame,next_motion:self.motion,next_adapters,now,selection_override:self.selection_override})
+        let evaluated=self.motion.tick(now,inputs)?;
+        let frame=self.guard.stage.render_frame_with_selection(&playback.scene,&playback.visibility,&evaluated,self.selection_override.as_ref().map(|v|v.as_deref()))?;
+        Ok(SpeculativeFrame{guard:self.guard,frame,evaluated,next_motion:self.motion,next_adapters,now,selection_override:self.selection_override})
     }
 }
 impl<'a> SpeculativeFrame<'a> {
@@ -99,7 +107,7 @@ impl<'a> SpeculativeFrame<'a> {
     /// before any GPU commit; the host must also guard time/queues/windows.
     pub fn into_gpu_payload(self)->Result<GuardedGpuPayload<'a>,String>{
         let payload=crate::draft_gpu_payload::GpuPayload::build(self.guard.stage,self.frame)?;
-        Ok(GuardedGpuPayload{guard:self.guard,payload,next_motion:self.next_motion,next_adapters:self.next_adapters,now:self.now,selection_override:self.selection_override})
+        Ok(GuardedGpuPayload{guard:self.guard,payload,evaluated:self.evaluated,next_motion:self.next_motion,next_adapters:self.next_adapters,now:self.now,selection_override:self.selection_override})
     }
 }
 
@@ -107,7 +115,7 @@ impl<'a> SpeculativeFrame<'a> {
 // exact advanced state, not rerun inputs/edges/randomness after GPU commit.
 struct AdvancedAdapters {blink:BlinkInputs,vtube:Vec<VtubeInput>,twitch:Vec<TwitchEvents>}
 
-pub struct ProjectPlayback {speculation:Option<Rc<()>>,scene:Rc<StaticProject>,inspection:Inspection,visibility:crate::preview_visibility::PreviewVisibility,meshes:AnimatedMeshes,motion:ProjectMotion,masks:AnimatedMasks,order:AnimatedOrder,blink:BlinkInputs,manual:ManualInputs,loudness:LoudnessInputs,viseme:VisemeInputs,vtube:Vec<VtubeInput>,twitch:Vec<TwitchEvents>,mouse:MouseInputs,mouse_values:InputValues,last_time:Option<f64>}
+pub struct ProjectPlayback {speculation:Option<Rc<()>>,current_frame:Option<Rc<()>>,scene:Rc<StaticProject>,inspection:Inspection,visibility:crate::preview_visibility::PreviewVisibility,meshes:AnimatedMeshes,motion:ProjectMotion,masks:AnimatedMasks,order:AnimatedOrder,blink:BlinkInputs,manual:ManualInputs,loudness:LoudnessInputs,viseme:VisemeInputs,vtube:Vec<VtubeInput>,twitch:Vec<TwitchEvents>,mouse:MouseInputs,mouse_values:InputValues,last_time:Option<f64>}
 fn unambiguous_mouse_provider(raw:&serde_json::Value,name:&str)->bool{
     if raw.get("objects").and_then(|v|v.as_array()).into_iter().flatten().any(|o|o.get("id").and_then(|v|v.as_str())==Some(name)){return false;}
     raw.get("modules").and_then(|v|v.as_array()).into_iter().flatten().filter(|m|m.get("name").and_then(|v|v.as_str())==Some(name) && m.get("enabled").and_then(|v|v.as_bool())==Some(true)).count()==1
@@ -154,7 +162,7 @@ impl ProjectPlayback {
         }}}
         let visibility=crate::preview_visibility::PreviewVisibility::new(&scene,&inspection)?;
         let mouse=MouseInputs::compile(inspection.raw())?;let mut mouse_values=InputValues::default();mouse.apply(None,None,&mut mouse_values);
-        Ok(Self{speculation:None,scene,inspection,visibility,meshes,motion,masks,order,blink,manual,loudness,viseme,vtube,twitch,mouse,mouse_values,last_time:None})
+        Ok(Self{speculation:None,current_frame:None,scene,inspection,visibility,meshes,motion,masks,order,blink,manual,loudness,viseme,vtube,twitch,mouse,mouse_values,last_time:None})
     }
     /// Invalidate before any operation which may change live state, including
     /// operations that later fail after partially consuming an input packet.
@@ -250,7 +258,7 @@ impl ProjectPlayback {
         let ms=|a:std::time::Instant,b:std::time::Instant|b.duration_since(a).as_secs_f64()*1000.;
         let cost=crate::playback_diagnostics::FrameCost{inputs_ms:ms(started,input_done),rig_ms:ms(input_done,rig_done),geometry_ms:ms(rig_done,geometry_done),masks_ms:ms(geometry_done,masks_done),mask_updates:masks.len() as u64,mask_bytes:masks.iter().map(|m|m.image.rgba.len() as u64).sum()};
         self.motion=next_motion;self.blink=next_adapters.blink;self.vtube=next_adapters.vtube;self.twitch=next_adapters.twitch;self.last_time=Some(now);
-        let pending_mask_count=masks.len();Ok(PreparedFrame{points,order,masks,selection,pick_modes,cost,pending_mask_count})
+        let pending_mask_count=masks.len();let token=Rc::new(());self.current_frame=Some(token.clone());Ok(PreparedFrame{points,order,masks,selection,pick_modes,cost,pending_mask_count,evaluated:frame,scene:self.scene.clone(),token})
     }
     /// Check CPU mask state before any GPU writes; not a GPU transaction.
     pub fn validate_masks(&self,masks:&[MaskUpdate])->Result<(),String>{self.masks.validate(masks)}
