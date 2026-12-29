@@ -297,6 +297,33 @@ impl ProjectPlayback {
     assert_eq!(preview_hit::hit_editor(&scene.draws,&scene.images,&hidden.order,&hidden.points,&hidden.pick_modes,x,y,|_|None).unwrap(),None);
     assert_eq!(first.pick_modes,vec![PickMode::Alpha]); // old frame remains an independent snapshot
  }
+ #[test] fn editor_picking_selects_again_after_the_object_reappears(){
+    use crate::preview_hit::{self,PickMode};
+    // Opaque, visible sprite with a stable pose: the centre of the bundled texture is opaque.
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="".into();raw["objects"]=serde_json::json!([sprite]);
+    let inspection=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();
+    let scene=Rc::new(crate::static_project::from_inspection(&inspection).unwrap());let mut live=ProjectPlayback::new(scene.clone(),inspection).unwrap();
+    // Count grid samples across the first triangle's bounds that select the sprite.
+    let count=|scene:&crate::static_project::StaticProject,frame:&PreparedFrame|->usize{
+        let tri=&frame.points[..3];
+        let xs=tri.iter().map(|p|p.x as f64);let ys=tri.iter().map(|p|p.y as f64);
+        let (x0,x1)=(xs.clone().fold(f64::INFINITY,f64::min),xs.fold(f64::NEG_INFINITY,f64::max));
+        let (y0,y1)=(ys.clone().fold(f64::INFINITY,f64::min),ys.fold(f64::NEG_INFINITY,f64::max));
+        let mut hits=0;
+        for i in 0..12{for j in 0..12{
+            let x=x0+(x1-x0)*(i as f64+0.5)/12.;let y=y0+(y1-y0)*(j as f64+0.5)/12.;
+            if preview_hit::hit_editor(&scene.draws,&scene.images,&frame.order,&frame.points,&frame.pick_modes,x,y,|_|None).unwrap().is_some(){hits+=1;}
+        }}
+        hits
+    };
+    let visible=live.prepare(0.,Default::default()).unwrap();assert_eq!(visible.pick_modes,vec![PickMode::Alpha]);
+    let visible_hits=count(&*scene,&visible);assert!(visible_hits>0,"visible sprite must be selectable");
+    live.preview_visibility().toggle_index(0);let hidden=live.prepare(1.,Default::default()).unwrap();assert_eq!(hidden.pick_modes,vec![PickMode::Hidden]);
+    assert_eq!(count(&*scene,&hidden),0);
+    live.preview_visibility().toggle_index(0);let again=live.prepare(2.,Default::default()).unwrap();assert_eq!(again.pick_modes,vec![PickMode::Alpha]);
+    assert_eq!(count(&*scene,&again),visible_hits,"reappearing sprite must be selectable exactly as before");
+ }
  #[test] fn failed_frame_does_not_advance_clock_or_consume_rig_state(){
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
     let mut item=raw["objects"][0].clone();item.as_object_mut().unwrap().remove("artMesh");item["script"]="x = mouse.x\ny = time".into();raw["objects"]=serde_json::json!([item]);
