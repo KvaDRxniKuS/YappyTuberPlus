@@ -16,6 +16,8 @@ try {
   assert.equal(normalizeMask({}),undefined);
   const defaults=normalizeShape({},4,4);assert.equal(defaults.items.length,1);assert.deepEqual([defaults.items[0].x,defaults.items[0].y,defaults.items[0].width,defaults.items[0].height],[0,0,4,4]);
   assert.equal(normalizeShape({items:[]},4,4).items.length,0);
+  for(const [raw,want] of [[null,0],[true,1],[false,0],['0x10',16],['bad',0],[-7,0],['2',2]])assert.equal(normalizeShape({strokeWidth:raw},4,4).strokeWidth,want);
+  assert.deepEqual(((s)=>[s.fill,s.stroke])(normalizeShape({fill:true,stroke:123},4,4)),['#6bc0aa','#e8eef4']);
   assert.equal(normalizeShape({strokeWidth:-1,draw:'false'},4,4).strokeWidth,0);
   assert.equal(normalizeShape({strokeWidth:-1,draw:'false'},4,4).draw,true);
   const points=[{x:0,y:0},{x:10,y:0},{x:10,y:10}];const ops=[];const ctx={moveTo(){},lineTo(){ops.push('line')},bezierCurveTo(){ops.push('cubic')},closePath(){}};

@@ -14,7 +14,13 @@ fn color(value:&str)->Result<[u8;4],String>{
     if !hex&&!named&&!functional{return Err("unsupported shape color".into());}
     csscolorparser::parse(&lower).map(|c|c.to_rgba8()).map_err(|_|"invalid shape color".into())
 }
-fn text<'a>(spec:&'a Value,key:&str,default:&'static str)->Result<&'a str,String>{match spec.get(key){None|Some(Value::Null)=>Ok(default),Some(v)=>v.as_str().ok_or_else(||format!("invalid shape {key}"))}}
+// WebView's normalizeShape replaces non-string styles with defaults; empty
+// fill is handled separately, while an empty stroke means no stroke.
+fn text<'a>(spec:&'a Value,key:&str,default:&'static str)->Result<&'a str,String>{Ok(spec.get(key).and_then(Value::as_str).unwrap_or(default))}
+fn stroke_width(spec:&Value)->Result<f64,String>{
+    let width=match spec.get("strokeWidth"){None=>0.,Some(v)=>static_masks::smoothing_number(v)?.unwrap_or(0.)}.max(0.);
+    if width>10_000. {return Err("invalid shape stroke width".into());}Ok(width)
+}
 pub(crate) fn default_spec(object:&Value)->Value {serde_json::json!({"draw":true,"fill":"#6bc0aa","stroke":"#e8eef4","strokeWidth":0,"items":[{"kind":"rect","x":0,"y":0,"width":object.get("width"),"height":object.get("height")} ]})}
 fn paint(c:[u8;4])->Paint<'static>{let mut p=Paint::default();p.set_color_rgba8(c[0],c[1],c[2],c[3]);p.anti_alias=true;p}
 pub fn rasterize(object:&Value)->Result<Image,String>{rasterize_with_budget(object,MAX_BYTES)}
@@ -29,7 +35,7 @@ pub(crate) fn rasterize_expanded_with_budget(object:&Value,budget:usize)->Result
     let mut count=0usize;let mut bounds:Option<[f64;4]>=None;
     for item in items {if !item.is_object(){continue;}count=count.checked_add(match item.get("points"){Some(Value::Array(a))=>a.len(),Some(Value::String(s))=>s.len(),_=>0}).filter(|n|*n<=4*1024*1024).ok_or("shape point budget exceeded")?;let mut b=PathBuilder::new();static_masks::add_path(&mut b,item)?;if let Some(path)=b.finish(){let r=path.bounds();let next=[r.left() as f64,r.top() as f64,r.right() as f64,r.bottom() as f64];bounds=Some(match bounds {None=>next,Some(a)=>[a[0].min(next[0]),a[1].min(next[1]),a[2].max(next[2]),a[3].max(next[3])]});}}
     let Some([left,top,right,bottom])=bounds else {let im=rasterize_with_budget(object,budget)?;let rect=[0.,0.,im.width as f64,im.height as f64];return Ok((im,rect));};
-    let sw=match spec.get("strokeWidth"){None|Some(Value::Null)=>0.,Some(v)=>v.as_f64().filter(|n|n.is_finite()&&*n<=10000.).map(|n|n.max(0.)).ok_or("invalid shape stroke width")?};
+    let sw=stroke_width(spec)?;
     // Miter limit 10 permits a join up to five stroke widths from its path.
     let pad=if text(spec,"stroke","#e8eef4")?.is_empty(){2.}else{5.*sw+2.};
     let (x,y,r,b)=((left-pad).floor(),(top-pad).floor(),(right+pad).ceil(),(bottom+pad).ceil());let(width,height)=(r-x,b-y);
@@ -51,7 +57,7 @@ fn rasterize_at(object:&Value,rect:Option<[f64;4]>,budget:usize)->Result<Image,S
     if draw {
         let fill=text(spec,"fill","#6bc0aa")?;let fill=if fill.is_empty(){"#6bc0aa"}else{fill};let stroke=text(spec,"stroke","#e8eef4")?;
         let fill=Some(paint(color(fill)?));
-        let sw=match spec.get("strokeWidth"){None|Some(Value::Null)=>0.,Some(v)=>v.as_f64().filter(|n|n.is_finite()&&*n<=10000.).map(|n|n.max(0.)).ok_or("invalid shape stroke width")?};
+        let sw=stroke_width(spec)?;
         let stroke_paint=if sw>0.&&!stroke.is_empty(){Some(paint(color(stroke)?))}else{None};let stroke_style=Stroke{width:sw as f32,miter_limit:10.,..Default::default()};
         let items=spec.get("items").and_then(Value::as_array).or_else(||default.get("items").and_then(Value::as_array)).ok_or("shape items missing")?;
         let transform=Transform::from_translate(-rect[0] as f32,-rect[1] as f32);
@@ -64,6 +70,12 @@ fn rasterize_at(object:&Value,rect:Option<[f64;4]>,budget:usize)->Result<Image,S
 }
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn shape_style_uses_webview_scalar_normalization(){
+    let base=serde_json::json!({"width":10,"height":10,"shape":{"fill":"#6bc0aa","stroke":"#e8eef4","strokeWidth":2,"items":[{"kind":"rect","x":2,"y":2,"width":6,"height":6}]}});let reference=rasterize(&base).unwrap();let expanded=rasterize_expanded(&base).unwrap();
+    let mut values=base.clone();values["shape"]["fill"]=true.into();values["shape"]["stroke"]=123.into();values["shape"]["strokeWidth"]="2".into();assert_eq!(rasterize(&values).unwrap().rgba,reference.rgba);let actual=rasterize_expanded(&values).unwrap();assert_eq!(actual.1,expanded.1);assert_eq!(actual.0.rgba,expanded.0.rgba);
+    for (v,expected) in [(serde_json::json!(null),0.),(serde_json::json!(true),1.),(serde_json::json!(false),0.),(serde_json::json!("0x10"),16.),(serde_json::json!("bad"),0.),(serde_json::json!(-7),0.)]{values["shape"]["strokeWidth"]=v;assert_eq!(stroke_width(&values["shape"]).unwrap(),expected);}
+    values["shape"]["strokeWidth"]="10001".into();assert!(rasterize(&values).is_err());values["shape"]["strokeWidth"]=serde_json::json!({});assert!(rasterize(&values).is_err());
+ }
  #[test] fn shape_work_is_bounded_before_surface_allocation(){
     let item=serde_json::json!({"kind":"rect","x":0,"y":0,"width":1,"height":1});let mut object=serde_json::json!({"width":1000,"height":1000,"shape":{"draw":true,"items":vec![item;101]}});
     assert!(rasterize(&object).unwrap_err().contains("work budget"));object["shape"]["draw"]=false.into();assert_eq!(rasterize(&object).unwrap().rgba.len(),4_000_000);
