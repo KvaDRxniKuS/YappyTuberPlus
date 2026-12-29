@@ -353,8 +353,13 @@ jobs:
           $vars = cmd /c "`"$vs\Common7\Tools\VsDevCmd.bat`" -arch=x64 >nul && set"
           foreach ($line in $vars) { if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($matches[1],$matches[2], 'Process') } }
           $env:CARGO_TARGET_DIR = "$pwd/out/cargo"
-          cargo test --manifest-path experiments/native-window/rig-demo/Cargo.toml --target x86_64-pc-windows-msvc synthetic_mesh_boundary_diagnostic -- --nocapture
+          $output = & cargo test --manifest-path experiments/native-window/rig-demo/Cargo.toml --target x86_64-pc-windows-msvc synthetic_mesh_boundary_diagnostic -- --nocapture 2>&1 | Out-String
+          Write-Output $output
           if ($LASTEXITCODE -ne 0) { throw 'mesh boundary diagnostic failed' }
+          $lines = @($output -split "`n" | ForEach-Object { if ($_ -match 'mesh boundary .*') { $matches[0].Trim() } })
+          if ($lines.Count -ne 24) { throw "Expected 24 mesh boundary measurements, got $($lines.Count)" }
+          $report = ($lines -join "`n").Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')
+          Write-Output ("::notice title=Mesh boundary comparison::$report")
       - name: Package legacy and full distributions
         shell: pwsh
         run: |
