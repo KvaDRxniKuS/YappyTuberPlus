@@ -156,6 +156,7 @@ struct ProjectAnimation {playback:native_window_rig_demo::project_playback::Proj
     // Same borrowed-array lifetime rule as published_gpu. Kept across window
     // destruction until a replacement is committed or host_forget returns.
     window_gpu:Option<native_window_rig_demo::window_gpu_payload::WindowGpuPayload>,
+    window_masks_failed:bool,
 }
 #[cfg(surface)]
 fn snapshot_error_text(reason:native_window_rig_demo::draft_sidecar_snapshot::SnapshotError)->String {
@@ -675,6 +676,12 @@ thread_local! {
 }
 #[cfg(surface)]
 impl ProjectAnimation {
+    /// Forget all borrowed arrays before releasing either owner. The legacy
+    /// scene will be rebuilt on the next draw without dropping the draft.
+    fn disable_window_masks(&mut self,reason:&str){
+        unsafe{host_forget_project_gpu()};self.window_gpu=None;self.window_masks=None;self.window_masks_failed=true;
+        set_project_status(format!("Экспериментальные маски отключены: {reason}. Продолжается обычный ограниченный просмотр."));
+    }
     /// Experimental opt-in event-thread path. All windows participate, even
     /// hidden ones; scene owners remain alive until the replacement succeeds.
     fn publish_window_masks(&mut self,windows:&mut [WindowView])->Result<(),String>{
@@ -1491,7 +1498,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                                 else {match native_window_rig_demo::twitch_worker::TwitchWorker::start(module){Ok(worker)=>Some(worker),Err(e)=>{twitch_offline=Some(e.chars().filter(|c|*c!='\0').take(1000).collect());None}}}
                             }else{None};
                             #[cfg(not(windows))] let twitch={if !twitch_modules.is_empty(){twitch_offline=Some("подключение доступно только на Windows".into());}None};
-                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse,twitch,diagnostic_sample:None,costs:Default::default(),project_revision:revision,project_path,host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,copy_origin:None,selection_history:None,published_gpu:None,window_masks:None,window_gpu:None})
+                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse,twitch,diagnostic_sample:None,costs:Default::default(),project_revision:revision,project_path,host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,copy_origin:None,selection_history:None,published_gpu:None,window_masks:None,window_gpu:None,window_masks_failed:false})
                         })();
                         let animation_error=animation_result.as_ref().err().cloned();
                         if let Some(reason)=&animation_error{set_project_status(reason.clone());}else if let Some(reason)=&twitch_offline{set_project_status(format!("Twitch не подключён: {reason}"));}else if !twitch_modules.is_empty(){set_project_status("Twitch: ожидание кода и подписки");}else{set_project_status("Ограниченный просмотр подготовлен");}
@@ -1883,7 +1890,9 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
     // Explicit opt-in until real-device rendering, input and parity are
     // verified. Publication covers all windows before any one is drawn.
     if std::env::var("NATIVE_WINDOW_MASKS").as_deref()==Ok("1") && windows.iter().any(|w|w.active()&&w.dirty&&w.view.fixture_mode) {
-        PROJECT_ANIMATION.with(|slot|->Result<(),String>{if let Some(a)=slot.borrow_mut().as_mut(){a.publish_window_masks(windows)?;}Ok(())})?;
+        PROJECT_ANIMATION.with(|slot|{if let Some(a)=slot.borrow_mut().as_mut().filter(|a|!a.window_masks_failed){
+            if let Err(reason)=a.publish_window_masks(windows){a.disable_window_masks(&reason);for w in windows.iter_mut(){w.dirty=true;}}
+        }});
     }
     for w in windows.iter_mut().filter(|w|w.active() && w.dirty) {
         if unsafe{host_select(w.id)}==0 {return Err("window disappeared".into());}
