@@ -156,6 +156,28 @@ int main(int argc,char **argv){
    wgpuBufferUnmap(read);wgpuCommandBufferRelease(finished);wgpuCommandEncoderRelease(pass);
   }
   fprintf(stderr,"GPU independent fractional masks and alpha blending: OK\n");
+  /* Two sequential synthetic animation frames use opposite alpha halves.
+   * A rejected candidate must leave both previous window images visible. This
+   * tests GPU upload/publish only, not GIF decoding or browser timing. */
+  uint8_t anim_first[16]={255,255,255,255,255,255,255,255,0,0,0,0,0,0,0,0};
+  uint8_t anim_next[16]={0,0,0,0,0,0,0,0,255,255,255,255,255,255,255,255};
+  ProjectMaskUpdate anim_mask={2,anim_first,4,1};ProjectWindowInput anim_views[2]={{&anim_mask,1,all+3*8,identity},{&anim_mask,1,all+3*8,identity}};
+  candidate=surface_stage_project_windows(surfaces,2,inputs,3,draws,order,2,anim_views,6,5,5);assert(candidate&&surface_commit_staged_project(candidate));
+  anim_mask.rgba=anim_next;candidate=surface_stage_project_windows(surfaces,2,inputs,3,draws,order,2,anim_views,6,6,6);assert(candidate);
+  uint64_t media_saved_frame=g2.project_frame_revision;g2.project_frame_revision=99;assert(!surface_commit_staged_project(candidate));g2.project_frame_revision=media_saved_frame;surface_abort_staged_project(candidate);
+  for(int step=0;step<2;step++){
+   if(step==1){candidate=surface_stage_project_windows(surfaces,2,inputs,3,draws,order,2,anim_views,6,7,7);assert(candidate&&surface_commit_staged_project(candidate));}
+   for(int i=0;i<2;i++){
+    WGPUCommandEncoder pass=wgpuDeviceCreateCommandEncoder(dev,NULL);assert(encode(pair[i],pass,v,3));
+    wgpuCommandEncoderCopyTextureToBuffer(pass,&src,&dst,&extent);WGPUCommandBuffer finished=wgpuCommandEncoderFinish(pass,NULL);wgpuQueueSubmit(g.queue,1,&finished);
+    int mapped=0;wgpuBufferMapAsync(read,WGPUMapMode_Read,0,256,(WGPUBufferMapCallbackInfo){.callback=map_cb,.userdata1=&mapped});wgpuDevicePoll(dev,1,NULL);assert(mapped);
+    const uint8_t *result=wgpuBufferGetConstMappedRange(read,0,256);const uint8_t *left=result,*right=result+31*4;
+    if(step==0){assert(left[0]>=190&&left[0]<=192&&left[1]>=63&&left[1]<=65);assert(right[0]==255&&right[1]==0);}
+    else {assert(left[0]==255&&left[1]==0);assert(right[0]>=190&&right[0]<=192&&right[1]>=63&&right[1]<=65);}
+    wgpuBufferUnmap(read);wgpuCommandBufferRelease(finished);wgpuCommandEncoderRelease(pass);
+   }
+  }
+  fprintf(stderr,"GPU animated mask replacement and rollback in two windows: OK\n");
   /* Restore the original staged setup for the existing diagnostic cases. */
   candidate=surface_stage_project(surfaces,2,inputs,3,draws,order,2,all+3*8,6,2,2);assert(candidate&&surface_commit_staged_project(candidate));
   assert(!g.project_window_images&&!g2.project_window_images);
