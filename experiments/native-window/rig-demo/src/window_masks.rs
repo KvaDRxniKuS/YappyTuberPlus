@@ -241,7 +241,9 @@ impl WindowMasks {
         if entry.key==Some(key)&&!source_changed&&!is_mesh{continue;}
         let pad=(3.*entry.source.feather).ceil() as u32;let padded=region.padded(pad)?;let [width,height]=padded.dimensions();
         let mesh_plan=if let WindowMaskGeometry::MeshShape(inspection,shape_index)=&entry.source.geometry {
-            let plan=crate::mask_mesh_raster::CandidatePlan::new(inspection,frame,*shape_index,*region,entry.source.feather)?;charge_work(&mut work,plan.work(),MAX_BATCH_WORK)?;mesh_plan_bytes=mesh_plan_bytes.checked_add(plan.plan_bytes()).filter(|n|*n<=crate::mask_mesh_raster::MAX_BATCH_PLAN_BYTES).ok_or("window masks: mesh plan budget exceeded")?;Some(plan)
+            // Reject cumulative geometry cost before compiling this mesh.
+            let geometry_work=crate::mask_mesh_geometry::estimated_work(inspection,*shape_index)?;charge_work(&mut work,geometry_work,MAX_BATCH_WORK)?;
+            let plan=crate::mask_mesh_raster::CandidatePlan::new(inspection,frame,*shape_index,*region,entry.source.feather)?;charge_work(&mut work,plan.work().checked_sub(geometry_work).ok_or("window masks: invalid mesh work estimate")?,MAX_BATCH_WORK)?;mesh_plan_bytes=mesh_plan_bytes.checked_add(plan.plan_bytes()).filter(|n|*n<=crate::mask_mesh_raster::MAX_BATCH_PLAN_BYTES).ok_or("window masks: mesh plan budget exceeded")?;Some(plan)
         }else{
             charge_work(&mut work,mask_blur::estimated_work(width,height,entry.source.feather)?,MAX_BATCH_WORK)?;
             if let Some(image)=after_source.as_deref(){charge_work(&mut work,file_source_work(image)?,MAX_BATCH_WORK)?;}None

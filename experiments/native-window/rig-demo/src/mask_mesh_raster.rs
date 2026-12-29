@@ -92,8 +92,9 @@ impl<'a> CandidatePlan<'a>{
     let items=spec.get("items").and_then(|v|v.as_array()).or_else(||default.get("items").and_then(|v|v.as_array())).ok_or("mesh mask raster: missing shape items")?;
     if items.len()>4096{return Err("mesh mask raster: shape item budget exceeded".into());}let mut point_work=0usize;
     for item in items{let n=match item.get("points"){Some(serde_json::Value::Array(a))=>a.len(),Some(serde_json::Value::String(s))=>s.len(),_=>0};point_work=point_work.checked_add(n).filter(|n|*n<=4*1024*1024).ok_or("mesh mask raster: shape point budget exceeded")?;}
+    let geometry_work=crate::mask_mesh_geometry::estimated_work(inspection,shape_index)?;
     let geometry=crate::mask_mesh_geometry::prepare(inspection,frame,shape_index)?;let raster=RasterPlan::new(&geometry,padded)?;
-    let work=raster.work().checked_add(blur_work).and_then(|n|n.checked_add(surface_work)).and_then(|n|n.checked_add(point_work)).filter(|n|*n<=120_000_000).ok_or("mesh mask raster: candidate work budget exceeded")?;
+    let work=raster.work().checked_add(geometry_work).and_then(|n|n.checked_add(blur_work)).and_then(|n|n.checked_add(surface_work)).and_then(|n|n.checked_add(point_work)).filter(|n|*n<=120_000_000).ok_or("mesh mask raster: candidate work budget exceeded")?;
     Ok(Self{shape,raster,region,pad,feather,work})
  }
  pub fn work(&self)->usize{self.work}

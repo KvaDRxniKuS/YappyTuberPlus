@@ -6,6 +6,37 @@ use rig_core::{Frame,Vec2};
 
 pub struct MaskMeshGeometry {pub targets:Vec<Vec2>,pub uv:Vec<Vec2>,pub triangles:Vec<usize>}
 
+// Conservative admission units for the otherwise repeated project-wide mesh
+// compilation/evaluation and inherited point/face matching. This bounds input
+// counts and script bytes before cloning meshes or parsing state scripts; it
+// is not a complete byte bound or a timing prediction. Each candidate pays independently, including across windows.
+pub(crate) fn estimated_work(inspection:&Inspection,object_index:usize)->Result<usize,String>{
+    const LIMIT:usize=12_000_000;
+    let objects=inspection.raw()["objects"].as_array().ok_or("mesh mask: missing objects")?;
+    let target=objects.get(object_index).ok_or("mesh mask: missing shape")?;
+    let mut work=objects.len();if work>LIMIT{return Err("mesh mask: geometry work budget exceeded".into());}
+    let mut add=|n:usize|->Result<(),String>{work=work.checked_add(n).filter(|n|*n<=LIMIT).ok_or("mesh mask: geometry work budget exceeded")?;Ok(())};
+    for object in objects {
+        let Some(mesh)=object.get("artMesh").filter(|m|!m.is_null()) else{continue};
+        let vertices=mesh.get("vertices").and_then(|v|v.as_array()).map_or(0,Vec::len);
+        let triangles=mesh.get("triangles").and_then(|v|v.as_array()).map_or(0,Vec::len);
+        let script=object.get("script").and_then(|v|v.as_str()).map_or(0,str::len);
+        let pose=object.get("artPose").and_then(|v|v.as_object()).map_or(0,|v|v.len());
+        add(vertices)?;add(triangles)?;add(script)?;add(pose)?;
+    }
+    if target.get("deformParent").and_then(|v|v.as_bool())==Some(true){
+        // The explicit-source hierarchy sort can visit every object for each
+        // requested source. Check this upper bound before resolving the chain.
+        if let Some(sources)=target.get("deformSources").and_then(|v|v.as_array()) {add(sources.len().checked_mul(objects.len()).ok_or("mesh mask: geometry work budget exceeded")?)?;}
+        let vertices=target["artMesh"]["vertices"].as_array().map_or(4,Vec::len).max(4);
+        for index in crate::inherited_deform::source_indices(objects,object_index)? {
+            let faces=objects[index]["artMesh"]["triangles"].as_array().map_or(0,Vec::len);
+            add(vertices.checked_mul(faces).ok_or("mesh mask: geometry work budget exceeded")?)?;
+        }
+    }
+    Ok(work)
+}
+
 /// Prepare the same world-space mesh topology as the sprite geometry path.
 /// Empty meshes use WebView's full-surface quad. All points, frame data and
 /// parent sources are read from the same immutable inspection and frame.
@@ -35,6 +66,16 @@ pub fn prepare(inspection:&Inspection,frame:&Frame,object_index:usize)->Result<M
 
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn geometry_estimate_counts_all_meshes_and_inherited_matching(){
+    let mesh=serde_json::json!({"vertices":[{}, {}, {}],"triangles":[[0,1,2],[0,1,2]]});
+    let parent=serde_json::json!({"id":"parent","artMesh":mesh,"script":"abc","artPose":{"v0":{}}});
+    let child=serde_json::json!({"id":"shape","kind":"shape","parentId":"parent","artMesh":{"vertices":[{},{},{},{}],"triangles":[]},"deformParent":true});
+    let raw=serde_json::json!({"objects":[parent,child]});let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();
+    // Objects + both topologies + script and pose + four points times two faces.
+    assert_eq!(estimated_work(&data,1).unwrap(),2+3+2+3+1+4+8);assert!(estimated_work(&data,2).is_err());
+    let mut heavy=raw.clone();heavy["objects"][0]["script"]="x".repeat(12_000_001).into();let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&heavy).unwrap().as_slice()).unwrap();assert!(estimated_work(&data,1).is_err());
+    let mut explicit=raw;explicit["objects"][1]["deformSources"]=serde_json::json!(["parent","parent"]);let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&explicit).unwrap().as_slice()).unwrap();assert_eq!(estimated_work(&data,1).unwrap(),2+3+2+3+1+4+4+8);
+ }
  #[test] fn geometry_matches_webview_for_pose_states_inheritance_and_empty_faces(){
     let cases:serde_json::Value=serde_json::from_slice(include_bytes!("../tests/fixtures/mask-mesh-geometry.json")).unwrap();assert_eq!(cases.as_array().unwrap().len(),24);
     for case in cases.as_array().unwrap(){
