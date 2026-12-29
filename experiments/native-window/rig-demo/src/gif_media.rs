@@ -79,16 +79,31 @@ impl GifFrameState {
   for entry in &self.entries {let after=entry.gif.frame_at(now_ms-self.origin_ms)?;if entry.current==Some(after){continue;}let image=entry.gif.frames.get(after).ok_or("GIF: missing frame")?.clone();bytes=bytes.checked_add(image.rgba.len()).filter(|n|*n<=MAX_RGBA).ok_or("GIF: update budget exceeded")?;updates.push(GifFrameUpdate{index:entry.index,image,before:entry.current,after});}
   Ok(GifFrameBatch{revision:self.revision,now_ms,updates,token:self.token.clone()})
  }
- pub fn commit(&mut self,batch:GifFrameBatch)->Result<(),String>{
+ /// Preflight without mutating state, for callers coordinating other resources.
+ pub fn validate(&self,batch:&GifFrameBatch)->Result<(),String>{
   if !Rc::ptr_eq(&batch.token,&self.token)||batch.revision!=self.revision||!batch.now_ms.is_finite()||batch.now_ms<self.last_ms{return Err("GIF: stale frame batch".into());}
-  let next=self.revision.checked_add(1).ok_or("GIF: revision exhausted")?;
-  for update in &batch.updates {let entry=self.entries.binary_search_by_key(&update.index,|e|e.index).ok().and_then(|i|self.entries.get(i)).ok_or("GIF: unknown frame source")?;if entry.current!=update.before||entry.gif.frame_at(batch.now_ms-self.origin_ms)?!=update.after||!Rc::ptr_eq(entry.gif.frames.get(update.after).ok_or("GIF: missing frame")?,&update.image){return Err("GIF: stale frame update".into());}}
-  for update in batch.updates {let i=self.entries.binary_search_by_key(&update.index,|e|e.index).map_err(|_|"GIF: unknown frame source")?;self.entries[i].current=Some(update.after);}
+  self.revision.checked_add(1).ok_or("GIF: revision exhausted")?;
+  let mut updates=batch.updates.iter();
+  for entry in &self.entries {let after=entry.gif.frame_at(batch.now_ms-self.origin_ms)?;if entry.current==Some(after){continue;}
+   let update=updates.next().ok_or("GIF: incomplete frame batch")?;
+   if update.index!=entry.index||entry.current!=update.before||after!=update.after||!Rc::ptr_eq(entry.gif.frames.get(after).ok_or("GIF: missing frame")?,&update.image){return Err("GIF: stale frame update".into());}
+  }
+  if updates.next().is_some(){return Err("GIF: unexpected frame update".into());}Ok(())
+ }
+ pub fn commit(&mut self,batch:GifFrameBatch)->Result<(),String>{
+  self.validate(&batch)?;let next=self.revision+1;
+  for update in batch.updates {let i=self.entries.binary_search_by_key(&update.index,|e|e.index).expect("validated GIF source");self.entries[i].current=Some(update.after);}
   self.last_ms=batch.now_ms;self.revision=next;Ok(())
  }
 }
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn incomplete_and_reordered_batches_do_not_advance_timeline(){
+  let gif=Rc::new(GifMedia::decode(include_bytes!("../tests/fixtures/media-loop.gif")).unwrap());let mut state=GifFrameState::new(vec![(1,gif.clone()),(2,gif)],0.).unwrap();
+  let mut incomplete=state.prepare(0.).unwrap();incomplete.updates.pop();assert!(state.validate(&incomplete).is_err());assert!(state.commit(incomplete).is_err());
+  let mut reordered=state.prepare(0.).unwrap();reordered.updates.reverse();assert!(state.validate(&reordered).is_err());assert!(state.commit(reordered).is_err());
+  let batch=state.prepare(0.).unwrap();assert_eq!(batch.updates().len(),2);state.commit(batch).unwrap();let next=state.prepare(150.).unwrap();assert_eq!(next.updates().len(),2);
+ }
  #[test] fn frame_batches_are_sorted_transactional_and_reject_stale_work(){
   let gif=Rc::new(GifMedia::decode(include_bytes!("../tests/fixtures/media-loop.gif")).unwrap());assert!(GifFrameState::new(vec![(3,gif.clone()),(3,gif.clone())],0.).is_err());let mut state=GifFrameState::new(vec![(9,gif.clone()),(2,gif)],10.).unwrap();let stale=state.prepare(10.).unwrap();let other=GifFrameState::new(vec![],10.).unwrap();assert!(state.commit(other.prepare(10.).unwrap()).is_err());let first=state.prepare(10.).unwrap();assert_eq!(first.updates().iter().map(|v|v.index).collect::<Vec<_>>(),vec![2,9]);state.commit(first).unwrap();assert!(state.commit(stale).is_err());let unchanged=state.prepare(100.).unwrap();assert!(unchanged.updates().is_empty());state.commit(unchanged).unwrap();assert!(state.prepare(99.).is_err());let next=state.prepare(160.).unwrap();assert_eq!(next.updates().len(),2);assert_eq!(&next.updates()[0].image.rgba[..4],&[0,0,255,255]);state.commit(next).unwrap();assert!(state.prepare(170.).unwrap().updates().is_empty());
  }
