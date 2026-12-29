@@ -157,6 +157,9 @@ struct ProjectAnimation {playback:native_window_rig_demo::project_playback::Proj
     // destruction until a replacement is committed or host_forget returns.
     window_gpu:Option<native_window_rig_demo::window_gpu_payload::WindowGpuPayload>,
     window_masks_failed:bool,
+    // Only present for opt-in animated image scenes. GPU and CPU timeline are
+    // published together; no legacy first-frame fallback is allowed.
+    media:Option<native_window_rig_demo::gif_bindings::GifBindings>,
 }
 #[cfg(surface)]
 fn snapshot_error_text(reason:native_window_rig_demo::draft_sidecar_snapshot::SnapshotError)->String {
@@ -686,7 +689,10 @@ impl ProjectAnimation {
     /// Experimental opt-in event-thread path. All windows participate, even
     /// hidden ones; scene owners remain alive until the replacement succeeds.
     fn publish_window_masks(&mut self,windows:&mut [WindowView])->Result<(),String>{
-        use native_window_rig_demo::{fixture_preview::{self,Panel},window_playback::{PendingWindowGpu,WindowPlaybackMasks,WindowViewSpec}};
+        self.publish_window_masks_at(windows,self.started.elapsed().as_secs_f64()*1000.)
+    }
+    fn publish_window_masks_at(&mut self,windows:&mut [WindowView],elapsed_ms:f64)->Result<(),String>{
+        use native_window_rig_demo::{fixture_preview::{self,Panel},window_playback::{PendingWindowGpu,PendingWindowMediaGpu,WindowPlaybackMasks,WindowViewSpec}};
         if windows.is_empty()||windows.len()>64{return Err("invalid project window count".into());}
         let scene=self.playback.scene_owner().clone();let mut ids=Vec::new();let mut views=Vec::new();
         for window in windows.iter_mut(){
@@ -700,16 +706,23 @@ impl ProjectAnimation {
         }
         if !self.window_masks.as_ref().is_some_and(|cache|cache.compatible(&self.playback,&ids)){self.window_masks=Some(WindowPlaybackMasks::new(&self.playback,&ids)?);}
         let cache=self.window_masks.as_mut().ok_or("window mask cache missing")?;
-        let candidate=cache.stage(&self.playback,&self.frame,&views)?;
+        if scene.requires_media!=self.media.is_some(){return Err("animated media scene/timeline mismatch".into());}
         if unsafe{host_prepare_project_windows()}==0{return Err("window GPU pipeline initialization failed".into());}
         // Project and GPU staging share a monotonic allocator to prevent ABA
         // with editor publication. Reserve even when later GPU staging fails.
         let revision=PROJECT_REVISION.with(|r|{let n=r.get().checked_add(1).ok_or("GPU revision exhausted")?;r.set(n);Ok::<_,String>(n)})?;
         let mut gpu=gpu_host_stager::SdlGpuStager;
-        let pending=PendingWindowGpu::prepare(cache,&self.playback,&self.frame,candidate,&self.host_epoch,revision,self.revision,&mut gpu)?;
         // No event dispatch, external callbacks or host re-entry between these
         // guards and commit. The returned owner is installed immediately.
-        let payload=unsafe{pending.publish(cache,&self.playback,&self.frame,&self.host_epoch)}?;
+        let payload=if let Some(media)=self.media.as_mut(){
+            let batch=media.prepare(elapsed_ms)?;
+            let pending=PendingWindowMediaGpu::prepare(cache,&self.playback,&self.frame,&views,media,batch,&self.host_epoch,revision,self.revision,&mut gpu)?;
+            unsafe{pending.publish(cache,&self.playback,&self.frame,media,&self.host_epoch)}?
+        }else{
+            let candidate=cache.stage(&self.playback,&self.frame,&views)?;
+            let pending=PendingWindowGpu::prepare(cache,&self.playback,&self.frame,candidate,&self.host_epoch,revision,self.revision,&mut gpu)?;
+            unsafe{pending.publish(cache,&self.playback,&self.frame,&self.host_epoch)}?
+        };
         self.window_gpu=Some(payload);self.published_gpu=None;
         Ok(())
     }
@@ -723,6 +736,18 @@ fn prepare_project_gpu(revision:u64,project:&native_window_rig_demo::static_proj
     let count=u32::try_from(images.len()).map_err(|_|"too many project images")?;
     let draw_count=u32::try_from(project.draws.len()).map_err(|_|"too many project draws")?;
     if unsafe{host_gpu_project(images.as_ptr(),count,revision,project.draws.as_ptr(),draw_count)}==0 {return Err("GPU не поддерживает размер или количество изображений проекта".into());}Ok(())
+}
+/// Decode with explicit opt-ins so animated resources cannot enter a legacy
+/// path merely because the GIF flag was set without per-window publication.
+#[cfg(surface)]
+fn decode_project_scene(bytes:&[u8],path:Option<&std::path::Path>,masks:bool,gifs:bool)->Result<(std::rc::Rc<native_window_rig_demo::static_project::StaticProject>,Option<native_window_rig_demo::gif_bindings::GifBindings>,native_window_rig_demo::project_inspect::Inspection),String>{
+    if masks&&gifs {
+        let inspection=native_window_rig_demo::project_inspect::inspect_reader(bytes).map_err(|e|format!("project inspection: {e:?}"))?;
+        let (scene,media)=native_window_rig_demo::gif_scene::compile_for_runtime(&inspection,path)?;Ok((scene,media,inspection))
+    }else{
+        let scene=if masks{native_window_rig_demo::static_project::from_bytes_at_with_window_masks(bytes,path)}else{native_window_rig_demo::static_project::from_bytes_at(bytes,path)}?;
+        let inspection=native_window_rig_demo::project_inspect::inspect_reader(bytes).map_err(|e|format!("project inspection: {e:?}"))?;Ok((std::rc::Rc::new(scene),None,inspection))
+    }
 }
 #[cfg(surface)]
 struct FixtureAnimation {rig:native_window_rig_demo::fixture_motion::FixtureMotion,points:Vec<native_window_rig_demo::fixture_preview::Point>,revision:u64,running:bool}
@@ -1449,16 +1474,18 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         let chosen=unsafe{host_choose_project(path.as_mut_ptr().cast(),path.len() as c_int)};
         if chosen==0 {return true;}
         if chosen>0 && !confirm_discard_session(windows,e.window_id){unsafe{host_discard_queued_action(e.window_id,17)};return true;}
-        enum Loaded {Fixture,Static(native_window_rig_demo::static_project::StaticProject,native_window_rig_demo::project_inspect::Inspection,std::path::PathBuf),Legacy(native_window_rig_demo::fixture_preview::FixtureGeometry)}
+        enum Loaded {Fixture,Static(std::rc::Rc<native_window_rig_demo::static_project::StaticProject>,Option<native_window_rig_demo::gif_bindings::GifBindings>,native_window_rig_demo::project_inspect::Inspection,std::path::PathBuf),Legacy(native_window_rig_demo::fixture_preview::FixtureGeometry)}
         let result=if chosen<0 {Err("Не удалось открыть системный выбор файла.".to_string())} else {
             let cpath=unsafe{std::ffi::CStr::from_ptr(path.as_ptr().cast())};
             match cpath.to_str() {
                 Ok(path)=>native_window_rig_demo::preview_source::read_file(std::path::Path::new(path)).and_then(|bytes|{
                     if bytes.as_slice()==include_bytes!("../../benchmarks/mesh-stress-100x100.yappy.json") {return Ok(Loaded::Fixture);}
                     let project_path=Some(std::path::Path::new(path));
-                    let decoded=if std::env::var("NATIVE_WINDOW_MASKS").as_deref()==Ok("1"){native_window_rig_demo::static_project::from_bytes_at_with_window_masks(&bytes,project_path)}else{native_window_rig_demo::static_project::from_bytes_at(&bytes,project_path)};
+                    let masks=std::env::var("NATIVE_WINDOW_MASKS").as_deref()==Ok("1");
+                    let gifs=masks&&std::env::var("NATIVE_GIF_EXPERIMENT").as_deref()==Ok("1");
+                    let decoded=decode_project_scene(&bytes,project_path,masks,gifs);
                     match decoded {
-                        Ok(scene)=>native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).map(|i|Loaded::Static(scene,i,std::path::PathBuf::from(path))).map_err(|e|format!("project inspection: {e:?}")),
+                        Ok((scene,media,inspection))=>Ok(Loaded::Static(scene,media,inspection,std::path::PathBuf::from(path))),
                         Err(static_error)=>native_window_rig_demo::fixture_preview::from_bytes(&bytes).map(Loaded::Legacy).map_err(|legacy|format!("Изображения: {static_error}. Геометрия: {legacy}")),
                     }
                 }),
@@ -1476,14 +1503,13 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                         PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);set_project_status("Встроенный тестовый fixture");
                         std::ffi::CString::new("Тестовый проект: встроенные текстуры и веса состояний. Файл не изменяется.").unwrap()
                     }
-                    Loaded::Static(scene,inspection,project_path)=>{
+                    Loaded::Static(scene,media,inspection,project_path)=>{
                         let revision=PROJECT_REVISION.with(|r|{let n=r.get().checked_add(1).expect("project revision exhausted");r.set(n);n});
-                        let gpu_ready=if scene.requires_window_masks {if unsafe{host_prepare_project_windows()}==0{Err("не удалось подготовить GPU окон".to_owned())}else{Ok(())}}else{prepare_project_gpu(revision,&scene)};
+                        let gpu_ready=if scene.requires_window_masks||scene.requires_media {if unsafe{host_prepare_project_windows()}==0{Err("не удалось подготовить GPU окон".to_owned())}else{Ok(())}}else{prepare_project_gpu(revision,&scene)};
                         if let Err(e)=gpu_ready {
                             if let Ok(msg)=std::ffi::CString::new(format!("Предыдущая сцена сохранена. Проект не загружен: {e}")) {unsafe{host_preview_notice(1,msg.as_ptr())};}
                             return true;
                         }
-                        let scene=std::rc::Rc::new(scene);
                         let twitch_modules:Vec<_>=inspection.raw().get("modules").and_then(|v|v.as_array()).into_iter().flatten()
                             .filter(|m|m.get("type").and_then(|v|v.as_str())==Some("twitch") && m.get("enabled").and_then(|v|v.as_bool())==Some(true)).cloned().collect();
                         let mut twitch_offline:Option<String>=None;
@@ -1509,7 +1535,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                                 else {match native_window_rig_demo::twitch_worker::TwitchWorker::start(module){Ok(worker)=>Some(worker),Err(e)=>{twitch_offline=Some(e.chars().filter(|c|*c!='\0').take(1000).collect());None}}}
                             }else{None};
                             #[cfg(not(windows))] let twitch={if !twitch_modules.is_empty(){twitch_offline=Some("подключение доступно только на Windows".into());}None};
-                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse,twitch,diagnostic_sample:None,costs:Default::default(),project_revision:revision,project_path,host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,copy_origin:None,selection_history:None,published_gpu:None,window_masks:None,window_gpu:None,window_masks_failed:false})
+                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse,twitch,diagnostic_sample:None,costs:Default::default(),project_revision:revision,project_path,host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,copy_origin:None,selection_history:None,published_gpu:None,window_masks:None,window_gpu:None,window_masks_failed:false,media})
                         })();
                         let animation_error=animation_result.as_ref().err().cloned();
                         if let Some(reason)=&animation_error{set_project_status(reason.clone());}else if let Some(reason)=&twitch_offline{set_project_status(format!("Twitch не подключён: {reason}"));}else if !twitch_modules.is_empty(){set_project_status("Twitch: ожидание кода и подписки");}else{set_project_status("Ограниченный просмотр подготовлен");}
@@ -1523,12 +1549,12 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                         PROJECT_PENDING.with(|s|*s.borrow_mut()=None);PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);
                         if pending {PROJECT_PENDING.with(|s|*s.borrow_mut()=animation);}else{PROJECT_ANIMATION.with(|s|*s.borrow_mut()=animation);}
                         PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);
-                        if pending {std::ffi::CString::new(if PROJECT_STATIC.with(|s|s.borrow().as_ref().is_some_and(|(_,p)|p.requires_window_masks)){"Ожидание Twitch: сцена с растушёвкой будет показана после подготовки анимации. F9 продолжает без Twitch, F7 закрывает проект. Файл не изменяется."}else{"Ожидание Twitch: пока показан статический проект. Код входа появится отдельно. F9 продолжает без Twitch, F7 закрывает проект. Файл не изменяется."}).unwrap()}
-                        else if animated {let prefix=twitch_offline.as_ref().map(|reason|format!("Twitch не подключён: {reason}. События Twitch недоступны; остальные входы продолжают работать.\n\n")).unwrap_or_default();std::ffi::CString::new(format!("{prefix}Экспериментальная анимация ограниченного проекта: скрипты, меши и маски (растушёвка только в отдельном экспериментальном режиме). Мышь, микрофон по умолчанию, виземы и VTube Studio поддерживаются экспериментально; прочие внешние источники пока не подключены. В экспериментальном инспекторе Ctrl+M открывает панель ручных входов; Ctrl+PgUp/PgDn выбирают ручной вход, PgUp/PgDn меняют значение, Ctrl+Shift+PgDn сбрасывает его. Значение временное; файл не изменяется.")).unwrap()} else {
+                        if pending {std::ffi::CString::new(if PROJECT_STATIC.with(|s|s.borrow().as_ref().is_some_and(|(_,p)|p.requires_window_masks||p.requires_media)){"Ожидание Twitch: сцена будет показана после подготовки анимации. F9 продолжает без Twitch, F7 закрывает проект. Файл не изменяется."}else{"Ожидание Twitch: пока показан статический проект. Код входа появится отдельно. F9 продолжает без Twitch, F7 закрывает проект. Файл не изменяется."}).unwrap()}
+                        else if animated {let prefix=twitch_offline.as_ref().map(|reason|format!("Twitch не подключён: {reason}. События Twitch недоступны; остальные входы продолжают работать.\n\n")).unwrap_or_default();std::ffi::CString::new(format!("{prefix}Экспериментальная анимация ограниченного проекта: скрипты, меши и маски; GIF работает только в отдельном экспериментальном режиме и ещё не сверён с WebView (растушёвка только в отдельном экспериментальном режиме). Мышь, микрофон по умолчанию, виземы и VTube Studio поддерживаются экспериментально; прочие внешние источники пока не подключены. В экспериментальном инспекторе Ctrl+M открывает панель ручных входов; Ctrl+PgUp/PgDn выбирают ручной вход, PgUp/PgDn меняют значение, Ctrl+Shift+PgDn сбрасывает его. Значение временное; файл не изменяется.")).unwrap()} else {
                             let reason=animation_error.unwrap_or_else(||"неизвестная причина".into());
                             let reason:String=reason.chars().filter(|c|*c!='\0').take(1000).collect();
-                            let blocked=PROJECT_STATIC.with(|s|s.borrow().as_ref().is_some_and(|(_,p)|p.requires_window_masks));
-                            let prefix=if blocked {"Сцена скрыта: для растушёвки необходима работающая анимация"}else{"Статический просмотр: анимация недоступна"};
+                            let blocked=PROJECT_STATIC.with(|s|s.borrow().as_ref().is_some_and(|(_,p)|p.requires_window_masks||p.requires_media));
+                            let prefix=if blocked {"Сцена скрыта: для масок или GIF необходима работающая анимация"}else{"Статический просмотр: анимация недоступна"};
                             std::ffi::CString::new(format!("{prefix} ({reason}). Скрипты, состояния и модули не выполняются. Файл не изменяется.")).unwrap()
                         }
                     }
