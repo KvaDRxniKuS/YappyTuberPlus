@@ -680,7 +680,7 @@ impl ProjectAnimation {
     /// scene will be rebuilt on the next draw without dropping the draft.
     fn disable_window_masks(&mut self,reason:&str){
         unsafe{host_forget_project_gpu()};self.window_gpu=None;self.window_masks=None;self.window_masks_failed=true;
-        let message=if self.playback.scene_owner().requires_window_masks {"Сцена скрыта, чтобы не показать маски без растушёвки."}else{"Продолжается обычный ограниченный просмотр."};
+        let message=if self.playback.scene_owner().requires_window_masks||self.playback.scene_owner().requires_media {"Сцена скрыта, чтобы не показать неполный кадр."}else{"Продолжается обычный ограниченный просмотр."};
         set_project_status(format!("Экспериментальные маски отключены: {reason}. {message}"));
     }
     /// Experimental opt-in event-thread path. All windows participate, even
@@ -718,7 +718,7 @@ impl ProjectAnimation {
 fn prepare_project_gpu(revision:u64,project:&native_window_rig_demo::static_project::StaticProject)->Result<(),String>{
     // This legacy upload cannot represent per-window feather. Enforce the
     // invariant at the upload boundary as well as at the drawing call site.
-    if project.requires_window_masks{return Err("feathered scene requires per-window mask publication".into());}
+    if project.requires_window_masks||project.requires_media{return Err("scene requires per-window media/mask publication".into());}
     let images:Vec<_>=project.images.iter().map(|image|ProjectImageInput{rgba:image.rgba.as_ptr(),width:image.width,height:image.height}).collect();
     let count=u32::try_from(images.len()).map_err(|_|"too many project images")?;
     let draw_count=u32::try_from(project.draws.len()).map_err(|_|"too many project draws")?;
@@ -996,7 +996,7 @@ impl View {
         let mut scene_overlay=Vec::new();
         let static_project=if self.fixture_mode {PROJECT_STATIC.with(|p|p.borrow().clone())} else {None};
         let window_staged=self.fixture_mode && PROJECT_ANIMATION.with(|slot|slot.borrow().as_ref().is_some_and(|a|a.window_gpu.is_some()));
-        let scene_blocked=static_project.as_ref().is_some_and(|(_,project)|project.requires_window_masks&&!window_staged);
+        let scene_blocked=static_project.as_ref().is_some_and(|(_,project)|(project.requires_window_masks||project.requires_media)&&!window_staged);
         if let Some((revision,ref project))=static_project.as_ref().filter(|_|!scene_blocked) {
             if !window_staged{prepare_project_gpu(*revision,project)?;}
         } else if unsafe{host_gpu_project(std::ptr::null(),0,0,std::ptr::null(),0)}==0{return Err("project GPU reset failed".into());}
@@ -1173,7 +1173,7 @@ fn select_canvas_at(window_id:u32,view:&View,x:i32,y:i32)->bool {
         let mut slot=slot.borrow_mut();let Some(a)=slot.as_mut().filter(|a|a.running && !a.failed) else{return false;};
         // A hidden feathered scene must not respond as if its unblurred
         // placeholder were visible, including after window staging fails.
-        if scene.requires_window_masks && a.window_gpu.is_none(){return false;}
+        if (scene.requires_window_masks||scene.requires_media) && a.window_gpu.is_none(){return false;}
         let hit=if let Some(payload)=a.window_gpu.as_ref(){payload.hit_published_editor(window_id,x,y)}else{
             native_window_rig_demo::preview_hit::hit_editor(&scene.draws,&scene.images,&a.frame.order,&a.frame.points,&a.frame.pick_modes,x,y,|index| {
                 a.frame.masks.iter().find(|m|m.index==index).map(|m|m.image.as_ref()).or_else(||a.playback.mask_image(index))

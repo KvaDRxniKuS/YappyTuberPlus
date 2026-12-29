@@ -8,7 +8,7 @@ use std::{collections::{HashMap,HashSet},rc::Rc};
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum GifTarget {Texture(u32),MaskSource(u32)}
 struct Binding {targets:Vec<GifTarget>}
-pub struct GifBindings {state:GifFrameState,bindings:Vec<Binding>}
+pub struct GifBindings {state:GifFrameState,bindings:Vec<Binding>,scene_images:Vec<Rc<Image>>,scene_masks:HashMap<u32,Rc<Image>>,scene_owner:Option<Rc<crate::static_project::StaticProject>>}
 pub struct GifBindingUpdate {target:GifTarget,image:Rc<Image>}
 impl GifBindingUpdate {pub fn target(&self)->GifTarget{self.target} pub fn image(&self)->&Rc<Image>{&self.image}}
 pub struct GifBindingBatch {frames:GifFrameBatch,updates:Vec<GifBindingUpdate>,snapshot:Vec<GifBindingUpdate>}
@@ -40,7 +40,16 @@ impl GifBindings {
    if targets.is_empty(){return Err("GIF bindings: animation has no consumer".into());}
    let id=u32::try_from(bindings.len()).map_err(|_|"GIF bindings: too many sources")?;bindings.push(Binding{targets});sources.push((id,gif.clone()));
   }
-  Ok(Self{state:GifFrameState::new(sources,origin_ms)?,bindings})
+  Ok(Self{state:GifFrameState::new(sources,origin_ms)?,bindings,scene_images:textures.to_vec(),scene_masks:mask_sources.clone(),scene_owner:None})
+ }
+ /// Bind the table to its immutable scene identity for GPU publication.
+ pub fn compile_for_scene(animations:&HashMap<String,Rc<GifMedia>>,scene:Rc<crate::static_project::StaticProject>,origin_ms:f64)->Result<Self,String>{
+  let mut bindings=Self::compile(animations,&scene.images,&scene.mask_sources,origin_ms)?;bindings.scene_owner=Some(scene);Ok(bindings)
+ }
+ /// Verify the exact scene tables used to compile all consumers, including
+ /// non-GIF slots. This prevents attaching a valid batch to another scene.
+ pub fn matches_scene(&self,scene:&Rc<crate::static_project::StaticProject>)->bool{
+  self.scene_owner.as_ref().is_some_and(|owner|Rc::ptr_eq(owner,scene))&&self.scene_images.len()==scene.images.len()&&self.scene_images.iter().zip(&scene.images).all(|(a,b)|Rc::ptr_eq(a,b))&&self.scene_masks.len()==scene.mask_sources.len()&&self.scene_masks.iter().all(|(i,a)|scene.mask_sources.get(i).is_some_and(|b|Rc::ptr_eq(a,b)))
  }
  pub fn prepare(&self,now_ms:f64)->Result<GifBindingBatch,String>{
   let frames=self.state.prepare(now_ms)?;let mut updates=Vec::new();

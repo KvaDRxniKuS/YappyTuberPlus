@@ -6,6 +6,13 @@ use crate::{gif_bindings::{GifBindingBatch,GifBindings},project_inspect::Inspect
 use std::path::Path;
 
 pub struct GifScene {scene:StaticProject,bindings:GifBindings}
+/// Create a fresh timeline and scene for the guarded media publication path.
+/// A scene marked `requires_media` must never go through legacy GPU upload.
+pub fn compile_for_runtime(inspection:&Inspection,path:Option<&Path>)->Result<(std::rc::Rc<StaticProject>,Option<GifBindings>),String>{
+ let (scene,animations)=crate::static_project::from_inspection_at_with_gifs(inspection,path)?;
+ let scene=std::rc::Rc::new(scene);let bindings=if scene.requires_media {Some(GifBindings::compile_for_scene(&animations,scene.clone(),0.)?)}else{None};
+ Ok((scene,bindings))
+}
 impl GifScene {
  pub fn compile(inspection:&Inspection,path:Option<&Path>,origin_ms:f64)->Result<Self,String>{
   let (scene,animations)=crate::static_project::from_inspection_at_with_gifs(inspection,path)?;
