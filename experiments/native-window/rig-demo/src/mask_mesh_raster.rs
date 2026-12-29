@@ -60,6 +60,21 @@ pub fn rasterize(source:&Image,mesh:&MaskMeshGeometry,region:MaskRegion)->Result
     Ok(Image{width,height,rgba})
 }
 
+/// Prepare one self-contained CPU candidate from one immutable project/frame.
+/// This intentionally does not cache or publish; callers cannot use it as
+/// evidence of transaction safety or WebView/GPU antialiasing parity.
+pub fn prepare_candidate(inspection:&crate::project_inspect::Inspection,frame:&rig_core::Frame,shape_index:usize,region:MaskRegion,feather:f64)->Result<Image,String>{
+    if !feather.is_finite()||!(0.0..=32.0).contains(&feather){return Err("mesh mask raster: invalid feather".into());}
+    let pad=(3.*feather).ceil() as u32;let padded=region.padded(pad)?;let [width,height]=padded.dimensions();
+    crate::mask_blur::estimated_work(width,height,feather)?;
+    if (width as usize).checked_mul(height as usize).is_none_or(|n|n>MAX_PIXELS){return Err("mesh mask raster: crop budget exceeded".into());}
+    let shape=inspection.raw()["objects"].as_array().and_then(|o|o.get(shape_index)).ok_or("mesh mask raster: missing shape")?;
+    let geometry=crate::mask_mesh_geometry::prepare(inspection,frame,shape_index)?;
+    let source=crate::static_masks::rasterize_mesh_mask_surface(shape)?;
+    let raw=rasterize(&source,&geometry,padded)?;let blurred=crate::mask_blur::gaussian_alpha(&raw,feather)?;
+    let [w,h]=region.dimensions();if pad==0{Ok(blurred)}else{crate::mask_blur::crop(&blurred,pad,pad,w,h)}
+}
+
 #[cfg(test)] mod tests {
  use super::*;use rig_core::Vec2;
  fn quad()->MaskMeshGeometry{MaskMeshGeometry{targets:vec![Vec2{x:10.,y:4.},Vec2{x:50.,y:4.},Vec2{x:50.,y:36.},Vec2{x:10.,y:36.}],uv:vec![Vec2{x:0.,y:0.},Vec2{x:1.,y:0.},Vec2{x:1.,y:1.},Vec2{x:0.,y:1.}],triangles:vec![0,1,2,0,2,3]}}
@@ -70,6 +85,9 @@ pub fn rasterize(source:&Image,mesh:&MaskMeshGeometry,region:MaskRegion)->Result
  #[test] fn rejects_invalid_data_and_work_without_mutating_inputs(){
     let source=Image{width:1,height:1,rgba:vec![255;4]};let mut mesh=quad();let region=MaskRegion::new([0.,0.],[1.,1.],[80,48]).unwrap();mesh.triangles[0]=99;assert!(rasterize(&source,&mesh,region).is_err());mesh=quad();mesh.uv[0].x=f64::NAN;assert!(rasterize(&source,&mesh,region).is_err());mesh=quad();mesh.targets[0].x=f64::INFINITY;assert!(rasterize(&source,&mesh,region).is_err());assert!(rasterize(&Image{width:1,height:1,rgba:vec![]},&quad(),region).is_err());
     let huge=MaskRegion::new([0.,0.],[1.,1.],[4096,4096]).unwrap();assert!(rasterize(&source,&quad(),huge).is_err());let mut many=quad();many.triangles=vec![0,1,2].into_iter().cycle().take(3*10000).collect();let big=MaskRegion::new([10.,4.],[100.,100.],[1000,1000]).unwrap();assert!(rasterize(&source,&many,big).is_err());assert_eq!(source.rgba,vec![255;4]);
+ }
+ #[test] fn cpu_candidate_uses_one_frame_and_padded_blur_without_mutation(){
+    let shape=serde_json::json!({"id":"shape","kind":"shape","width":40,"height":32,"pivot":{"x":0,"y":0},"base":{"x":10,"y":4,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1},"script":"","artMesh":{"schema":1,"nextId":4,"vertices":[{"id":"v0","rest":{"x":0,"y":0},"uv":{"x":0,"y":0}},{"id":"v1","rest":{"x":40,"y":0},"uv":{"x":1,"y":0}},{"id":"v2","rest":{"x":40,"y":32},"uv":{"x":1,"y":1}},{"id":"v3","rest":{"x":0,"y":32},"uv":{"x":0,"y":1}}],"triangles":[["v0","v1","v2"],["v0","v2","v3"]]},"shape":{"draw":false,"items":[{"kind":"rect","x":0,"y":0,"width":40,"height":32},{"kind":"rect","x":10,"y":8,"width":10,"height":10}]}});let raw=serde_json::json!({"objects":[shape]});let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();let mut frame=rig_core::Frame::default();frame.objects.insert("shape".into(),Default::default());let region=MaskRegion::new([0.,0.],[1.,1.],[80,48]).unwrap();let before=prepare_candidate(&data,&frame,0,region,0.).unwrap();frame.objects.get_mut("shape").unwrap().insert("x".into(),5.);let after=prepare_candidate(&data,&frame,0,region,0.).unwrap();let soft=prepare_candidate(&data,&frame,0,region,2.).unwrap();let a=|im:&Image,x:usize|im.rgba[(16*80+x)*4+3];assert_eq!([a(&before,22),a(&before,32)],[0,255]);assert_eq!([a(&after,22),a(&after,32)],[255,0]);assert!(a(&soft,25)>0&&a(&soft,25)<255);assert_eq!(data.raw(),&raw);assert!(prepare_candidate(&data,&frame,0,region,-1.).is_err());assert!(prepare_candidate(&data,&frame,0,region,f64::NAN).is_err());assert!(prepare_candidate(&data,&frame,1,region,0.).is_err());
  }
  #[test] fn bilinear_sampling_and_transparent_border_follow_shader_contract(){
     let source=Image{width:2,height:2,rgba:vec![0,0,0,0,255,255,255,255,0,0,0,0,255,255,255,255]};assert_eq!(alpha(&source,0.25,0.5),0.);assert_eq!(alpha(&source,0.75,0.5),1.);assert!((alpha(&source,0.5,0.5)-0.5).abs()<1e-12);assert!((alpha(&source,1.,0.5)-0.5).abs()<1e-12);assert_eq!(alpha(&source,1.25,0.5),0.);
