@@ -137,4 +137,31 @@ impl MeshCpuScene {
     }
  }
 
+ #[test] fn offscreen_mesh_mask_stays_bounded_until_its_view_moves(){
+    // Off-view masks keep a one-pixel binding; moving the window onto the
+    // object must produce a real crop in the same CPU transaction model.
+    let cases:Value=serde_json::from_slice(include_bytes!("../tests/fixtures/mask-mesh-raster-reference.json")).unwrap();
+    let shape=cases.as_array().unwrap().iter().find(|c|c["name"]=="quad"&&c["scale"]==1).unwrap()["shape"].clone();
+    let mut raw:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut a=raw["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["id"]="a".into();a["parentId"]=Value::Null;a["script"]="".into();a["base"]["x"]=0.into();a["base"]["y"]=0.into();a["width"]=80.into();a["height"]=48.into();a["pivot"]=json!({"x":0,"y":0});a["mask"]=json!({"kind":"shape","shapeId":"shape","feather":0});
+    let mut c=a.clone();c["id"]="c".into();c["base"]["x"]=1000.into();
+    raw["canvas"]=json!({"width":80,"height":48});raw["objects"]=json!([a,c,shape]);
+    let inspection=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();
+    let mut scene=MeshCpuScene::compile(inspection,None,&[1]).unwrap();
+    let a_mask=scene.windows[0].1.draws()[scene.scene.draw_ids.iter().position(|id|id=="a").unwrap()].mask;
+    let c_mask=scene.windows[0].1.draws()[scene.scene.draw_ids.iter().position(|id|id=="c").unwrap()].mask;
+    assert!(a_mask!=0&&c_mask!=0&&a_mask!=c_mask);
+    let visible=[WindowViewSpec{id:1,width:80,height:48,scale:[1.,1.],offset:[0.,0.],clip:[0.,0.,80.,48.]}];
+    let first=scene.prepare_for_views(0.,InputValues::default(),&visible).unwrap();
+    assert_eq!(first.windows()[0].updates().iter().find(|u|u.index==c_mask).unwrap().image.rgba.len(),4);
+    assert!(first.windows()[0].updates().iter().find(|u|u.index==a_mask).unwrap().image.rgba.len()>4);
+    assert!(scene.inspect_payload(&first).is_ok());
+    scene.commit_cpu(first).unwrap();
+    let moved=[WindowViewSpec{id:1,width:80,height:48,scale:[1.,1.],offset:[-1000.,0.],clip:[0.,0.,80.,48.]}];
+    let next=scene.prepare_for_views(0.,InputValues::default(),&moved).unwrap();
+    assert_eq!(next.windows()[0].updates().iter().find(|u|u.index==a_mask).unwrap().image.rgba.len(),4);
+    assert!(next.windows()[0].updates().iter().find(|u|u.index==c_mask).unwrap().image.rgba.len()>4);
+    assert!(scene.inspect_payload(&next).is_ok());
+ }
+
 }
