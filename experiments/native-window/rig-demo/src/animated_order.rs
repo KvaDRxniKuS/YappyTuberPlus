@@ -88,7 +88,7 @@ impl AnimatedOrder {
     let template:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
     let mut base=template["objects"][0].clone();base.as_object_mut().unwrap().remove("artMesh");base["script"]="".into();base["enabled"]=true.into();base["base"]["layer"]=0.into();
     let object=|id:&str,parent:Option<&str>|{let mut o=base.clone();o["id"]=id.into();o["parentId"]=parent.map_or(Value::Null,|p|p.into());o};
-    let mut raw=template.clone();raw["objects"]=serde_json::json!([object("P",None),object("C",Some("P")),object("S",None)]);
+    let mut raw=template.clone();let mut dynamic=object("P",None);dynamic["script"]="layer = time".into();raw["objects"]=serde_json::json!([dynamic,object("C",Some("P")),object("S",None)]);
     let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();let scene=crate::static_project::from_inspection(&data).unwrap();
     let order=AnimatedOrder::compile(&scene,&data).unwrap();let names=|f:&Frame|order.order(f).unwrap().into_iter().map(|i|scene.draw_ids[i as usize].clone()).collect::<Vec<_>>();
     let mut f=Frame::default();assert_eq!(names(&f),["S","P","C"]);
