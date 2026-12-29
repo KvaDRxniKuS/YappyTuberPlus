@@ -3,6 +3,7 @@
 import {createServer} from 'vite';
 import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
+import {readFile,writeFile} from 'node:fs/promises';
 const vite=await createServer({server:{host:'127.0.0.1',port:0},configFile:false,optimizeDeps:{noDiscovery:true,include:[]}});
 let browser;
 try {
@@ -27,7 +28,8 @@ try {
       const data=ctx.getImageData(0,0,canvas.width,canvas.height).data;const y=20*scale;
       return [-8,-4,-1,0,3,7].map(dx=>data[(y*canvas.width+30*scale+dx)*4+3]);
     }
-    return {hard:render(0,false,1,1),soft:render(3,false,1,1),inverted:render(3,true,1,1),zoom:render(3,false,1,2),partial:render(0,false,.5,1,.5),plain:render(3,false,0,1,.5),shape:render(3,false,1,1,1,'shape'),file:render(3,false,1,1,1,'file'),media:render(0,false,1,1,1,'media')};
+    const series=[0,0.5,1,2,3,5,8].flatMap(feather=>[1,2].map(scale=>({feather,scale,alpha:render(feather,false,1,scale)})));
+    return {hard:render(0,false,1,1),soft:render(3,false,1,1),inverted:render(3,true,1,1),zoom:render(3,false,1,2),partial:render(0,false,.5,1,.5),plain:render(3,false,0,1,.5),shape:render(3,false,1,1,1,'shape'),file:render(3,false,1,1,1,'file'),media:render(0,false,1,1,1,'media'),series};
   });
   console.log('Canvas pixels:',JSON.stringify(pixels));
   const {hard,soft,inverted,zoom,partial,plain,shape,file,media}=pixels;
@@ -39,5 +41,8 @@ try {
   for(let i=0;i<soft.length;i++){assert.ok(Math.abs(soft[i]-shape[i])<=4, 'hidden shape mask alpha');assert.ok(Math.abs(soft[i]-file[i])<=4, 'file mask alpha');}
   assert.ok(Math.abs(partial[0]-112)<=3 && Math.abs(partial[5]-64)<=3, 'partial strength source-over');
   assert.ok(plain.every(x=>Math.abs(x-128)<=2), 'zero strength bypasses mask');
+  const target=new URL('./rig-demo/tests/fixtures/window-mask-blur-reference.json',import.meta.url);
+  if(process.argv.includes('--write-reference'))await writeFile(target,JSON.stringify(pixels.series,null,2)+'\n');
+  else {const reference=JSON.parse(await readFile(target,'utf8'));assert.equal(reference.length,pixels.series.length);let maxDelta=0;for(const [i,item] of pixels.series.entries()){assert.equal(item.feather,reference[i].feather);assert.equal(item.scale,reference[i].scale);assert.equal(item.alpha.length,reference[i].alpha.length);for(const [j,alpha] of item.alpha.entries()){assert.ok(Number.isInteger(alpha)&&alpha>=0&&alpha<=255);const delta=Math.abs(alpha-reference[i].alpha[j]);if(item.feather===0)assert.ok(delta<=1,`unfiltered window mask scale ${item.scale}, sample ${j}`);else maxDelta=Math.max(maxDelta,delta);}}console.log(`Maximum nonzero-feather delta from saved reference: ${maxDelta}/255`);}
   console.log('Browser Canvas: point, hidden-shape and file masks; feather, inversion, zoom and strength verified');
 } finally {if(browser)await browser.close();await vite.close();}

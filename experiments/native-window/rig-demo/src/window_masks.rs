@@ -284,6 +284,14 @@ impl WindowMasks {
     let back=a.prepare_with_sources(&frame(0.),&[(3,r1)],&HashMap::from([(3,white.clone())])).unwrap();assert_eq!(back.updates().len(),1);a.commit(back).unwrap();assert_eq!(a.image(3).unwrap().0.rgba,old);
     let bad=Rc::new(Image{width:1,height:1,rgba:vec![255;4]});assert!(a.prepare_with_sources(&frame(0.),&[(3,r1)],&HashMap::from([(3,bad)])).is_err());assert!(a.prepare_with_sources(&frame(0.),&[(3,r1)],&HashMap::from([(99,clear.clone())])).is_err());let points=WindowMasks::new(vec![source()]).unwrap();assert!(points.prepare_with_sources(&frame(0.),&[(3,r1)],&replacements).is_err());assert_eq!(a.image(3).unwrap().0.rgba,old);
  }
+ #[test] fn per_window_mask_blur_samples_follow_browser_drawrig_reference(){
+    // Only CPU mask texture alpha is compared here. Shader sampling, GPU
+    // composition and the exact browser blur algorithm remain separate.
+    let cases:Value=serde_json::from_slice(include_bytes!("../tests/fixtures/window-mask-blur-reference.json")).unwrap();assert_eq!(cases.as_array().unwrap().len(),14);
+    for case in cases.as_array().unwrap(){let feather=case["feather"].as_f64().unwrap();let scale=case["scale"].as_u64().unwrap() as u32;let state=WindowMasks::new(vec![WindowMaskSource{index:3,object_id:"mask".into(),geometry:WindowMaskGeometry::Points(object()),feather}]).unwrap();let region=MaskRegion::new([0.,0.],[scale as f64,scale as f64],[80*scale,48*scale]).unwrap();let batch=state.prepare(&frame(0.),&[(3,region)]).unwrap();let image=&batch.updates()[0].image;let expected=case["alpha"].as_array().unwrap();
+        for (dx,want) in [-8i32,-4,-1,0,3,7].into_iter().zip(expected){let x=(30*scale) as i32+dx;let y=20*scale;let alpha=image.rgba[((y*image.width+x as u32)*4+3) as usize] as i16;let want=want.as_u64().unwrap() as i16;let tolerance=if feather<=1. {2}else{12};assert!((alpha-want).abs()<=tolerance,"feather {feather}, scale {scale}, offset {dx}: {alpha} vs {want}");}
+    }
+ }
  #[test] fn distinct_windows_prepare_independent_screen_pixel_blur(){
     let mut a=WindowMasks::new(vec![source()]).unwrap();let mut b=WindowMasks::new(vec![source()]).unwrap();let r1=MaskRegion::new([0.,0.],[1.,1.],[80,48]).unwrap();let r2=MaskRegion::new([0.,0.],[2.,2.],[160,96]).unwrap();let p1=a.prepare(&frame(0.),&[(3,r1)]).unwrap();let p2=b.prepare(&frame(0.),&[(3,r2)]).unwrap();
     let samples=|image:&Image,zoom:u32|[-8i32,-4,-1,0,3,7].map(|dx|{let x=(30*zoom) as i32+dx;image.rgba[(((20*zoom)*image.width+x as u32)*4+3) as usize]});let left=samples(&p1.updates()[0].image,1);let right=samples(&p2.updates()[0].image,2);assert_eq!(left,right);for(a,b)in left.into_iter().zip([254i16,220,143,112,35,1]){assert!((a as i16-b).abs()<=7);}
