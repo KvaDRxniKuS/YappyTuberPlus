@@ -31,7 +31,7 @@ typedef struct {uint32_t index;const uint8_t *rgba;uint32_t width,height;} Proje
 typedef struct {uint32_t first,count,image,mask;} ProjectDraw;
 /* Experimental, event-thread-only staging input. Bytes and points are copied
  * during staging; draws/order retain the existing borrowed-lifetime contract. */
-typedef struct {const ProjectMaskUpdate *masks;uint32_t mask_count;const float *points;} ProjectWindowInput;
+typedef struct {const ProjectMaskUpdate *masks;uint32_t mask_count;const float *points;const float *transform;} ProjectWindowInput;
 typedef struct SharedGpu {
     WGPUInstance instance; WGPUAdapter adapter; WGPUDevice device; WGPUQueue queue;
     size_t refs;

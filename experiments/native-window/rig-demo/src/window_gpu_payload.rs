@@ -4,9 +4,9 @@
 use crate::{fixture_preview::Point,project_images::Image,static_project::Draw,window_masks::{WindowMaskFrame,WindowMaskLayout,validate_window_frames}};
 use std::{collections::HashSet,rc::Rc};
 
-pub struct WindowFrameInput<'a>{pub id:u32,pub width:i32,pub height:i32,pub layout:&'a WindowMaskLayout,pub frame:&'a WindowMaskFrame}
+pub struct WindowFrameInput<'a>{pub id:u32,pub width:i32,pub height:i32,pub transform:[f32;4],pub layout:&'a WindowMaskLayout,pub frame:&'a WindowMaskFrame}
 pub struct WindowMaskImage{pub index:u32,pub image:Rc<Image>}
-pub struct WindowGpuView{pub id:u32,pub width:i32,pub height:i32,pub points:Vec<Point>,pub masks:Vec<WindowMaskImage>}
+pub struct WindowGpuView{pub id:u32,pub width:i32,pub height:i32,pub transform:[f32;4],pub points:Vec<Point>,pub masks:Vec<WindowMaskImage>}
 pub struct WindowGpuPayload{images:Vec<Rc<Image>>,draws:Vec<Draw>,order:Vec<u32>,views:Vec<WindowGpuView>}
 impl WindowGpuPayload {
  /// All frames must be built from the same scene and evaluation. Validation
@@ -22,7 +22,7 @@ impl WindowGpuPayload {
     if draws.iter().any(|d|slots.contains(&d.image)){return Err("window GPU: mask slot used as image".into());}
     let mut ids=HashSet::new();let mut views=Vec::new();views.try_reserve_exact(inputs.len()).map_err(|_|"window GPU: allocation failed")?;
     for view in inputs {
-        if view.id==0||view.width<=0||view.height<=0||!ids.insert(view.id){return Err("window GPU: invalid window identity or size".into());}
+        if view.id==0||view.width<=0||view.height<=0||view.transform.iter().any(|v|!v.is_finite())||!ids.insert(view.id){return Err("window GPU: invalid window identity or size".into());}
         let other=view.layout.draws();let p=view.frame.points();let im=view.frame.images();
         if other.len()!=draws.len()||p.len()!=points.len()||im.len()!=images.len()||other.iter().zip(draws).any(|(a,b)|a.first!=b.first||a.count!=b.count||a.image!=b.image||a.mask!=b.mask){return Err("window GPU: incompatible scene layouts".into());}
         for (index,(a,b)) in im.iter().zip(images).enumerate(){if !slots.contains(&(index as u32))&&!Rc::ptr_eq(a,b){return Err("window GPU: incompatible shared image".into());}}
@@ -30,7 +30,7 @@ impl WindowGpuPayload {
         let uploads=view.layout.upload_masks(view.frame)?;if uploads.len()!=slots.len()||uploads.iter().any(|(index,_)|!slots.contains(index)){return Err("window GPU: incomplete mask uploads".into());}
         let mut masks=Vec::new();masks.try_reserve_exact(uploads.len()).map_err(|_|"window GPU: allocation failed")?;for (index,_) in uploads{masks.push(WindowMaskImage{index,image:im[index as usize].clone()});}
         let mut vertices=Vec::new();vertices.try_reserve_exact(p.len()).map_err(|_|"window GPU: allocation failed")?;vertices.extend_from_slice(p);
-        views.push(WindowGpuView{id:view.id,width:view.width,height:view.height,points:vertices,masks});
+        views.push(WindowGpuView{id:view.id,width:view.width,height:view.height,transform:view.transform,points:vertices,masks});
     }
     Ok(Self{images:images.to_vec(),draws:draws.to_vec(),order:order.to_vec(),views})
  }

@@ -5,6 +5,20 @@ use std::{collections::HashSet,rc::Rc};
 
 #[derive(Clone,Copy)]
 pub struct WindowViewSpec {pub id:u32,pub width:i32,pub height:i32,pub scale:[f64;2],pub offset:[f64;2],pub clip:[f64;4]}
+impl WindowViewSpec {
+    /// Derive CPU crops from the exact f32 transform and integer scissor used
+    /// by the current preview. This does not account for platform DPI changes
+    /// that the SDL surface itself has not reported to the caller.
+    pub fn from_preview(id:u32,width:i32,height:i32,geometry:&crate::fixture_preview::FixtureGeometry,panel:crate::fixture_preview::Panel,zoom:f64)->Result<Self,String>{
+        if id==0||width<=0||height<=0{return Err("window playback: invalid viewport".into());}
+        let t=crate::fixture_preview::clip_transform(geometry,[width as f32,height as f32],panel,zoom)?;
+        let left=(panel.x.floor() as i32).clamp(0,width);let top=(panel.y.floor() as i32).clamp(0,height);
+        let right=((panel.x+panel.width).ceil() as i32).clamp(0,width);let bottom=((panel.y+panel.height).ceil() as i32).clamp(0,height);
+        if right<=left||bottom<=top{return Err("window playback: empty clip".into());}
+        let w=width as f64;let h=height as f64;
+        Ok(Self{id,width,height,scale:[t[0] as f64*w/2.,-t[1] as f64*h/2.],offset:[(t[2] as f64+1.)*w/2.,(1.-t[3] as f64)*h/2.],clip:[left as f64,top as f64,(right-left) as f64,(bottom-top) as f64]})
+    }
+}
 struct WindowCache {id:u32,layout:WindowMaskLayout}
 pub struct WindowPlaybackMasks {scene:Rc<StaticProject>,windows:Vec<WindowCache>}
 pub struct WindowPlaybackCandidate {frames:Vec<WindowMaskFrame>,payload:WindowGpuPayload,source_points:Vec<Point>,source_order:Vec<u32>}
@@ -24,8 +38,17 @@ impl WindowPlaybackMasks {
     pub fn stage(&self,playback:&ProjectPlayback,frame:&PreparedFrame,views:&[WindowViewSpec])->Result<WindowPlaybackCandidate,String>{
         if !Rc::ptr_eq(&self.scene,playback.scene_owner())||!frame.is_current(playback)||views.len()!=self.windows.len(){return Err("window playback: stale scene, frame or windows".into());}
         let mut frames=Vec::new();frames.try_reserve_exact(views.len()).map_err(|_|"window playback: allocation failed")?;
-        for (cache,view) in self.windows.iter().zip(views){if cache.id!=view.id||view.width<=0||view.height<=0{return Err("window playback: invalid view order or size".into());}frames.push(cache.layout.stage_for_view(frame.evaluated(),&frame.points,view.scale,view.offset,view.clip)?);}
-        let inputs:Vec<_>=self.windows.iter().zip(views).zip(&frames).map(|((cache,view),candidate)|WindowFrameInput{id:view.id,width:view.width,height:view.height,layout:&cache.layout,frame:candidate}).collect();
+        let mut transforms=Vec::new();transforms.try_reserve_exact(views.len()).map_err(|_|"window playback: allocation failed")?;
+        for (cache,view) in self.windows.iter().zip(views){
+            if cache.id!=view.id||view.width<=0||view.height<=0||view.scale.iter().any(|x|!x.is_finite()||*x<=0.)||view.offset.iter().any(|x|!x.is_finite()){return Err("window playback: invalid view order or size".into());}
+            let w=view.width as f64;let h=view.height as f64;let t=[(2.*view.scale[0]/w) as f32,(-2.*view.scale[1]/h) as f32,(2.*view.offset[0]/w-1.) as f32,(1.-2.*view.offset[1]/h) as f32];
+            if t.iter().any(|x|!x.is_finite())||t[0]<=0.||t[1]>=0.{return Err("window playback: invalid projection".into());}
+            // Match the f32 uniform actually uploaded to the shader, instead
+            // of calculating masks using a higher precision camera transform.
+            let scale=[t[0] as f64*w/2.,-t[1] as f64*h/2.];let offset=[(t[2] as f64+1.)*w/2.,(1.-t[3] as f64)*h/2.];
+            frames.push(cache.layout.stage_for_view(frame.evaluated(),&frame.points,scale,offset,view.clip)?);transforms.push(t);
+        }
+        let inputs:Vec<_>=self.windows.iter().zip(views).zip(&frames).zip(transforms).map(|(((cache,view),candidate),transform)|WindowFrameInput{id:view.id,width:view.width,height:view.height,transform,layout:&cache.layout,frame:candidate}).collect();
         let payload=WindowGpuPayload::build(&inputs,&frame.order)?;
         Ok(WindowPlaybackCandidate{frames,payload,source_points:frame.points.clone(),source_order:frame.order.clone()})
     }
@@ -52,6 +75,7 @@ impl WindowPlaybackMasks {
     let inspection=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection(&inspection).unwrap());let mut live=ProjectPlayback::new(scene.clone(),inspection.clone()).unwrap();
     let mut cache=WindowPlaybackMasks::new(&live,&[1,2]).unwrap();assert!(WindowPlaybackMasks::new(&live,&[1,1]).is_err());
     let view=|id,scale|WindowViewSpec{id,width:800,height:600,scale:[scale,scale],offset:[0.,0.],clip:[0.,0.,100.,100.]};let views=[view(1,1.),view(2,2.)];
+    let panel=crate::fixture_preview::Panel{x:200.25,y:10.5,width:300.,height:400.};let derived=WindowViewSpec::from_preview(1,800,600,&scene.geometry,panel,1.25).unwrap();assert_eq!(derived.clip,[200.,10.,301.,401.]);let t=crate::fixture_preview::clip_transform(&scene.geometry,[800.,600.],panel,1.25).unwrap();assert!((derived.scale[0]-t[0] as f64*400.).abs()<1e-12);assert!(WindowViewSpec::from_preview(0,800,600,&scene.geometry,panel,1.).is_err());
     let mut frame=live.prepare(0.,Default::default()).unwrap();let seq=frame.evaluated().seq;assert!(frame.is_current(&live));
     let candidate=cache.stage(&live,&frame,&views).unwrap();assert_eq!(frame.evaluated().seq,seq);assert_ne!(candidate.payload().views()[0].masks[0].image.width,candidate.payload().views()[1].masks[0].image.width);
     assert!(cache.stage(&live,&frame,&[views[1],views[0]]).is_err());

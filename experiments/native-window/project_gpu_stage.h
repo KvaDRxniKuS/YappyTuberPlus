@@ -6,7 +6,7 @@
 typedef struct {
     Gpu *gpu;uint64_t revision;WGPUBindGroup *before_groups;const ProjectDraw *before_draws;const uint32_t *before_order;
     uint32_t before_draw_count,before_frame_count,before_group_count;int before_enabled,before_has_frame;
-    WGPUDevice before_device;WGPUBindGroupLayout before_layout;WGPUBuffer before_transform;WGPUSampler before_sampler;
+    WGPUDevice before_device;WGPUBindGroupLayout before_layout,before_transform_layout;WGPUBuffer before_transform,transform;WGPUBindGroup before_transform_group,transform_group;WGPUSampler before_sampler;
     WGPUBuffer before_vertices,vertices;uint32_t before_vertex_capacity;uint64_t before_frame_revision;
     WGPUBindGroup *groups;
     ProjectImage *window_images,*before_window_images;uint32_t before_window_image_count;
@@ -25,6 +25,8 @@ static void discard_staged_project(StagedProjectGpu *p) {
     if(p->windows){for(uint32_t i=0;i<p->window_count;i++){
         if(p->windows[i].groups){for(uint32_t j=0;j<p->draw_count;j++)if(p->windows[i].groups[j])wgpuBindGroupRelease(p->windows[i].groups[j]);free(p->windows[i].groups);}
         if(p->windows[i].vertices)wgpuBufferRelease(p->windows[i].vertices);
+        if(p->windows[i].transform_group)wgpuBindGroupRelease(p->windows[i].transform_group);
+        if(p->windows[i].transform)wgpuBufferRelease(p->windows[i].transform);
         release_project_images(p->windows[i].window_images,p->image_count);
     }free(p->windows);}
     release_project_images(p->images,p->image_count);free(p);
@@ -55,7 +57,8 @@ static StagedProjectGpu *stage_project_gpu_impl(Gpu *const *windows,uint32_t win
         if((uint64_t)image_count*window_count>1000000u)return NULL;
         for(uint32_t i=0;i<window_count;i++){
             const ProjectWindowInput *in=&window_inputs[i];
-            if(!in->points||(in->mask_count&&!in->masks)||in->mask_count>image_count)return NULL;
+            if(!in->points||!in->transform||!windows[i]->project_transform_layout||!windows[i]->project_transform_group||(in->mask_count&&!in->masks)||in->mask_count>image_count)return NULL;
+            for(int k=0;k<4;k++)if(!isfinite(in->transform[k]))return NULL;
             for(size_t j=0;j<(size_t)point_count*8;j++)if(!isfinite(in->points[j]))return NULL;
             for(uint32_t j=0;j<in->mask_count;j++){
                 const ProjectMaskUpdate *m=&in->masks[j];
@@ -83,9 +86,17 @@ static StagedProjectGpu *stage_project_gpu_impl(Gpu *const *windows,uint32_t win
     for(uint32_t i=0;i<window_count;i++){
         Gpu *w=windows[i];StagedProjectWindow *slot=&p->windows[i];slot->gpu=w;slot->revision=w->project_revision;slot->before_groups=w->project_groups;slot->before_draws=w->project_draws;slot->before_order=w->project_order;
         slot->before_draw_count=w->project_draw_count;slot->before_frame_count=w->project_frame_count;slot->before_group_count=w->project_group_count;slot->before_enabled=w->project_enabled;slot->before_has_frame=w->project_has_frame;
-        slot->before_device=w->device;slot->before_layout=w->project_layout;slot->before_transform=w->project_transform;slot->before_sampler=w->text_sampler;
+        slot->before_device=w->device;slot->before_layout=w->project_layout;slot->before_transform=w->project_transform;slot->before_transform_layout=w->project_transform_layout;slot->before_transform_group=w->project_transform_group;slot->before_sampler=w->text_sampler;
         slot->before_vertices=w->project_vertices;slot->before_vertex_capacity=w->project_vertex_capacity;slot->before_frame_revision=w->project_frame_revision;
         slot->before_window_images=w->project_window_images;slot->before_window_image_count=w->project_window_image_count;
+        if(window_inputs){
+            WGPUBufferDescriptor ub=WGPU_BUFFER_DESCRIPTOR_INIT;ub.size=16;ub.usage=WGPUBufferUsage_Uniform|WGPUBufferUsage_CopyDst;
+            slot->transform=wgpuDeviceCreateBuffer(g->device,&ub);if(!slot->transform)goto fail;
+            wgpuQueueWriteBuffer(g->queue,slot->transform,0,window_inputs[i].transform,16);
+            WGPUBindGroupEntry entry=WGPU_BIND_GROUP_ENTRY_INIT;entry.binding=0;entry.buffer=slot->transform;entry.size=16;
+            WGPUBindGroupDescriptor desc=WGPU_BIND_GROUP_DESCRIPTOR_INIT;desc.layout=w->project_transform_layout;desc.entryCount=1;desc.entries=&entry;
+            slot->transform_group=wgpuDeviceCreateBindGroup(w->device,&desc);if(!slot->transform_group)goto fail;
+        }
         if(window_inputs&&window_inputs[i].mask_count){
             slot->window_images=calloc(image_count,sizeof(*slot->window_images));if(!slot->window_images)goto fail;
             for(uint32_t j=0;j<window_inputs[i].mask_count;j++){
@@ -132,11 +143,12 @@ static int commit_staged_project(StagedProjectGpu *p) {
     if(s->project_revision!=p->before_revision||s->project_mask_revision!=p->before_masks||s->project_order_revision!=p->before_order||s->project_images!=p->before_images||s->project_order_source!=p->before_order_source||s->project_order_count!=p->before_order_count||s->project_count!=p->before_image_count||s->device!=p->before_device||s->queue!=p->before_queue)return 0;
     for(uint32_t i=0;i<p->window_count;i++){
         StagedProjectWindow *slot=&p->windows[i];Gpu *g=slot->gpu;
-        if(!g||g->shared!=s||g->project_revision!=slot->revision||g->project_window_images!=slot->before_window_images||g->project_window_image_count!=slot->before_window_image_count||g->project_vertices!=slot->before_vertices||g->project_vertex_capacity!=slot->before_vertex_capacity||g->project_frame_revision!=slot->before_frame_revision||g->project_groups!=slot->before_groups||g->project_draws!=slot->before_draws||g->project_order!=slot->before_order||g->project_draw_count!=slot->before_draw_count||g->project_frame_count!=slot->before_frame_count||g->project_group_count!=slot->before_group_count||g->device!=slot->before_device||g->project_layout!=slot->before_layout||g->project_transform!=slot->before_transform||g->text_sampler!=slot->before_sampler||g->project_enabled!=slot->before_enabled||g->project_has_frame!=slot->before_has_frame)return 0;
+        if(!g||g->shared!=s||g->project_revision!=slot->revision||g->project_window_images!=slot->before_window_images||g->project_window_image_count!=slot->before_window_image_count||g->project_vertices!=slot->before_vertices||g->project_vertex_capacity!=slot->before_vertex_capacity||g->project_frame_revision!=slot->before_frame_revision||g->project_groups!=slot->before_groups||g->project_draws!=slot->before_draws||g->project_order!=slot->before_order||g->project_draw_count!=slot->before_draw_count||g->project_frame_count!=slot->before_frame_count||g->project_group_count!=slot->before_group_count||g->device!=slot->before_device||g->project_layout!=slot->before_layout||g->project_transform!=slot->before_transform||g->project_transform_layout!=slot->before_transform_layout||g->project_transform_group!=slot->before_transform_group||g->text_sampler!=slot->before_sampler||g->project_enabled!=slot->before_enabled||g->project_has_frame!=slot->before_has_frame)return 0;
     }
     /* Only non-failing ownership transfers occur after validation. */
     for(uint32_t i=0;i<p->window_count;i++){
         StagedProjectWindow *slot=&p->windows[i];Gpu *g=slot->gpu;clear_project_groups(g);
+        if(slot->transform){if(g->project_transform_group)wgpuBindGroupRelease(g->project_transform_group);if(g->project_transform)wgpuBufferRelease(g->project_transform);g->project_transform=slot->transform;slot->transform=NULL;g->project_transform_group=slot->transform_group;slot->transform_group=NULL;}
         g->project_window_images=slot->window_images;slot->window_images=NULL;g->project_window_image_count=g->project_window_images?p->image_count:0;
         g->project_groups=slot->groups;slot->groups=NULL;g->project_group_count=p->draw_count;g->project_revision=p->revision;
         if(g->project_vertices)wgpuBufferRelease(g->project_vertices);g->project_vertices=slot->vertices;slot->vertices=NULL;g->project_vertex_capacity=p->vertex_count;g->project_frame_revision=p->frame_revision;

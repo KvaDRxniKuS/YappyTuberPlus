@@ -217,7 +217,7 @@ void host_panel_hide(void) {if(selected && selected->surface)surface_panel_posit
 typedef struct {const uint8_t *rgba;uint32_t width,height;} ProjectImageInput;
 typedef struct {uint32_t first,count,image,mask;} ProjectDraw;
 typedef struct {uint32_t index;const uint8_t *rgba;uint32_t width,height;} ProjectMaskUpdate;
-typedef struct {const ProjectMaskUpdate *masks;uint32_t mask_count;const float *points;} ProjectWindowInput;
+typedef struct {const ProjectMaskUpdate *masks;uint32_t mask_count;const float *points;const float *transform;} ProjectWindowInput;
 /* Window IDs identify inputs independently of the linked-list ordering. Width
  * and height are SDL window coordinates, matching the current GPU surface. */
 typedef struct {uint32_t id;int width,height;ProjectWindowInput input;} HostWindowProjectInput;

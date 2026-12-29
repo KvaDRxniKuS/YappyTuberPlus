@@ -128,7 +128,7 @@ int main(int argc,char **argv){
    * device, with the same scene and revision, must yield different pixels. */
   uint8_t opposite_mask[8]={0,0,0,0,255,255,255,255};
   ProjectMaskUpdate per_mask[2]={{2,mask,2,1},{2,opposite_mask,2,1}};
-  ProjectWindowInput per_window[2]={{&per_mask[0],1,all+3*8},{&per_mask[1],1,all+3*8}};
+  float identity[4]={1,1,0,0};ProjectWindowInput per_window[2]={{&per_mask[0],1,all+3*8,identity},{&per_mask[1],1,all+3*8,identity}};
   candidate=surface_stage_project_windows(surfaces,2,inputs,3,draws,order,2,per_window,6,3,3);assert(candidate&&surface_commit_staged_project(candidate));
   assert(g.project_window_images&&g2.project_window_images&&g.project_window_images[2].texture!=g2.project_window_images[2].texture);
   for(int i=0;i<2;i++){

@@ -71,7 +71,7 @@ void *surface_stage_project(void *const *contexts,uint32_t count,const ProjectIm
 }
 void *surface_stage_project_windows(void *const *contexts,uint32_t count,const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const ProjectWindowInput *inputs,uint32_t point_count,uint64_t revision,uint64_t frame_revision){
     assert(count==2&&contexts[0]==expected_window_surfaces[0]&&contexts[1]==expected_window_surfaces[1]);
-    assert(inputs&&inputs[0].points&&inputs[1].points);
+    assert(inputs&&inputs[0].points&&inputs[1].points&&inputs[0].transform&&inputs[1].transform);
 #ifdef HOST_STAGE_RUST_TEST
     assert(inputs[0].mask_count==1&&inputs[1].mask_count==1&&inputs[0].masks&&inputs[1].masks);
     assert(inputs[0].masks[0].index==inputs[1].masks[0].index&&inputs[0].masks[0].rgba!=inputs[1].masks[0].rgba);
@@ -173,7 +173,7 @@ int main(void){
     uint32_t a=new_window("a",0,0),b=new_window("b",0,0);assert(a&&b&&surfaces==2);
     /* Reverse the host list order: inputs follow explicit IDs, not SDL list
        order. Incomplete, duplicate and resized views must fail closed. */
-    float pa[24]={10},pb[24]={20};HostWindowProjectInput views[2]={{a,800,600,{NULL,0,pa}},{b,800,600,{NULL,0,pb}}};
+    float pa[24]={10},pb[24]={20},transform[4]={1,1,0,0};HostWindowProjectInput views[2]={{a,800,600,{NULL,0,pa,transform}},{b,800,600,{NULL,0,pb,transform}}};
     expected_window_surfaces[0]=find_window(a)->surface;expected_window_surfaces[1]=find_window(b)->surface;
     assert(!host_stage_project_windows(NULL,0,NULL,NULL,0,views,1,3,1,1));
     views[1].id=a;assert(!host_stage_project_windows(NULL,0,NULL,NULL,0,views,2,3,1,1));views[1].id=b;

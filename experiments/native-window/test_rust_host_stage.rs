@@ -35,7 +35,7 @@ fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
         let fa=a.stage_for_view(&frame,&scene.geometry.triangles,[1.,1.],[0.,0.],[0.,0.,100.,100.]).unwrap();
         let fb=b.stage_for_view(&frame,&scene.geometry.triangles,[2.,2.],[0.,0.],[0.,0.,100.,100.]).unwrap();
         let mut ids=[0u32;2];assert_eq!(unsafe{test_rust_expect_window_order(ids.as_mut_ptr())},1);
-        let views=[WindowFrameInput{id:ids[0],width:800,height:600,layout:&a,frame:&fa},WindowFrameInput{id:ids[1],width:800,height:600,layout:&b,frame:&fb}];
+        let views=[WindowFrameInput{id:ids[0],width:800,height:600,transform:[1.,1.,0.,0.],layout:&a,frame:&fa},WindowFrameInput{id:ids[1],width:800,height:600,transform:[1.,1.,0.,0.],layout:&b,frame:&fb}];
         let order=[0u32];let payload=WindowGpuPayload::build(&views,&order).unwrap();assert_ne!(payload.views()[0].masks[0].image.width,payload.views()[1].masks[0].image.width);
         let token=unsafe{gpu_host_stager::stage_window_payload(&payload,50,50)}.unwrap();assert_eq!(unsafe{test_rust_window_count()},2);
         validate_window_frames(&[(&a,&fa),(&b,&fb)]).unwrap();assert_eq!(unsafe{host_commit_project_gpu(token)},1);commit_window_frames(vec![(&mut a,fa),(&mut b,fb)]).unwrap();

@@ -12,7 +12,7 @@
 #include <assert.h>
 static int textures,views,groups,shaders,pipelines,layouts,writes,buffers,vertex_writes,uniform_writes,project_writes,fail_view,fail_group,low_limits;
 static unsigned next_layer,next_buffer_id=100,next_texture_id=100,next_group_id=100;
-static float vertex_first[2048];static unsigned char texture_first[2048];static uintptr_t group_mask_view[2048];
+static float vertex_first[2048],uniform_first[2048];static unsigned char texture_first[2048];static uintptr_t group_mask_view[2048];
 #define H(T,n) ((T)(uintptr_t)(n))
 static int fake_scope_index,fake_scope_error;
 void fixture_push_scope(WGPUDevice d,WGPUErrorFilter filter){(void)d;assert(filter==WGPUErrorFilter_Validation||filter==WGPUErrorFilter_OutOfMemory);}
@@ -36,9 +36,9 @@ WGPUBindGroupLayout wgpuRenderPipelineGetBindGroupLayout(WGPURenderPipeline p,ui
 void wgpuBindGroupLayoutRelease(WGPUBindGroupLayout l){(void)l;layouts--;}
 WGPUBindGroup wgpuDeviceCreateBindGroup(WGPUDevice d,const WGPUBindGroupDescriptor *x){(void)d;assert(x->entryCount==3 || x->entryCount==2 || x->entryCount==1);if(fail_group)return NULL;groups++;unsigned id=next_group_id++;assert(id<2048);if(x->entryCount==3)group_mask_view[id]=(uintptr_t)x->entries[2].textureView;return H(WGPUBindGroup,id);}
 void wgpuBindGroupRelease(WGPUBindGroup b){(void)b;groups--;}
-WGPUBuffer wgpuDeviceCreateBuffer(WGPUDevice d,const WGPUBufferDescriptor *x){(void)d;buffers++;return H(WGPUBuffer,x->size==16?7:next_buffer_id++);}
+WGPUBuffer wgpuDeviceCreateBuffer(WGPUDevice d,const WGPUBufferDescriptor *x){(void)d;buffers++;return H(WGPUBuffer,next_buffer_id++);}
 void wgpuBufferRelease(WGPUBuffer b){(void)b;buffers--;}
-void wgpuQueueWriteBuffer(WGPUQueue q,WGPUBuffer b,uint64_t offset,const void *p,size_t size){(void)q;(void)offset;(void)p;if(b==H(WGPUBuffer,7)){assert(size==16);uniform_writes++;}else{assert(size==100*486*32 || size==6*32);if(size==6*32){assert((uintptr_t)b<2048);vertex_first[(uintptr_t)b]=((const float *)p)[0];}vertex_writes++;}}
+void wgpuQueueWriteBuffer(WGPUQueue q,WGPUBuffer b,uint64_t offset,const void *p,size_t size){(void)q;(void)offset;(void)p;if(size==16){assert((uintptr_t)b<2048);uniform_first[(uintptr_t)b]=((const float *)p)[0];uniform_writes++;}else{assert(size==100*486*32 || size==6*32);if(size==6*32){assert((uintptr_t)b<2048);vertex_first[(uintptr_t)b]=((const float *)p)[0];}vertex_writes++;}}
 
 int main(void){
  static uint8_t pixels[100*64*64*4];SharedGpu s={0};Gpu a={0},b={0};a.shared=b.shared=&s;a.instance=b.instance=H(WGPUInstance,1);a.device=b.device=H(WGPUDevice,1);a.queue=b.queue=H(WGPUQueue,1);a.text_sampler=b.text_sampler=H(WGPUSampler,1);
@@ -101,8 +101,10 @@ int main(void){
  /* Per-window cropped masks and UV buffers must remain distinct even when
     revisions coincide. A failed or stale multi-window candidate is inert. */
  uint8_t mask_a[16]={17},mask_b[16]={29};ProjectMaskUpdate ma={1,mask_a,2,2},mb={1,mask_b,2,2};
- ProjectDraw masked[2]={{0,3,0,1},{3,3,0,1}};ProjectWindowInput inputs[2]={{&ma,1,project_points},{&mb,1,other_points}};
+ ProjectDraw masked[2]={{0,3,0,1},{3,3,0,1}};float tr_a[4]={1,1,0,0},tr_b[4]={2,1,0,0};ProjectWindowInput inputs[2]={{&ma,1,project_points,tr_a},{&mb,1,other_points,tr_b}};
  int old_writes=project_writes,old_vertex_writes=vertex_writes;
+ inputs[1].transform=NULL;assert(!surface_stage_project_windows(contexts,2,project,2,masked,valid_order,2,inputs,6,3,4));inputs[1].transform=tr_b;
+ tr_b[0]=NAN;assert(!surface_stage_project_windows(contexts,2,project,2,masked,valid_order,2,inputs,6,3,4));tr_b[0]=2.f;
  inputs[1].points=NULL;assert(!surface_stage_project_windows(contexts,2,project,2,masked,valid_order,2,inputs,6,3,4));inputs[1].points=other_points;
  mb.index=0;assert(!surface_stage_project_windows(contexts,2,project,2,masked,valid_order,2,inputs,6,3,4));mb.index=1;
  ProjectMaskUpdate duplicate_masks[2]={ma,ma};inputs[0].masks=duplicate_masks;inputs[0].mask_count=2;
@@ -119,6 +121,7 @@ int main(void){
  assert(ta!=tb&&texture_first[ta]==17&&texture_first[tb]==29);
  assert(group_mask_view[(uintptr_t)a.project_groups[0]]==ta+2048&&group_mask_view[(uintptr_t)b.project_groups[0]]==tb+2048);
  assert(vertex_first[(uintptr_t)a.project_vertices]==10.f&&vertex_first[(uintptr_t)b.project_vertices]==20.f);
+ assert(a.project_transform!=b.project_transform&&uniform_first[(uintptr_t)a.project_transform]==1.f&&uniform_first[(uintptr_t)b.project_transform]==2.f);
  assert(!surface_project_masks(&a,&ma,1,5));assert(!surface_project_masks(&b,&mb,1,5));
  assert(textures==4&&views==4&&groups==6&&buffers==4);
  /* Replacing with the legacy candidate releases both window-specific sets. */
