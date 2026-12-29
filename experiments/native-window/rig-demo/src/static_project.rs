@@ -425,4 +425,19 @@ pub fn from_bytes_at_with_window_masks(bytes:&[u8],path:Option<&std::path::Path>
     for media in ["video","audio"] {let mut o=object.clone();o["kind"]="media".into();o["media"]=serde_json::json!({"type":media});assert!(from_bytes(&project(o)).err().unwrap().contains("only static image media supported"));}
  }
 
+ #[test] fn unsupported_fields_are_refused_only_when_non_empty(){
+    // Inventory: docs/NATIVE_CONTRACT_INVENTORY.md "Поля RigObject". Empty values are
+    // ignored like WebView; a populated value must be refused, not drawn without it.
+    let base:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut object=base["objects"][0].clone();object["enabled"]=true.into();
+    let project=|object:serde_json::Value|{let mut raw=base.clone();raw["objects"]=serde_json::json!([object]);serde_json::to_vec(&raw).unwrap()};
+    for key in ["material","normal","colors","effects"] {
+        for empty in [serde_json::Value::Null,false.into(),serde_json::json!([]),serde_json::json!({})]{
+            let mut o=object.clone();o[key]=empty;assert!(from_bytes(&project(o)).is_ok(),"empty {key} must be ignored");
+        }
+        let mut o=object.clone();o[key]=serde_json::json!({"value":1});
+        let error=from_bytes(&project(o)).err().unwrap();assert!(error.contains(&format!("{key} not supported")),"{key}: {error}");
+    }
+ }
+
 }

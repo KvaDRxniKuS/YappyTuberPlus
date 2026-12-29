@@ -66,6 +66,39 @@
 выбирается. `PickMode::Geometry` оставлен как явная политика для тестов и
 диагностики, редактор его не использует.
 
+## Поля объекта и маски (по `src/types.ts`)
+
+Источник полей: `RigObject`, `MediaSpec`, `ShapeSpec`, `MaskSpec`. «Отказ» значит,
+что загрузчик сообщает об ошибке и не рисует объект без поля. «Игнорируется»
+значит, что поле не влияет на вывод, и это явно записано здесь.
+
+| Поле | Нативно | Где проверено |
+| --- | --- | --- |
+| `enabled`, `visible` из скрипта | учитываются; отключённые объекты и потомки не подготавливаются | `static_project.rs`, `preview_hit.rs` |
+| `image`, `parentId`, `pivot`, `base`, `width`, `height` | поддерживается | `static_project.rs`, `project_inspect.rs` |
+| `script` | выполняется rig-core | `project_motion.rs` |
+| `baseBindings` | только поля из раздела «Свойства базы» | `project_properties.rs` |
+| `dataBindings` (непустой) | отказ: `animation: dataBindings not supported` | тест `populated_data_bindings_are_refused_by_playback` |
+| `deformParent`, `deformSources` | поддерживается | `inherited_deform.rs`, `animated_meshes.rs` |
+| `artMesh`, `artPose` | поддерживается | `animated_meshes.rs` |
+| `shape.items`, `fill`, `stroke`, `strokeWidth`, `draw` | поддерживается; `draw:false` пропускается | `shape_content.rs` |
+| `shape.items[].smoothPoints`, `closed` | поддерживается, общий путь для фигур и масок | `static_masks.rs` (`add_path`) |
+| `material`, `normal`, `colors`, `effects` (непустые) | отказ: `<поле> not supported`; пустые значения (`null`, `false`, `[]`, `{}`) игнорируются | тест `unsupported_fields_are_refused_only_when_non_empty` |
+| `media` (тип `image`) | статичное изображение поддерживается | `static_project.rs` |
+| `media` (тип `video`, `audio`) | отказ: `only static image media supported` | тест `webview_kinds_outside_native_contract_fail_closed` |
+| `media`: `loop`, `autoplay`, `muted`, `fade`, `voices`, `repeat`, `volume`, `speed` | для статичного изображения не используются; паритет с WebView не сверен | — |
+| `media`: параметры `play`, `speed`, `volume` | применяются только к видео и аудио, которые отклоняются | `inspector_catalog.rs` |
+| `text` (kind) | отказ: `object kind text not supported` | тест `webview_kinds_outside_native_contract_fail_closed` |
+| `light` (kind) | отказ: `object kind light not supported` | тот же тест |
+| `transformFrame` | игнорируется: редакторская зона, по комментарию в `types.ts` геометрию не меняет | комментарий в `types.ts` |
+| `mask.kind` `points`, `file`, `shape` | поддерживается | `static_masks.rs` |
+| `mask.invert`, `mask.feather` | поддерживается | `static_masks.rs`, `static_project.rs` |
+| `mask.origin` | игнорируется: влияет на перенос файла, не на вывод | — |
+
+Параметры `mask`, `roughness`, `metallic`, `ao`, `emissive`, `ior` из `ParamName`
+зависят от полей `material` и `mask`. Поля `material` отклоняются, а проверка
+параметров маски описана в разделе «Маски».
+
 ## Не инвентаризировано
 
 - Переходы и состояния (`states`, сценарные переходы): нативный загрузчик их не

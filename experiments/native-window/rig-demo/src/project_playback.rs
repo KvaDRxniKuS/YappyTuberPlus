@@ -396,6 +396,19 @@ impl ProjectPlayback {
         previous=Some(current);
     }
  }
+ #[test] fn populated_data_bindings_are_refused_by_playback(){
+    // Inventory: dataBindings are read only by the animation build; a non-empty map must fail.
+    let raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut only=raw.clone();let mut o=raw["objects"][0].clone();o.as_object_mut().unwrap().remove("artMesh");only["objects"]=serde_json::json!([o.clone()]);
+    let inspection=crate::project_inspect::inspect_reader(serde_json::to_vec(&only).unwrap().as_slice()).unwrap();
+    let scene=Rc::new(crate::static_project::from_inspection(&inspection).unwrap());
+    assert!(ProjectPlayback::new(scene.clone(),inspection).is_ok());
+    let mut bound=only.clone();bound["objects"][0]["dataBindings"]=serde_json::json!({"x":"mouse.x"});
+    let inspection=crate::project_inspect::inspect_reader(serde_json::to_vec(&bound).unwrap().as_slice()).unwrap();
+    let scene=Rc::new(crate::static_project::from_inspection(&inspection).unwrap());
+    let error=ProjectPlayback::new(scene,inspection).err().unwrap();
+    assert!(error.contains("dataBindings not supported"),"{error}");
+ }
  #[test] fn failed_frame_does_not_advance_clock_or_consume_rig_state(){
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
     let mut item=raw["objects"][0].clone();item.as_object_mut().unwrap().remove("artMesh");item["script"]="x = mouse.x\ny = time".into();raw["objects"]=serde_json::json!([item]);
