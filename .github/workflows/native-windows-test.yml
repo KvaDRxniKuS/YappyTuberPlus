@@ -159,6 +159,8 @@ jobs:
             Write-Output ('::error title=Rig demo tests::'+$tail.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'))
             throw 'rig demo tests failed'
           }
+          cargo test --manifest-path experiments/native-window/rig-demo/Cargo.toml --target x86_64-pc-windows-msvc synthetic_mesh_boundary_diagnostic -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'mesh boundary diagnostic failed' }
           cargo test --release --manifest-path experiments/native-window/rig-demo/Cargo.toml --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'optimized rig demo tests failed' }
           cargo build --release --manifest-path experiments/native-window/rig-demo/Cargo.toml --target x86_64-pc-windows-msvc

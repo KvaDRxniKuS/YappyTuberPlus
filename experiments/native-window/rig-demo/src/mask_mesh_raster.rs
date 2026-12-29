@@ -142,6 +142,18 @@ pub fn prepare_candidate(inspection:&crate::project_inspect::Inspection,frame:&r
         for sample in samples{let x=sample[0].as_u64().unwrap() as usize;let y=sample[1].as_u64().unwrap() as usize;let expected=sample[2].as_u64().unwrap() as i16;let actual=image.rgba[(y*image.width as usize+x)*4+3] as i16;assert!((actual-expected).abs()<=4,"{} scale {} at {},{}: {} vs {}",case["name"],scale,x,y,actual,expected);}
     }
  }
+ #[test] fn synthetic_mesh_boundary_diagnostic(){
+    // Boundary pixels intentionally do not claim parity: this reports error
+    // against a saved Chromium/OS/backend, including slanted mesh edges,
+    // holes, authored and inherited deformation. A broad mean threshold
+    // catches gross shifts while preserving known antialiasing differences.
+    let cases:serde_json::Value=serde_json::from_slice(include_bytes!("../tests/fixtures/mask-mesh-raster-reference.json")).unwrap();assert_eq!(cases.as_array().unwrap().len(),24);
+    for case in cases.as_array().unwrap(){let mut objects=Vec::new();if !case["parent"].is_null(){objects.push(case["parent"].clone());}let index=objects.len();objects.push(case["shape"].clone());let raw=serde_json::json!({"objects":objects});let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();let mut frame=rig_core::Frame::default();if let Some(vars)=case["vars"]["shape"].as_object(){for (name,value) in vars{frame.vars.entry("shape".into()).or_default().insert(name.clone(),value.as_f64().unwrap());}}
+        let scale=case["scale"].as_u64().unwrap() as u32;let region=MaskRegion::new([0.,0.],[scale as f64,scale as f64],[80*scale,48*scale]).unwrap();let image=prepare_candidate(&data,&frame,index,region,0.).unwrap();let samples=case["boundary"].as_array().unwrap();assert!(samples.len()>20);let mut total=0u64;let mut max=0u8;let mut above16=0usize;
+        for sample in samples{let x=sample[0].as_u64().unwrap() as usize;let y=sample[1].as_u64().unwrap() as usize;assert!(x<image.width as usize&&y<image.height as usize);let delta=image.rgba[(y*image.width as usize+x)*4+3].abs_diff(sample[2].as_u64().unwrap() as u8);total+=delta as u64;max=max.max(delta);if delta>16{above16+=1;}}
+        let mean=total as f64/samples.len() as f64;println!("mesh boundary {} scale {scale}: n {}, mean {mean:.2}/255, max {max}/255, >16 {}",case["name"],samples.len(),above16);assert!(mean<=80.,"mesh boundary {} scale {scale}: mean {mean}",case["name"]);
+    }
+ }
  #[test] fn chromium_mesh_edges_and_feather_have_bounded_synthetic_differences(){
     // Texture supersampling and the blur approximation differ from WebGL and
     // Canvas. Keep this loose diagnostic separate from the interior parity

@@ -28,12 +28,15 @@ try {
    // Ignore subpixel edges by requiring a 5x5 opaque/transparent neighbourhood
    // in Chromium. Even these samples are a synthetic reference, not parity.
    for(let y=4;y<h-4;y+=4)for(let x=4;x<w-4;x+=4){const a=alpha(x,y);if(a!==0&&a!==255)continue;let flat=true;for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++)if(alpha(x+dx,y+dy)!==a)flat=false;if(flat)samples.push([x,y,a]);}
-   result.push({name:mode.name,scale,shape,parent,vars,samples});
+   // Save boundary samples separately. They are diagnostic, not the stable
+   // interior reference: WebGL/MSAA and Canvas backends differ across hosts.
+   const boundary=[];for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const a=alpha(x,y);if((a>0&&a<255)||Math.abs(a-alpha(x-1,y))>32||Math.abs(a-alpha(x+1,y))>32||Math.abs(a-alpha(x,y-1))>32||Math.abs(a-alpha(x,y+1))>32)boundary.push([x,y,a]);}
+   result.push({name:mode.name,scale,shape,parent,vars,samples,boundary});
   }
   return result;
  });
  if(process.argv.includes('--write-reference'))await writeFile(target,JSON.stringify(cases)+'\n');
  else {const saved=JSON.parse(await readFile(target,'utf8'));assert.equal(saved.length,cases.length);for(let i=0;i<cases.length;i++){assert.equal(cases[i].name,saved[i].name);assert.equal(cases[i].scale,saved[i].scale);assert.deepEqual(cases[i].shape,saved[i].shape);assert.deepEqual(cases[i].parent,saved[i].parent);assert.deepEqual(cases[i].vars,saved[i].vars);const current=new Map(cases[i].samples.map(([x,y,a])=>[`${x},${y}`,a]));let compared=0;for(const [x,y,a] of saved[i].samples){if(current.has(`${x},${y}`)){assert.equal(current.get(`${x},${y}`),a,`${cases[i].name} ${x},${y}`);compared++;}}assert.ok(compared>=20,`${cases[i].name}: too few stable samples`);}}
  for(const [a,b] of [['state-zero','state-one'],['parent-neutral','parent-moved']]){const first=cases.find(c=>c.name===a&&c.scale===1);const second=cases.find(c=>c.name===b&&c.scale===1);const map=new Map(first.samples.map(([x,y,v])=>[`${x},${y}`,v]));assert.ok(second.samples.some(([x,y,v])=>map.has(`${x},${y}`)&&map.get(`${x},${y}`)!==v),`${a}/${b} must alter the mask`);}
- console.log(`Chromium mesh-mask reference: ${cases.length} cases, ${cases.reduce((n,c)=>n+c.samples.length,0)} stable interior samples`);
+ console.log(`Chromium mesh-mask reference: ${cases.length} cases, ${cases.reduce((n,c)=>n+c.samples.length,0)} stable interior and ${cases.reduce((n,c)=>n+c.boundary.length,0)} diagnostic boundary samples`);
 } finally {if(browser)await browser.close();await vite.close();}
