@@ -370,6 +370,7 @@ impl ProjectPlayback {
  #[test] fn editor_picking_follows_the_deformed_mesh_at_each_time(){
     use crate::preview_hit::{self,PickMode};
     // The bundled benchmark sprite keeps its artMesh; its vertices move with the state weights.
+    // A corner triangle lies in transparent texels, so sample the whole deformed mesh instead.
     let raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
     let mut only=raw.clone();only["objects"]=serde_json::json!([raw["objects"][0].clone()]);
     let inspection=crate::project_inspect::inspect_reader(serde_json::to_vec(&only).unwrap().as_slice()).unwrap();
@@ -380,17 +381,17 @@ impl ProjectPlayback {
     for time in [0.,std::f64::consts::PI/6.]{
         let frame=live.prepare(time,Default::default()).unwrap();
         assert_eq!(frame.pick_modes,vec![PickMode::Alpha]);
-        let d=scene.draws[0];let tri=&frame.points[d.first as usize..d.first as usize+3];
-        let xs=tri.iter().map(|p|p.x as f64);let ys=tri.iter().map(|p|p.y as f64);
+        let d=scene.draws[0];let mesh=&frame.points[d.first as usize..(d.first+d.count) as usize];
+        let xs=mesh.iter().map(|p|p.x as f64);let ys=mesh.iter().map(|p|p.y as f64);
         let (x0,x1)=(xs.clone().fold(f64::INFINITY,f64::min),xs.fold(f64::NEG_INFINITY,f64::max));
         let (y0,y1)=(ys.clone().fold(f64::INFINITY,f64::min),ys.fold(f64::NEG_INFINITY,f64::max));
         let mut hits=0;
-        for i in 0..12{for j in 0..12{
-            let x=x0+(x1-x0)*(i as f64+0.5)/12.;let y=y0+(y1-y0)*(j as f64+0.5)/12.;
+        for i in 0..24{for j in 0..24{
+            let x=x0+(x1-x0)*(i as f64+0.5)/24.;let y=y0+(y1-y0)*(j as f64+0.5)/24.;
             if let Some(hit)=preview_hit::hit_editor(&scene.draws,&scene.images,&frame.order,&frame.points,&frame.pick_modes,x,y,|_|None).unwrap(){assert_eq!(scene.draw_ids[hit],id);hits+=1;}
         }}
-        assert!(hits>0,"deformed triangle must be selectable at t={time}");
-        let current=frame.points[d.first as usize..d.first as usize+3].to_vec();
+        assert!(hits>0,"deformed mesh must be selectable at t={time}");
+        let current=mesh.to_vec();
         if let Some(old)=&previous {assert!(old.iter().zip(&current).any(|(a,b)|a.x!=b.x||a.y!=b.y),"mesh must actually deform between the two times");}
         previous=Some(current);
     }
