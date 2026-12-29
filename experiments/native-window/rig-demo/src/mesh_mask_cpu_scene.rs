@@ -1,7 +1,7 @@
 //! Isolated CPU-only project experiment for mesh-backed shape masks.
 //! No preview, GPU payload, host window, media timeline, or picking is
 //! exposed by this type. Ordinary scene/playback constructors remain closed.
-use crate::{animated_meshes::AnimatedMeshes,animated_scene,project_inspect::Inspection,project_motion::ProjectMotion,static_masks::MaskRegion,static_project::StaticProject,window_masks::{WindowMaskFrame,WindowMaskLayout,WindowMasks,commit_window_frames,validate_window_frames},window_playback::{add_mask_regions,add_mask_work,preflight_window_counts}};
+use crate::{animated_meshes::AnimatedMeshes,animated_scene,project_inspect::Inspection,project_motion::ProjectMotion,static_masks::MaskRegion,static_project::StaticProject,window_masks::{WindowMaskFrame,WindowMaskLayout,WindowMasks,commit_window_frames,validate_window_frames},window_playback::{add_mask_regions,add_mask_work,preflight_window_counts,WindowViewSpec}};
 use rig_core::{Frame,InputValues};
 use std::{collections::{HashMap,HashSet},path::Path,rc::Rc};
 
@@ -24,17 +24,28 @@ impl MeshCpuScene {
  }
  /// Prepare from a fork of the committed rig. A rejected candidate, including
  /// any budget failure, cannot advance the committed timeline or mask caches.
- pub fn prepare(&self,now:f64,inputs:InputValues,views:&[MeshCpuView<'_>])->Result<MeshCpuCandidate,String>{
-    if views.len()!=self.windows.len(){return Err("mesh CPU: window count mismatch".into());}
+ fn evaluate(&self,now:f64,inputs:InputValues,windows:usize)->Result<(ProjectMotion,Frame,Vec<crate::fixture_preview::Point>),String>{
+    if windows!=self.windows.len(){return Err("mesh CPU: window count mismatch".into());}
     let slots=self.scene.images.len().checked_add(self.scene.draws.iter().filter(|d|d.mask!=0).count()).ok_or("mesh CPU: slot overflow")?;
-    preflight_window_counts(views.len(),self.scene.draws.len(),slots,self.scene.geometry.triangles.len())?;
-    let mut next_motion=self.motion.fork()?;let evaluated=next_motion.tick(now,inputs)?;
-    let points=animated_scene::evaluate(&self.scene,&self.inspection,&self.meshes,&evaluated)?;
+    preflight_window_counts(windows,self.scene.draws.len(),slots,self.scene.geometry.triangles.len())?;
+    let mut motion=self.motion.fork()?;let frame=motion.tick(now,inputs)?;let points=animated_scene::evaluate(&self.scene,&self.inspection,&self.meshes,&frame)?;Ok((motion,frame,points))
+ }
+ fn assemble(&self,next_motion:ProjectMotion,evaluated:Frame,points:&[crate::fixture_preview::Point],views:&[MeshCpuView<'_>])->Result<MeshCpuCandidate,String>{
     let mut bytes=0usize;let mut work=0usize;let replacements=HashMap::new();
     for ((id,layout),view) in self.windows.iter().zip(views){if *id!=view.id{return Err("mesh CPU: invalid window order".into());}add_mask_regions(&mut bytes,view.regions)?;add_mask_work(&mut work,layout.preflight_work(&evaluated,view.regions,&replacements)?)?;}
     let mut frames=Vec::new();frames.try_reserve_exact(views.len()).map_err(|_|"mesh CPU: allocation failed")?;
-    for ((_,layout),view) in self.windows.iter().zip(views){frames.push(layout.stage(&evaluated,&points,view.regions)?);}
+    for ((_,layout),view) in self.windows.iter().zip(views){frames.push(layout.stage(&evaluated,points,view.regions)?);}
     Ok(MeshCpuCandidate{token:self.token.clone(),revision:self.revision,frames,evaluated,next_motion})
+ }
+ pub fn prepare(&self,now:f64,inputs:InputValues,views:&[MeshCpuView<'_>])->Result<MeshCpuCandidate,String>{
+    let (motion,frame,points)=self.evaluate(now,inputs,views.len())?;self.assemble(motion,frame,&points,views)
+ }
+ /// Derive crops from the same evaluated geometry and f32 projection used by
+ /// the window playback path. Still CPU-only: no host or GPU is published.
+ pub fn prepare_for_views(&self,now:f64,inputs:InputValues,views:&[WindowViewSpec])->Result<MeshCpuCandidate,String>{
+    let (motion,frame,points)=self.evaluate(now,inputs,views.len())?;let mut regions=Vec::new();regions.try_reserve_exact(views.len()).map_err(|_|"mesh CPU: allocation failed")?;
+    for ((id,layout),view) in self.windows.iter().zip(views){if *id!=view.id{return Err("mesh CPU: invalid window order".into());}let (_,scale,offset)=view.physical_projection()?;regions.push(layout.regions_for_view(&frame,&points,scale,offset,view.clip)?);}
+    let requests:Vec<_>=views.iter().zip(&regions).map(|(view,regions)|MeshCpuView{id:view.id,regions}).collect();self.assemble(motion,frame,&points,&requests)
  }
  pub fn validate(&self,candidate:&MeshCpuCandidate)->Result<(),String>{
     if !Rc::ptr_eq(&self.token,&candidate.token)||self.revision!=candidate.revision||candidate.frames.len()!=self.windows.len(){return Err("mesh CPU: stale candidate".into());}
@@ -59,6 +70,8 @@ impl MeshCpuScene {
     assert!(crate::static_project::from_inspection(&inspect()).is_err());assert!(crate::static_project::from_inspection_at_with_window_masks(&inspect(),None).is_err());let restricted=Rc::new(crate::static_project::from_inspection_for_mesh_cpu(&inspect(),None).unwrap());assert!(restricted.requires_window_masks);assert!(crate::project_playback::ProjectPlayback::new(restricted,inspect()).is_err());
     assert!(MeshCpuScene::compile(inspect(),None,&[]).is_err());assert!(MeshCpuScene::compile(inspect(),None,&[1,1]).is_err());let mut scene=MeshCpuScene::compile(inspect(),None,&[1,2]).unwrap();let other=MeshCpuScene::compile(inspect(),None,&[1,2]).unwrap();
     let r1=MaskRegion::new([0.,0.],[1.,1.],[80,48]).unwrap();let r2=MaskRegion::new([0.,0.],[2.,2.],[160,96]).unwrap();let a=[(0,r1),(1,r1)];let b=[(0,r2),(1,r2)];let views=[MeshCpuView{id:1,regions:&a},MeshCpuView{id:2,regions:&b}];let reversed=[MeshCpuView{id:2,regions:&b},MeshCpuView{id:1,regions:&a}];assert!(scene.prepare(0.,InputValues::default(),&reversed).is_err());assert_eq!(scene.revision,0);
+    let physical=[WindowViewSpec{id:1,width:100,height:70,scale:[1.234567891,1.1],offset:[3.33,4.44],clip:[0.,0.,80.,60.]},WindowViewSpec{id:2,width:160,height:96,scale:[2.,2.],offset:[0.,0.],clip:[0.,0.,160.,96.]}];let derived=scene.prepare_for_views(0.,InputValues::default(),&physical).unwrap();let points=animated_scene::evaluate(&scene.scene,&scene.inspection,&scene.meshes,derived.evaluated()).unwrap();let mut expected_regions=Vec::new();for ((_,layout),view) in scene.windows.iter().zip(&physical){let (_,scale,offset)=view.physical_projection().unwrap();expected_regions.push(layout.regions_for_view(derived.evaluated(),&points,scale,offset,view.clip).unwrap());}assert_ne!(physical[0].physical_projection().unwrap().1[0],physical[0].scale[0]);let expected=[MeshCpuView{id:1,regions:&expected_regions[0]},MeshCpuView{id:2,regions:&expected_regions[1]}];let explicit=scene.prepare(0.,InputValues::default(),&expected).unwrap();for (a,b) in derived.windows().iter().zip(explicit.windows()){assert_eq!(a.points(),b.points());assert_eq!(a.updates().len(),b.updates().len());for (x,y) in a.updates().iter().zip(b.updates()){assert_eq!(x.index,y.index);assert_eq!(x.image.rgba,y.image.rgba);}}
+    let mut bad_view=physical;bad_view[0].scale[0]=0.;assert!(scene.prepare_for_views(0.,InputValues::default(),&bad_view).is_err());bad_view=physical;bad_view[0].clip[0]=0.5;assert!(scene.prepare_for_views(0.,InputValues::default(),&bad_view).is_err());assert!(scene.prepare_for_views(0.,InputValues::default(),&[physical[1],physical[0]]).is_err());assert_eq!(scene.revision,0);
     let first=scene.prepare(0.,InputValues::default(),&views).unwrap();assert_eq!(first.evaluated().vars["shape"]["states_art_w0_0"],0.);assert_eq!(first.windows().len(),2);assert_eq!(first.windows()[0].updates().len(),2);assert_eq!(first.windows()[1].updates().len(),2);assert!(other.validate(&first).is_err());let old=first.windows()[0].updates()[0].image.rgba.clone();let stale=scene.prepare(0.,InputValues::default(),&views).unwrap();scene.commit_cpu(first).unwrap();assert!(scene.commit_cpu(stale).is_err());assert_eq!(scene.revision,1);
     let bad=[MeshCpuView{id:1,regions:&a[..1]},MeshCpuView{id:2,regions:&b}];assert!(scene.prepare(1.,InputValues::default(),&bad).is_err());assert_eq!(scene.revision,1);let next=scene.prepare(1.,InputValues::default(),&views).unwrap();assert_eq!(next.evaluated().vars["shape"]["states_art_w0_0"],1.);assert_ne!(next.windows()[0].updates()[0].image.rgba,old);assert_eq!(scene.inspection.raw(),&raw);scene.commit_cpu(next).unwrap();assert_eq!(scene.revision,2);
  }

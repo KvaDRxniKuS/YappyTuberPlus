@@ -6,6 +6,15 @@ use std::{collections::{HashMap,HashSet},rc::Rc};
 #[derive(Clone,Copy)]
 pub struct WindowViewSpec {pub id:u32,pub width:i32,pub height:i32,pub scale:[f64;2],pub offset:[f64;2],pub clip:[f64;4]}
 impl WindowViewSpec {
+    /// Return the shader's f32 projection and the corresponding exact
+    /// physical-pixel mapping for CPU mask crops. Clip validation remains
+    /// the layout's responsibility.
+    pub(crate) fn physical_projection(&self)->Result<([f32;4],[f64;2],[f64;2]),String>{
+        if self.id==0||self.width<=0||self.height<=0||self.scale.iter().any(|x|!x.is_finite()||*x<=0.)||self.offset.iter().any(|x|!x.is_finite()){return Err("window playback: invalid view order or size".into());}
+        let w=self.width as f64;let h=self.height as f64;let t=[(2.*self.scale[0]/w) as f32,(-2.*self.scale[1]/h) as f32,(2.*self.offset[0]/w-1.) as f32,(1.-2.*self.offset[1]/h) as f32];
+        if t.iter().any(|x|!x.is_finite())||t[0]<=0.||t[1]>=0.{return Err("window playback: invalid projection".into());}
+        let scale=[t[0] as f64*w/2.,-t[1] as f64*h/2.];let offset=[(t[2] as f64+1.)*w/2.,(1.-t[3] as f64)*h/2.];Ok((t,scale,offset))
+    }
     /// Derive CPU crops from the exact f32 transform and integer scissor used
     /// by the current preview. This does not account for platform DPI changes
     /// that the SDL surface itself has not reported to the caller.
@@ -64,12 +73,9 @@ impl WindowPlaybackMasks {
         preflight_window_counts(views.len(),self.scene.draws.len(),image_slots,frame.points.len())?;
         let mut plans=Vec::new();plans.try_reserve_exact(views.len()).map_err(|_|"window playback: allocation failed")?;let mut mask_bytes=0usize;let mut mask_work=0usize;
         for (cache,view) in self.windows.iter().zip(views){
-            if cache.id!=view.id||view.width<=0||view.height<=0||view.scale.iter().any(|x|!x.is_finite()||*x<=0.)||view.offset.iter().any(|x|!x.is_finite()){return Err("window playback: invalid view order or size".into());}
-            let w=view.width as f64;let h=view.height as f64;let t=[(2.*view.scale[0]/w) as f32,(-2.*view.scale[1]/h) as f32,(2.*view.offset[0]/w-1.) as f32,(1.-2.*view.offset[1]/h) as f32];
-            if t.iter().any(|x|!x.is_finite())||t[0]<=0.||t[1]>=0.{return Err("window playback: invalid projection".into());}
-            // Match the f32 uniform actually uploaded to the shader, instead
-            // of calculating masks using a higher precision camera transform.
-            let scale=[t[0] as f64*w/2.,-t[1] as f64*h/2.];let offset=[(t[2] as f64+1.)*w/2.,(1.-t[3] as f64)*h/2.];
+            if cache.id!=view.id{return Err("window playback: invalid view order or size".into());}
+            // Match the f32 uniform actually uploaded to the shader.
+            let (t,scale,offset)=view.physical_projection()?;
             let regions=cache.layout.regions_for_view(frame.evaluated(),&frame.points,scale,offset,view.clip)?;add_mask_regions(&mut mask_bytes,&regions)?;
             let work=cache.layout.preflight_work(frame.evaluated(),&regions,masks)?;add_mask_work(&mut mask_work,work)?;plans.push((t,regions));
         }
