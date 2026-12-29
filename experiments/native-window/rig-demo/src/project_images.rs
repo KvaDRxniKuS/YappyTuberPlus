@@ -288,7 +288,7 @@ fn load_images(inspection:&Inspection,project:Option<&Path>,include_masks:bool,d
     #[test] fn oversized_png_dimensions_are_refused_before_pixel_decode(){
         // Minimal valid PNG headers (8193x1 and 1x8193). They are refused by
         // the dimension limit before any pixel buffer is allocated.
-        for source in ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAIAEAAAABCAYAAACZiUteAAAANklEQVR42u3BAQ0AAADCoPdP7WYOoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAG4AFAAGsBvEcAAAAAElFTkSuQmCC","data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAACABCAYAAADQqP0VAAAAPklEQVR42u3BAQ0AAADCoPdPbQ8HFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJwYoAUAARTAprQAAAAASUVORK5CYII="] {
+        for source in ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAIAEAAAABCAYAAACZiUteAAAANklEQVR42u3BAQ0AAADCoPdP7WYOoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAG4AFAAGsBvEcAAAAAElFTkSuQmCC", "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAACABCAYAAADQqP0VAAAAPklEQVR42u3BAQ0AAADCoPdPbQ8HFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJwYoAUAARTAprQAAAAASUVORK5CYII="] {
             let bytes=embedded_bytes(source).unwrap().1;
             assert_eq!(decode_by_mime("image/png",bytes).err(),Some("image dimensions exceed preview memory budget"));
         }
