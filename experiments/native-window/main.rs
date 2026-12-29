@@ -716,6 +716,9 @@ impl ProjectAnimation {
 }
 #[cfg(surface)]
 fn prepare_project_gpu(revision:u64,project:&native_window_rig_demo::static_project::StaticProject)->Result<(),String>{
+    // This legacy upload cannot represent per-window feather. Enforce the
+    // invariant at the upload boundary as well as at the drawing call site.
+    if project.requires_window_masks{return Err("feathered scene requires per-window mask publication".into());}
     let images:Vec<_>=project.images.iter().map(|image|ProjectImageInput{rgba:image.rgba.as_ptr(),width:image.width,height:image.height}).collect();
     let count=u32::try_from(images.len()).map_err(|_|"too many project images")?;
     let draw_count=u32::try_from(project.draws.len()).map_err(|_|"too many project draws")?;
@@ -1168,7 +1171,10 @@ fn select_canvas_at(window_id:u32,view:&View,x:i32,y:i32)->bool {
     let Some([x,y])=point else{return false;};
     PROJECT_ANIMATION.with(|slot| {
         let mut slot=slot.borrow_mut();let Some(a)=slot.as_mut().filter(|a|a.running && !a.failed) else{return false;};
-        let hit=if let Some(payload)=a.window_gpu.as_ref(){payload.hit_editor(window_id,&a.frame.pick_modes,x,y)}else{
+        // A hidden feathered scene must not respond as if its unblurred
+        // placeholder were visible, including after window staging fails.
+        if scene.requires_window_masks && a.window_gpu.is_none(){return false;}
+        let hit=if let Some(payload)=a.window_gpu.as_ref(){payload.hit_published_editor(window_id,x,y)}else{
             native_window_rig_demo::preview_hit::hit_editor(&scene.draws,&scene.images,&a.frame.order,&a.frame.points,&a.frame.pick_modes,x,y,|index| {
                 a.frame.masks.iter().find(|m|m.index==index).map(|m|m.image.as_ref()).or_else(||a.playback.mask_image(index))
             })

@@ -7,7 +7,7 @@ use std::{collections::HashSet,rc::Rc};
 pub struct WindowFrameInput<'a>{pub id:u32,pub width:i32,pub height:i32,pub transform:[f32;4],pub layout:&'a WindowMaskLayout,pub frame:&'a WindowMaskFrame}
 pub struct WindowMaskImage{pub index:u32,pub image:Rc<Image>}
 pub struct WindowGpuView{pub id:u32,pub width:i32,pub height:i32,pub transform:[f32;4],pub points:Vec<Point>,pub masks:Vec<WindowMaskImage>}
-pub struct WindowGpuPayload{images:Vec<Rc<Image>>,draws:Vec<Draw>,order:Vec<u32>,views:Vec<WindowGpuView>}
+pub struct WindowGpuPayload{images:Vec<Rc<Image>>,draws:Vec<Draw>,order:Vec<u32>,views:Vec<WindowGpuView>,pick_modes:Option<Vec<crate::preview_hit::PickMode>>}
 impl WindowGpuPayload {
  /// All frames must be built from the same scene and evaluation. Validation
  /// cannot detect a later CPU/cache/camera change: revalidate before commit.
@@ -32,12 +32,21 @@ impl WindowGpuPayload {
         let mut vertices=Vec::new();vertices.try_reserve_exact(p.len()).map_err(|_|"window GPU: allocation failed")?;vertices.extend_from_slice(p);
         views.push(WindowGpuView{id:view.id,width:view.width,height:view.height,transform:view.transform,points:vertices,masks});
     }
-    Ok(Self{images:images.to_vec(),draws:draws.to_vec(),order:order.to_vec(),views})
+    Ok(Self{images:images.to_vec(),draws:draws.to_vec(),order:order.to_vec(),views,pick_modes:None})
  }
  pub fn images(&self)->&[Rc<Image>]{&self.images}
  pub fn draws(&self)->&[Draw]{&self.draws}
  pub fn order(&self)->&[u32]{&self.order}
  pub fn views(&self)->&[WindowGpuView]{&self.views}
+ /// Capture pick policies from the same frame as the staged GPU data.
+ pub(crate) fn set_pick_modes(&mut self,modes:&[crate::preview_hit::PickMode])->Result<(),String>{
+    if modes.len()!=self.draws.len(){return Err("window GPU: invalid pick policies".into());}self.pick_modes=Some(modes.to_vec());Ok(())
+ }
+ pub(crate) fn pick_modes(&self)->Option<&[crate::preview_hit::PickMode]>{self.pick_modes.as_deref()}
+ /// Pick the published frame rather than a more recent, unpublished CPU frame.
+ pub fn hit_published_editor(&self,id:u32,x:f64,y:f64)->Result<Option<usize>,String>{
+    let modes=self.pick_modes().ok_or("window GPU: missing published pick policies")?;self.hit_editor(id,modes,x,y)
+ }
  /// Editor hit test against exactly the vertices, masks and order published
  /// for this window. This retains the renderer's current CPU approximation;
  /// it is not a GPU pixel-readback or a WebView parity guarantee.

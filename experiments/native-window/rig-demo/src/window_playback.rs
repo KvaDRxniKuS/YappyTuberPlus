@@ -50,14 +50,14 @@ impl WindowPlaybackMasks {
             frames.push(cache.layout.stage_for_view(frame.evaluated(),&frame.points,scale,offset,view.clip)?);transforms.push(t);
         }
         let inputs:Vec<_>=self.windows.iter().zip(views).zip(&frames).zip(transforms).map(|(((cache,view),candidate),transform)|WindowFrameInput{id:view.id,width:view.width,height:view.height,transform,layout:&cache.layout,frame:candidate}).collect();
-        let payload=WindowGpuPayload::build(&inputs,&frame.order)?;
+        let mut payload=WindowGpuPayload::build(&inputs,&frame.order)?;payload.set_pick_modes(&frame.pick_modes)?;
         Ok(WindowPlaybackCandidate{frames,payload,source_points:frame.points.clone(),source_order:frame.order.clone()})
     }
     /// Call immediately before GPU staging/commit, on the event thread, in
     /// addition to host window/camera/project/input guards. No callbacks may
     /// intervene between final validation and a coordinated publication.
     pub fn validate(&self,playback:&ProjectPlayback,frame:&PreparedFrame,candidate:&WindowPlaybackCandidate)->Result<(),String>{
-        if !Rc::ptr_eq(&self.scene,playback.scene_owner())||!frame.is_current(playback)||frame.points!=candidate.source_points||frame.order!=candidate.source_order||candidate.frames.len()!=self.windows.len(){return Err("window playback: stale frame".into());}
+        if !Rc::ptr_eq(&self.scene,playback.scene_owner())||!frame.is_current(playback)||frame.points!=candidate.source_points||frame.order!=candidate.source_order||candidate.payload.pick_modes()!=Some(frame.pick_modes.as_slice())||candidate.frames.len()!=self.windows.len(){return Err("window playback: stale frame".into());}
         let pairs:Vec<_>=self.windows.iter().zip(&candidate.frames).map(|(cache,frame)|(&cache.layout,frame)).collect();validate_window_frames(&pairs)
     }
     // Caller validated every candidate and prevents re-entry. No allocations,
@@ -136,7 +136,7 @@ impl<B:WindowGpuCommitter> PendingWindowGpu<'_,B>{
     let candidate=cache.stage(&live,&frame,&views).unwrap();assert_eq!(frame.evaluated().seq,seq);assert_ne!(candidate.payload().views()[0].masks[0].image.width,candidate.payload().views()[1].masks[0].image.width);
     assert!(cache.stage(&live,&frame,&[views[1],views[0]]).is_err());
     let stale=cache.stage(&live,&frame,&views).unwrap();frame.points[0].x+=1.;assert!(cache.validate(&live,&frame,&candidate).is_err());frame.points[0].x-=1.;
-    assert!(cache.validate(&live,&frame,&candidate).is_ok());let owner=cache.commit_cpu(&live,&frame,candidate).unwrap();assert_eq!(owner.views().len(),2);let tri=&frame.points[..3];let x=tri.iter().map(|p|p.x as f64).sum::<f64>()/3.;let y=tri.iter().map(|p|p.y as f64).sum::<f64>()/3.;assert_eq!(owner.hit_editor(1,&frame.pick_modes,x,y).unwrap(),Some(0));assert_eq!(owner.hit_editor(2,&frame.pick_modes,x,y).unwrap(),Some(0));assert!(owner.hit_editor(999,&frame.pick_modes,x,y).is_err());assert!(cache.validate(&live,&frame,&stale).is_err());
+    let old_mode=frame.pick_modes[0];frame.pick_modes[0]=crate::preview_hit::PickMode::Hidden;assert!(cache.validate(&live,&frame,&candidate).is_err());frame.pick_modes[0]=old_mode;assert!(cache.validate(&live,&frame,&candidate).is_ok());let owner=cache.commit_cpu(&live,&frame,candidate).unwrap();assert_eq!(owner.views().len(),2);let tri=&frame.points[..3];let x=tri.iter().map(|p|p.x as f64).sum::<f64>()/3.;let y=tri.iter().map(|p|p.y as f64).sum::<f64>()/3.;assert_eq!(owner.hit_published_editor(1,x,y).unwrap(),Some(0));frame.pick_modes[0]=crate::preview_hit::PickMode::Hidden;assert_eq!(owner.hit_published_editor(1,x,y).unwrap(),Some(0));frame.pick_modes[0]=old_mode;assert_eq!(owner.hit_editor(1,&frame.pick_modes,x,y).unwrap(),Some(0));assert_eq!(owner.hit_editor(2,&frame.pick_modes,x,y).unwrap(),Some(0));assert!(owner.hit_editor(999,&frame.pick_modes,x,y).is_err());assert!(cache.validate(&live,&frame,&stale).is_err());
     let pending=cache.stage(&live,&frame,&views).unwrap();let next=live.prepare(1.,Default::default()).unwrap();assert!(!frame.is_current(&live));assert!(next.is_current(&live));assert!(cache.validate(&live,&frame,&pending).is_err());
     let mut gpu=FakeGpu::default();let mut epoch=crate::draft_gpu_transaction::HostEpoch::new();
     gpu.fail_stage=true;let candidate=cache.stage(&live,&next,&views).unwrap();assert!(PendingWindowGpu::prepare(&cache,&live,&next,candidate,&epoch,2,2,&mut gpu).is_err());assert_eq!(gpu.aborts,0);gpu.fail_stage=false;
