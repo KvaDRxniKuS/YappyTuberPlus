@@ -101,7 +101,9 @@ pub fn rasterize_frame(shape:&Value,canvas:[f32;2],values:&std::collections::BTr
     rasterize_with_matrix(shape,canvas,matrix)
 }
 fn rasterize_with_matrix(shape:&Value,canvas:[f32;2],matrix:[f64;6])->Result<Image,String>{
-    if shape.get("artMesh").is_some_and(|v|!v.is_null()) || shape.get("deformParent").and_then(Value::as_bool)==Some(true){return Err("mask: deformed shape not supported".into());}
+    // WebView only inherits mesh deformation for shapes that have their own
+    // artMesh. A stray deformParent flag on a vector shape has no effect.
+    if shape.get("artMesh").is_some_and(|v|!v.is_null()){return Err("mask: deformed shape not supported".into());}
     let default=crate::shape_content::default_spec(shape);let spec=shape.get("shape").filter(|s|!s.is_null()).unwrap_or(&default);
     let items=spec.get("items").and_then(Value::as_array).or_else(||default.get("items").and_then(Value::as_array)).ok_or("mask: missing shape items")?;
     if items.len()>4096{return Err("mask: shape item budget exceeded".into());}let mut work=0usize;for item in items {let n=match item.get("points"){Some(Value::Array(a))=>a.len(),Some(Value::String(s))=>s.len(),_=>0};work=work.checked_add(n).filter(|n|*n<=4*1024*1024).ok_or("mask: shape point budget exceeded")?;}
@@ -158,6 +160,10 @@ fn rasterize_path(canvas:[f32;2],matrix:[f64;6],pb:PathBuilder,rule:FillRule)->R
 }
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn vector_shape_ignores_deform_parent_without_its_own_mesh(){
+    let mut shape=serde_json::json!({"id":"shape","width":20,"height":20,"pivot":{"x":0,"y":0},"base":{"x":2,"y":3,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1},"shape":{"items":[{"kind":"rect","x":0,"y":0,"width":10,"height":15}]}});
+    let base=rasterize_shape(&shape,[32.,32.]).unwrap();let region=MaskRegion::new([0.,0.],[2.,2.],[64,64]).unwrap();let normal=rasterize_shape_region(&shape,region,&Default::default()).unwrap();shape["deformParent"]=true.into();shape["deformSources"]=serde_json::json!(["parent"]);assert_eq!(rasterize_shape(&shape,[32.,32.]).unwrap().rgba,base.rgba);assert_eq!(rasterize_shape_region(&shape,region,&Default::default()).unwrap().rgba,normal.rgba);shape["artMesh"]=serde_json::json!({});assert!(rasterize_shape(&shape,[32.,32.]).is_err());assert!(rasterize_shape_region(&shape,region,&Default::default()).is_err());
+ }
  #[test] fn window_crop_uv_mapping_keeps_outside_coordinates(){
     let region=MaskRegion::new([-10.,-5.],[2.,4.],[80,40]).unwrap();assert_eq!(region.scene_uv([-10.,-5.]).unwrap(),[0.,0.]);assert_eq!(region.scene_uv([30.,5.]).unwrap(),[1.,1.]);assert_eq!(region.scene_uv([-30.,10.]).unwrap(),[-0.5,1.5]);assert!(region.scene_uv([f32::NAN,0.]).is_err());
  }
