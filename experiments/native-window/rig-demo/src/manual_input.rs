@@ -18,7 +18,11 @@ impl ManualControl {
     pub fn slider_fraction(&self)->Option<f64>{self.slider_steps()?;Some(((self.value.clamp(self.min,self.max)-self.min)/(self.max-self.min)).clamp(0.,1.))}
     pub fn slider_value(&self,fraction:f64)->Option<f64>{
         let steps=self.slider_steps()?;if !fraction.is_finite(){return None;}
-        let index=(fraction.clamp(0.,1.)*steps).round().min(steps.floor());
+        // Decimal project metadata often produces ratios just below an integer
+        // in binary (for example 0.3 / 0.1). Do not lose the final step.
+        let nearest=steps.round();let integral=(steps-nearest).abs()<=4.*f64::EPSILON*steps.max(1.);
+        let max_step=if integral {nearest}else{steps.floor()};let scaled=if integral {nearest}else{steps};
+        let index=(fraction.clamp(0.,1.)*scaled).round().min(max_step);
         let value=self.min+index*self.step;if value.is_finite(){Some(value.clamp(self.min,self.max))}else{None}
     }
     /// Adjacent temporary runtime value. A reversed range is normalized;
@@ -99,11 +103,16 @@ impl ManualInputs {
 }
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn slider_matches_browser_range_reference(){
+    let cases:serde_json::Value=serde_json::from_slice(include_bytes!("../tests/fixtures/manual-slider-reference.json")).unwrap();
+    for item in cases.as_array().unwrap(){let n=|field:&str|item[field].as_f64().unwrap();let c=ManualControl{name:"n".into(),mode:"number".into(),states:vec![],value:n("min"),min:n("min"),max:n("max"),step:n("step")};let actual=c.slider_value(n("fraction")).unwrap();let expected=n("expected");assert!((actual-expected).abs()<1e-10,"{item}: {actual} != {expected}");}
+ }
  #[test] fn slider_snaps_to_min_anchored_steps_and_rejects_unsafe_ranges(){
     let mut c=ManualControl{name:"n".into(),mode:"number".into(),states:vec![],value:-1.,min:-1.,max:2.,step:0.25};
     for (p,expected) in [(-1.,-1.),(0.,-1.),(0.5,0.5),(1.,2.),(2.,2.)]{assert_eq!(c.slider_value(p),Some(expected));}
     assert_eq!(c.slider_fraction(),Some(0.));c.value=0.5;assert_eq!(c.slider_fraction(),Some(0.5));assert_eq!(c.slider_value(f64::NAN),None);
     c.min=0.;c.max=1.;c.step=0.3;c.value=0.6;assert!((c.slider_value(1.).unwrap()-0.9).abs()<1e-12);
+    c.max=0.3;c.step=0.1;assert!((c.slider_value(1.).unwrap()-0.3).abs()<1e-12);
     c.mode="flag".into();assert_eq!(c.slider_value(0.5),None);c.mode="number".into();c.step=0.;assert_eq!(c.slider_fraction(),None);
     c.step=1.;c.min=-1e308;c.max=1e308;assert_eq!(c.slider_fraction(),None);c.min=0.;c.max=1.;c.step=1e-20;assert_eq!(c.slider_value(0.5),None);
  }

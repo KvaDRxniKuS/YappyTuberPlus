@@ -65,6 +65,9 @@ jobs:
           $gifOutput = & node experiments/native-window/check-gif-browser-reference.mjs 2>&1 | Out-String
           if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Browser GIF::'+$gifOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')); throw 'Browser GIF reference mismatch'}
           Write-Output $gifOutput
+          $sliderOutput = & node experiments/native-window/check-manual-slider-reference.mjs --check 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) {Write-Output ('::error title=Browser slider::'+$sliderOutput.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')); throw 'Browser slider reference mismatch'}
+          Write-Output $sliderOutput
       - name: Check the unchanged legacy WASM contract
         shell: pwsh
         run: |
