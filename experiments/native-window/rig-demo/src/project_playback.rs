@@ -324,6 +324,49 @@ impl ProjectPlayback {
     live.preview_visibility().toggle_index(0);let again=live.prepare(2.,Default::default()).unwrap();assert_eq!(again.pick_modes,vec![PickMode::Alpha]);
     assert_eq!(count(&*scene,&again),visible_hits,"reappearing sprite must be selectable exactly as before");
  }
+ #[test] fn scripted_visibility_fixture_drives_editor_picking(){
+    use crate::preview_hit::{self,PickMode};
+    // Synthetic cases only: the sprite texture and geometry come from the bundled benchmark.
+    let cases:serde_json::Value=serde_json::from_str(include_str!("../tests/fixtures/scripted_visibility_reference.json")).unwrap();
+    let template:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let sprite=template["objects"][0].clone();
+    for case in cases.as_array().unwrap(){
+        let mut objects=Vec::new();
+        for spec in case["objects"].as_array().unwrap(){
+            let mut o=sprite.clone();o.as_object_mut().unwrap().remove("artMesh");
+            o["id"]=spec["id"].clone();o["script"]=spec["script"].clone();o["base"]["layer"]=spec["layer"].clone();objects.push(o);
+        }
+        let mut raw=template.clone();raw["objects"]=serde_json::Value::Array(objects);
+        let inspection=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();
+        let scene=Rc::new(crate::static_project::from_inspection(&inspection).unwrap());
+        let mut live=ProjectPlayback::new(scene.clone(),inspection).unwrap();
+        let index=|id:&str|->usize{scene.draw_ids.iter().position(|d|d==id).unwrap()};
+        for sample in case["samples"].as_array().unwrap(){
+            let frame=live.prepare(sample["time"].as_f64().unwrap(),Default::default()).unwrap();
+            for (id,mode) in sample["pick_mode"].as_object().unwrap(){
+                let expected=match mode.as_str().unwrap(){"hidden"=>PickMode::Hidden,"alpha"=>PickMode::Alpha,other=>panic!("unknown mode {other}")};
+                assert_eq!(frame.pick_modes[index(id.as_str())],expected,"{} pick mode at t={}",id,sample["time"]);
+            }
+            // Sample a grid over the first triangle and count which object each point selects.
+            let first=scene.draws[index(case["objects"][0]["id"].as_str().unwrap())];
+            let tri=&frame.points[first.first as usize..first.first as usize+3];
+            let xs=tri.iter().map(|p|p.x as f64);let ys=tri.iter().map(|p|p.y as f64);
+            let (x0,x1)=(xs.clone().fold(f64::INFINITY,f64::min),xs.fold(f64::NEG_INFINITY,f64::max));
+            let (y0,y1)=(ys.clone().fold(f64::INFINITY,f64::min),ys.fold(f64::NEG_INFINITY,f64::max));
+            let mut counts=std::collections::HashMap::<String,usize>::new();
+            for i in 0..12{for j in 0..12{
+                let x=x0+(x1-x0)*(i as f64+0.5)/12.;let y=y0+(y1-y0)*(j as f64+0.5)/12.;
+                if let Some(hit)=preview_hit::hit_editor(&scene.draws,&scene.images,&frame.order,&frame.points,&frame.pick_modes,x,y,|_|None).unwrap(){
+                    *counts.entry(scene.draw_ids[hit].clone()).or_default()+=1;
+                }
+            }}
+            for (id,selectable) in sample["selectable"].as_object().unwrap(){
+                let hits=counts.get(id).copied().unwrap_or(0);
+                assert_eq!(hits>0,selectable.as_bool().unwrap(),"{} selectable at t={} (hits {})",id,sample["time"],hits);
+            }
+        }
+    }
+ }
  #[test] fn failed_frame_does_not_advance_clock_or_consume_rig_state(){
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
     let mut item=raw["objects"][0].clone();item.as_object_mut().unwrap().remove("artMesh");item["script"]="x = mouse.x\ny = time".into();raw["objects"]=serde_json::json!([item]);
