@@ -1968,10 +1968,16 @@ Up/Down move between wrapped base-field rows; while open they retain picker
 navigation. Long fields use bounded vertical caret scrolling. Windows CI
 52399127298 also checks soft-wrap caret affinity and preserves the preferred
 column through shorter visual lines; the live pointer test uses an SDL dummy
-window and fake GPU. The ordinary demo text field and other future inputs are
-not yet wrapped; real Windows IME,
-font shaping, DPI, performance and GUI behavior have not been verified. This
-is not completion of the user's all-input requirement. The full scene
+window and fake GPU. The ordinary demo field now uses the same measured visual
+lines for caret/selection, pointer dragging, vertical navigation and SDL text
+rasterization, with up to four visible rows and caret scrolling. Tabs and the
+project panel move below it. Windows CI 52412823134 passed fake-GPU field tests
+and SDL software dummy-window smoke tests, including multiline text raster and
+cache reuse; these do not exercise a real display or GPU. Over-budget text is
+retained but shows an explicit placeholder until it fits the layout budget.
+Other future inputs are not yet covered; real Windows IME, font shaping, DPI,
+performance and GUI behavior have not been verified. This is not completion
+of the user's all-input requirement. The full scene
 parity block remains open: feather masks, inherited deformations, drawable
 shapes, media, color handling, frame timing, real GPU/GUI and further project
 compatibility still need implementation and verification. Defender was disabled
