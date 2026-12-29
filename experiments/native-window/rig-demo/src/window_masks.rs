@@ -8,6 +8,16 @@ use serde_json::Value;
 use std::{collections::HashMap,rc::Rc};
 const MAX_UPDATES:usize=128*1024*1024;
 pub(crate) const MAX_BATCH_WORK:usize=120_000_000;
+// File-mask rasterization converts every source pixel to alpha-only RGBA on
+// each changed mask/window, even when the output crop is only one pixel.
+fn file_source_work(image:&Image)->Result<usize,String>{
+    let pixels=(image.width as usize).checked_mul(image.height as usize).filter(|n|*n>0).ok_or("window masks: invalid file source")?;
+    let bytes=pixels.checked_mul(4).filter(|n|*n<=64*1024*1024).ok_or("window masks: invalid file source")?;
+    if image.rgba.len()!=bytes{return Err("window masks: invalid file source".into());}Ok(pixels)
+}
+fn charge_work(total:&mut usize,additional:usize,limit:usize)->Result<(),String>{
+    *total=total.checked_add(additional).filter(|n|*n<=limit).ok_or("window masks: batch work budget exceeded")?;Ok(())
+}
 
 pub enum WindowMaskGeometry {Shape(Value),Points(Value),File(Value,Rc<Image>)}
 pub struct WindowMaskSource {pub index:u32,pub object_id:String,pub geometry:WindowMaskGeometry,pub feather:f64}
@@ -219,7 +229,8 @@ impl WindowMasks {
         let source_changed=match (&before_source,&after_source){(Some(a),Some(b))=>!Rc::ptr_eq(a,b),(None,None)=>false,_=>return Err("window masks: invalid replacement source".into())};
         if entry.key==Some(key)&&!source_changed{continue;}
         let pad=(3.*entry.source.feather).ceil() as u32;let padded=region.padded(pad)?;let [width,height]=padded.dimensions();
-        work=work.checked_add(mask_blur::estimated_work(width,height,entry.source.feather)?).filter(|n|*n<=MAX_BATCH_WORK).ok_or("window masks: batch work budget exceeded")?;
+        charge_work(&mut work,mask_blur::estimated_work(width,height,entry.source.feather)?,MAX_BATCH_WORK)?;
+        if let Some(image)=after_source.as_deref(){charge_work(&mut work,file_source_work(image)?,MAX_BATCH_WORK)?;}
         plans.push((entry,*index,*region,key,padded,pad,values,before_source,after_source));
     }
     Ok((plans,work))
@@ -260,6 +271,10 @@ impl WindowMasks {
  fn object()->Value{serde_json::json!({"id":"mask","width":40,"height":32,"pivot":{"x":0,"y":0},"base":{"x":10,"y":4,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1},"mask":{"points":[{"x":0,"y":0},{"x":20,"y":0},{"x":20,"y":32},{"x":0,"y":32}]}})}
  fn source()->WindowMaskSource{WindowMaskSource{index:3,object_id:"mask".into(),geometry:WindowMaskGeometry::Points(object()),feather:3.}}
  fn frame(x:f64)->Frame{let mut f=Frame::default();f.objects.insert("mask".into(),std::collections::BTreeMap::from([("x".into(),x)]));f}
+ #[test] fn file_source_conversion_is_counted_for_each_changed_mask(){
+    let image=Rc::new(Image{width:2,height:2,rgba:vec![255;16]});let make=|index|WindowMaskSource{index,object_id:"mask".into(),geometry:WindowMaskGeometry::File(object(),image.clone()),feather:0.};let mut cache=WindowMasks::new(vec![make(1),make(2)]).unwrap();let region=MaskRegion::new([0.,0.],[1.,1.],[3,4]).unwrap();let regions=[(1,region),(2,region)];let f=frame(0.);let (_,work)=cache.plans(&f,&regions,&HashMap::new()).unwrap();assert_eq!(work,2*(3*4+2*2));let mut total=0;charge_work(&mut total,work,work).unwrap();assert!(charge_work(&mut total,1,work).is_err());assert_eq!(total,work);let batch=cache.prepare(&f,&regions).unwrap();cache.commit(batch).unwrap();assert_eq!(cache.plans(&f,&regions,&HashMap::new()).unwrap().1,0);assert_eq!(cache.plans(&frame(1.),&regions,&HashMap::new()).unwrap().1,work);
+    let bad=Image{width:2,height:2,rgba:vec![0;15]};assert!(file_source_work(&bad).is_err());assert!(file_source_work(&Image{width:0,height:2,rgba:vec![]}).is_err());assert!(file_source_work(&Image{width:u32::MAX,height:u32::MAX,rgba:vec![]}).is_err());
+ }
  #[test] fn work_preflight_tracks_only_changed_masks_without_mutation(){
     let mut cache=WindowMasks::new(vec![source()]).unwrap();let region=MaskRegion::new([0.,0.],[1.,1.],[20,20]).unwrap();let regions=[(3,region)];let initial=frame(0.);let replacements=HashMap::new();let (_,first)=cache.plans(&initial,&regions,&replacements).unwrap();assert!(first>0);let batch=cache.prepare(&initial,&regions).unwrap();assert!(cache.image(3).is_none());cache.commit(batch).unwrap();assert_eq!(cache.plans(&initial,&regions,&replacements).unwrap().1,0);assert!(cache.plans(&frame(2.),&regions,&replacements).unwrap().1>0);assert!(cache.plans(&initial,&[],&replacements).is_err());assert_eq!(cache.plans(&initial,&regions,&replacements).unwrap().1,0);
  }
