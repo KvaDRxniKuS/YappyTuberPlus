@@ -121,6 +121,41 @@ impl<B:WindowGpuCommitter> PendingWindowGpu<'_,B>{
     }
 }
 
+/// Pending all-window GIF texture and mask transaction. The batch owns its
+/// full media snapshot, including unchanged frames needed by new windows.
+/// Device loss and async GPU errors remain outside this synchronous contract.
+pub struct PendingWindowMediaGpu<'a,B:WindowGpuStager>{candidate:Option<WindowPlaybackCandidate>,media:Option<crate::gif_bindings::GifBindingBatch>,backend:&'a mut B,token:Option<B::Token>,host:crate::draft_gpu_transaction::HostSnapshot}
+impl<'a,B:WindowGpuStager> PendingWindowMediaGpu<'a,B>{
+ pub fn prepare(cache:&WindowPlaybackMasks,playback:&ProjectPlayback,frame:&PreparedFrame,views:&[WindowViewSpec],bindings:&crate::gif_bindings::GifBindings,batch:crate::gif_bindings::GifBindingBatch,host:&crate::draft_gpu_transaction::HostEpoch,revision:u64,frame_revision:u64,backend:&'a mut B)->Result<Self,String>{
+  use crate::gif_bindings::GifTarget;
+  if revision==0||frame_revision==0{return Err("window media GPU: invalid revision".into());}let snapshot=host.snapshot();bindings.validate(&batch)?;
+  let mut textures=HashMap::new();let mut masks=HashMap::new();for update in batch.snapshot(){let (target,index)=match update.target(){GifTarget::Texture(i)=>(&mut textures,i),GifTarget::MaskSource(i)=>(&mut masks,i)};if target.insert(index,update.image().clone()).is_some(){return Err("window media GPU: duplicate target".into());}}
+  let candidate=cache.stage_with_media(playback,frame,views,&textures,&masks)?;cache.validate(playback,frame,&candidate)?;
+  if !snapshot.is_current(host)||bindings.validate(&batch).is_err(){return Err("window media GPU: stale preparation".into());}
+  let token=backend.stage(candidate.payload(),revision,frame_revision)?;
+  if !snapshot.is_current(host)||!backend.is_pending(&token)||cache.validate(playback,frame,&candidate).is_err()||bindings.validate(&batch).is_err(){backend.abort(token);return Err("window media GPU: stale staging".into());}
+  Ok(Self{candidate:Some(candidate),media:Some(batch),backend,token:Some(token),host:snapshot})
+ }
+ pub fn is_current(&self,cache:&WindowPlaybackMasks,playback:&ProjectPlayback,frame:&PreparedFrame,bindings:&crate::gif_bindings::GifBindings,host:&crate::draft_gpu_transaction::HostEpoch)->bool{
+  self.host.is_current(host)&&self.token.as_ref().is_some_and(|t|self.backend.is_pending(t))&&self.candidate.as_ref().is_some_and(|c|cache.validate(playback,frame,c).is_ok())&&self.media.as_ref().is_some_and(|b|bindings.validate(b).is_ok())
+ }
+ pub fn cancel(self){}
+}
+impl<B:WindowGpuStager> Drop for PendingWindowMediaGpu<'_,B>{fn drop(&mut self){if let Some(token)=self.token.take(){self.backend.abort(token);}}}
+impl<B:WindowGpuCommitter> PendingWindowMediaGpu<'_,B>{
+ /// # Safety
+ /// Run on the event thread without re-entry; invalidate `host` for every
+ /// relevant external change. The backend must implement the transactional
+ /// contract, and the caller must retain the returned payload until all GPU
+ /// surfaces stop borrowing it. Async failures/device loss are not covered.
+ pub unsafe fn publish(mut self,cache:&mut WindowPlaybackMasks,playback:&ProjectPlayback,frame:&PreparedFrame,bindings:&mut crate::gif_bindings::GifBindings,host:&crate::draft_gpu_transaction::HostEpoch)->Result<WindowGpuPayload,String>{
+  if !self.is_current(cache,playback,frame,bindings,host){return Err("window media GPU: stale publication".into());}
+  self.backend.commit(self.token.as_ref().ok_or("window media GPU: missing token")?)?;self.token.take();
+  let candidate=self.candidate.take().expect("validated window media candidate");let media=self.media.take().expect("validated media batch");
+  bindings.commit_prevalidated(media);Ok(cache.commit_prevalidated(candidate))
+ }
+}
+
 #[cfg(test)] mod tests {
  use super::*;
  #[derive(Default)] struct FakeGpu{pending:bool,fail_stage:bool,fail_commit:bool,stages:usize,aborts:usize,commits:usize,draws:*const crate::static_project::Draw}
@@ -136,11 +171,17 @@ impl<B:WindowGpuCommitter> PendingWindowGpu<'_,B>{
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let src=format!("data:image/gif;base64,{}",STANDARD.encode(include_bytes!("../tests/fixtures/media-loop.gif")));
     let mut item=raw["objects"][0].clone();item.as_object_mut().unwrap().remove("artMesh");item["id"]="animated".into();item["image"]=src.clone().into();item["mask"]=serde_json::json!({"kind":"file","file":src,"feather":0});raw["canvas"]=serde_json::json!({"width":100,"height":100});raw["objects"]=serde_json::json!([item]);
     let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();let (scene,animations)=crate::static_project::from_inspection_at_with_gifs(&data,None).unwrap();let scene=Rc::new(scene);let image_slot=scene.draws[0].image;let mask_slot=scene.draws[0].mask;
-    let media=GifBindings::compile(&animations,&scene.images,&scene.mask_sources,0.).unwrap();let batch=media.prepare(150.).unwrap();let mut textures=HashMap::new();let mut masks=HashMap::new();for update in batch.snapshot(){match update.target(){GifTarget::Texture(id)=>{textures.insert(id,update.image().clone());},GifTarget::MaskSource(id)=>{masks.insert(id,update.image().clone());}}}assert!(textures.contains_key(&image_slot));assert!(masks.contains_key(&mask_slot));
+    let mut media=GifBindings::compile(&animations,&scene.images,&scene.mask_sources,0.).unwrap();let batch=media.prepare(150.).unwrap();let mut textures=HashMap::new();let mut masks=HashMap::new();for update in batch.snapshot(){match update.target(){GifTarget::Texture(id)=>{textures.insert(id,update.image().clone());},GifTarget::MaskSource(id)=>{masks.insert(id,update.image().clone());}}}assert!(textures.contains_key(&image_slot));assert!(masks.contains_key(&mask_slot));
     let mut playback=ProjectPlayback::new(scene.clone(),data).unwrap();let frame=playback.prepare(0.,Default::default()).unwrap();let mut cache=WindowPlaybackMasks::new(&playback,&[1,2]).unwrap();let view=|id,scale|WindowViewSpec{id,width:800,height:600,scale:[scale,scale],offset:[0.,0.],clip:[0.,0.,100.,100.]};let views=[view(1,1.),view(2,2.)];
     let candidate=cache.stage_with_media(&playback,&frame,&views,&textures,&masks).unwrap();assert!(Rc::ptr_eq(&candidate.payload().images()[image_slot as usize],textures.get(&image_slot).unwrap()));assert_eq!(&candidate.payload().images()[image_slot as usize].rgba[..4],&[0,0,255,255]);assert_eq!(candidate.payload().views().len(),2);for view in candidate.payload().views(){assert_eq!(view.masks.len(),1);}assert!(cache.commit_cpu(&playback,&frame,candidate).is_err());
     let candidate=cache.stage_with_media(&playback,&frame,&views,&textures,&masks).unwrap();let mut backend=FakeGpu::default();let host=crate::draft_gpu_transaction::HostEpoch::new();assert!(PendingWindowGpu::prepare(&cache,&playback,&frame,candidate,&host,2,2,&mut backend).is_err());assert_eq!(backend.stages,0);
     let invalid=HashMap::from([(image_slot,Rc::new(crate::project_images::Image{width:1,height:1,rgba:vec![0;4]}))]);assert!(cache.stage_with_media(&playback,&frame,&views,&invalid,&masks).is_err());let invalid=HashMap::from([(999,masks.get(&mask_slot).unwrap().clone())]);assert!(cache.stage_with_media(&playback,&frame,&views,&textures,&invalid).is_err());assert!(media.validate(&batch).is_ok());
+    // The combined guarded path binds this exact timeline to both windows.
+    backend.fail_stage=true;let pending=PendingWindowMediaGpu::prepare(&cache,&playback,&frame,&views,&media,media.prepare(150.).unwrap(),&host,3,3,&mut backend);assert!(pending.is_err());drop(pending);assert_eq!(backend.aborts,0);backend.fail_stage=false;
+    let mut host=host;let pending=PendingWindowMediaGpu::prepare(&cache,&playback,&frame,&views,&media,media.prepare(150.).unwrap(),&host,4,4,&mut backend).unwrap();host.invalidate();assert!(!pending.is_current(&cache,&playback,&frame,&media,&host));assert!(unsafe{pending.publish(&mut cache,&playback,&frame,&mut media,&host)}.is_err());assert_eq!(backend.aborts,1);
+    let pending=PendingWindowMediaGpu::prepare(&cache,&playback,&frame,&views,&media,media.prepare(150.).unwrap(),&host,5,5,&mut backend).unwrap();media.commit(media.prepare(0.).unwrap()).unwrap();assert!(!pending.is_current(&cache,&playback,&frame,&media,&host));drop(pending);assert_eq!(backend.aborts,2);
+    backend.fail_commit=true;let pending=PendingWindowMediaGpu::prepare(&cache,&playback,&frame,&views,&media,media.prepare(150.).unwrap(),&host,6,6,&mut backend).unwrap();assert!(unsafe{pending.publish(&mut cache,&playback,&frame,&mut media,&host)}.is_err());assert_eq!(backend.aborts,3);assert_eq!(media.prepare(150.).unwrap().updates().len(),2);backend.fail_commit=false;
+    let pending=PendingWindowMediaGpu::prepare(&cache,&playback,&frame,&views,&media,media.prepare(150.).unwrap(),&host,7,7,&mut backend).unwrap();let owner=unsafe{pending.publish(&mut cache,&playback,&frame,&mut media,&host)}.unwrap();assert_eq!(backend.commits,1);assert_eq!(backend.draws,owner.draws().as_ptr());assert_eq!(&owner.images()[image_slot as usize].rgba[..4],&[0,0,255,255]);let next=media.prepare(151.).unwrap();assert!(next.updates().is_empty());assert_eq!(next.snapshot().len(),2);assert!(cache.stage(&playback,&frame,&views).unwrap().payload().views().iter().all(|view|view.masks.len()==1));
  }
  #[test] fn playback_frame_prepares_distinct_windows_without_advancing_rig(){
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();

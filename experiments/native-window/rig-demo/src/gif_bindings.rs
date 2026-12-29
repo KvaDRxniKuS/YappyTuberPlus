@@ -54,6 +54,8 @@ impl GifBindings {
  /// Call only after every texture and dependent mask, all windows and the GPU
  /// have been committed together. This function alone guarantees none of that.
  pub fn commit(&mut self,batch:GifBindingBatch)->Result<(),String>{self.state.commit(batch.frames)}
+ /// Caller must validate immediately before this no-fail CPU transfer.
+ pub(crate) fn commit_prevalidated(&mut self,batch:GifBindingBatch){self.state.commit_prevalidated(batch.frames)}
 }
 #[cfg(test)] mod tests {
  use super::*;

@@ -96,10 +96,11 @@ impl GifFrameState {
   }
   if updates.next().is_some(){return Err("GIF: unexpected frame update".into());}Ok(())
  }
- pub fn commit(&mut self,batch:GifFrameBatch)->Result<(),String>{
-  self.validate(&batch)?;let next=self.revision+1;
+ pub fn commit(&mut self,batch:GifFrameBatch)->Result<(),String>{self.validate(&batch)?;self.commit_prevalidated(batch);Ok(())}
+ // Caller validates immediately beforehand with no intervening mutation.
+ pub(crate) fn commit_prevalidated(&mut self,batch:GifFrameBatch){
   for update in batch.updates {let i=self.entries.binary_search_by_key(&update.index,|e|e.index).expect("validated GIF source");self.entries[i].current=Some(update.after);}
-  self.last_ms=batch.now_ms;self.revision=next;Ok(())
+  self.last_ms=batch.now_ms;self.revision+=1;
  }
 }
 #[cfg(test)] mod tests {
