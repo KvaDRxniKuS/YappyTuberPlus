@@ -115,4 +115,26 @@ impl MeshCpuScene {
     scene.commit_cpu(changed).unwrap();assert_eq!(scene.revision,4);assert!(scene.commit_cpu(stable).is_err());
     let after=scene.prepare_for_views(1.,InputValues::default(),&resized).unwrap();assert!(after.windows().iter().all(|frame|frame.updates().len()==2));
  }
+ #[test] fn real_project_payload_matches_browser_mesh_interior_samples(){
+    // Synthetic Chromium fixtures exclude boundaries. This does not test
+    // GPU output, browser parity at edges, or feathering.
+    let cases:Value=serde_json::from_slice(include_bytes!("../tests/fixtures/mask-mesh-raster-reference.json")).unwrap();
+    let template:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    for name in ["quad","state-one","parent-moved","state-parent"] {
+        let fixture=cases.as_array().unwrap().iter().find(|c|c["name"]==name&&c["scale"]==1).unwrap();
+        let mut shape=fixture["shape"].clone();
+        if !fixture["vars"]["shape"].is_null(){shape["script"]=format!("states_art_w0_0 = 1\n{}",shape["script"].as_str().unwrap()).into();}
+        let mut target=template["objects"][0].clone();target.as_object_mut().unwrap().remove("artMesh");target.as_object_mut().unwrap().remove("artPose");target["id"]="target".into();target["parentId"]=Value::Null;target["script"]="".into();target["base"]["x"]=0.into();target["base"]["y"]=0.into();target["width"]=80.into();target["height"]=48.into();target["pivot"]=json!({"x":0,"y":0});target["mask"]=json!({"kind":"shape","shapeId":"shape","feather":0});
+        let mut objects=vec![target];if !fixture["parent"].is_null(){objects.push(fixture["parent"].clone());}objects.push(shape);
+        let mut raw=template.clone();raw["canvas"]=json!({"width":80,"height":48});raw["objects"]=objects.into();
+        let inspection=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();
+        let scene=MeshCpuScene::compile(inspection,None,&[1,2]).unwrap();
+        let views=[WindowViewSpec{id:1,width:128,height:64,scale:[1.,1.],offset:[0.,0.],clip:[0.,0.,80.,48.]},WindowViewSpec{id:2,width:256,height:128,scale:[2.,2.],offset:[0.,0.],clip:[0.,0.,160.,96.]}];
+        let candidate=scene.prepare_for_views(0.,InputValues::default(),&views).unwrap();let payload=scene.inspect_payload(&candidate).unwrap();
+        for (i,view) in payload.views().iter().enumerate(){let scale=(i+1) as u32;let reference=cases.as_array().unwrap().iter().find(|c|c["name"]==name&&c["scale"]==scale).unwrap();assert_eq!(view.masks.len(),1);let image=&view.masks[0].image;assert_eq!((image.width,image.height),(80*scale,48*scale));let samples=reference["samples"].as_array().unwrap();assert!(samples.len()>=20);
+            for sample in samples {let x=sample[0].as_u64().unwrap() as usize;let y=sample[1].as_u64().unwrap() as usize;let expected=sample[2].as_u64().unwrap() as i16;let actual=image.rgba[(y*image.width as usize+x)*4+3] as i16;assert!((actual-expected).abs()<=4,"{name} scale {scale} at {x},{y}: {actual} vs {expected}");}
+        }
+    }
+ }
+
 }
