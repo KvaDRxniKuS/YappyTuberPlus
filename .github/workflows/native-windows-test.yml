@@ -159,8 +159,6 @@ jobs:
             Write-Output ('::error title=Rig demo tests::'+$tail.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'))
             throw 'rig demo tests failed'
           }
-          cargo test --manifest-path experiments/native-window/rig-demo/Cargo.toml --target x86_64-pc-windows-msvc synthetic_mesh_boundary_diagnostic -- --nocapture
-          if ($LASTEXITCODE -ne 0) { throw 'mesh boundary diagnostic failed' }
           cargo test --release --manifest-path experiments/native-window/rig-demo/Cargo.toml --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'optimized rig demo tests failed' }
           cargo build --release --manifest-path experiments/native-window/rig-demo/Cargo.toml --target x86_64-pc-windows-msvc
@@ -345,6 +343,18 @@ jobs:
               if (!(Test-Path $target)) { Copy-Item $_.FullName $target }
             }
           }
+      - name: Report mesh mask boundary diagnostics
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC not found' }
+          $vars = cmd /c "`"$vs\Common7\Tools\VsDevCmd.bat`" -arch=x64 >nul && set"
+          foreach ($line in $vars) { if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($matches[1],$matches[2], 'Process') } }
+          $env:CARGO_TARGET_DIR = "$pwd/out/cargo"
+          cargo test --manifest-path experiments/native-window/rig-demo/Cargo.toml --target x86_64-pc-windows-msvc synthetic_mesh_boundary_diagnostic -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'mesh boundary diagnostic failed' }
       - name: Package legacy and full distributions
         shell: pwsh
         run: |
