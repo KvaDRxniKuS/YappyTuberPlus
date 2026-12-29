@@ -145,7 +145,7 @@ fn rasterize_file_with_matrix(object:&Value,source:&Image,canvas:[f32;2],matrix:
     let mut result=Pixmap::new(cw,ch).ok_or("mask allocation failed")?;let paint=tiny_skia::PixmapPaint{quality:tiny_skia::FilterQuality::Bilinear,..Default::default()};result.draw_pixmap(0,0,source.as_ref(),&paint,transform,None);
     Ok(Image{width:cw,height:ch,rgba:result.take()})
 }
-fn canvas_size(canvas:[f32;2])->Result<(u32,u32),String>{
+pub(crate) fn canvas_size(canvas:[f32;2])->Result<(u32,u32),String>{
     let (cw,ch)=(canvas[0].ceil(),canvas[1].ceil());
     if !cw.is_finite()||!ch.is_finite()||cw<=0.||ch<=0.||cw>8192.||ch>8192.||(cw as usize).checked_mul(ch as usize).and_then(|n|n.checked_mul(4)).is_none_or(|n|n>MAX_MASK_BYTES){return Err("mask exceeds preview memory budget".into());}Ok((cw as u32,ch as u32))
 }
