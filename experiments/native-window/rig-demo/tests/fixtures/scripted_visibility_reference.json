@@ -3,23 +3,109 @@
     "name": "script_visibility_gates_the_top_object",
     "description": "Synthetic. The top object is hidden by its script until time 1. The bottom object has the same geometry and texture and is drawn first.",
     "objects": [
-      {"id": "under", "layer": 0, "script": ""},
-      {"id": "over", "layer": 1, "script": "visible = time > 1 ? 1 : 0"}
+      {
+        "id": "under",
+        "layer": 0,
+        "script": ""
+      },
+      {
+        "id": "over",
+        "layer": 1,
+        "script": "visible = time > 1 ? 1 : 0"
+      }
     ],
     "samples": [
-      {"time": 0, "pick_mode": {"under": "alpha", "over": "hidden"}, "selectable": {"under": true, "over": false}},
-      {"time": 1.5, "pick_mode": {"under": "alpha", "over": "alpha"}, "selectable": {"under": false, "over": true}}
+      {
+        "time": 0,
+        "pick_mode": {
+          "under": "alpha",
+          "over": "hidden"
+        },
+        "selectable": {
+          "under": true,
+          "over": false
+        }
+      },
+      {
+        "time": 1.5,
+        "pick_mode": {
+          "under": "alpha",
+          "over": "alpha"
+        },
+        "selectable": {
+          "under": false,
+          "over": true
+        }
+      }
     ]
   },
   {
     "name": "script_hidden_object_is_never_selectable",
     "description": "Synthetic. A single object with visible = 0 in its script is never picked.",
     "objects": [
-      {"id": "only", "layer": 0, "script": "visible = 0"}
+      {
+        "id": "only",
+        "layer": 0,
+        "script": "visible = 0"
+      }
     ],
     "samples": [
-      {"time": 0, "pick_mode": {"only": "hidden"}, "selectable": {"only": false}},
-      {"time": 2, "pick_mode": {"only": "hidden"}, "selectable": {"only": false}}
+      {
+        "time": 0,
+        "pick_mode": {
+          "only": "hidden"
+        },
+        "selectable": {
+          "only": false
+        }
+      },
+      {
+        "time": 2,
+        "pick_mode": {
+          "only": "hidden"
+        },
+        "selectable": {
+          "only": false
+        }
+      }
+    ]
+  },
+  {
+    "name": "transparent_objects_do_not_block_the_opaque_object_below",
+    "description": "Synthetic. Two fully transparent 4x4 sprites (embedded PNG) sit above the opaque benchmark texture. Only the opaque object is selectable.",
+    "objects": [
+      {
+        "id": "opaque",
+        "layer": 0,
+        "script": ""
+      },
+      {
+        "id": "clear_mid",
+        "layer": 1,
+        "script": "",
+        "transparent_png": "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAADElEQVR4nGNgoBwAAABEAAHX40j9AAAAAElFTkSuQmCC"
+      },
+      {
+        "id": "clear_top",
+        "layer": 2,
+        "script": "",
+        "transparent_png": "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAADElEQVR4nGNgoBwAAABEAAHX40j9AAAAAElFTkSuQmCC"
+      }
+    ],
+    "samples": [
+      {
+        "time": 0,
+        "pick_mode": {
+          "opaque": "alpha",
+          "clear_mid": "alpha",
+          "clear_top": "alpha"
+        },
+        "selectable": {
+          "opaque": true,
+          "clear_mid": false,
+          "clear_top": false
+        }
+      }
     ]
   }
 ]

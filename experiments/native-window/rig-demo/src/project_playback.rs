@@ -334,7 +334,7 @@ impl ProjectPlayback {
         let mut objects=Vec::new();
         for spec in case["objects"].as_array().unwrap(){
             let mut o=sprite.clone();o.as_object_mut().unwrap().remove("artMesh");
-            o["id"]=spec["id"].clone();o["script"]=spec["script"].clone();o["base"]["layer"]=spec["layer"].clone();objects.push(o);
+            o["id"]=spec["id"].clone();o["script"]=spec["script"].clone();o["base"]["layer"]=spec["layer"].clone();if let Some(png)=spec.get("transparent_png").and_then(|v|v.as_str()){o["image"]=format!("data:image/png;base64,{png}").into();}objects.push(o);
         }
         let mut raw=template.clone();raw["objects"]=serde_json::Value::Array(objects);
         let inspection=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();
