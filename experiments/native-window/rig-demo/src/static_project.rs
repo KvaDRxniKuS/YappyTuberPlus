@@ -414,4 +414,15 @@ pub fn from_bytes_at_with_window_masks(bytes:&[u8],path:Option<&std::path::Path>
     assert!(from_bytes(&serde_json::to_vec(&bad).unwrap()).err().unwrap().contains("object kind light not supported"));
     let mut disabled:serde_json::Value=serde_json::from_slice(&input).unwrap();disabled["objects"][3]["kind"]="light".into();assert_eq!(from_bytes(&serde_json::to_vec(&disabled).unwrap()).unwrap().draws.len(),2);disabled["objects"][2]["enabled"]=true.into();assert!(from_bytes(&serde_json::to_vec(&disabled).unwrap()).err().unwrap().contains("object kind light not supported"));
  }
+ #[test] fn webview_kinds_outside_native_contract_fail_closed(){
+    // Inventory: docs/NATIVE_CONTRACT_INVENTORY.md. Each kind WebView draws
+    // but the native loader cannot render must be refused, not dropped.
+    let base:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut object=base["objects"][0].clone();object["enabled"]=true.into();
+    let project=|object:serde_json::Value|{let mut raw=base.clone();raw["objects"]=serde_json::json!([object]);serde_json::to_vec(&raw).unwrap()};
+    assert!(from_bytes(&project(object.clone())).is_ok());
+    for kind in ["text","light"] {let mut o=object.clone();o["kind"]=kind.into();assert!(from_bytes(&project(o)).err().unwrap().contains(&format!("object kind {kind} not supported")));}
+    for media in ["video","audio"] {let mut o=object.clone();o["kind"]="media".into();o["media"]=serde_json::json!({"type":media});assert!(from_bytes(&project(o)).err().unwrap().contains("only static image media supported"));}
+ }
+
 }
