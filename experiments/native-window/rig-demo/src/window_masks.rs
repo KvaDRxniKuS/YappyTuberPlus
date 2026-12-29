@@ -7,12 +7,13 @@ use rig_core::Frame;
 use serde_json::Value;
 use std::{collections::HashMap,rc::Rc};
 const MAX_UPDATES:usize=128*1024*1024;
-const MAX_BATCH_WORK:usize=120_000_000;
+pub(crate) const MAX_BATCH_WORK:usize=120_000_000;
 
 pub enum WindowMaskGeometry {Shape(Value),Points(Value),File(Value,Rc<Image>)}
 pub struct WindowMaskSource {pub index:u32,pub object_id:String,pub geometry:WindowMaskGeometry,pub feather:f64}
 #[derive(Clone,Copy,PartialEq)] struct Key {matrix:[f64;6],region:MaskRegion}
 struct Entry {source:WindowMaskSource,key:Option<Key>,image:Option<Rc<Image>>}
+type MaskPlan<'a>=(&'a Entry,u32,MaskRegion,Key,MaskRegion,u32,&'a std::collections::BTreeMap<String,f64>,Option<Rc<Image>>,Option<Rc<Image>>);
 pub struct WindowMasks {entries:Vec<Entry>,revision:u64,token:Rc<()>}
 pub struct WindowMaskBatch {revision:u64,token:Rc<()>,updates:Vec<WindowMaskUpdate>}
 pub struct WindowMaskUpdate {pub index:u32,pub region:MaskRegion,pub image:Rc<Image>,before:Option<Key>,after:Key,before_source:Option<Rc<Image>>,after_source:Option<Rc<Image>>}
@@ -84,14 +85,22 @@ impl WindowMaskLayout {
  /// File-source replacements are keyed by the original scene mask slot, not
  /// the independently allocated per-window texture slot. They are expanded to
  /// every corresponding draw and committed only with this window candidate.
- pub fn stage_with_sources(&self,frame:&Frame,points:&[crate::fixture_preview::Point],regions:&[(usize,MaskRegion)],sources:&HashMap<u32,Rc<Image>>)->Result<WindowMaskFrame,String>{
+ fn remap_sources_and_regions(&self,regions:&[(usize,MaskRegion)],sources:&HashMap<u32,Rc<Image>>)->Result<(Vec<(u32,MaskRegion)>,HashMap<u32,Rc<Image>>),String>{
     self.validate_layout()?;let mut remapped=HashMap::new();let mut matched=std::collections::HashSet::new();
     for target in &self.targets{if let Some(image)=sources.get(&target.source_mask){matched.insert(target.source_mask);if remapped.insert(target.draw.mask,image.clone()).is_some(){return Err("window masks: duplicate replacement target".into());}}}
     if matched.len()!=sources.len(){return Err("window masks: unknown scene mask source".into());}let expected=self.draws.iter().filter(|draw|draw.mask!=0).count();if regions.len()!=expected{return Err("window masks: incomplete draw regions".into());}
     let mut by_texture=Vec::new();by_texture.try_reserve_exact(regions.len()).map_err(|_|"window masks: allocation failed")?;
     for &(index,region) in regions {let draw=self.draws.get(index).ok_or("window masks: unknown draw")?;if draw.mask==0{return Err("window masks: unmasked draw region".into());}by_texture.push((draw.mask,region));}
+    by_texture.sort_by_key(|pair|pair.0);Ok((by_texture,remapped))
+ }
+ /// Estimate changed-mask work without rasterizing, using exactly the same
+ /// validation and source-identity decisions as the later preparation.
+ pub(crate) fn preflight_work(&self,frame:&Frame,regions:&[(usize,MaskRegion)],sources:&HashMap<u32,Rc<Image>>)->Result<usize,String>{
+    let (by_texture,remapped)=self.remap_sources_and_regions(regions,sources)?;let (_,work)=self.masks.plans(frame,&by_texture,&remapped)?;Ok(work)
+ }
+ pub fn stage_with_sources(&self,frame:&Frame,points:&[crate::fixture_preview::Point],regions:&[(usize,MaskRegion)],sources:&HashMap<u32,Rc<Image>>)->Result<WindowMaskFrame,String>{
+    let (by_texture,remapped)=self.remap_sources_and_regions(regions,sources)?;
     let points=crate::animated_masks::window_mask_coordinates_many(points,&self.draws,regions)?;
-    by_texture.sort_by_key(|pair|pair.0);
     let batch=self.masks.prepare_with_sources(frame,&by_texture,&remapped)?;
     let mut images=Vec::new();images.try_reserve_exact(self.images.len()).map_err(|_|"window masks: allocation failed")?;images.extend(self.images.iter().cloned());
     for &(index,region) in &by_texture {
@@ -187,7 +196,7 @@ impl WindowMasks {
  /// Prepare updated file-mask sources together with rasterized masks. The
  /// source is not installed until the corresponding batch commits. This is
  /// a CPU primitive, not coordinated GIF/playback/GPU publication.
- pub fn prepare_with_sources(&self,frame:&Frame,regions:&[(u32,MaskRegion)],replacements:&HashMap<u32,Rc<Image>>)->Result<WindowMaskBatch,String>{
+ fn plans<'a>(&'a self,frame:&'a Frame,regions:&[(u32,MaskRegion)],replacements:&HashMap<u32,Rc<Image>>)->Result<(Vec<MaskPlan<'a>>,usize),String>{
     for (&index,replacement) in replacements {
         let entry=self.entries.binary_search_by_key(&index,|e|e.source.index).ok().and_then(|i|self.entries.get(i)).ok_or("window masks: unknown replacement source")?;
         let WindowMaskGeometry::File(_,original)=&entry.source.geometry else{return Err("window masks: replacement is not a file source".into());};
@@ -213,6 +222,10 @@ impl WindowMasks {
         work=work.checked_add(mask_blur::estimated_work(width,height,entry.source.feather)?).filter(|n|*n<=MAX_BATCH_WORK).ok_or("window masks: batch work budget exceeded")?;
         plans.push((entry,*index,*region,key,padded,pad,values,before_source,after_source));
     }
+    Ok((plans,work))
+ }
+ pub fn prepare_with_sources(&self,frame:&Frame,regions:&[(u32,MaskRegion)],replacements:&HashMap<u32,Rc<Image>>)->Result<WindowMaskBatch,String>{
+    let (plans,_)=self.plans(frame,regions,replacements)?;
     let mut updates=Vec::new();updates.try_reserve_exact(plans.len()).map_err(|_|"window masks: allocation failed")?;
     for (entry,index,region,key,padded,pad,values,before_source,after_source) in plans {
         // A viewport-clipped crop alone loses mask geometry just outside the
@@ -247,6 +260,9 @@ impl WindowMasks {
  fn object()->Value{serde_json::json!({"id":"mask","width":40,"height":32,"pivot":{"x":0,"y":0},"base":{"x":10,"y":4,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1},"mask":{"points":[{"x":0,"y":0},{"x":20,"y":0},{"x":20,"y":32},{"x":0,"y":32}]}})}
  fn source()->WindowMaskSource{WindowMaskSource{index:3,object_id:"mask".into(),geometry:WindowMaskGeometry::Points(object()),feather:3.}}
  fn frame(x:f64)->Frame{let mut f=Frame::default();f.objects.insert("mask".into(),std::collections::BTreeMap::from([("x".into(),x)]));f}
+ #[test] fn work_preflight_tracks_only_changed_masks_without_mutation(){
+    let mut cache=WindowMasks::new(vec![source()]).unwrap();let region=MaskRegion::new([0.,0.],[1.,1.],[20,20]).unwrap();let regions=[(3,region)];let initial=frame(0.);let replacements=HashMap::new();let (_,first)=cache.plans(&initial,&regions,&replacements).unwrap();assert!(first>0);let batch=cache.prepare(&initial,&regions).unwrap();assert!(cache.image(3).is_none());cache.commit(batch).unwrap();assert_eq!(cache.plans(&initial,&regions,&replacements).unwrap().1,0);assert!(cache.plans(&frame(2.),&regions,&replacements).unwrap().1>0);assert!(cache.plans(&initial,&[],&replacements).is_err());assert_eq!(cache.plans(&initial,&regions,&replacements).unwrap().1,0);
+ }
  #[test] fn scene_file_sources_are_remapped_and_committed_per_window(){
     let mut p:Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut a=p["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["id"]="a".into();a["mask"]=serde_json::json!({"kind":"file","file":a["image"].clone(),"feather":0});let mut b=a.clone();b["id"]="b".into();p["canvas"]=serde_json::json!({"width":100,"height":100});p["objects"]=serde_json::json!([a,b]);
     let inspection=crate::project_inspect::inspect_reader(serde_json::to_vec(&p).unwrap().as_slice()).unwrap();let scene=crate::static_project::from_inspection(&inspection).unwrap();let mut left=WindowMasks::independent_layout(&scene,&inspection).unwrap();let mut right=WindowMasks::independent_layout(&scene,&inspection).unwrap();let mut frame=Frame::default();for id in &scene.draw_ids{frame.objects.insert(id.clone(),Default::default());}

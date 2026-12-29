@@ -30,6 +30,7 @@ fn preflight_window_counts(windows:usize,draws:usize,images:usize,points:usize)-
 fn add_mask_regions(total:&mut usize,regions:&[(usize,crate::static_masks::MaskRegion)])->Result<(),String>{
     let mut next=*total;for (_,region) in regions {next=next.checked_add(region.pixel_bytes()).filter(|n|*n<=MAX_WINDOW_MASK_BYTES).ok_or("window playback: aggregate mask budget exceeded")?;}*total=next;Ok(())
 }
+fn add_mask_work(total:&mut usize,work:usize)->Result<(),String>{*total=total.checked_add(work).filter(|n|*n<=crate::window_masks::MAX_BATCH_WORK).ok_or("window playback: aggregate mask work budget exceeded")?;Ok(())}
 struct WindowCache {id:u32,layout:WindowMaskLayout}
 pub struct WindowPlaybackMasks {scene:Rc<StaticProject>,windows:Vec<WindowCache>}
 pub struct WindowPlaybackCandidate {frames:Vec<WindowMaskFrame>,payload:WindowGpuPayload,source_points:Vec<Point>,source_order:Vec<u32>,media_unpublished:bool}
@@ -61,7 +62,7 @@ impl WindowPlaybackMasks {
         if !Rc::ptr_eq(&self.scene,playback.scene_owner())||!frame.is_current(playback)||views.len()!=self.windows.len(){return Err("window playback: stale scene, frame or windows".into());}
         let image_slots=self.windows.first().ok_or("window playback: no windows")?.layout.draws().iter().filter(|d|d.mask!=0).count().checked_add(self.scene.images.len()).ok_or("window playback: aggregate geometry budget exceeded")?;
         preflight_window_counts(views.len(),self.scene.draws.len(),image_slots,frame.points.len())?;
-        let mut plans=Vec::new();plans.try_reserve_exact(views.len()).map_err(|_|"window playback: allocation failed")?;let mut mask_bytes=0usize;
+        let mut plans=Vec::new();plans.try_reserve_exact(views.len()).map_err(|_|"window playback: allocation failed")?;let mut mask_bytes=0usize;let mut mask_work=0usize;
         for (cache,view) in self.windows.iter().zip(views){
             if cache.id!=view.id||view.width<=0||view.height<=0||view.scale.iter().any(|x|!x.is_finite()||*x<=0.)||view.offset.iter().any(|x|!x.is_finite()){return Err("window playback: invalid view order or size".into());}
             let w=view.width as f64;let h=view.height as f64;let t=[(2.*view.scale[0]/w) as f32,(-2.*view.scale[1]/h) as f32,(2.*view.offset[0]/w-1.) as f32,(1.-2.*view.offset[1]/h) as f32];
@@ -69,7 +70,8 @@ impl WindowPlaybackMasks {
             // Match the f32 uniform actually uploaded to the shader, instead
             // of calculating masks using a higher precision camera transform.
             let scale=[t[0] as f64*w/2.,-t[1] as f64*h/2.];let offset=[(t[2] as f64+1.)*w/2.,(1.-t[3] as f64)*h/2.];
-            let regions=cache.layout.regions_for_view(frame.evaluated(),&frame.points,scale,offset,view.clip)?;add_mask_regions(&mut mask_bytes,&regions)?;plans.push((t,regions));
+            let regions=cache.layout.regions_for_view(frame.evaluated(),&frame.points,scale,offset,view.clip)?;add_mask_regions(&mut mask_bytes,&regions)?;
+            let work=cache.layout.preflight_work(frame.evaluated(),&regions,masks)?;add_mask_work(&mut mask_work,work)?;plans.push((t,regions));
         }
         // No rasterization or retained vertex copy is attempted before the
         // complete cross-window mask/vertex budget has passed preflight.
@@ -194,6 +196,7 @@ impl<B:WindowGpuCommitter> PendingWindowMediaGpu<'_,B>{
     assert!(add_mask_regions(&mut total,&[(0,small)]).is_err());assert_eq!(total,MAX_WINDOW_MASK_BYTES);
     let mut overflow=usize::MAX;assert!(add_mask_regions(&mut overflow,&[(0,small)]).is_err());assert_eq!(overflow,usize::MAX);
     assert!(preflight_window_counts(64,15_625,15_625,0).is_ok());assert!(preflight_window_counts(64,15_626,1,0).is_err());assert!(preflight_window_counts(64,1,15_626,0).is_err());
+    let mut work=0;add_mask_work(&mut work,crate::window_masks::MAX_BATCH_WORK).unwrap();assert!(add_mask_work(&mut work,1).is_err());assert_eq!(work,crate::window_masks::MAX_BATCH_WORK);let mut overflow_work=usize::MAX;assert!(add_mask_work(&mut overflow_work,1).is_err());assert_eq!(overflow_work,usize::MAX);
     assert!(preflight_window_counts(2,1,1,MAX_WINDOW_VERTEX_BYTES/64).is_ok());assert!(preflight_window_counts(2,1,1,MAX_WINDOW_VERTEX_BYTES/64+1).is_err());assert!(preflight_window_counts(2,1,1,usize::MAX).is_err());
  }
  #[test] fn overbudget_multiwindow_candidate_leaves_published_cache_intact(){
@@ -202,6 +205,12 @@ impl<B:WindowGpuCommitter> PendingWindowMediaGpu<'_,B>{
     let normal=|id|WindowViewSpec{id,width:100,height:100,scale:[1.,1.],offset:[0.,0.],clip:[0.,0.,100.,100.]};let views=[normal(1),normal(2),normal(3)];let original=cache.stage(&playback,&frame,&views).unwrap();let owner=cache.commit_cpu(&playback,&frame,original).unwrap();let original_masks:Vec<_>=owner.views().iter().map(|v|v.masks[0].image.clone()).collect();
     let huge=|id|WindowViewSpec{id,width:4096,height:4096,scale:[250.,250.],offset:[-2500.,-2500.],clip:[0.,0.,4096.,4096.]};let bad=[huge(1),huge(2),huge(3)];let error=cache.stage(&playback,&frame,&bad).err().unwrap();assert!(error.contains("aggregate mask budget"),"{error}");
     let next=cache.stage(&playback,&frame,&views).unwrap();for (index,f) in next.frames.iter().enumerate(){assert!(f.updates().is_empty());assert!(Rc::ptr_eq(&original_masks[index],&next.payload().views()[index].masks[0].image));}assert!(frame.is_current(&playback));
+ }
+ #[test] fn multiwindow_blur_work_rejected_before_any_rasterization(){
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let mut item=raw["objects"][0].clone();item.as_object_mut().unwrap().remove("artMesh");item["id"]="blur_budget".into();item["script"]="".into();item["base"]["x"]=10.into();item["base"]["y"]=10.into();item["width"]=20.into();item["height"]=20.into();item["pivot"]=serde_json::json!({"x":0,"y":0});item["mask"]=serde_json::json!({"kind":"points","points":[{"x":0,"y":0},{"x":20,"y":0},{"x":0,"y":20}],"feather":2});raw["canvas"]=serde_json::json!({"width":100,"height":100});raw["objects"]=serde_json::json!([item]);
+    let inspection=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();let scene=Rc::new(crate::static_project::from_inspection_at_with_window_masks(&inspection,None).unwrap());let mut playback=ProjectPlayback::new(scene,inspection).unwrap();let frame=playback.prepare(0.,Default::default()).unwrap();let cache=WindowPlaybackMasks::new(&playback,&[1,2,3,4,5]).unwrap();
+    let large=|id|WindowViewSpec{id,width:1000,height:1000,scale:[100.,100.],offset:[-1000.,-1000.],clip:[0.,0.,1000.,1000.]};let views=[large(1),large(2),large(3),large(4),large(5)];let error=cache.stage(&playback,&frame,&views).err().unwrap();assert!(error.contains("aggregate mask work budget"),"{error}");
+    let small=|id|WindowViewSpec{id,width:100,height:100,scale:[1.,1.],offset:[0.,0.],clip:[0.,0.,100.,100.]};let candidate=cache.stage(&playback,&frame,&[small(1),small(2),small(3),small(4),small(5)]).unwrap();assert!(candidate.frames.iter().all(|f|f.updates().len()==1));assert!(frame.is_current(&playback));
  }
  #[test] fn animated_mask_alpha_changes_consistently_across_windows_and_inversion(){
     use base64::{engine::general_purpose::STANDARD,Engine as _};use crate::gif_bindings::GifBindings;
