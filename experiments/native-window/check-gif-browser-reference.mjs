@@ -38,5 +38,19 @@ try {
   const offset=await page.evaluate(async src=>{const image=new Image();image.src=src;await image.decode();const canvas=document.createElement('canvas');canvas.width=4;canvas.height=4;const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);return {size:[image.naturalWidth,image.naturalHeight],pixels:[...ctx.getImageData(0,0,4,4).data]};},`data:image/gif;base64,${offsetBytes.toString('base64')}`);
   const expectedOffset=Array(4*4*4).fill(0);for(const [x,y,rgba] of [[1,1,[255,0,0,255]],[2,1,[0,255,0,255]],[2,2,[0,0,255,255]]])expectedOffset.splice((y*4+x)*4,4,...rgba);
   assert.deepEqual(offset.size,[4,4]);assert.deepEqual(offset.pixels,expectedOffset,'GIF logical screen and frame offset');
-  console.log('Browser Canvas: static GIF pixels, sprite, image media and file-mask alpha match fixture');
+  // Compare independently decoded frames of a synthetic animated GIF with
+  // the actual WebView file-mask renderer. This does not measure GIF timing.
+  const frameUrls=await Promise.all([0,1].map(async i=>`data:image/png;base64,${(await readFile(new URL(`./rig-demo/tests/fixtures/media-mask-frame-${i}.png`,import.meta.url))).toString('base64')}`));
+  const maskFrames=await page.evaluate(async urls=>{
+    const {drawRig}=await import('/src/render/rigCanvas.ts');
+    async function load(src){const image=new Image();image.src=src;await image.decode();return image;}
+    const solid=document.createElement('canvas');solid.width=solid.height=4;const sc=solid.getContext('2d');sc.fillStyle='white';sc.fillRect(0,0,4,4);const white=await load(solid.toDataURL());
+    const results=[];for(const url of urls){const mask=await load(url);const canvas=document.createElement('canvas');canvas.width=canvas.height=4;const ctx=canvas.getContext('2d');ctx.imageSmoothingEnabled=false;
+      const object={id:'sprite',kind:'sprite',enabled:true,parentId:null,script:'',image:'white',width:4,height:4,pivot:{x:0,y:0},base:{x:0,y:0,rotation:0,sizeX:1,sizeY:1,skewX:0,skewY:0,opacity:1,visible:1,layer:0},mask:{kind:'file',file:'mask',feather:0,invert:false}};
+      drawRig(ctx,{objects:[object]},null,new Map([['white',white],['mask',mask]]),{preparedMeshes:{},media:{image:()=>white,video:()=>null}});results.push([...ctx.getImageData(0,0,4,4).data].filter((_,i)=>i%4===3));}
+    return results;
+  },frameUrls);
+  assert.deepEqual(maskFrames[0],Array.from({length:16},(_,i)=>i%4<2?255:0),'first GIF mask frame');
+  assert.deepEqual(maskFrames[1],Array.from({length:16},(_,i)=>i%4>=2?255:0),'second GIF mask frame');
+  console.log('Browser Canvas: static GIF pixels and independent animated-mask frames match reference');
 } finally {if(browser)await browser.close();await vite.close();}
