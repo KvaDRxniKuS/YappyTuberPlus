@@ -1,0 +1,4886 @@
+[
+  {
+    "objects": [
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0,
+          "y": 0
+        },
+        "base": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "parent",
+        "kind": "sprite",
+        "enabled": true,
+        "parentId": null,
+        "script": "",
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 2,
+            "y": 0
+          },
+          "v1": {
+            "x": 2,
+            "y": 0
+          },
+          "v2": {
+            "x": 2,
+            "y": 0
+          }
+        }
+      },
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0.25,
+          "y": 0.5
+        },
+        "base": {
+          "x": 2,
+          "y": 3,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "shape",
+        "kind": "shape",
+        "enabled": true,
+        "parentId": "parent",
+        "deformParent": false,
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 1,
+            "y": 0
+          }
+        },
+        "script": "// @states {\"layers\":[{\"poses\":[{\"at\":0,\"points\":{\"v1\":[4,2]}}]}]}"
+      }
+    ],
+    "weight": 0,
+    "targets": [
+      [
+        0.5,
+        -2
+      ],
+      [
+        9.5,
+        -2
+      ],
+      [
+        -0.5,
+        8
+      ]
+    ],
+    "uv": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "triangles": [
+      0,
+      1,
+      2
+    ]
+  },
+  {
+    "objects": [
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0,
+          "y": 0
+        },
+        "base": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "parent",
+        "kind": "sprite",
+        "enabled": true,
+        "parentId": null,
+        "script": "",
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 2,
+            "y": 0
+          },
+          "v1": {
+            "x": 2,
+            "y": 0
+          },
+          "v2": {
+            "x": 2,
+            "y": 0
+          }
+        }
+      },
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0.25,
+          "y": 0.5
+        },
+        "base": {
+          "x": 2,
+          "y": 3,
+          "rotation": 30,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "shape",
+        "kind": "shape",
+        "enabled": true,
+        "parentId": "parent",
+        "deformParent": false,
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 1,
+            "y": 0
+          }
+        },
+        "script": "// @states {\"layers\":[{\"poses\":[{\"at\":0,\"points\":{\"v1\":[4,2]}}]}]}"
+      }
+    ],
+    "weight": 0,
+    "targets": [
+      [
+        3.2009618943233416,
+        -2.0801270189221936
+      ],
+      [
+        10.99519052838329,
+        2.419872981077806
+      ],
+      [
+        -2.6650635094610964,
+        6.080127018922194
+      ]
+    ],
+    "uv": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "triangles": [
+      0,
+      1,
+      2
+    ]
+  },
+  {
+    "objects": [
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0,
+          "y": 0
+        },
+        "base": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "parent",
+        "kind": "sprite",
+        "enabled": true,
+        "parentId": null,
+        "script": "",
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 2,
+            "y": 0
+          },
+          "v1": {
+            "x": 2,
+            "y": 0
+          },
+          "v2": {
+            "x": 2,
+            "y": 0
+          }
+        }
+      },
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0.25,
+          "y": 0.5
+        },
+        "base": {
+          "x": 2,
+          "y": 3,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "shape",
+        "kind": "shape",
+        "enabled": true,
+        "parentId": "parent",
+        "deformParent": false,
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 1,
+            "y": 0
+          }
+        },
+        "script": "// @states {\"layers\":[{\"poses\":[{\"at\":0,\"points\":{\"v1\":[4,2]}}]}]}"
+      }
+    ],
+    "weight": 0.5,
+    "targets": [
+      [
+        0.5,
+        -2
+      ],
+      [
+        11.5,
+        -1
+      ],
+      [
+        -0.5,
+        8
+      ]
+    ],
+    "uv": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "triangles": [
+      0,
+      1,
+      2
+    ]
+  },
+  {
+    "objects": [
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0,
+          "y": 0
+        },
+        "base": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "parent",
+        "kind": "sprite",
+        "enabled": true,
+        "parentId": null,
+        "script": "",
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 2,
+            "y": 0
+          },
+          "v1": {
+            "x": 2,
+            "y": 0
+          },
+          "v2": {
+            "x": 2,
+            "y": 0
+          }
+        }
+      },
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0.25,
+          "y": 0.5
+        },
+        "base": {
+          "x": 2,
+          "y": 3,
+          "rotation": 30,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "shape",
+        "kind": "shape",
+        "enabled": true,
+        "parentId": "parent",
+        "deformParent": false,
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 1,
+            "y": 0
+          }
+        },
+        "script": "// @states {\"layers\":[{\"poses\":[{\"at\":0,\"points\":{\"v1\":[4,2]}}]}]}"
+      }
+    ],
+    "weight": 0.5,
+    "targets": [
+      [
+        3.2009618943233416,
+        -2.0801270189221936
+      ],
+      [
+        12.227241335952169,
+        4.285898384862245
+      ],
+      [
+        -2.6650635094610964,
+        6.080127018922194
+      ]
+    ],
+    "uv": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "triangles": [
+      0,
+      1,
+      2
+    ]
+  },
+  {
+    "objects": [
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0,
+          "y": 0
+        },
+        "base": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "parent",
+        "kind": "sprite",
+        "enabled": true,
+        "parentId": null,
+        "script": "",
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 2,
+            "y": 0
+          },
+          "v1": {
+            "x": 2,
+            "y": 0
+          },
+          "v2": {
+            "x": 2,
+            "y": 0
+          }
+        }
+      },
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0.25,
+          "y": 0.5
+        },
+        "base": {
+          "x": 2,
+          "y": 3,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "shape",
+        "kind": "shape",
+        "enabled": true,
+        "parentId": "parent",
+        "deformParent": false,
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 1,
+            "y": 0
+          }
+        },
+        "script": "// @states {\"layers\":[{\"poses\":[{\"at\":0,\"points\":{\"v1\":[4,2]}}]}]}"
+      }
+    ],
+    "weight": 1,
+    "targets": [
+      [
+        0.5,
+        -2
+      ],
+      [
+        13.5,
+        0
+      ],
+      [
+        -0.5,
+        8
+      ]
+    ],
+    "uv": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "triangles": [
+      0,
+      1,
+      2
+    ]
+  },
+  {
+    "objects": [
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0,
+          "y": 0
+        },
+        "base": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "parent",
+        "kind": "sprite",
+        "enabled": true,
+        "parentId": null,
+        "script": "",
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 2,
+            "y": 0
+          },
+          "v1": {
+            "x": 2,
+            "y": 0
+          },
+          "v2": {
+            "x": 2,
+            "y": 0
+          }
+        }
+      },
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0.25,
+          "y": 0.5
+        },
+        "base": {
+          "x": 2,
+          "y": 3,
+          "rotation": 30,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "shape",
+        "kind": "shape",
+        "enabled": true,
+        "parentId": "parent",
+        "deformParent": false,
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 1,
+            "y": 0
+          }
+        },
+        "script": "// @states {\"layers\":[{\"poses\":[{\"at\":0,\"points\":{\"v1\":[4,2]}}]}]}"
+      }
+    ],
+    "weight": 1,
+    "targets": [
+      [
+        3.2009618943233416,
+        -2.0801270189221936
+      ],
+      [
+        13.459292143521045,
+        6.151923788646683
+      ],
+      [
+        -2.6650635094610964,
+        6.080127018922194
+      ]
+    ],
+    "uv": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "triangles": [
+      0,
+      1,
+      2
+    ]
+  },
+  {
+    "objects": [
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0,
+          "y": 0
+        },
+        "base": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "parent",
+        "kind": "sprite",
+        "enabled": true,
+        "parentId": null,
+        "script": "",
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 2,
+            "y": 0
+          },
+          "v1": {
+            "x": 2,
+            "y": 0
+          },
+          "v2": {
+            "x": 2,
+            "y": 0
+          }
+        }
+      },
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0.25,
+          "y": 0.5
+        },
+        "base": {
+          "x": 2,
+          "y": 3,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "shape",
+        "kind": "shape",
+        "enabled": true,
+        "parentId": "parent",
+        "deformParent": false,
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": []
+        },
+        "artPose": {
+          "v0": {
+            "x": 1,
+            "y": 0
+          }
+        },
+        "script": "// @states {\"layers\":[{\"poses\":[{\"at\":0,\"points\":{\"v1\":[4,2]}}]}]}"
+      }
+    ],
+    "weight": 0,
+    "targets": [
+      [
+        -0.5,
+        -2
+      ],
+      [
+        9.5,
+        -2
+      ],
+      [
+        9.5,
+        8
+      ],
+      [
+        -0.5,
+        8
+      ]
+    ],
+    "uv": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "triangles": [
+      0,
+      1,
+      2,
+      0,
+      2,
+      3
+    ]
+  },
+  {
+    "objects": [
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0,
+          "y": 0
+        },
+        "base": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "parent",
+        "kind": "sprite",
+        "enabled": true,
+        "parentId": null,
+        "script": "",
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 2,
+            "y": 0
+          },
+          "v1": {
+            "x": 2,
+            "y": 0
+          },
+          "v2": {
+            "x": 2,
+            "y": 0
+          }
+        }
+      },
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0.25,
+          "y": 0.5
+        },
+        "base": {
+          "x": 2,
+          "y": 3,
+          "rotation": 30,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "shape",
+        "kind": "shape",
+        "enabled": true,
+        "parentId": "parent",
+        "deformParent": false,
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": []
+        },
+        "artPose": {
+          "v0": {
+            "x": 1,
+            "y": 0
+          }
+        },
+        "script": "// @states {\"layers\":[{\"poses\":[{\"at\":0,\"points\":{\"v1\":[4,2]}}]}]}"
+      }
+    ],
+    "weight": 0,
+    "targets": [
+      [
+        2.3349364905389027,
+        -2.5801270189221936
+      ],
+      [
+        10.99519052838329,
+        2.419872981077806
+      ],
+      [
+        5.99519052838329,
+        11.080127018922193
+      ],
+      [
+        -2.6650635094610964,
+        6.080127018922194
+      ]
+    ],
+    "uv": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "triangles": [
+      0,
+      1,
+      2,
+      0,
+      2,
+      3
+    ]
+  },
+  {
+    "objects": [
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0,
+          "y": 0
+        },
+        "base": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "parent",
+        "kind": "sprite",
+        "enabled": true,
+        "parentId": null,
+        "script": "",
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 2,
+            "y": 0
+          },
+          "v1": {
+            "x": 2,
+            "y": 0
+          },
+          "v2": {
+            "x": 2,
+            "y": 0
+          }
+        }
+      },
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0.25,
+          "y": 0.5
+        },
+        "base": {
+          "x": 2,
+          "y": 3,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "shape",
+        "kind": "shape",
+        "enabled": true,
+        "parentId": "parent",
+        "deformParent": false,
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": []
+        },
+        "artPose": {
+          "v0": {
+            "x": 1,
+            "y": 0
+          }
+        },
+        "script": "// @states {\"layers\":[{\"poses\":[{\"at\":0,\"points\":{\"v1\":[4,2]}}]}]}"
+      }
+    ],
+    "weight": 0.5,
+    "targets": [
+      [
+        -0.5,
+        -2
+      ],
+      [
+        9.5,
+        -2
+      ],
+      [
+        9.5,
+        8
+      ],
+      [
+        -0.5,
+        8
+      ]
+    ],
+    "uv": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "triangles": [
+      0,
+      1,
+      2,
+      0,
+      2,
+      3
+    ]
+  },
+  {
+    "objects": [
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0,
+          "y": 0
+        },
+        "base": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "parent",
+        "kind": "sprite",
+        "enabled": true,
+        "parentId": null,
+        "script": "",
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 2,
+            "y": 0
+          },
+          "v1": {
+            "x": 2,
+            "y": 0
+          },
+          "v2": {
+            "x": 2,
+            "y": 0
+          }
+        }
+      },
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0.25,
+          "y": 0.5
+        },
+        "base": {
+          "x": 2,
+          "y": 3,
+          "rotation": 30,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "shape",
+        "kind": "shape",
+        "enabled": true,
+        "parentId": "parent",
+        "deformParent": false,
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": []
+        },
+        "artPose": {
+          "v0": {
+            "x": 1,
+            "y": 0
+          }
+        },
+        "script": "// @states {\"layers\":[{\"poses\":[{\"at\":0,\"points\":{\"v1\":[4,2]}}]}]}"
+      }
+    ],
+    "weight": 0.5,
+    "targets": [
+      [
+        2.3349364905389027,
+        -2.5801270189221936
+      ],
+      [
+        10.99519052838329,
+        2.419872981077806
+      ],
+      [
+        5.99519052838329,
+        11.080127018922193
+      ],
+      [
+        -2.6650635094610964,
+        6.080127018922194
+      ]
+    ],
+    "uv": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "triangles": [
+      0,
+      1,
+      2,
+      0,
+      2,
+      3
+    ]
+  },
+  {
+    "objects": [
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0,
+          "y": 0
+        },
+        "base": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "parent",
+        "kind": "sprite",
+        "enabled": true,
+        "parentId": null,
+        "script": "",
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 2,
+            "y": 0
+          },
+          "v1": {
+            "x": 2,
+            "y": 0
+          },
+          "v2": {
+            "x": 2,
+            "y": 0
+          }
+        }
+      },
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0.25,
+          "y": 0.5
+        },
+        "base": {
+          "x": 2,
+          "y": 3,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "shape",
+        "kind": "shape",
+        "enabled": true,
+        "parentId": "parent",
+        "deformParent": false,
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": []
+        },
+        "artPose": {
+          "v0": {
+            "x": 1,
+            "y": 0
+          }
+        },
+        "script": "// @states {\"layers\":[{\"poses\":[{\"at\":0,\"points\":{\"v1\":[4,2]}}]}]}"
+      }
+    ],
+    "weight": 1,
+    "targets": [
+      [
+        -0.5,
+        -2
+      ],
+      [
+        9.5,
+        -2
+      ],
+      [
+        9.5,
+        8
+      ],
+      [
+        -0.5,
+        8
+      ]
+    ],
+    "uv": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "triangles": [
+      0,
+      1,
+      2,
+      0,
+      2,
+      3
+    ]
+  },
+  {
+    "objects": [
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0,
+          "y": 0
+        },
+        "base": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "parent",
+        "kind": "sprite",
+        "enabled": true,
+        "parentId": null,
+        "script": "",
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 2,
+            "y": 0
+          },
+          "v1": {
+            "x": 2,
+            "y": 0
+          },
+          "v2": {
+            "x": 2,
+            "y": 0
+          }
+        }
+      },
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0.25,
+          "y": 0.5
+        },
+        "base": {
+          "x": 2,
+          "y": 3,
+          "rotation": 30,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "shape",
+        "kind": "shape",
+        "enabled": true,
+        "parentId": "parent",
+        "deformParent": false,
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": []
+        },
+        "artPose": {
+          "v0": {
+            "x": 1,
+            "y": 0
+          }
+        },
+        "script": "// @states {\"layers\":[{\"poses\":[{\"at\":0,\"points\":{\"v1\":[4,2]}}]}]}"
+      }
+    ],
+    "weight": 1,
+    "targets": [
+      [
+        2.3349364905389027,
+        -2.5801270189221936
+      ],
+      [
+        10.99519052838329,
+        2.419872981077806
+      ],
+      [
+        5.99519052838329,
+        11.080127018922193
+      ],
+      [
+        -2.6650635094610964,
+        6.080127018922194
+      ]
+    ],
+    "uv": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "triangles": [
+      0,
+      1,
+      2,
+      0,
+      2,
+      3
+    ]
+  },
+  {
+    "objects": [
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0,
+          "y": 0
+        },
+        "base": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "parent",
+        "kind": "sprite",
+        "enabled": true,
+        "parentId": null,
+        "script": "",
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 2,
+            "y": 0
+          },
+          "v1": {
+            "x": 2,
+            "y": 0
+          },
+          "v2": {
+            "x": 2,
+            "y": 0
+          }
+        }
+      },
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0.25,
+          "y": 0.5
+        },
+        "base": {
+          "x": 2,
+          "y": 3,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "shape",
+        "kind": "shape",
+        "enabled": true,
+        "parentId": "parent",
+        "deformParent": true,
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 1,
+            "y": 0
+          }
+        },
+        "script": "// @states {\"layers\":[{\"poses\":[{\"at\":0,\"points\":{\"v1\":[4,2]}}]}]}"
+      }
+    ],
+    "weight": 0,
+    "targets": [
+      [
+        0.5,
+        -2
+      ],
+      [
+        9.5,
+        -2
+      ],
+      [
+        -0.5,
+        8
+      ]
+    ],
+    "uv": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "triangles": [
+      0,
+      1,
+      2
+    ]
+  },
+  {
+    "objects": [
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0,
+          "y": 0
+        },
+        "base": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "parent",
+        "kind": "sprite",
+        "enabled": true,
+        "parentId": null,
+        "script": "",
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 2,
+            "y": 0
+          },
+          "v1": {
+            "x": 2,
+            "y": 0
+          },
+          "v2": {
+            "x": 2,
+            "y": 0
+          }
+        }
+      },
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0.25,
+          "y": 0.5
+        },
+        "base": {
+          "x": 2,
+          "y": 3,
+          "rotation": 30,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "shape",
+        "kind": "shape",
+        "enabled": true,
+        "parentId": "parent",
+        "deformParent": true,
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 1,
+            "y": 0
+          }
+        },
+        "script": "// @states {\"layers\":[{\"poses\":[{\"at\":0,\"points\":{\"v1\":[4,2]}}]}]}"
+      }
+    ],
+    "weight": 0,
+    "targets": [
+      [
+        3.200961894323341,
+        -2.0801270189221936
+      ],
+      [
+        10.99519052838329,
+        2.419872981077806
+      ],
+      [
+        -2.6650635094610964,
+        6.080127018922194
+      ]
+    ],
+    "uv": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "triangles": [
+      0,
+      1,
+      2
+    ]
+  },
+  {
+    "objects": [
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0,
+          "y": 0
+        },
+        "base": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "parent",
+        "kind": "sprite",
+        "enabled": true,
+        "parentId": null,
+        "script": "",
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 2,
+            "y": 0
+          },
+          "v1": {
+            "x": 2,
+            "y": 0
+          },
+          "v2": {
+            "x": 2,
+            "y": 0
+          }
+        }
+      },
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0.25,
+          "y": 0.5
+        },
+        "base": {
+          "x": 2,
+          "y": 3,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "shape",
+        "kind": "shape",
+        "enabled": true,
+        "parentId": "parent",
+        "deformParent": true,
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 1,
+            "y": 0
+          }
+        },
+        "script": "// @states {\"layers\":[{\"poses\":[{\"at\":0,\"points\":{\"v1\":[4,2]}}]}]}"
+      }
+    ],
+    "weight": 0.5,
+    "targets": [
+      [
+        0.5,
+        -2
+      ],
+      [
+        11.5,
+        -1
+      ],
+      [
+        -0.5,
+        8
+      ]
+    ],
+    "uv": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "triangles": [
+      0,
+      1,
+      2
+    ]
+  },
+  {
+    "objects": [
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0,
+          "y": 0
+        },
+        "base": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "parent",
+        "kind": "sprite",
+        "enabled": true,
+        "parentId": null,
+        "script": "",
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 2,
+            "y": 0
+          },
+          "v1": {
+            "x": 2,
+            "y": 0
+          },
+          "v2": {
+            "x": 2,
+            "y": 0
+          }
+        }
+      },
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0.25,
+          "y": 0.5
+        },
+        "base": {
+          "x": 2,
+          "y": 3,
+          "rotation": 30,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "shape",
+        "kind": "shape",
+        "enabled": true,
+        "parentId": "parent",
+        "deformParent": true,
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 1,
+            "y": 0
+          }
+        },
+        "script": "// @states {\"layers\":[{\"poses\":[{\"at\":0,\"points\":{\"v1\":[4,2]}}]}]}"
+      }
+    ],
+    "weight": 0.5,
+    "targets": [
+      [
+        3.200961894323341,
+        -2.0801270189221936
+      ],
+      [
+        12.227241335952169,
+        4.285898384862245
+      ],
+      [
+        -2.6650635094610964,
+        6.080127018922194
+      ]
+    ],
+    "uv": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "triangles": [
+      0,
+      1,
+      2
+    ]
+  },
+  {
+    "objects": [
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0,
+          "y": 0
+        },
+        "base": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "parent",
+        "kind": "sprite",
+        "enabled": true,
+        "parentId": null,
+        "script": "",
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 2,
+            "y": 0
+          },
+          "v1": {
+            "x": 2,
+            "y": 0
+          },
+          "v2": {
+            "x": 2,
+            "y": 0
+          }
+        }
+      },
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0.25,
+          "y": 0.5
+        },
+        "base": {
+          "x": 2,
+          "y": 3,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "shape",
+        "kind": "shape",
+        "enabled": true,
+        "parentId": "parent",
+        "deformParent": true,
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 1,
+            "y": 0
+          }
+        },
+        "script": "// @states {\"layers\":[{\"poses\":[{\"at\":0,\"points\":{\"v1\":[4,2]}}]}]}"
+      }
+    ],
+    "weight": 1,
+    "targets": [
+      [
+        0.5,
+        -2
+      ],
+      [
+        13.5,
+        0
+      ],
+      [
+        -0.5,
+        8
+      ]
+    ],
+    "uv": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "triangles": [
+      0,
+      1,
+      2
+    ]
+  },
+  {
+    "objects": [
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0,
+          "y": 0
+        },
+        "base": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "parent",
+        "kind": "sprite",
+        "enabled": true,
+        "parentId": null,
+        "script": "",
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 2,
+            "y": 0
+          },
+          "v1": {
+            "x": 2,
+            "y": 0
+          },
+          "v2": {
+            "x": 2,
+            "y": 0
+          }
+        }
+      },
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0.25,
+          "y": 0.5
+        },
+        "base": {
+          "x": 2,
+          "y": 3,
+          "rotation": 30,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "shape",
+        "kind": "shape",
+        "enabled": true,
+        "parentId": "parent",
+        "deformParent": true,
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 1,
+            "y": 0
+          }
+        },
+        "script": "// @states {\"layers\":[{\"poses\":[{\"at\":0,\"points\":{\"v1\":[4,2]}}]}]}"
+      }
+    ],
+    "weight": 1,
+    "targets": [
+      [
+        3.200961894323341,
+        -2.0801270189221936
+      ],
+      [
+        13.459292143521047,
+        6.151923788646684
+      ],
+      [
+        -2.6650635094610964,
+        6.080127018922194
+      ]
+    ],
+    "uv": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "triangles": [
+      0,
+      1,
+      2
+    ]
+  },
+  {
+    "objects": [
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0,
+          "y": 0
+        },
+        "base": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "parent",
+        "kind": "sprite",
+        "enabled": true,
+        "parentId": null,
+        "script": "",
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 2,
+            "y": 0
+          },
+          "v1": {
+            "x": 2,
+            "y": 0
+          },
+          "v2": {
+            "x": 2,
+            "y": 0
+          }
+        }
+      },
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0.25,
+          "y": 0.5
+        },
+        "base": {
+          "x": 2,
+          "y": 3,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "shape",
+        "kind": "shape",
+        "enabled": true,
+        "parentId": "parent",
+        "deformParent": true,
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": []
+        },
+        "artPose": {
+          "v0": {
+            "x": 1,
+            "y": 0
+          }
+        },
+        "script": "// @states {\"layers\":[{\"poses\":[{\"at\":0,\"points\":{\"v1\":[4,2]}}]}]}"
+      }
+    ],
+    "weight": 0,
+    "targets": [
+      [
+        -0.5,
+        -2
+      ],
+      [
+        9.5,
+        -2
+      ],
+      [
+        9.5,
+        8
+      ],
+      [
+        -0.5,
+        8
+      ]
+    ],
+    "uv": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "triangles": [
+      0,
+      1,
+      2,
+      0,
+      2,
+      3
+    ]
+  },
+  {
+    "objects": [
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0,
+          "y": 0
+        },
+        "base": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "parent",
+        "kind": "sprite",
+        "enabled": true,
+        "parentId": null,
+        "script": "",
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 2,
+            "y": 0
+          },
+          "v1": {
+            "x": 2,
+            "y": 0
+          },
+          "v2": {
+            "x": 2,
+            "y": 0
+          }
+        }
+      },
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0.25,
+          "y": 0.5
+        },
+        "base": {
+          "x": 2,
+          "y": 3,
+          "rotation": 30,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "shape",
+        "kind": "shape",
+        "enabled": true,
+        "parentId": "parent",
+        "deformParent": true,
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": []
+        },
+        "artPose": {
+          "v0": {
+            "x": 1,
+            "y": 0
+          }
+        },
+        "script": "// @states {\"layers\":[{\"poses\":[{\"at\":0,\"points\":{\"v1\":[4,2]}}]}]}"
+      }
+    ],
+    "weight": 0,
+    "targets": [
+      [
+        2.3349364905389027,
+        -2.5801270189221936
+      ],
+      [
+        10.99519052838329,
+        2.419872981077806
+      ],
+      [
+        5.99519052838329,
+        11.080127018922193
+      ],
+      [
+        -2.6650635094610964,
+        6.080127018922194
+      ]
+    ],
+    "uv": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "triangles": [
+      0,
+      1,
+      2,
+      0,
+      2,
+      3
+    ]
+  },
+  {
+    "objects": [
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0,
+          "y": 0
+        },
+        "base": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "parent",
+        "kind": "sprite",
+        "enabled": true,
+        "parentId": null,
+        "script": "",
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 2,
+            "y": 0
+          },
+          "v1": {
+            "x": 2,
+            "y": 0
+          },
+          "v2": {
+            "x": 2,
+            "y": 0
+          }
+        }
+      },
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0.25,
+          "y": 0.5
+        },
+        "base": {
+          "x": 2,
+          "y": 3,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "shape",
+        "kind": "shape",
+        "enabled": true,
+        "parentId": "parent",
+        "deformParent": true,
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": []
+        },
+        "artPose": {
+          "v0": {
+            "x": 1,
+            "y": 0
+          }
+        },
+        "script": "// @states {\"layers\":[{\"poses\":[{\"at\":0,\"points\":{\"v1\":[4,2]}}]}]}"
+      }
+    ],
+    "weight": 0.5,
+    "targets": [
+      [
+        -0.5,
+        -2
+      ],
+      [
+        9.5,
+        -2
+      ],
+      [
+        9.5,
+        8
+      ],
+      [
+        -0.5,
+        8
+      ]
+    ],
+    "uv": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "triangles": [
+      0,
+      1,
+      2,
+      0,
+      2,
+      3
+    ]
+  },
+  {
+    "objects": [
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0,
+          "y": 0
+        },
+        "base": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "parent",
+        "kind": "sprite",
+        "enabled": true,
+        "parentId": null,
+        "script": "",
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 2,
+            "y": 0
+          },
+          "v1": {
+            "x": 2,
+            "y": 0
+          },
+          "v2": {
+            "x": 2,
+            "y": 0
+          }
+        }
+      },
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0.25,
+          "y": 0.5
+        },
+        "base": {
+          "x": 2,
+          "y": 3,
+          "rotation": 30,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "shape",
+        "kind": "shape",
+        "enabled": true,
+        "parentId": "parent",
+        "deformParent": true,
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": []
+        },
+        "artPose": {
+          "v0": {
+            "x": 1,
+            "y": 0
+          }
+        },
+        "script": "// @states {\"layers\":[{\"poses\":[{\"at\":0,\"points\":{\"v1\":[4,2]}}]}]}"
+      }
+    ],
+    "weight": 0.5,
+    "targets": [
+      [
+        2.3349364905389027,
+        -2.5801270189221936
+      ],
+      [
+        10.99519052838329,
+        2.419872981077806
+      ],
+      [
+        5.99519052838329,
+        11.080127018922193
+      ],
+      [
+        -2.6650635094610964,
+        6.080127018922194
+      ]
+    ],
+    "uv": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "triangles": [
+      0,
+      1,
+      2,
+      0,
+      2,
+      3
+    ]
+  },
+  {
+    "objects": [
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0,
+          "y": 0
+        },
+        "base": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "parent",
+        "kind": "sprite",
+        "enabled": true,
+        "parentId": null,
+        "script": "",
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 2,
+            "y": 0
+          },
+          "v1": {
+            "x": 2,
+            "y": 0
+          },
+          "v2": {
+            "x": 2,
+            "y": 0
+          }
+        }
+      },
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0.25,
+          "y": 0.5
+        },
+        "base": {
+          "x": 2,
+          "y": 3,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "shape",
+        "kind": "shape",
+        "enabled": true,
+        "parentId": "parent",
+        "deformParent": true,
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": []
+        },
+        "artPose": {
+          "v0": {
+            "x": 1,
+            "y": 0
+          }
+        },
+        "script": "// @states {\"layers\":[{\"poses\":[{\"at\":0,\"points\":{\"v1\":[4,2]}}]}]}"
+      }
+    ],
+    "weight": 1,
+    "targets": [
+      [
+        -0.5,
+        -2
+      ],
+      [
+        9.5,
+        -2
+      ],
+      [
+        9.5,
+        8
+      ],
+      [
+        -0.5,
+        8
+      ]
+    ],
+    "uv": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "triangles": [
+      0,
+      1,
+      2,
+      0,
+      2,
+      3
+    ]
+  },
+  {
+    "objects": [
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0,
+          "y": 0
+        },
+        "base": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "parent",
+        "kind": "sprite",
+        "enabled": true,
+        "parentId": null,
+        "script": "",
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": [
+            [
+              "v0",
+              "v1",
+              "v2"
+            ]
+          ]
+        },
+        "artPose": {
+          "v0": {
+            "x": 2,
+            "y": 0
+          },
+          "v1": {
+            "x": 2,
+            "y": 0
+          },
+          "v2": {
+            "x": 2,
+            "y": 0
+          }
+        }
+      },
+      {
+        "width": 10,
+        "height": 10,
+        "pivot": {
+          "x": 0.25,
+          "y": 0.5
+        },
+        "base": {
+          "x": 2,
+          "y": 3,
+          "rotation": 30,
+          "sizeX": 1,
+          "sizeY": 1,
+          "skewX": 0,
+          "skewY": 0,
+          "opacity": 1,
+          "visible": 1,
+          "layer": 0
+        },
+        "id": "shape",
+        "kind": "shape",
+        "enabled": true,
+        "parentId": "parent",
+        "deformParent": true,
+        "artMesh": {
+          "schema": 1,
+          "nextId": 3,
+          "vertices": [
+            {
+              "id": "v0",
+              "rest": {
+                "x": 0,
+                "y": 0
+              },
+              "uv": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "v1",
+              "rest": {
+                "x": 10,
+                "y": 0
+              },
+              "uv": {
+                "x": 1,
+                "y": 0
+              }
+            },
+            {
+              "id": "v2",
+              "rest": {
+                "x": 0,
+                "y": 10
+              },
+              "uv": {
+                "x": 0,
+                "y": 1
+              }
+            }
+          ],
+          "triangles": []
+        },
+        "artPose": {
+          "v0": {
+            "x": 1,
+            "y": 0
+          }
+        },
+        "script": "// @states {\"layers\":[{\"poses\":[{\"at\":0,\"points\":{\"v1\":[4,2]}}]}]}"
+      }
+    ],
+    "weight": 1,
+    "targets": [
+      [
+        2.3349364905389027,
+        -2.5801270189221936
+      ],
+      [
+        10.99519052838329,
+        2.419872981077806
+      ],
+      [
+        5.99519052838329,
+        11.080127018922193
+      ],
+      [
+        -2.6650635094610964,
+        6.080127018922194
+      ]
+    ],
+    "uv": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "triangles": [
+      0,
+      1,
+      2,
+      0,
+      2,
+      3
+    ]
+  }
+]

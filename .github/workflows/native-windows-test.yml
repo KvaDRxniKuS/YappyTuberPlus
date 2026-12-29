@@ -55,6 +55,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) {throw 'WebView inherited deformation source mismatch'}
           node experiments/native-window/check-inherited-matrix-reference.mjs --check
           if ($LASTEXITCODE -ne 0) {throw 'WebView inherited deformation matrix mismatch'}
+          node experiments/native-window/check-mask-mesh-geometry.mjs --check
+          if ($LASTEXITCODE -ne 0) {throw 'WebView mesh mask geometry mismatch'}
           node experiments/native-window/check-scene-normalization.mjs
           if ($LASTEXITCODE -ne 0) {throw 'WebView scene normalization mismatch'}
           node experiments/native-window/check-mask-alpha-reference.mjs --check
