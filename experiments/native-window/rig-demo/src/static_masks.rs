@@ -55,6 +55,7 @@ pub(crate) fn add_path(builder:&mut PathBuilder,item:&Value)->Result<(),String>{
 /// Mask is stored in canvas space at one pixel per canvas unit. Large projects
 /// fail explicitly; this is an experimental memory budget, not a model limit.
 pub fn rasterize_shape(shape:&Value,canvas:[f32;2])->Result<Image,String>{
+    reject_meshed_shape(shape)?;
     let b=&shape["base"];let (x,y)=(number(b,"x")?,number(b,"y")?);let rad=number(b,"rotation")?.to_radians();
     let (sx,sy)=(number(b,"sizeX")?,number(b,"sizeY")?);let (kx,ky)=(number(b,"skewX")?.to_radians().tan(),number(b,"skewY")?.to_radians().tan());let(co,si)=(rad.cos(),rad.sin());
     let(a,bb,c,d)=(co*sx-si*sy*ky,si*sx+co*sy*ky,co*sx*kx-si*sy,si*sx*kx+co*sy);
@@ -92,18 +93,30 @@ impl MaskRegion {
 /// Rasterize a shape directly into a screen-space crop, including off-scene
 /// content. This CPU primitive is not connected to the native preview yet.
 pub fn rasterize_shape_region(shape:&Value,region:MaskRegion,values:&std::collections::BTreeMap<String,f64>)->Result<Image,String>{
+    reject_meshed_shape(shape)?;
     let matrix=crate::frame_transform::Transform::from_frame(shape,values)?.matrix();rasterize_with_matrix(shape,region.size,region.matrix(matrix)?)
 }
 /// Rasterize a shape at its evaluated frame pose. It remains a CPU building
 /// block; callers must stage GPU resources transactionally before display.
 pub fn rasterize_frame(shape:&Value,canvas:[f32;2],values:&std::collections::BTreeMap<String,f64>)->Result<Image,String>{
+    reject_meshed_shape(shape)?;
     let matrix=crate::frame_transform::Transform::from_frame(shape,values)?.matrix();
     rasterize_with_matrix(shape,canvas,matrix)
 }
+fn reject_meshed_shape(shape:&Value)->Result<(),String>{
+    // A meshless vector shape cannot inherit deformation in WebView.
+    if shape.get("artMesh").is_some_and(|v|!v.is_null()){return Err("mask: deformed shape not supported".into());}Ok(())
+}
+/// Build the bounded local alpha surface that a mesh-backed mask would sample.
+/// This does not deform or publish it; the preview continues to reject meshes
+/// until rasterization, animation, cache identity and GPU commit are integrated.
+pub fn rasterize_mesh_mask_surface(shape:&Value)->Result<Image,String>{
+    if shape.get("artMesh").is_none_or(|v|v.is_null()){return Err("mask: expected mesh-backed shape".into());}
+    let w=number(shape,"width")?;let h=number(shape,"height")?;
+    if w<=0.||h<=0.||w>8192.||h>8192.{return Err("mask: invalid mesh surface dimensions".into());}
+    rasterize_with_matrix(shape,[w as f32,h as f32],[1.,0.,0.,1.,0.,0.])
+}
 fn rasterize_with_matrix(shape:&Value,canvas:[f32;2],matrix:[f64;6])->Result<Image,String>{
-    // WebView only inherits mesh deformation for shapes that have their own
-    // artMesh. A stray deformParent flag on a vector shape has no effect.
-    if shape.get("artMesh").is_some_and(|v|!v.is_null()){return Err("mask: deformed shape not supported".into());}
     let default=crate::shape_content::default_spec(shape);let spec=shape.get("shape").filter(|s|!s.is_null()).unwrap_or(&default);
     let items=spec.get("items").and_then(Value::as_array).or_else(||default.get("items").and_then(Value::as_array)).ok_or("mask: missing shape items")?;
     if items.len()>4096{return Err("mask: shape item budget exceeded".into());}let mut work=0usize;for item in items {let n=match item.get("points"){Some(Value::Array(a))=>a.len(),Some(Value::String(s))=>s.len(),_=>0};work=work.checked_add(n).filter(|n|*n<=4*1024*1024).ok_or("mask: shape point budget exceeded")?;}
@@ -160,6 +173,15 @@ fn rasterize_path(canvas:[f32;2],matrix:[f64;6],pb:PathBuilder,rule:FillRule)->R
 }
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn mesh_mask_surface_uses_local_evenodd_geometry_and_ignores_visibility(){
+    let mut shape=serde_json::json!({"width":10.2,"height":10,"artMesh":{},"deformParent":true,"shape":{"draw":false,"fill":"transparent","stroke":"red","strokeWidth":9,"items":[{"kind":"rect","x":0,"y":0,"width":10,"height":10},{"kind":"rect","x":3,"y":3,"width":4,"height":4}]}});
+    let surface=rasterize_mesh_mask_surface(&shape).unwrap();assert_eq!((surface.width,surface.height),(11,10));let alpha=|x:usize,y:usize|surface.rgba[(y*11+x)*4+3];assert_eq!(alpha(1,1),255);assert_eq!(alpha(4,4),0);assert_eq!(alpha(10,4),0);shape["artMesh"]=Value::Null;assert!(rasterize_mesh_mask_surface(&shape).is_err());shape["artMesh"]=serde_json::json!({});shape["width"]=9000.into();assert!(rasterize_mesh_mask_surface(&shape).is_err());shape["width"]=0.into();assert!(rasterize_mesh_mask_surface(&shape).is_err());
+ }
+ #[test] fn mesh_mask_surface_samples_match_browser_reference(){
+    // Pixel centers correspond to check-mask-browser-reference.mjs after its
+    // sprite/shape translation by (10,4); rasterization remains CPU-only.
+    let shape=serde_json::json!({"width":40,"height":32,"artMesh":{},"shape":{"draw":false,"fill":"transparent","stroke":"red","strokeWidth":9,"items":[{"kind":"rect","x":0,"y":0,"width":40,"height":32},{"kind":"rect","x":10,"y":8,"width":10,"height":10}]}});let image=rasterize_mesh_mask_surface(&shape).unwrap();let alpha=|x:usize,y:usize|image.rgba[(y*40+x)*4+3];assert_eq!([alpha(5,4),alpha(14,12),alpha(35,4)],[255,0,255]);
+ }
  #[test] fn vector_shape_ignores_deform_parent_without_its_own_mesh(){
     let mut shape=serde_json::json!({"id":"shape","width":20,"height":20,"pivot":{"x":0,"y":0},"base":{"x":2,"y":3,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1},"shape":{"items":[{"kind":"rect","x":0,"y":0,"width":10,"height":15}]}});
     let base=rasterize_shape(&shape,[32.,32.]).unwrap();let region=MaskRegion::new([0.,0.],[2.,2.],[64,64]).unwrap();let normal=rasterize_shape_region(&shape,region,&Default::default()).unwrap();shape["deformParent"]=true.into();shape["deformSources"]=serde_json::json!(["parent"]);assert_eq!(rasterize_shape(&shape,[32.,32.]).unwrap().rgba,base.rgba);assert_eq!(rasterize_shape_region(&shape,region,&Default::default()).unwrap().rgba,normal.rgba);shape["artMesh"]=serde_json::json!({});assert!(rasterize_shape(&shape,[32.,32.]).is_err());assert!(rasterize_shape_region(&shape,region,&Default::default()).is_err());

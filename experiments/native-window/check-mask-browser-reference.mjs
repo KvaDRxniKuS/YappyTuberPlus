@@ -34,11 +34,21 @@ try {
       const data=ctx.getImageData(0,0,canvas.width,canvas.height).data;const y=20*scale;
       return [-8,-4,-1,0,3,7].map(dx=>data[(y*canvas.width+30*scale+dx)*4+3]);
     }
+    function meshShapeMask(){
+      const canvas=document.createElement('canvas');canvas.width=80;canvas.height=48;const ctx=canvas.getContext('2d');
+      const base={x:10,y:4,rotation:0,sizeX:1,sizeY:1,skewX:0,skewY:0,opacity:1,visible:1,layer:0};
+      const object={id:'sprite',kind:'sprite',enabled:true,parentId:null,script:'',image:'sprite',width:40,height:32,pivot:{x:0,y:0},base,mask:{kind:'shape',shapeId:'meshshape',feather:0,invert:false}};
+      const shape={id:'meshshape',kind:'shape',enabled:false,parentId:null,script:'',width:40,height:32,pivot:{x:0,y:0},base,shape:{draw:false,fill:'transparent',stroke:'red',strokeWidth:9,items:[{kind:'rect',x:0,y:0,width:40,height:32},{kind:'rect',x:10,y:8,width:10,height:10}]},artMesh:{schema:1,nextId:4,vertices:[{id:'v0',rest:{x:0,y:0},uv:{x:0,y:0}},{id:'v1',rest:{x:40,y:0},uv:{x:1,y:0}},{id:'v2',rest:{x:40,y:32},uv:{x:1,y:1}},{id:'v3',rest:{x:0,y:32},uv:{x:0,y:1}}],triangles:[['v0','v1','v2'],['v0','v2','v3']]}};
+      const values={x:0,y:0,rotation:0,sizeX:1,sizeY:1,skewX:0,skewY:0,opacity:1,visible:1,layer:0,mask:1};
+      drawRig(ctx,{objects:[object,shape]},{objects:{sprite:values}},new Map([['sprite',img]]),{});
+      const data=ctx.getImageData(0,0,80,48).data;return [[15,8],[24,16],[45,8],[55,8]].map(([x,y])=>data[(y*80+x)*4+3]);
+    }
     const series=[0,0.5,1,2,3,5,8].flatMap(feather=>[1,2].map(scale=>({feather,scale,alpha:render(feather,false,1,scale)})));
-    return {hard:render(0,false,1,1),soft:render(3,false,1,1),inverted:render(3,true,1,1),zoom:render(3,false,1,2),partial:render(0,false,.5,1,.5),plain:render(3,false,0,1,.5),shape:render(3,false,1,1,1,'shape'),shape_inherited:render(3,false,1,1,1,'shape_inherited'),file:render(3,false,1,1,1,'file'),media:render(0,false,1,1,1,'media'),series};
+    return {hard:render(0,false,1,1),soft:render(3,false,1,1),inverted:render(3,true,1,1),zoom:render(3,false,1,2),partial:render(0,false,.5,1,.5),plain:render(3,false,0,1,.5),shape:render(3,false,1,1,1,'shape'),shape_inherited:render(3,false,1,1,1,'shape_inherited'),meshshape:meshShapeMask(),file:render(3,false,1,1,1,'file'),media:render(0,false,1,1,1,'media'),series};
   });
   console.log('Canvas pixels:',JSON.stringify(pixels));
-  const {hard,soft,inverted,zoom,partial,plain,shape,shape_inherited,file,media}=pixels;
+  const {hard,soft,inverted,zoom,partial,plain,shape,shape_inherited,meshshape,file,media}=pixels;
+  assert.ok(meshshape[0]>245 && meshshape[1]<10 && meshshape[2]>245 && meshshape[3]<10,'mesh shape mask keeps evenodd hole');
   assert.ok(hard[0]>245 && hard[5]<10, 'hard edge');
   for(let i=0;i<hard.length;i++)assert.ok(Math.abs(hard[i]-media[i])<=1, 'static image media renders with play zero');
   assert.ok(soft[0]>soft[1] && soft[1]>soft[2] && soft[2]>soft[3] && soft[3]>soft[4] && soft[4]>soft[5], 'blurred edge');
