@@ -125,6 +125,15 @@ pub fn prepare_candidate(inspection:&crate::project_inspect::Inspection,frame:&r
 #[cfg(test)] mod tests {
  use super::*;use rig_core::Vec2;
  fn quad()->MaskMeshGeometry{MaskMeshGeometry{targets:vec![Vec2{x:10.,y:4.},Vec2{x:50.,y:4.},Vec2{x:50.,y:36.},Vec2{x:10.,y:36.}],uv:vec![Vec2{x:0.,y:0.},Vec2{x:1.,y:0.},Vec2{x:1.,y:1.},Vec2{x:0.,y:1.}],triangles:vec![0,1,2,0,2,3]}}
+ #[test] fn synthetic_mesh_interiors_match_chromium_drawrig_samples(){
+    // Reference deliberately excludes edge neighbourhoods and feathering;
+    // this is not a GPU or pixel-exact parity claim.
+    let cases:serde_json::Value=serde_json::from_slice(include_bytes!("../tests/fixtures/mask-mesh-raster-reference.json")).unwrap();assert_eq!(cases.as_array().unwrap().len(),14);
+    for case in cases.as_array().unwrap(){
+        let raw=serde_json::json!({"objects":[case["shape"].clone()]});let inspection=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();let mut frame=rig_core::Frame::default();frame.objects.insert("shape".into(),Default::default());let scale=case["scale"].as_u64().unwrap() as u32;let region=MaskRegion::new([0.,0.],[scale as f64,scale as f64],[80*scale,48*scale]).unwrap();let image=prepare_candidate(&inspection,&frame,0,region,0.).unwrap();let samples=case["samples"].as_array().unwrap();assert!(samples.len()>=20);
+        for sample in samples{let x=sample[0].as_u64().unwrap() as usize;let y=sample[1].as_u64().unwrap() as usize;let expected=sample[2].as_u64().unwrap() as i16;let actual=image.rgba[(y*image.width as usize+x)*4+3] as i16;assert!((actual-expected).abs()<=4,"{} scale {} at {},{}: {} vs {}",case["name"],scale,x,y,actual,expected);}
+    }
+ }
  #[test] fn crop_raster_matches_browser_interior_and_hole_samples(){
     let shape=serde_json::json!({"width":40,"height":32,"artMesh":{},"shape":{"draw":false,"items":[{"kind":"rect","x":0,"y":0,"width":40,"height":32},{"kind":"rect","x":10,"y":8,"width":10,"height":10}]}});let source=crate::static_masks::rasterize_mesh_mask_surface(&shape).unwrap();let region=MaskRegion::new([0.,0.],[1.,1.],[80,48]).unwrap();let result=rasterize(&source,&quad(),region).unwrap();let a=|x:usize,y:usize|result.rgba[(y*80+x)*4+3];assert_eq!([a(15,8),a(24,16),a(45,8),a(55,8)],[255,0,255,0]);assert_eq!(a(12,6),255);assert_eq!(a(33,20),255);
     let crop=MaskRegion::new([10.,4.],[2.,2.],[80,64]).unwrap();let zoom=rasterize(&source,&quad(),crop).unwrap();assert_eq!(zoom.rgba[(24*80+28)*4+3],0);assert_eq!(zoom.rgba[(8*80+10)*4+3],255);
