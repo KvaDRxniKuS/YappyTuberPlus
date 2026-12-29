@@ -12,17 +12,22 @@ const MAX_TOTAL_BYTES:usize=256*1024*1024;
 #[derive(Debug)]
 pub struct Image {pub width:u32,pub height:u32,pub rgba:Vec<u8>}
 #[derive(Debug)]
-pub struct ProjectImages {pub images:Vec<Option<Rc<Image>>>,pub masks:Vec<Option<Rc<Image>>>,pub unique:usize,pub decoded_bytes:usize}
+pub struct ProjectImages {pub images:Vec<Option<Rc<Image>>>,pub masks:Vec<Option<Rc<Image>>>,pub unique:usize,pub decoded_bytes:usize,
+    /// Opt-in decoded animations keyed by their exact project reference. These
+    /// are CPU resources only; their first images must not be presented as an
+    /// animated result before playback and GPU publication are coordinated.
+    pub animations:HashMap<String,Rc<crate::gif_media::GifMedia>>}
 #[derive(Debug,PartialEq,Eq)]
 pub struct ImageError {pub object:usize,pub reason:&'static str}
-fn decode(source:&str)->Result<Image,&'static str> {
+fn embedded_bytes(source:&str)->Result<(&'static str,Vec<u8>),&'static str> {
     let (header,encoded)=source.split_once(',').ok_or("invalid image data URL")?;
     let mime=match header {"data:image/png;base64"=>"image/png","data:image/jpeg;base64"=>"image/jpeg","data:image/webp;base64"=>"image/webp","data:image/bmp;base64"=>"image/bmp","data:image/gif;base64"=>"image/gif",_=>return Err("unsupported embedded image type")};
     if encoded.len()>MAX_BASE64{return Err("encoded image exceeds preview memory budget");}
     let bytes=STANDARD.decode(encoded).map_err(|_|"invalid base64 image")?;
     if bytes.len()>MAX_ENCODED{return Err("encoded image exceeds preview memory budget");}
-    decode_by_mime(mime,bytes)
+    Ok((mime,bytes))
 }
+fn decode(source:&str)->Result<Image,&'static str> {let(mime,bytes)=embedded_bytes(source)?;decode_by_mime(mime,bytes)}
 fn decode_by_mime(mime:&str,bytes:Vec<u8>)->Result<Image,&'static str>{
     use image::{ImageDecoder,DynamicImage};
     fn pixels<D:ImageDecoder>(mut decoder:D)->Result<Image,&'static str>{
@@ -103,38 +108,46 @@ impl Sidecar {
         }
         Ok(Self{dir,entries:parsed})
     }
-    fn image(&self,id:&str)->Result<Image,&'static str>{
+    fn image_bytes(&self,id:&str)->Result<(&str,Vec<u8>),&'static str>{
         let e=self.entries.get(id).ok_or("ресурс отсутствует в index.json")?;
         if !matches!(e.mime.as_str(),"image/png"|"image/jpeg"|"image/webp"|"image/bmp"|"image/gif") {return Err("неподдерживаемый тип изображения");}
         if e.size>MAX_ENCODED as u64{return Err("файл изображения превышает бюджет памяти");}
         ordinary(&self.dir,true)?;let bytes=read_file(&self.dir.join(&e.file),MAX_ENCODED)?;
-        if bytes.len() as u64!=e.size{return Err("размер файла ресурса не совпадает с index.json");}decode_by_mime(&e.mime,bytes)
+        if bytes.len() as u64!=e.size{return Err("размер файла ресурса не совпадает с index.json");}Ok((&e.mime,bytes))
     }
 }
 /// No partial result on failure. The caller retains ownership of the source file.
 pub fn embedded_pngs(inspection:&Inspection)->Result<ProjectImages,ImageError>{project_pngs(inspection,None)}
-pub fn project_pngs(inspection:&Inspection,project:Option<&Path>)->Result<ProjectImages,ImageError>{load_images(inspection,project,false,None)}
+pub fn project_pngs(inspection:&Inspection,project:Option<&Path>)->Result<ProjectImages,ImageError>{load_images(inspection,project,false,None,false)}
 /// Resolve file-mask resources too, using the same bounded cache and checks as
 /// sprite images. This stays separate from read-only image-inspection callers.
-pub fn images_with_masks(inspection:&Inspection,project:Option<&Path>)->Result<ProjectImages,ImageError>{load_images(inspection,project,true,None)}
+pub fn images_with_masks(inspection:&Inspection,project:Option<&Path>)->Result<ProjectImages,ImageError>{load_images(inspection,project,true,None,false)}
 /// Decode only drawable sprites and static image media selected by the
 /// validated static hierarchy.
 /// Slots remain aligned with the original objects, including skipped objects.
-pub fn drawable_images(inspection:&Inspection,project:Option<&Path>,drawable:&[bool])->Result<ProjectImages,ImageError>{load_images(inspection,project,true,Some(drawable))}
-fn load_images(inspection:&Inspection,project:Option<&Path>,include_masks:bool,drawable:Option<&[bool]>)->Result<ProjectImages,ImageError>{
+pub fn drawable_images(inspection:&Inspection,project:Option<&Path>,drawable:&[bool])->Result<ProjectImages,ImageError>{load_images(inspection,project,true,Some(drawable),false)}
+/// Experimental CPU-only decoder. Normal project loading intentionally keeps
+/// rejecting animated GIF until playback and all GPU consumers can update them.
+pub fn experimental_drawable_images_with_gifs(inspection:&Inspection,project:Option<&Path>,drawable:&[bool])->Result<ProjectImages,ImageError>{load_images(inspection,project,true,Some(drawable),true)}
+fn load_images(inspection:&Inspection,project:Option<&Path>,include_masks:bool,drawable:Option<&[bool]>,allow_gif:bool)->Result<ProjectImages,ImageError>{
     let objects=inspection.raw()["objects"].as_array().expect("inspection validates objects");
     if drawable.is_some_and(|v|v.len()!=objects.len()){return Err(ImageError{object:0,reason:"invalid drawable image selection"});}
-    let mut images=Vec::with_capacity(objects.len());let mut masks=Vec::with_capacity(objects.len());let mut cache:HashMap<String,Rc<Image>>=HashMap::new();let mut total=0usize;let mut sidecar=None;
+    let mut images=Vec::with_capacity(objects.len());let mut masks=Vec::with_capacity(objects.len());let mut cache:HashMap<String,Rc<Image>>=HashMap::new();let mut total=0usize;let mut sidecar=None;let mut animations=HashMap::new();
     let mut load=|source:&str,i:usize|->Result<Rc<Image>,ImageError>{
         if let Some(image)=cache.get(source) {return Ok(image.clone());}
-        let decoded=if let Some(id)=source.strip_prefix("asset:") {
+        let (mime,bytes)=if let Some(id)=source.strip_prefix("asset:") {
             let path=project.ok_or(ImageError{object:i,reason:"для asset: нужна папка <имя>.assets рядом с проектом"})?;
             if sidecar.is_none(){sidecar=Some(Sidecar::open(path).map_err(|reason|ImageError{object:i,reason})?);}
-            sidecar.as_ref().expect("initialized").image(id)
-        }else{decode(source)};
-        let image=Rc::new(decoded.map_err(|reason|ImageError{object:i,reason})?);
-        total=total.checked_add(image.rgba.len()).filter(|n|*n<=MAX_TOTAL_BYTES).ok_or(ImageError{object:i,reason:"project images exceed preview memory budget"})?;
-        cache.insert(source.to_owned(),image.clone());Ok(image)
+            sidecar.as_ref().expect("initialized").image_bytes(id).map(|(m,b)|(m.to_owned(),b)).map_err(|reason|ImageError{object:i,reason})?
+        }else{let(m,b)=embedded_bytes(source).map_err(|reason|ImageError{object:i,reason})?;(m.to_owned(),b)};
+        let (image,animation_bytes,animation)=if allow_gif && mime=="image/gif" {
+            let gif=Rc::new(crate::gif_media::GifMedia::decode(&bytes).map_err(|_|ImageError{object:i,reason:"invalid GIF image"})?);
+            let image=gif.frames.first().ok_or(ImageError{object:i,reason:"invalid GIF image"})?.clone();
+            let bytes=gif.frames.iter().try_fold(0usize,|n,f|n.checked_add(f.rgba.len())).ok_or(ImageError{object:i,reason:"project images exceed preview memory budget"})?;
+            let animated=gif.frames.len()>1;(image,bytes,animated.then_some(gif))
+        }else{let image=Rc::new(decode_by_mime(&mime,bytes).map_err(|reason|ImageError{object:i,reason})?);let bytes=image.rgba.len();(image,bytes,None)};
+        total=total.checked_add(animation_bytes).filter(|n|*n<=MAX_TOTAL_BYTES).ok_or(ImageError{object:i,reason:"project images exceed preview memory budget"})?;
+        if let Some(gif)=animation{animations.insert(source.to_owned(),gif);}cache.insert(source.to_owned(),image.clone());Ok(image)
     };
     for (i,object) in objects.iter().enumerate() {
         if drawable.is_some_and(|v|!v[i]) {images.push(None);masks.push(None);continue;}
@@ -147,11 +160,33 @@ fn load_images(inspection:&Inspection,project:Option<&Path>,include_masks:bool,d
         let mask=mask.and_then(serde_json::Value::as_str).filter(|s|!s.is_empty());
         masks.push(mask.map(|s|load(s,i)).transpose()?);
     }
-    drop(load);Ok(ProjectImages{images,masks,unique:cache.len(),decoded_bytes:total})
+    drop(load);Ok(ProjectImages{images,masks,unique:cache.len(),decoded_bytes:total,animations})
 }
 
 #[cfg(test)] mod tests {
     use super::*;
+    #[test] fn experimental_gif_resources_are_deduplicated_and_account_for_every_frame(){
+        let gif=include_bytes!("../tests/fixtures/media-loop.gif");let source=format!("data:image/gif;base64,{}",STANDARD.encode(gif));
+        let raw=serde_json::json!({"objects":[{"kind":"sprite","image":source,"mask":{"kind":"file","file":source}},{"kind":"media","media":{"type":"image","src":source}},{"kind":"sprite","image":"data:image/gif;base64,!!"}]});
+        let bytes=serde_json::to_vec(&raw).unwrap();let inspection=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();
+        assert_eq!(drawable_images(&inspection,None,&[true,true,false]).unwrap_err().reason,"animated GIF is not supported");
+        let result=experimental_drawable_images_with_gifs(&inspection,None,&[true,true,false]).unwrap();assert_eq!(result.unique,1);assert_eq!(result.animations.len(),1);
+        let movie=result.animations.get(&source).unwrap();assert_eq!(movie.frames.len(),2);let first=result.images[0].as_ref().unwrap();
+        assert!(Rc::ptr_eq(first,&movie.frames[0]));assert!(Rc::ptr_eq(first,result.masks[0].as_ref().unwrap()));assert!(Rc::ptr_eq(first,result.images[1].as_ref().unwrap()));assert!(result.images[2].is_none());
+        assert_eq!(result.decoded_bytes,movie.frames.iter().map(|f|f.rgba.len()).sum::<usize>());assert_eq!(&movie.frames[1].rgba[..4],&[0,0,255,255]);assert_eq!(inspection.raw(),&raw);
+        assert!(experimental_drawable_images_with_gifs(&inspection,None,&[true,true,true]).is_err());assert!(experimental_drawable_images_with_gifs(&inspection,None,&[true]).is_err());
+    }
+    #[test] fn experimental_gif_sidecar_shares_the_same_resource_without_writes(){
+        use std::sync::atomic::{AtomicU64,Ordering};static NEXT:AtomicU64=AtomicU64::new(0);let root=std::env::temp_dir().join(format!("yappy-gif-animated-{}-{}",std::process::id(),NEXT.fetch_add(1,Ordering::Relaxed)));std::fs::create_dir(&root).unwrap();let path=root.join("scene.yappy.json");let dir=root.join("scene.assets");std::fs::create_dir(&dir).unwrap();
+        let gif=include_bytes!("../tests/fixtures/media-loop.gif");let index=serde_json::to_vec(&serde_json::json!({"version":1,"assets":[{"id":"loop","file":"loop.gif","mime":"image/gif","size":gif.len()}]})).unwrap();std::fs::write(dir.join("index.json"),&index).unwrap();std::fs::write(dir.join("loop.gif"),gif).unwrap();
+        let raw=serde_json::json!({"objects":[{"kind":"sprite","image":"asset:loop","mask":{"kind":"file","file":"asset:loop"}},{"kind":"media","media":{"type":"image","src":"asset:loop"}}]});let bytes=serde_json::to_vec(&raw).unwrap();std::fs::write(&path,&bytes).unwrap();let inspection=crate::project_inspect::inspect_reader(bytes.as_slice()).unwrap();
+        let result=experimental_drawable_images_with_gifs(&inspection,Some(&path),&[true,true]).unwrap();let movie=result.animations.get("asset:loop").unwrap();assert!(Rc::ptr_eq(&movie.frames[0],result.images[0].as_ref().unwrap()));assert!(Rc::ptr_eq(&movie.frames[0],result.masks[0].as_ref().unwrap()));assert!(Rc::ptr_eq(&movie.frames[0],result.images[1].as_ref().unwrap()));assert_eq!(std::fs::read(&path).unwrap(),bytes);assert_eq!(std::fs::read(dir.join("index.json")).unwrap(),index);assert_eq!(std::fs::read(dir.join("loop.gif")).unwrap(),gif);
+        assert_eq!(drawable_images(&inspection,Some(&path),&[true,true]).unwrap_err().reason,"animated GIF is not supported");std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test] fn experimental_gif_still_and_malformed_match_normal_loading(){
+        let still=format!("data:image/gif;base64,{}",STANDARD.encode(include_bytes!("../tests/fixtures/scene-static.gif")));let raw=serde_json::json!({"objects":[{"kind":"sprite","image":still}]});let inspection=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();let ordinary=drawable_images(&inspection,None,&[true]).unwrap();let experimental=experimental_drawable_images_with_gifs(&inspection,None,&[true]).unwrap();assert!(experimental.animations.is_empty());assert_eq!(ordinary.images[0].as_ref().unwrap().rgba,experimental.images[0].as_ref().unwrap().rgba);assert_eq!(ordinary.decoded_bytes,experimental.decoded_bytes);
+        let raw=serde_json::json!({"objects":[{"kind":"sprite","image":"data:image/gif;base64,AAAA"}]});let inspection=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();assert_eq!(experimental_drawable_images_with_gifs(&inspection,None,&[true]).unwrap_err().reason,"invalid GIF image");
+    }
     #[test] fn static_jpeg_and_webp_embedded_decode_orientation_alpha_and_cache(){
         let jpeg=include_bytes!("../tests/fixtures/scene-basic.jpg");let oriented=include_bytes!("../tests/fixtures/scene-oriented.jpg");let webp=include_bytes!("../tests/fixtures/scene-static.webp");
         let url=|mime:&str,bytes:&[u8]|format!("data:{mime};base64,{}",STANDARD.encode(bytes));
