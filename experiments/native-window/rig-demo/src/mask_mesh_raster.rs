@@ -60,12 +60,20 @@ impl RasterPlan {
     let mut samples=Vec::<[f32;4]>::new();samples.try_reserve_exact(pixels).map_err(|_|"mesh mask raster: allocation failed")?;samples.resize(pixels,[0.;4]);
     for face in &self.faces {
         let [left,top,right,bottom]=face.bounds;let [a,b,c]=face.p;
-        for y in top..bottom{for x in left..right{for (i,(dx,dy)) in [(0.25,0.25),(0.75,0.25),(0.25,0.75),(0.75,0.75)].into_iter().enumerate(){
-            let p=[x as f64+dx,y as f64+dy];let e=[edge(b,c,p),edge(c,a,p),edge(a,b,p)];let include=[top_left(b,c),top_left(c,a),top_left(a,b)];
-            if !(0..3).all(|i|e[i]>0.||(e[i]==0.&&include[i])){continue;}
-            let weights=e.map(|v|v/face.area);let u=(0..3).map(|i|weights[i]*face.uv[i][0]).sum();let v=(0..3).map(|i|weights[i]*face.uv[i][1]).sum();
-            let value=alpha(source,u,v) as f32;let old=&mut samples[y*w+x][i];*old=value+*old*(1.-value);
-        }}}
+        for y in top..bottom{for x in left..right{
+            // WebGL multisampling evaluates fragment colour at the pixel
+            // centre while triangle coverage is per sample. Sampling texture
+            // at each coverage position adds a second unintended blur at
+            // texel boundaries. Extrapolate the centre UV even if the centre
+            // itself lies just outside a partially covered triangle.
+            let centre=[x as f64+0.5,y as f64+0.5];let weights=[edge(b,c,centre),edge(c,a,centre),edge(a,b,centre)].map(|v|v/face.area);
+            let u=(0..3).map(|i|weights[i]*face.uv[i][0]).sum();let v=(0..3).map(|i|weights[i]*face.uv[i][1]).sum();let value=alpha(source,u,v) as f32;
+            for (i,(dx,dy)) in [(0.25,0.25),(0.75,0.25),(0.25,0.75),(0.75,0.75)].into_iter().enumerate(){
+                let p=[x as f64+dx,y as f64+dy];let e=[edge(b,c,p),edge(c,a,p),edge(a,b,p)];let include=[top_left(b,c),top_left(c,a),top_left(a,b)];
+                if !(0..3).all(|i|e[i]>0.||(e[i]==0.&&include[i])){continue;}
+                let old=&mut samples[y*w+x][i];*old=value+*old*(1.-value);
+            }
+        }}
     }
     let len=pixels.checked_mul(4).ok_or("mesh mask raster: crop budget exceeded")?;let mut rgba=Vec::new();rgba.try_reserve_exact(len).map_err(|_|"mesh mask raster: allocation failed")?;
     for sample in samples{let a=(sample.iter().map(|v|*v as f64).sum::<f64>()*0.25*255.).round().clamp(0.,255.) as u8;rgba.extend_from_slice(&[a,a,a,a]);}
@@ -142,9 +150,9 @@ pub fn prepare_candidate(inspection:&crate::project_inspect::Inspection,frame:&r
     for case in cases.as_array().unwrap(){let raw=serde_json::json!({"objects":[case["shape"].clone()]});let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();let frame=rig_core::Frame::default();let scale=case["scale"].as_u64().unwrap() as u32;let feather=case["feather"].as_f64().unwrap();let shift=case["shift"].as_u64().unwrap() as u32;let region=MaskRegion::new([0.,0.],[scale as f64,scale as f64],[80*scale,48*scale]).unwrap();let image=prepare_candidate(&data,&frame,0,region,feather).unwrap();
         for (dx,want) in [-8i32,-4,-1,0,3,7].into_iter().zip(case["alpha"].as_array().unwrap()){let x=((30+shift)*scale) as i32+dx;let y=20*scale;let actual=image.rgba[((y*image.width+x as u32)*4+3) as usize] as i16;let difference=(actual-want.as_u64().unwrap() as i16).abs();if feather==0.{hard_max=hard_max.max(difference)}else{soft_max=soft_max.max(difference)}assert!(difference<=75,"shift {shift}, feather {feather}, scale {scale}, offset {dx}: delta {difference}");}
     }
-    // The current 4-sample CPU texture filter is observably different from
-    // Chromium at hard edges; don't accidentally describe these as exact.
-    assert!(hard_max>=20);println!("mesh-mask synthetic edge maximum delta: hard {hard_max}/255, blurred {soft_max}/255");
+    // The axis-aligned hard edge exercises centre texture interpolation;
+    // general triangle edges remain only a four-sample approximation.
+    assert!(hard_max<=2,"hard edge differs by {hard_max}/255");println!("mesh-mask synthetic edge maximum delta: hard {hard_max}/255, blurred {soft_max}/255");
  }
  #[test] fn mesh_mask_crop_keeps_feather_from_outside_the_view(){
     let cases:serde_json::Value=serde_json::from_slice(include_bytes!("../tests/fixtures/mask-mesh-blur-reference.json")).unwrap();for case in cases.as_array().unwrap().iter().filter(|c|c["shift"]==5&&c["feather"]==3.){let raw=serde_json::json!({"objects":[case["shape"].clone()]});let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();let frame=rig_core::Frame::default();let scale=case["scale"].as_u64().unwrap() as u32;let zoom=scale as f64;let full=MaskRegion::new([0.,0.],[zoom,zoom],[80*scale,48*scale]).unwrap();let crop=MaskRegion::new([35.,0.],[zoom,zoom],[12*scale,48*scale]).unwrap();let a=prepare_candidate(&data,&frame,0,full,3.).unwrap();let b=prepare_candidate(&data,&frame,0,crop,3.).unwrap();
@@ -167,6 +175,9 @@ pub fn prepare_candidate(inspection:&crate::project_inspect::Inspection,frame:&r
  }
  #[test] fn bilinear_sampling_and_transparent_border_follow_shader_contract(){
     let source=Image{width:2,height:2,rgba:vec![0,0,0,0,255,255,255,255,0,0,0,0,255,255,255,255]};assert_eq!(alpha(&source,0.25,0.5),0.);assert_eq!(alpha(&source,0.75,0.5),1.);assert!((alpha(&source,0.5,0.5)-0.5).abs()<1e-12);assert!((alpha(&source,1.,0.5)-0.5).abs()<1e-12);assert_eq!(alpha(&source,1.25,0.5),0.);
+ }
+ #[test] fn multisample_coverage_uses_pixel_centre_texture_values(){
+    let source=Image{width:2,height:2,rgba:vec![0,0,0,0,255,255,255,255,0,0,0,0,255,255,255,255]};let mesh=MaskMeshGeometry{targets:vec![Vec2{x:0.,y:0.},Vec2{x:2.,y:0.},Vec2{x:2.,y:2.},Vec2{x:0.,y:2.}],uv:vec![Vec2{x:0.,y:0.},Vec2{x:1.,y:0.},Vec2{x:1.,y:1.},Vec2{x:0.,y:1.}],triangles:vec![0,1,2,0,2,3]};let region=MaskRegion::new([0.,0.],[1.,1.],[2,2]).unwrap();let result=rasterize(&source,&mesh,region).unwrap();assert_eq!([result.rgba[3],result.rgba[7],result.rgba[11],result.rgba[15]],[0,255,0,255]);
  }
  #[test] fn shared_edges_winding_and_empty_geometry_are_stable(){
     let source=Image{width:40,height:32,rgba:vec![255;40*32*4]};let region=MaskRegion::new([0.,0.],[1.,1.],[80,48]).unwrap();let mesh=quad();let baseline=rasterize(&source,&mesh,region).unwrap();for (x,y) in [(15,8),(20,12),(30,20),(40,28)]{assert_eq!(baseline.rgba[(y*80+x)*4+3],255);}
