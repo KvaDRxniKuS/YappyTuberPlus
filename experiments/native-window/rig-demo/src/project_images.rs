@@ -141,7 +141,7 @@ fn load_images(inspection:&Inspection,project:Option<&Path>,include_masks:bool,d
             sidecar.as_ref().expect("initialized").image_bytes(id).map(|(m,b)|(m.to_owned(),b)).map_err(|reason|ImageError{object:i,reason})?
         }else{let(m,b)=embedded_bytes(source).map_err(|reason|ImageError{object:i,reason})?;(m.to_owned(),b)};
         let (image,animation_bytes,animation)=if allow_gif && mime=="image/gif" {
-            let gif=Rc::new(crate::gif_media::GifMedia::decode(&bytes).map_err(|_|ImageError{object:i,reason:"invalid GIF image"})?);
+            let gif=Rc::new(crate::gif_media::GifMedia::decode_with_frame_budget(&bytes,MAX_TOTAL_BYTES-total).map_err(|error|ImageError{object:i,reason:if error=="GIF: image budget exceeded" {"project images exceed preview memory budget"} else {"invalid GIF image"}})?);
             let image=gif.frames.first().ok_or(ImageError{object:i,reason:"invalid GIF image"})?.clone();
             let bytes=gif.frames.iter().try_fold(0usize,|n,f|n.checked_add(f.rgba.len())).ok_or(ImageError{object:i,reason:"project images exceed preview memory budget"})?;
             let animated=gif.frames.len()>1;(image,bytes,animated.then_some(gif))

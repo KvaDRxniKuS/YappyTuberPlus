@@ -38,10 +38,13 @@ pub(crate) fn decode_still(bytes:&[u8])->Result<Image,&'static str>{
  Rc::try_unwrap(image).map_err(|_|"invalid GIF image")
 }
 impl GifMedia {
- pub fn decode(bytes:&[u8])->Result<Self,String>{
+ pub fn decode(bytes:&[u8])->Result<Self,String>{Self::decode_with_frame_budget(bytes,MAX_RGBA)}
+ /// Bound retained frame bytes before decoding any frame. Codec scratch space,
+ /// encoded input, and other scene resources are outside this byte budget.
+ pub(crate) fn decode_with_frame_budget(bytes:&[u8],frame_budget:usize)->Result<Self,String>{
   let(count,plays)=metadata(bytes)?;let mut decoder=image::codecs::gif::GifDecoder::new(Cursor::new(bytes)).map_err(|_|"GIF: invalid header")?;let(w,h)=decoder.dimensions();
   let pixels=(w as usize).checked_mul(h as usize).filter(|n|*n>0&&*n<=MAX_PIXELS).ok_or("GIF: image budget exceeded")?;let len=pixels.checked_mul(4).ok_or("GIF: image budget exceeded")?;
-  if w>8192||h>8192||len.checked_mul(count).is_none_or(|n|n>MAX_RGBA){return Err("GIF: animation budget exceeded".into());}
+  if w>8192||h>8192||len.checked_mul(count).is_none_or(|n|n>MAX_RGBA||n>frame_budget){return Err("GIF: animation budget exceeded".into());}
   let mut limits=image::Limits::default();limits.max_image_width=Some(8192);limits.max_image_height=Some(8192);limits.max_alloc=Some(MAX_RGBA as u64);decoder.set_limits(limits).map_err(|_|"GIF: image budget exceeded")?;
   let mut frames=Vec::new();let mut ends=Vec::new();let mut total=0.;
   for frame in decoder.into_frames(){let frame=frame.map_err(|_|"GIF: invalid frame")?;let(n,d)=frame.delay().numer_denom_ms();if d==0{return Err("GIF: invalid delay".into());}let delay=n as f64/d as f64;
@@ -119,6 +122,12 @@ impl GifFrameState {
   let pngs:[&[u8];2]=[include_bytes!("../tests/fixtures/media-mask-frame-0.png"),include_bytes!("../tests/fixtures/media-mask-frame-1.png")];
   for (i,frame) in gif.frames.iter().enumerate(){let mut reader=png::Decoder::new(std::io::Cursor::new(pngs[i])).read_info().unwrap();let mut expected=vec![0;reader.output_buffer_size()];let info=reader.next_frame(&mut expected).unwrap();assert_eq!(info.color_type,png::ColorType::Rgba);expected.truncate(info.buffer_size());assert_eq!(frame.rgba,expected);for y in 0..4usize{for x in 0..4usize{let alpha=frame.rgba[(y*4+x)*4+3];assert_eq!(alpha,if (x<2)==(i==0){255}else{0},"frame {i} at {x},{y}");}}}
   assert_eq!(gif.frame_at(149.).unwrap(),0);assert_eq!(gif.frame_at(150.).unwrap(),1);assert_eq!(gif.frame_at(400.).unwrap(),0);
+ }
+ #[test] fn total_frame_budget_is_checked_before_decode(){
+  let bytes=include_bytes!("../tests/fixtures/media-loop.gif");
+  assert!(GifMedia::decode_with_frame_budget(bytes,31).is_err());
+  let gif=GifMedia::decode_with_frame_budget(bytes,32).unwrap();assert_eq!(gif.frames.len(),2);assert_eq!(gif.frames.iter().map(|f|f.rgba.len()).sum::<usize>(),32);
+  assert!(GifMedia::decode_with_frame_budget(bytes,0).is_err());
  }
  #[test] fn partial_frames_restore_previous_and_clear_background(){
   // Independently composited with Pillow from a GIF with partial rectangles,
