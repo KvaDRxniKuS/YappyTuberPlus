@@ -38,4 +38,11 @@ impl WindowGpuPayload {
  pub fn draws(&self)->&[Draw]{&self.draws}
  pub fn order(&self)->&[u32]{&self.order}
  pub fn views(&self)->&[WindowGpuView]{&self.views}
+ /// Editor hit test against exactly the vertices, masks and order published
+ /// for this window. This retains the renderer's current CPU approximation;
+ /// it is not a GPU pixel-readback or a WebView parity guarantee.
+ pub fn hit_editor(&self,id:u32,modes:&[crate::preview_hit::PickMode],x:f64,y:f64)->Result<Option<usize>,String>{
+    let view=self.views.iter().find(|v|v.id==id).ok_or("window GPU: unknown pick window")?;
+    crate::preview_hit::hit_editor(&self.draws,&self.images,&self.order,&view.points,modes,x,y,|index|view.masks.binary_search_by_key(&index,|m|m.index).ok().map(|i|view.masks[i].image.as_ref()))
+ }
 }

@@ -1148,7 +1148,7 @@ fn reveal_selection(windows:&mut [WindowView],origin:u32) {
     }
 }
 #[cfg(surface)]
-fn select_canvas_at(view:&View,x:i32,y:i32)->bool {
+fn select_canvas_at(window_id:u32,view:&View,x:i32,y:i32)->bool {
     use native_window_rig_demo::fixture_preview::{self,Panel};
     let Some((_,scene))=PROJECT_STATIC.with(|slot|slot.borrow().clone()) else{return false;};
     let (layout,_)=view.layout();let Some(bounds)=layout.clip(2) else{return false;};
@@ -1159,9 +1159,11 @@ fn select_canvas_at(view:&View,x:i32,y:i32)->bool {
     let Some([x,y])=point else{return false;};
     PROJECT_ANIMATION.with(|slot| {
         let mut slot=slot.borrow_mut();let Some(a)=slot.as_mut().filter(|a|a.running && !a.failed) else{return false;};
-        let hit=native_window_rig_demo::preview_hit::hit_editor(&scene.draws,&scene.images,&a.frame.order,&a.frame.points,&a.frame.pick_modes,x,y,|index| {
-            a.frame.masks.iter().find(|m|m.index==index).map(|m|m.image.as_ref()).or_else(||a.playback.mask_image(index))
-        });
+        let hit=if let Some(payload)=a.window_gpu.as_ref(){payload.hit_editor(window_id,&a.frame.pick_modes,x,y)}else{
+            native_window_rig_demo::preview_hit::hit_editor(&scene.draws,&scene.images,&a.frame.order,&a.frame.points,&a.frame.pick_modes,x,y,|index| {
+                a.frame.masks.iter().find(|m|m.index==index).map(|m|m.image.as_ref()).or_else(||a.playback.mask_image(index))
+            })
+        };
         match hit {Ok(Some(i))=>a.playback.preview_visibility().select_index(i),Ok(None)=>{a.playback.preview_visibility().clear_selection();true},Err(_)=>false}
     })
 }
@@ -1756,7 +1758,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
     #[cfg(surface)]
     if e.kind==5 && windows[index].view.canvas_press.is_some() {
         let (x,y)=windows[index].view.canvas_press.take().unwrap();unsafe{host_capture(0)};
-        if (e.x as i64-x as i64).abs()<=6 && (e.y as i64-y as i64).abs()<=6 && select_canvas_at(&windows[index].view,e.x,e.y) {for w in windows.iter_mut(){w.dirty=true;}reveal_selection(windows,e.window_id);}
+        if (e.x as i64-x as i64).abs()<=6 && (e.y as i64-y as i64).abs()<=6 && select_canvas_at(e.window_id,&windows[index].view,e.x,e.y) {for w in windows.iter_mut(){w.dirty=true;}reveal_selection(windows,e.window_id);}
         return true;
     }
     if e.kind==7 || e.kind==6 {workspace.cancel();sync_tabs(windows,workspace);}
