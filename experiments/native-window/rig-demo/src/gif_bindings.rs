@@ -16,8 +16,9 @@ impl GifBindingBatch {pub fn updates(&self)->&[GifBindingUpdate]{&self.updates}}
 impl GifBindings {
  /// Texture slots and mask-source slots occupy separate namespaces. Resource
  /// identity is the exact first-frame Rc from the same image decode; equal
- /// pixels from another resource must not be aliased. Reject unused animations
- /// so a caller cannot accidentally forget a mask or texture consumer.
+ /// pixels from another resource must not be aliased. Unused animations are
+ /// rejected, but the caller must supply the complete scene texture and mask
+ /// source tables; this function cannot discover omitted consumers.
  pub fn compile(animations:&HashMap<String,Rc<GifMedia>>,textures:&[Rc<Image>],mask_sources:&HashMap<u32,Rc<Image>>,origin_ms:f64)->Result<Self,String>{
   if animations.len()>256||textures.len()>4096||mask_sources.len()>4096{return Err("GIF bindings: resource budget exceeded".into());}
   if mask_sources.keys().any(|&index|index==0||index as usize>=textures.len()){return Err("GIF bindings: invalid mask slot".into());}

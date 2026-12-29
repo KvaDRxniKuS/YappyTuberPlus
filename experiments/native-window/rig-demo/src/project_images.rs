@@ -174,6 +174,11 @@ fn load_images(inspection:&Inspection,project:Option<&Path>,include_masks:bool,d
         let movie=result.animations.get(&source).unwrap();assert_eq!(movie.frames.len(),2);let first=result.images[0].as_ref().unwrap();
         assert!(Rc::ptr_eq(first,&movie.frames[0]));assert!(Rc::ptr_eq(first,result.masks[0].as_ref().unwrap()));assert!(Rc::ptr_eq(first,result.images[1].as_ref().unwrap()));assert!(result.images[2].is_none());
         assert_eq!(result.decoded_bytes,movie.frames.iter().map(|f|f.rgba.len()).sum::<usize>());assert_eq!(&movie.frames[1].rgba[..4],&[0,0,255,255]);assert_eq!(inspection.raw(),&raw);
+        // Simulated scene table: the same decoded reference is a shared sprite
+        // texture and a distinct rasterized file-mask source. This does not
+        // publish either consumer to the renderer.
+        let white=Rc::new(Image{width:1,height:1,rgba:vec![255;4]});let textures=vec![white.clone(),first.clone(),white];let mask_sources=HashMap::from([(2,result.masks[0].as_ref().unwrap().clone())]);
+        let mut bindings=crate::gif_bindings::GifBindings::compile(&result.animations,&textures,&mask_sources,0.).unwrap();let initial=bindings.prepare(0.).unwrap();assert_eq!(initial.updates().len(),2);bindings.commit(initial).unwrap();let next=bindings.prepare(150.).unwrap();assert_eq!(next.updates().len(),2);for update in next.updates(){assert!(Rc::ptr_eq(update.image(),&movie.frames[1]));}
         assert!(experimental_drawable_images_with_gifs(&inspection,None,&[true,true,true]).is_err());assert!(experimental_drawable_images_with_gifs(&inspection,None,&[true]).is_err());
     }
     #[test] fn experimental_gif_sidecar_shares_the_same_resource_without_writes(){
