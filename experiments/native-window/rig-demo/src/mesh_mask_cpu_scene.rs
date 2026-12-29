@@ -6,7 +6,7 @@ use rig_core::{Frame,InputValues};
 use std::{collections::{HashMap,HashSet},path::Path,rc::Rc};
 
 pub(crate) struct MeshCpuScene {inspection:Rc<Inspection>,scene:StaticProject,meshes:AnimatedMeshes,motion:ProjectMotion,windows:Vec<(u32,WindowMaskLayout)>,token:Rc<()>,revision:u64}
-pub(crate) struct MeshCpuCandidate {token:Rc<()>,revision:u64,frames:Vec<WindowMaskFrame>,evaluated:Frame,next_motion:ProjectMotion}
+pub(crate) struct MeshCpuCandidate {token:Rc<()>,revision:u64,frames:Vec<WindowMaskFrame>,evaluated:Frame,next_motion:ProjectMotion,projections:Option<Vec<(u32,i32,i32,[f32;4])>>}
 pub(crate) struct MeshCpuView<'a> {pub id:u32,pub regions:&'a [(usize,MaskRegion)]}
 impl MeshCpuCandidate {
  pub fn evaluated(&self)->&Frame{&self.evaluated}
@@ -35,7 +35,7 @@ impl MeshCpuScene {
     for ((id,layout),view) in self.windows.iter().zip(views){if *id!=view.id{return Err("mesh CPU: invalid window order".into());}add_mask_regions(&mut bytes,view.regions)?;add_mask_work(&mut work,layout.preflight_work(&evaluated,view.regions,&replacements)?)?;}
     let mut frames=Vec::new();frames.try_reserve_exact(views.len()).map_err(|_|"mesh CPU: allocation failed")?;
     for ((_,layout),view) in self.windows.iter().zip(views){frames.push(layout.stage(&evaluated,points,view.regions)?);}
-    Ok(MeshCpuCandidate{token:self.token.clone(),revision:self.revision,frames,evaluated,next_motion})
+    Ok(MeshCpuCandidate{token:self.token.clone(),revision:self.revision,frames,evaluated,next_motion,projections:None})
  }
  pub fn prepare(&self,now:f64,inputs:InputValues,views:&[MeshCpuView<'_>])->Result<MeshCpuCandidate,String>{
     let (motion,frame,points)=self.evaluate(now,inputs,views.len())?;self.assemble(motion,frame,&points,views)
@@ -44,8 +44,21 @@ impl MeshCpuScene {
  /// the window playback path. Still CPU-only: no host or GPU is published.
  pub fn prepare_for_views(&self,now:f64,inputs:InputValues,views:&[WindowViewSpec])->Result<MeshCpuCandidate,String>{
     let (motion,frame,points)=self.evaluate(now,inputs,views.len())?;let mut regions=Vec::new();regions.try_reserve_exact(views.len()).map_err(|_|"mesh CPU: allocation failed")?;
-    for ((id,layout),view) in self.windows.iter().zip(views){if *id!=view.id{return Err("mesh CPU: invalid window order".into());}let (_,scale,offset)=view.physical_projection()?;regions.push(layout.regions_for_view(&frame,&points,scale,offset,view.clip)?);}
-    let requests:Vec<_>=views.iter().zip(&regions).map(|(view,regions)|MeshCpuView{id:view.id,regions}).collect();self.assemble(motion,frame,&points,&requests)
+    let mut projections=Vec::new();projections.try_reserve_exact(views.len()).map_err(|_|"mesh CPU: allocation failed")?;
+    for ((id,layout),view) in self.windows.iter().zip(views){if *id!=view.id{return Err("mesh CPU: invalid window order".into());}let (transform,scale,offset)=view.physical_projection()?;regions.push(layout.regions_for_view(&frame,&points,scale,offset,view.clip)?);projections.push((view.id,view.width,view.height,transform));}
+    let requests:Vec<_>=views.iter().zip(&regions).map(|(view,regions)|MeshCpuView{id:view.id,regions}).collect();let mut candidate=self.assemble(motion,frame,&points,&requests)?;candidate.projections=Some(projections);Ok(candidate)
+ }
+ /// Construct owned GPU-shaped data for inspection only. This does not stage
+ /// or publish GPU resources and cannot establish host/window epoch safety.
+ /// Explicit-region candidates lack an authoritative camera and are refused.
+ pub fn inspect_payload(&self,candidate:&MeshCpuCandidate)->Result<crate::window_gpu_payload::WindowGpuPayload,String>{
+    self.validate(candidate)?;
+    if self.scene.requires_media{return Err("mesh CPU: animated media is not supported by payload inspection".into());}
+    let projections=candidate.projections.as_ref().ok_or("mesh CPU: missing view projections")?;
+    if projections.len()!=self.windows.len(){return Err("mesh CPU: invalid projections".into());}
+    let order=crate::animated_order::AnimatedOrder::compile(&self.scene,&self.inspection)?.order(&candidate.evaluated)?;
+    let inputs:Vec<_>=self.windows.iter().zip(&candidate.frames).zip(projections).map(|(((_,layout),frame),&(projection_id,width,height,transform))|crate::window_gpu_payload::WindowFrameInput{id:projection_id,width,height,transform,layout,frame}).collect();
+    crate::window_gpu_payload::WindowGpuPayload::build(&inputs,&order)
  }
  pub fn validate(&self,candidate:&MeshCpuCandidate)->Result<(),String>{
     if !Rc::ptr_eq(&self.token,&candidate.token)||self.revision!=candidate.revision||candidate.frames.len()!=self.windows.len(){return Err("mesh CPU: stale candidate".into());}
@@ -71,8 +84,14 @@ impl MeshCpuScene {
     assert!(MeshCpuScene::compile(inspect(),None,&[]).is_err());assert!(MeshCpuScene::compile(inspect(),None,&[1,1]).is_err());let mut scene=MeshCpuScene::compile(inspect(),None,&[1,2]).unwrap();let other=MeshCpuScene::compile(inspect(),None,&[1,2]).unwrap();
     let r1=MaskRegion::new([0.,0.],[1.,1.],[80,48]).unwrap();let r2=MaskRegion::new([0.,0.],[2.,2.],[160,96]).unwrap();let a=[(0,r1),(1,r1)];let b=[(0,r2),(1,r2)];let views=[MeshCpuView{id:1,regions:&a},MeshCpuView{id:2,regions:&b}];let reversed=[MeshCpuView{id:2,regions:&b},MeshCpuView{id:1,regions:&a}];assert!(scene.prepare(0.,InputValues::default(),&reversed).is_err());assert_eq!(scene.revision,0);
     let physical=[WindowViewSpec{id:1,width:100,height:70,scale:[1.234567891,1.1],offset:[3.33,4.44],clip:[0.,0.,80.,60.]},WindowViewSpec{id:2,width:160,height:96,scale:[2.,2.],offset:[0.,0.],clip:[0.,0.,160.,96.]}];let derived=scene.prepare_for_views(0.,InputValues::default(),&physical).unwrap();let points=animated_scene::evaluate(&scene.scene,&scene.inspection,&scene.meshes,derived.evaluated()).unwrap();let mut expected_regions=Vec::new();for ((_,layout),view) in scene.windows.iter().zip(&physical){let (_,scale,offset)=view.physical_projection().unwrap();expected_regions.push(layout.regions_for_view(derived.evaluated(),&points,scale,offset,view.clip).unwrap());}assert_ne!(physical[0].physical_projection().unwrap().1[0],physical[0].scale[0]);let expected=[MeshCpuView{id:1,regions:&expected_regions[0]},MeshCpuView{id:2,regions:&expected_regions[1]}];let explicit=scene.prepare(0.,InputValues::default(),&expected).unwrap();for (a,b) in derived.windows().iter().zip(explicit.windows()){assert_eq!(a.points(),b.points());assert_eq!(a.updates().len(),b.updates().len());for (x,y) in a.updates().iter().zip(b.updates()){assert_eq!(x.index,y.index);assert_eq!(x.image.rgba,y.image.rgba);}}
+    // The inspected payload is tied to the candidate's own projections,
+    // order and complete per-window images; it is not GPU publication.
+    assert!(scene.inspect_payload(&explicit).is_err());assert!(other.inspect_payload(&derived).is_err());
+    let payload=scene.inspect_payload(&derived).unwrap();assert_eq!(payload.views().len(),2);
+    assert_eq!(payload.order(),crate::animated_order::AnimatedOrder::compile(&scene.scene,&scene.inspection).unwrap().order(derived.evaluated()).unwrap());
+    for (i,view) in payload.views().iter().enumerate(){assert_eq!(view.id,physical[i].id);assert_eq!(view.transform,physical[i].physical_projection().unwrap().0);assert_eq!(view.points,derived.windows()[i].points());assert_eq!(view.masks.len(),2);for mask in &view.masks{assert!(Rc::ptr_eq(&mask.image,&derived.windows()[i].images()[mask.index as usize]));}}
     let mut bad_view=physical;bad_view[0].scale[0]=0.;assert!(scene.prepare_for_views(0.,InputValues::default(),&bad_view).is_err());bad_view=physical;bad_view[0].clip[0]=0.5;assert!(scene.prepare_for_views(0.,InputValues::default(),&bad_view).is_err());assert!(scene.prepare_for_views(0.,InputValues::default(),&[physical[1],physical[0]]).is_err());assert_eq!(scene.revision,0);
-    let first=scene.prepare(0.,InputValues::default(),&views).unwrap();assert_eq!(first.evaluated().vars["shape"]["states_art_w0_0"],0.);assert_eq!(first.windows().len(),2);assert_eq!(first.windows()[0].updates().len(),2);assert_eq!(first.windows()[1].updates().len(),2);assert!(other.validate(&first).is_err());let old=first.windows()[0].updates()[0].image.rgba.clone();let stale=scene.prepare(0.,InputValues::default(),&views).unwrap();scene.commit_cpu(first).unwrap();assert!(scene.commit_cpu(stale).is_err());assert_eq!(scene.revision,1);
+    let first=scene.prepare(0.,InputValues::default(),&views).unwrap();assert_eq!(first.evaluated().vars["shape"]["states_art_w0_0"],0.);assert_eq!(first.windows().len(),2);assert_eq!(first.windows()[0].updates().len(),2);assert_eq!(first.windows()[1].updates().len(),2);assert!(other.validate(&first).is_err());let old=first.windows()[0].updates()[0].image.rgba.clone();let stale=scene.prepare(0.,InputValues::default(),&views).unwrap();scene.commit_cpu(first).unwrap();assert!(scene.inspect_payload(&derived).is_err());assert!(scene.commit_cpu(stale).is_err());assert_eq!(scene.revision,1);
     let bad=[MeshCpuView{id:1,regions:&a[..1]},MeshCpuView{id:2,regions:&b}];assert!(scene.prepare(1.,InputValues::default(),&bad).is_err());assert_eq!(scene.revision,1);let next=scene.prepare(1.,InputValues::default(),&views).unwrap();assert_eq!(next.evaluated().vars["shape"]["states_art_w0_0"],1.);assert_ne!(next.windows()[0].updates()[0].image.rgba,old);assert_eq!(scene.inspection.raw(),&raw);scene.commit_cpu(next).unwrap();assert_eq!(scene.revision,2);
     // Mesh dependencies do not yet have a proven cache identity: every
     // candidate rerasterizes, even if the projection and pose are unchanged.
