@@ -6,7 +6,7 @@ use std::rc::Rc;
 unsafe extern "C" {
     fn test_rust_host_start()->i32;fn test_rust_expect_window_order(ids:*mut u32)->i32;
     fn test_rust_reset_project_writes();fn test_rust_project_writes()->i32;
-    fn test_rust_host_add()->u32;
+    fn test_rust_host_add()->u32;fn test_rust_expect_extra_window(id:u32)->i32;
     fn test_rust_selected_id()->u32;
     fn test_rust_commit_fail(fail:i32);
     fn test_rust_commit_count()->i32;
@@ -568,7 +568,7 @@ fn gif_playback_publishes_all_windows_and_hides_on_gpu_failure(){
     PROJECT_REVISION.with(|r|r.set(1000));PROJECT_STATIC.with(|slot|*slot.borrow_mut()=Some((1000,scene)));PROJECT_PREVIEW.store(true,std::sync::atomic::Ordering::Relaxed);PROJECT_ANIMATION.with(|slot|*slot.borrow_mut()=Some(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone:None,trackers:vec![],mouse:None,twitch:None,diagnostic_sample:None,costs:Default::default(),project_revision:1000,project_path:std::path::PathBuf::new(),host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,copy_origin:None,selection_history:None,published_gpu:None,window_masks:None,window_gpu:None,window_masks_failed:false,media}));
     unsafe{test_rust_reset_project_writes()};for window in &windows{assert_ne!(unsafe{host_select(window.id)},0);assert!(window.view.draw().unwrap());}assert_eq!(unsafe{test_rust_project_writes()},0);assert!(!select_canvas_at(windows[0].id,&windows[0].view,400,300));
     PROJECT_ANIMATION.with(|slot|{let mut slot=slot.borrow_mut();let animation=slot.as_mut().unwrap();animation.publish_window_masks_at(&mut windows,0.).unwrap();let payload=animation.window_gpu.as_ref().unwrap();assert_eq!(&payload.images()[image].rgba[..4],&[255,0,0,255]);assert_eq!(payload.views().len(),2);animation.publish_window_masks_at(&mut windows,150.).unwrap();assert_eq!(&animation.window_gpu.as_ref().unwrap().images()[image].rgba[..4],&[0,0,255,255]);});
-    let id=unsafe{test_rust_host_add()};assert_ne!(id,0);let mut new=WindowView::new(id,field);new.view.fixture_mode=true;new.view.fixture_scale.set(Some(1.5));windows.push(new);
+    let id=unsafe{test_rust_host_add()};assert_ne!(id,0);assert_eq!(unsafe{test_rust_expect_extra_window(id)},1);let mut new=WindowView::new(id,field);new.view.fixture_mode=true;new.view.fixture_scale.set(Some(1.5));windows.push(new);
     PROJECT_ANIMATION.with(|slot|{let mut slot=slot.borrow_mut();let animation=slot.as_mut().unwrap();animation.publish_window_masks_at(&mut windows,151.).unwrap();let payload=animation.window_gpu.as_ref().unwrap();assert_eq!(payload.views().len(),3);assert_eq!(&payload.images()[image].rgba[..4],&[0,0,255,255]);});assert_eq!(unsafe{test_rust_active_valid()},1);
     unsafe{test_rust_commit_fail(1)};PROJECT_ANIMATION.with(|slot|{let mut slot=slot.borrow_mut();let animation=slot.as_mut().unwrap();assert!(animation.publish_window_masks_at(&mut windows,400.).is_err());assert_eq!(&animation.window_gpu.as_ref().unwrap().images()[image].rgba[..4],&[0,0,255,255]);assert!(!animation.media.as_ref().unwrap().prepare(400.).unwrap().updates().is_empty());animation.disable_window_masks("injected");});unsafe{test_rust_commit_fail(0)};assert_eq!(unsafe{test_rust_active_count()},0);
     for window in &windows{assert_ne!(unsafe{host_select(window.id)},0);assert!(window.view.draw().unwrap());}assert_eq!(unsafe{test_rust_project_writes()},0);assert!(!select_canvas_at(windows[0].id,&windows[0].view,400,300));

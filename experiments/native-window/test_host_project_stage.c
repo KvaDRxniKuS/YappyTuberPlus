@@ -7,7 +7,7 @@ static int surfaces,stages,commits,aborts,stage_fail,commit_fail,last_count,forg
 static int panel_uploads,panel_fail,panel_inside,panel_outside,popup_uploads,popup_fail;
 static int text_uploads,text_lines;
 static int project_order_writes,project_frame_writes,project_mask_writes;
-static void *expected_window_surfaces[2];static int window_stage_calls;
+static void *expected_window_surfaces[3];static int expected_window_count=2,window_stage_calls;
 #ifdef HOST_STAGE_RUST_TEST
 #include "gpu_fault_signal.h"
 /* Fake-device policy only. Never reset: a real callback could arrive late. */
@@ -70,11 +70,10 @@ void *surface_stage_project(void *const *contexts,uint32_t count,const ProjectIm
     FakeCandidate *candidate=malloc(sizeof(*candidate));assert(candidate);candidate->draws=draws;candidate->order=order;candidate->draw_count=draw_count;stages++;return candidate;
 }
 void *surface_stage_project_windows(void *const *contexts,uint32_t count,const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const ProjectWindowInput *inputs,uint32_t point_count,uint64_t revision,uint64_t frame_revision){
-    assert(count==2&&contexts[0]==expected_window_surfaces[0]&&contexts[1]==expected_window_surfaces[1]);
-    assert(inputs&&inputs[0].points&&inputs[1].points&&inputs[0].transform&&inputs[1].transform);
+    assert(count==(uint32_t)expected_window_count&&count>=2&&count<=3);
+    assert(inputs);for(uint32_t i=0;i<count;i++){assert(contexts[i]==expected_window_surfaces[i]&&inputs[i].points&&inputs[i].transform);}
 #ifdef HOST_STAGE_RUST_TEST
-    assert(inputs[0].mask_count==1&&inputs[1].mask_count==1&&inputs[0].masks&&inputs[1].masks);
-    assert(inputs[0].masks[0].index==inputs[1].masks[0].index&&inputs[0].masks[0].rgba!=inputs[1].masks[0].rgba);
+    for(uint32_t i=0;i<count;i++){assert(inputs[i].mask_count==1&&inputs[i].masks);assert(inputs[0].masks[0].index==inputs[i].masks[0].index);for(uint32_t j=0;j<i;j++)assert(inputs[i].masks[0].rgba!=inputs[j].masks[0].rgba);}
 #else
     assert(inputs[0].points[0]==10.f&&inputs[1].points[0]==20.f);
 #endif
@@ -118,8 +117,9 @@ int test_rust_host_start(void){
 }
 int test_rust_expect_window_order(uint32_t *ids){
     if(!ids||!windows||!windows->next||windows->next->next)return 0;
-    ids[0]=windows->next->id;ids[1]=windows->id;expected_window_surfaces[0]=windows->next->surface;expected_window_surfaces[1]=windows->surface;return 1;
+    ids[0]=windows->next->id;ids[1]=windows->id;expected_window_surfaces[0]=windows->next->surface;expected_window_surfaces[1]=windows->surface;expected_window_count=2;return 1;
 }
+int test_rust_expect_extra_window(uint32_t id){WindowSlot *w=find_window(id);if(!w||!w->surface||expected_window_count!=2)return 0;expected_window_surfaces[2]=w->surface;expected_window_count=3;return 1;}
 void test_rust_reset_stage_counters(void){assert(!host_project_stage.candidate&&!active_count);stages=commits=aborts=forgotten=last_count=window_stage_calls=0;}
 int test_rust_text_uploads(void){return text_uploads;}
 int test_rust_text_lines(void){return text_lines;}
