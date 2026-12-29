@@ -13,6 +13,6 @@ try {
     return {...c,fraction,expected:input.valueAsNumber};
   })),{cases,fractions});
   const output=JSON.stringify(results,null,2)+'\n';
-  if(process.argv.includes('--check'))assert.equal(output,await readFile(path,'utf8'),'HTML range reference changed');else await writeFile(path,output);
+  if(process.argv.includes('--check'))assert.deepEqual(results,JSON.parse(await readFile(path,'utf8')),'HTML range reference changed');else await writeFile(path,output);
   console.log(`HTML manual slider reference: ${results.length} cases`);
 } finally {await browser.close();}
