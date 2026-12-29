@@ -19,11 +19,15 @@ fn charge_work(total:&mut usize,additional:usize,limit:usize)->Result<(),String>
     *total=total.checked_add(additional).filter(|n|*n<=limit).ok_or("window masks: batch work budget exceeded")?;Ok(())
 }
 
-pub enum WindowMaskGeometry {Shape(Value),Points(Value),File(Value,Rc<Image>)}
+pub enum WindowMaskGeometry {Shape(Value),Points(Value),File(Value,Rc<Image>),
+    /// CPU-only experimental source; the application loader never constructs
+    /// this variant until mesh-mask GPU publication is explicitly integrated.
+    MeshShape(Rc<crate::project_inspect::Inspection>,usize),
+}
 pub struct WindowMaskSource {pub index:u32,pub object_id:String,pub geometry:WindowMaskGeometry,pub feather:f64}
 #[derive(Clone,Copy,PartialEq)] struct Key {matrix:[f64;6],region:MaskRegion}
 struct Entry {source:WindowMaskSource,key:Option<Key>,image:Option<Rc<Image>>}
-type MaskPlan<'a>=(&'a Entry,u32,MaskRegion,Key,MaskRegion,u32,&'a std::collections::BTreeMap<String,f64>,Option<Rc<Image>>,Option<Rc<Image>>);
+type MaskPlan<'a>=(&'a Entry,u32,MaskRegion,Key,MaskRegion,u32,&'a std::collections::BTreeMap<String,f64>,Option<Rc<Image>>,Option<Rc<Image>>,Option<crate::mask_mesh_raster::CandidatePlan<'a>>);
 pub struct WindowMasks {entries:Vec<Entry>,revision:u64,token:Rc<()>}
 pub struct WindowMaskBatch {revision:u64,token:Rc<()>,updates:Vec<WindowMaskUpdate>}
 pub struct WindowMaskUpdate {pub index:u32,pub region:MaskRegion,pub image:Rc<Image>,before:Option<Key>,after:Key,before_source:Option<Rc<Image>>,after_source:Option<Rc<Image>>}
@@ -196,6 +200,10 @@ impl WindowMasks {
     if sources.len()>4096{return Err("window masks: too many sources".into());}
     sources.sort_by_key(|s|s.index);
     if sources.windows(2).any(|w|w[0].index==w[1].index)||sources.iter().any(|s|s.index==0||s.object_id.is_empty()||!s.feather.is_finite()||!(0.0..=32.0).contains(&s.feather)){return Err("window masks: invalid source".into());}
+    for source in &sources {if let WindowMaskGeometry::MeshShape(inspection,index)=&source.geometry {
+        let object=inspection.raw()["objects"].as_array().and_then(|objects|objects.get(*index)).ok_or("window masks: missing mesh shape")?;
+        if object["id"].as_str()!=Some(source.object_id.as_str())||object["kind"].as_str()!=Some("shape")||object.get("artMesh").is_none_or(|v|v.is_null()){return Err("window masks: invalid mesh shape source".into());}
+    }}
     Ok(Self{entries:sources.into_iter().map(|source|Entry{source,key:None,image:None}).collect(),revision:0,token:Rc::new(())})
  }
  pub fn image(&self,index:u32)->Option<(&Image,MaskRegion)>{let i=self.entries.binary_search_by_key(&index,|e|e.source.index).ok()?;let entry=&self.entries[i];Some((entry.image.as_deref()?,entry.key?.region))}
@@ -219,33 +227,41 @@ impl WindowMasks {
     // Preflight every changed entry, including all temporary padded images,
     // before doing any expensive work. A bounded per-image blur alone does
     // not bound a batch containing thousands of masks.
-    let mut plans=Vec::new();plans.try_reserve_exact(self.entries.len()).map_err(|_|"window masks: allocation failed")?;let mut work=0usize;
+    let mut plans=Vec::new();plans.try_reserve_exact(self.entries.len()).map_err(|_|"window masks: allocation failed")?;let mut work=0usize;let mut mesh_plan_bytes=0usize;
     for (entry,(index,region)) in self.entries.iter().zip(regions){
         let values=frame.objects.get(&entry.source.object_id).ok_or("window masks: missing frame object")?;
-        let object=match &entry.source.geometry {WindowMaskGeometry::Shape(v)|WindowMaskGeometry::Points(v)|WindowMaskGeometry::File(v,_)=>v};
+        let object=match &entry.source.geometry {WindowMaskGeometry::Shape(v)|WindowMaskGeometry::Points(v)|WindowMaskGeometry::File(v,_)=>v,WindowMaskGeometry::MeshShape(inspection,index)=>inspection.raw()["objects"].as_array().and_then(|o|o.get(*index)).ok_or("window masks: missing mesh shape")?};
         let matrix=Transform::from_frame(object,values)?.matrix();let key=Key{matrix,region:*region};
         let before_source=match &entry.source.geometry {WindowMaskGeometry::File(_,image)=>Some(image.clone()),_=>None};
         let after_source=replacements.get(index).cloned().or_else(||before_source.clone());
         let source_changed=match (&before_source,&after_source){(Some(a),Some(b))=>!Rc::ptr_eq(a,b),(None,None)=>false,_=>return Err("window masks: invalid replacement source".into())};
-        if entry.key==Some(key)&&!source_changed{continue;}
+        // Until mesh state/parent dependencies have a proven cache identity,
+        // rerasterize this variant even when its affine transform is unchanged.
+        let is_mesh=matches!(&entry.source.geometry,WindowMaskGeometry::MeshShape(..));
+        if entry.key==Some(key)&&!source_changed&&!is_mesh{continue;}
         let pad=(3.*entry.source.feather).ceil() as u32;let padded=region.padded(pad)?;let [width,height]=padded.dimensions();
-        charge_work(&mut work,mask_blur::estimated_work(width,height,entry.source.feather)?,MAX_BATCH_WORK)?;
-        if let Some(image)=after_source.as_deref(){charge_work(&mut work,file_source_work(image)?,MAX_BATCH_WORK)?;}
-        plans.push((entry,*index,*region,key,padded,pad,values,before_source,after_source));
+        let mesh_plan=if let WindowMaskGeometry::MeshShape(inspection,shape_index)=&entry.source.geometry {
+            let plan=crate::mask_mesh_raster::CandidatePlan::new(inspection,frame,*shape_index,*region,entry.source.feather)?;charge_work(&mut work,plan.work(),MAX_BATCH_WORK)?;mesh_plan_bytes=mesh_plan_bytes.checked_add(plan.plan_bytes()).filter(|n|*n<=crate::mask_mesh_raster::MAX_BATCH_PLAN_BYTES).ok_or("window masks: mesh plan budget exceeded")?;Some(plan)
+        }else{
+            charge_work(&mut work,mask_blur::estimated_work(width,height,entry.source.feather)?,MAX_BATCH_WORK)?;
+            if let Some(image)=after_source.as_deref(){charge_work(&mut work,file_source_work(image)?,MAX_BATCH_WORK)?;}None
+        };
+        plans.push((entry,*index,*region,key,padded,pad,values,before_source,after_source,mesh_plan));
     }
     Ok((plans,work))
  }
  pub fn prepare_with_sources(&self,frame:&Frame,regions:&[(u32,MaskRegion)],replacements:&HashMap<u32,Rc<Image>>)->Result<WindowMaskBatch,String>{
     let (plans,_)=self.plans(frame,regions,replacements)?;
     let mut updates=Vec::new();updates.try_reserve_exact(plans.len()).map_err(|_|"window masks: allocation failed")?;
-    for (entry,index,region,key,padded,pad,values,before_source,after_source) in plans {
+    for (entry,index,region,key,padded,pad,values,before_source,after_source,mesh_plan) in plans {
         // A viewport-clipped crop alone loses mask geometry just outside the
         // viewport. Rasterize an additional full kernel radius, blur, then
         // crop so every visible sample receives its off-screen contribution.
-        let raw=match &entry.source.geometry {WindowMaskGeometry::Shape(v)=>static_masks::rasterize_shape_region(v,padded,values)?,WindowMaskGeometry::Points(v)=>static_masks::rasterize_points_region(v,padded,values)?,WindowMaskGeometry::File(v,_)=>static_masks::rasterize_file_region(v,after_source.as_deref().ok_or("window masks: missing replacement source")?,padded,values)?};
-        let blurred=mask_blur::gaussian_alpha(&raw,entry.source.feather)?;
-        let [width,height]=region.dimensions();
-        let image=Rc::new(if pad==0 {blurred}else{mask_blur::crop(&blurred,pad,pad,width,height)?});
+        let image=if let Some(plan)=mesh_plan {Rc::new(plan.render()?)}else{
+            let raw=match &entry.source.geometry {WindowMaskGeometry::Shape(v)=>static_masks::rasterize_shape_region(v,padded,values)?,WindowMaskGeometry::Points(v)=>static_masks::rasterize_points_region(v,padded,values)?,WindowMaskGeometry::File(v,_)=>static_masks::rasterize_file_region(v,after_source.as_deref().ok_or("window masks: missing replacement source")?,padded,values)?,WindowMaskGeometry::MeshShape(..)=>return Err("window masks: missing mesh plan".into())};
+            let blurred=mask_blur::gaussian_alpha(&raw,entry.source.feather)?;
+            let [width,height]=region.dimensions();Rc::new(if pad==0 {blurred}else{mask_blur::crop(&blurred,pad,pad,width,height)?})
+        };
         updates.push(WindowMaskUpdate{index,region,image,before:entry.key,after:key,before_source,after_source});
     }
     Ok(WindowMaskBatch{revision:self.revision,token:self.token.clone(),updates})
@@ -271,6 +287,14 @@ impl WindowMasks {
  fn object()->Value{serde_json::json!({"id":"mask","width":40,"height":32,"pivot":{"x":0,"y":0},"base":{"x":10,"y":4,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1},"mask":{"points":[{"x":0,"y":0},{"x":20,"y":0},{"x":20,"y":32},{"x":0,"y":32}]}})}
  fn source()->WindowMaskSource{WindowMaskSource{index:3,object_id:"mask".into(),geometry:WindowMaskGeometry::Points(object()),feather:3.}}
  fn frame(x:f64)->Frame{let mut f=Frame::default();f.objects.insert("mask".into(),std::collections::BTreeMap::from([("x".into(),x)]));f}
+ #[test] fn experimental_mesh_sources_refresh_on_state_and_guard_cpu_batches(){
+    let cases:Value=serde_json::from_slice(include_bytes!("../tests/fixtures/mask-mesh-geometry.json")).unwrap();let raw=serde_json::json!({"objects":cases[12]["objects"].clone()});let inspection=Rc::new(crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap());
+    let make=||WindowMaskSource{index:3,object_id:"shape".into(),geometry:WindowMaskGeometry::MeshShape(inspection.clone(),1),feather:0.};let mut a=WindowMasks::new(vec![make()]).unwrap();let mut b=WindowMasks::new(vec![make()]).unwrap();
+    assert!(WindowMasks::new(vec![WindowMaskSource{index:3,object_id:"wrong".into(),geometry:WindowMaskGeometry::MeshShape(inspection.clone(),1),feather:0.}]).is_err());assert!(WindowMasks::new(vec![WindowMaskSource{index:3,object_id:"shape".into(),geometry:WindowMaskGeometry::MeshShape(inspection.clone(),0),feather:0.}]).is_err());
+    let r1=MaskRegion::new([-10.,-10.],[1.,1.],[64,64]).unwrap();let r2=MaskRegion::new([-10.,-10.],[2.,2.],[128,128]).unwrap();let mut f=Frame::default();f.objects.insert("shape".into(),Default::default());f.vars.insert("shape".into(),[("states_art_w0_0".into(),0.)].into());
+    let first=a.prepare(&f,&[(3,r1)]).unwrap();let first_b=b.prepare(&f,&[(3,r2)]).unwrap();assert!(b.validate(&first).is_err());let initial=first.updates()[0].image.clone();a.commit(first).unwrap();b.commit(first_b).unwrap();let unchanged=a.prepare(&f,&[(3,r1)]).unwrap();assert_eq!(unchanged.updates().len(),1);let stale=a.prepare(&f,&[(3,r1)]).unwrap();a.commit(unchanged).unwrap();assert!(a.commit(stale).is_err());
+    f.vars.get_mut("shape").unwrap().insert("states_art_w0_0".into(),1.);let (_,work)=a.plans(&f,&[(3,r1)],&HashMap::new()).unwrap();assert!(work>0);let moved=a.prepare(&f,&[(3,r1)]).unwrap();let moved_b=b.prepare(&f,&[(3,r2)]).unwrap();assert_ne!(initial.rgba,moved.updates()[0].image.rgba);assert!(!std::ptr::eq(a.image(3).unwrap().0,initial.as_ref()));let old=a.image(3).unwrap().0 as *const Image;assert!(b.validate(&moved).is_err());assert_eq!(a.image(3).unwrap().0 as *const Image,old);a.commit(moved).unwrap();b.commit(moved_b).unwrap();assert_eq!(a.image(3).unwrap().0.width,64);assert_eq!(b.image(3).unwrap().0.width,128);assert_eq!(inspection.raw(),&raw);
+ }
  #[test] fn file_source_conversion_is_counted_for_each_changed_mask(){
     let image=Rc::new(Image{width:2,height:2,rgba:vec![255;16]});let make=|index|WindowMaskSource{index,object_id:"mask".into(),geometry:WindowMaskGeometry::File(object(),image.clone()),feather:0.};let mut cache=WindowMasks::new(vec![make(1),make(2)]).unwrap();let region=MaskRegion::new([0.,0.],[1.,1.],[3,4]).unwrap();let regions=[(1,region),(2,region)];let f=frame(0.);let (_,work)=cache.plans(&f,&regions,&HashMap::new()).unwrap();assert_eq!(work,2*(3*4+2*2));let mut total=0;charge_work(&mut total,work,work).unwrap();assert!(charge_work(&mut total,1,work).is_err());assert_eq!(total,work);let batch=cache.prepare(&f,&regions).unwrap();cache.commit(batch).unwrap();assert_eq!(cache.plans(&f,&regions,&HashMap::new()).unwrap().1,0);assert_eq!(cache.plans(&frame(1.),&regions,&HashMap::new()).unwrap().1,work);
     let bad=Image{width:2,height:2,rgba:vec![0;15]};assert!(file_source_work(&bad).is_err());assert!(file_source_work(&Image{width:0,height:2,rgba:vec![]}).is_err());assert!(file_source_work(&Image{width:u32::MAX,height:u32::MAX,rgba:vec![]}).is_err());

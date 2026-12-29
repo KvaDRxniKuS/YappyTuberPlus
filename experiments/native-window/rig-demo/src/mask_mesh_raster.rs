@@ -6,6 +6,7 @@ use crate::{mask_mesh_geometry::MaskMeshGeometry,project_images::Image,static_ma
 const MAX_PIXELS:usize=4*1024*1024;
 const MAX_WORK:usize=40_000_000;
 const MAX_SOURCE_BYTES:usize=64*1024*1024;
+pub(crate) const MAX_BATCH_PLAN_BYTES:usize=32*1024*1024;
 
 #[derive(Clone,Copy)]
 struct Face {p:[[f64;2];3],uv:[[f64;2];3],bounds:[usize;4],area:f64}
@@ -30,7 +31,7 @@ impl RasterPlan {
     if mesh.targets.len()!=mesh.uv.len()||mesh.targets.len()>65_535||mesh.triangles.len()>393_216||mesh.triangles.len()%3!=0{return Err("mesh mask raster: invalid geometry".into());}
     let mut points=Vec::new();points.try_reserve_exact(mesh.targets.len()).map_err(|_|"mesh mask raster: allocation failed")?;
     for (p,uv) in mesh.targets.iter().zip(&mesh.uv){let xy=region.scene_pixel([p.x,p.y])?;if xy.iter().any(|n|n.abs()>1e9)||!uv.x.is_finite()||!uv.y.is_finite()||uv.x.abs()>1e9||uv.y.abs()>1e9{return Err("mesh mask raster: invalid coordinate".into());}points.push(xy);}
-    let mut faces=Vec::new();faces.try_reserve(mesh.triangles.len()/3).map_err(|_|"mesh mask raster: allocation failed")?;let mut work=0usize;
+    let mut faces=Vec::new();let mut work=mesh.targets.len().checked_add(mesh.triangles.len()/3).filter(|n|*n<=MAX_WORK).ok_or("mesh mask raster: work budget exceeded")?;
     for indices in mesh.triangles.chunks_exact(3){
         if indices.iter().any(|i|*i>=points.len()){return Err("mesh mask raster: invalid index".into());}
         let mut p=[points[indices[0]],points[indices[1]],points[indices[2]]];let mut uv=[indices[0],indices[1],indices[2]].map(|i|[mesh.uv[i].x,mesh.uv[i].y]);let mut area=edge(p[0],p[1],p[2]);
@@ -42,12 +43,15 @@ impl RasterPlan {
         if right<=left||bottom<=top{continue;}
         let cost=(right-left).checked_mul(bottom-top).and_then(|n|n.checked_mul(4)).ok_or("mesh mask raster: work budget exceeded")?;
         work=work.checked_add(cost).filter(|n|*n<=MAX_WORK).ok_or("mesh mask raster: work budget exceeded")?;
+        faces.try_reserve(1).map_err(|_|"mesh mask raster: allocation failed")?;
+        if faces.capacity().checked_mul(std::mem::size_of::<Face>()).is_none_or(|n|n>MAX_BATCH_PLAN_BYTES){return Err("mesh mask raster: plan memory budget exceeded".into());}
         faces.push(Face{p,uv,bounds:[left,top,right,bottom],area});
     }
     Ok(Self{width,height,pixels,faces,work})
  }
  /// Estimated subpixel triangle tests, not a CPU-time guarantee.
  pub fn work(&self)->usize{self.work}
+ fn storage_bytes(&self)->usize{self.faces.capacity()*std::mem::size_of::<Face>()}
  pub fn render(&self,source:&Image)->Result<Image,String>{
     let source_pixels=(source.width as usize).checked_mul(source.height as usize).filter(|n|*n>0).ok_or("mesh mask raster: invalid source")?;
     let source_len=source_pixels.checked_mul(4).filter(|n|*n<=MAX_SOURCE_BYTES).ok_or("mesh mask raster: invalid source")?;
@@ -94,6 +98,7 @@ impl<'a> CandidatePlan<'a>{
  }
  pub fn work(&self)->usize{self.work}
  pub fn output_bytes(&self)->usize{self.region.pixel_bytes()}
+ pub(crate) fn plan_bytes(&self)->usize{self.raster.storage_bytes()}
  pub fn render(&self)->Result<Image,String>{
     let source=crate::static_masks::rasterize_mesh_mask_surface(self.shape)?;
     let raw=self.raster.render(&source)?;let blurred=crate::mask_blur::gaussian_alpha(&raw,self.feather)?;
@@ -102,8 +107,8 @@ impl<'a> CandidatePlan<'a>{
 }
 fn batch_totals(plans:&[CandidatePlan<'_>],work_limit:usize,byte_limit:usize)->Result<(usize,usize),String>{
     if plans.is_empty()||plans.len()>4096{return Err("mesh mask raster: invalid batch size".into());}
-    let(mut work,mut bytes)=(0usize,0usize);
-    for plan in plans{work=work.checked_add(plan.work()).filter(|n|*n<=work_limit).ok_or("mesh mask raster: batch work budget exceeded")?;bytes=bytes.checked_add(plan.output_bytes()).filter(|n|*n<=byte_limit).ok_or("mesh mask raster: batch output budget exceeded")?;}
+    let(mut work,mut bytes,mut plan_bytes)=(0usize,0usize,0usize);
+    for plan in plans{work=work.checked_add(plan.work()).filter(|n|*n<=work_limit).ok_or("mesh mask raster: batch work budget exceeded")?;bytes=bytes.checked_add(plan.output_bytes()).filter(|n|*n<=byte_limit).ok_or("mesh mask raster: batch output budget exceeded")?;plan_bytes=plan_bytes.checked_add(plan.plan_bytes()).filter(|n|*n<=MAX_BATCH_PLAN_BYTES).ok_or("mesh mask raster: batch plan budget exceeded")?;}
     Ok((work,bytes))
 }
 /// CPU-only batch: check every plan and aggregate limits before rasterizing.
@@ -129,6 +134,9 @@ pub fn prepare_candidate(inspection:&crate::project_inspect::Inspection,frame:&r
  }
  #[test] fn cpu_candidate_uses_one_frame_and_padded_blur_without_mutation(){
     let shape=serde_json::json!({"id":"shape","kind":"shape","width":40,"height":32,"pivot":{"x":0,"y":0},"base":{"x":10,"y":4,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1},"script":"","artMesh":{"schema":1,"nextId":4,"vertices":[{"id":"v0","rest":{"x":0,"y":0},"uv":{"x":0,"y":0}},{"id":"v1","rest":{"x":40,"y":0},"uv":{"x":1,"y":0}},{"id":"v2","rest":{"x":40,"y":32},"uv":{"x":1,"y":1}},{"id":"v3","rest":{"x":0,"y":32},"uv":{"x":0,"y":1}}],"triangles":[["v0","v1","v2"],["v0","v2","v3"]]},"shape":{"draw":false,"items":[{"kind":"rect","x":0,"y":0,"width":40,"height":32},{"kind":"rect","x":10,"y":8,"width":10,"height":10}]}});let raw=serde_json::json!({"objects":[shape]});let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();let mut frame=rig_core::Frame::default();frame.objects.insert("shape".into(),Default::default());let region=MaskRegion::new([0.,0.],[1.,1.],[80,48]).unwrap();let plan=CandidatePlan::new(&data,&frame,0,region,0.).unwrap();let before=plan.render().unwrap();assert!(plan.work()>0);assert_eq!(plan.output_bytes(),80*48*4);frame.objects.get_mut("shape").unwrap().insert("x".into(),5.);let next_plan=CandidatePlan::new(&data,&frame,0,region,0.).unwrap();let after=next_plan.render().unwrap();assert_eq!(plan.render().unwrap().rgba,before.rgba);let plans=[plan,next_plan];let totals=batch_totals(&plans,usize::MAX,usize::MAX).unwrap();assert!(batch_totals(&plans,totals.0-1,totals.1).is_err());assert!(batch_totals(&plans,totals.0,totals.1-1).is_err());assert_eq!(batch_totals(&plans,totals.0,totals.1).unwrap(),totals);let batch=render_batch(&plans).unwrap();assert_eq!(batch[0].rgba,before.rgba);assert_eq!(batch[1].rgba,after.rgba);let soft_plan=CandidatePlan::new(&data,&frame,0,region,2.).unwrap();assert!(soft_plan.work()>plans[0].work());let soft=soft_plan.render().unwrap();let a=|im:&Image,x:usize|im.rgba[(16*80+x)*4+3];assert_eq!([a(&before,22),a(&before,32)],[0,255]);assert_eq!([a(&after,22),a(&after,32)],[255,0]);assert!(a(&soft,25)>0&&a(&soft,25)<255);assert_eq!(data.raw(),&raw);assert!(prepare_candidate(&data,&frame,0,region,-1.).is_err());assert!(prepare_candidate(&data,&frame,0,region,f64::NAN).is_err());assert!(prepare_candidate(&data,&frame,1,region,0.).is_err());
+ }
+ #[test] fn offscreen_plan_counts_geometry_without_retaining_faces(){
+    let region=MaskRegion::new([1000.,1000.],[1.,1.],[20,20]).unwrap();let plan=RasterPlan::new(&quad(),region).unwrap();assert_eq!(plan.faces.len(),0);assert_eq!(plan.storage_bytes(),0);assert_eq!(plan.work(),6);let source=Image{width:1,height:1,rgba:vec![255;4]};assert!(plan.render(&source).unwrap().rgba.iter().all(|v|*v==0));
  }
  #[test] fn bilinear_sampling_and_transparent_border_follow_shader_contract(){
     let source=Image{width:2,height:2,rgba:vec![0,0,0,0,255,255,255,255,0,0,0,0,255,255,255,255]};assert_eq!(alpha(&source,0.25,0.5),0.);assert_eq!(alpha(&source,0.75,0.5),1.);assert!((alpha(&source,0.5,0.5)-0.5).abs()<1e-12);assert!((alpha(&source,1.,0.5)-0.5).abs()<1e-12);assert_eq!(alpha(&source,1.25,0.5),0.);
