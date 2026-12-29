@@ -52,5 +52,23 @@ try {
   },frameUrls);
   assert.deepEqual(maskFrames[0],Array.from({length:16},(_,i)=>i%4<2?255:0),'first GIF mask frame');
   assert.deepEqual(maskFrames[1],Array.from({length:16},(_,i)=>i%4>=2?255:0),'second GIF mask frame');
-  console.log('Browser Canvas: static GIF pixels and independent animated-mask frames match reference');
+  // Compare each independent disposal reference with the WebView sprite path.
+  // Animated browser timing is deliberately outside this deterministic test.
+  const disposalUrls=await Promise.all([0,1,2,3].map(async i=>`data:image/png;base64,${(await readFile(new URL(`./rig-demo/tests/fixtures/media-disposal-frame-${i}.png`,import.meta.url))).toString('base64')}`));
+  const disposal=await page.evaluate(async urls=>{
+    const {drawRig}=await import('/src/render/rigCanvas.ts');const output=[];
+    for(const src of urls){const image=new Image();image.src=src;await image.decode();
+      const direct=document.createElement('canvas');direct.width=6;direct.height=4;direct.getContext('2d').drawImage(image,0,0);
+      const canvas=document.createElement('canvas');canvas.width=6;canvas.height=4;const ctx=canvas.getContext('2d');ctx.imageSmoothingEnabled=false;
+      const object={id:'sprite',kind:'sprite',enabled:true,parentId:null,script:'',image:'frame',width:6,height:4,pivot:{x:0,y:0},base:{x:0,y:0,rotation:0,sizeX:1,sizeY:1,skewX:0,skewY:0,opacity:1,visible:1,layer:0}};
+      drawRig(ctx,{objects:[object]},null,new Map([['frame',image]]),{preparedMeshes:{},media:{image:()=>image,video:()=>null}});
+      output.push({direct:[...direct.getContext('2d').getImageData(0,0,6,4).data],sprite:[...ctx.getImageData(0,0,6,4).data]});
+    }return output;
+  },disposalUrls);
+  for(const [i,frame] of disposal.entries())assert.deepEqual(frame.sprite,frame.direct,`disposal reference sprite ${i}`);
+  const sample=(frame,x,y)=>disposal[frame].direct.slice((y*6+x)*4,(y*6+x)*4+4);
+  assert.deepEqual(sample(1,2,0),[0,255,0,255]);assert.deepEqual(sample(2,2,0),[0,0,0,0]);
+  assert.deepEqual(sample(2,4,0),[0,0,255,255]);assert.deepEqual(sample(3,4,0),[0,0,0,0]);
+  assert.deepEqual(sample(3,0,0),[255,0,0,255]);assert.deepEqual(sample(3,2,2),[255,255,0,255]);
+  console.log('Browser Canvas: GIF reference images, masks and disposal frames match');
 } finally {if(browser)await browser.close();await vite.close();}
