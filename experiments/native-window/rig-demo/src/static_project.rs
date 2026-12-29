@@ -41,6 +41,15 @@ fn reserve_mask_surface(total:&mut usize,canvas:[f32;2],limit:usize)->Result<(),
     let bytes=(width as usize).checked_mul(height as usize).and_then(|n|n.checked_mul(4)).ok_or("masks exceed preview memory budget")?;
     *total=total.checked_add(bytes).filter(|n|*n<=limit).ok_or("masks exceed preview memory budget")?;Ok(())
 }
+// Match mask normalization before choosing the publication path.
+fn mask_ready(mask:&serde_json::Value,has_file:bool,objects:&[serde_json::Value],ids:&HashMap<String,usize>)->Result<bool,String>{
+    Ok(match mask.get("kind").and_then(|v|v.as_str()).unwrap_or("") {
+        "points"=>crate::static_masks::normalized_points(mask.get("points"))?.len()>=3,
+        "file"=>has_file,
+        "shape"=>mask.get("shapeId").and_then(|v|v.as_str()).and_then(|id|ids.get(id)).is_some_and(|&i|objects[i]["kind"].as_str()==Some("shape")),
+        _=>false,
+    })
+}
 fn num(v:&serde_json::Value,key:&str)->Result<f64,String>{v.get(key).and_then(|x|x.as_f64()).filter(|x|x.is_finite()).ok_or_else(||format!("invalid {key}"))}
 fn parent_index(v:&serde_json::Value,ids:&HashMap<String,usize>)->Result<Option<usize>,String>{
     match v.get("parentId") {None|Some(serde_json::Value::Null)=>Ok(None),Some(p)=>{let id=p.as_str().ok_or("invalid parent")?;Ok(Some(*ids.get(id).ok_or("missing parent")?))}}
@@ -117,6 +126,23 @@ fn from_inspection_at_inner(inspection:&Inspection,project:Option<&std::path::Pa
         items.push((i,layer_for(i,objects,&parents)?));
     }
     items.sort_by(|(a,la),(b,lb)|la.total_cmp(lb).then_with(||frontness(&paths[*a].0,&paths[*b].0)));
+    // A later drawable may be the first one requiring screen-space feather.
+    // Choose the publication path before allocating any full-canvas mask.
+    for (i,_) in &items {
+        let o=&objects[*i];if o["kind"].as_str()==Some("shape"){continue;}
+        let Some(mask)=o.get("mask").filter(|m|!m.is_null()) else{continue};
+        if !mask_ready(mask,images.masks[*i].is_some(),objects,&ids)?{continue;}
+        let feather=match mask.get("feather"){None=>0.,Some(v)=>crate::static_masks::smoothing_number(v)?.unwrap_or(0.)};
+        if feather>0. {
+            if !allow_window_masks{return Err(format!("object {i}: feathered mask not supported"));}
+            if feather>32. {return Err(format!("object {i}: mask feather exceeds experimental budget"));}
+            requires_window_masks=true;
+        }
+    }
+    // Such scenes must be hidden until all per-window crops are staged. Keep
+    // logical texture indices while sharing one tiny transparent placeholder.
+    let window_only=requires_window_masks||!images.animations.is_empty();
+    let placeholder=Rc::new(Image{width:1,height:1,rgba:vec![0,0,0,0]});
     let mut triangles=Vec::new();let mut draws=Vec::new();let mut draw_ids=Vec::new();let mut local_rects=Vec::new();
     // A harmless dummy binding is used for draws without a mask.
     let mut unique=vec![Rc::new(Image{width:1,height:1,rgba:vec![255,255,255,255]})];
@@ -137,15 +163,7 @@ fn from_inspection_at_inner(inspection:&Inspection,project:Option<&std::path::Pa
         let (mask_index,mode)=if let Some(mask)=o.get("mask").filter(|m|!m.is_null() && o["kind"].as_str()!=Some("shape")) {
             // normalizeMask discards unrecognized kinds before rendering.
             let kind=mask.get("kind").and_then(|v|v.as_str()).unwrap_or("");
-            let insufficient=if kind=="points" {crate::static_masks::normalized_points(mask.get("points"))?.len()<3}else if kind=="file"{images.masks[i].is_none()}else if kind=="shape"{mask.get("shapeId").and_then(|v|v.as_str()).and_then(|id|ids.get(id)).is_none_or(|&j|objects[j]["kind"].as_str()!=Some("shape"))}else{true};
-            if insufficient {(0,-1.)} else {
-                let feather=match mask.get("feather") {None=>0.,Some(v)=>crate::static_masks::smoothing_number(v)?.unwrap_or(0.)};
-                // The legacy loader clamps negative feather values to zero.
-                if feather>0. {
-                    if !allow_window_masks{return Err(format!("object {i}: feathered mask not supported"));}
-                    if feather>32. {return Err(format!("object {i}: mask feather exceeds experimental budget"));}
-                    requires_window_masks=true;
-                }
+            if !mask_ready(mask,images.masks[i].is_some(),objects,&ids)? {(0,-1.)} else {
                 let inverted=mask.get("invert").and_then(|v|v.as_bool())==Some(true);
                 let index=match kind {
                     "shape"=>{
@@ -153,20 +171,26 @@ fn from_inspection_at_inner(inspection:&Inspection,project:Option<&std::path::Pa
                         let shape_index=*ids.get(shape_id).ok_or_else(||format!("object {i}: missing mask shape"))?;
                         if objects[shape_index]["kind"].as_str()!=Some("shape"){return Err(format!("object {i}: mask source is not a shape"));}
                         if let Some(&index)=mask_cache.get(&shape_index){index}else{
-                            reserve_mask_surface(&mut mask_bytes,[cw as f32,ch as f32],128*1024*1024)?;
-                            let image=Rc::new(crate::static_masks::rasterize_shape(&objects[shape_index],[cw as f32,ch as f32])?);
+                            let image=if window_only {placeholder.clone()}else{
+                                reserve_mask_surface(&mut mask_bytes,[cw as f32,ch as f32],128*1024*1024)?;
+                                Rc::new(crate::static_masks::rasterize_shape(&objects[shape_index],[cw as f32,ch as f32])?)
+                            };
                             let index=unique.len();unique.push(image);mask_cache.insert(shape_index,index);index
                         }
                     },
                     "points"=>{
-                        reserve_mask_surface(&mut mask_bytes,[cw as f32,ch as f32],128*1024*1024)?;
-                        let image=Rc::new(crate::static_masks::rasterize_points(o,[cw as f32,ch as f32],&Default::default())?);
+                        let image=if window_only {placeholder.clone()}else{
+                            reserve_mask_surface(&mut mask_bytes,[cw as f32,ch as f32],128*1024*1024)?;
+                            Rc::new(crate::static_masks::rasterize_points(o,[cw as f32,ch as f32],&Default::default())?)
+                        };
                         let index=unique.len();unique.push(image);index
                     },
                     "file"=>{
                         let source=images.masks[i].as_ref().ok_or_else(||format!("object {i}: mask image missing"))?;
-                        reserve_mask_surface(&mut mask_bytes,[cw as f32,ch as f32],128*1024*1024)?;
-                        let image=Rc::new(crate::static_masks::rasterize_file(o,source,[cw as f32,ch as f32],&Default::default())?);
+                        let image=if window_only {placeholder.clone()}else{
+                            reserve_mask_surface(&mut mask_bytes,[cw as f32,ch as f32],128*1024*1024)?;
+                            Rc::new(crate::static_masks::rasterize_file(o,source,[cw as f32,ch as f32],&Default::default())?)
+                        };
                         let index=unique.len();unique.push(image);mask_sources.insert(u32::try_from(index).map_err(|_|"too many masks")?,source.clone());index
                     },
                     _=>return Err(format!("object {i}: mask kind {kind} not supported")),
@@ -219,6 +243,7 @@ fn from_inspection_at_inner(inspection:&Inspection,project:Option<&std::path::Pa
     Ok((scene,images.animations))
 }
 pub fn project(scene:&StaticProject,viewport:[f32;2],panel:crate::fixture_preview::Panel,scale:f64)->Result<Vec<Point>,String>{
+    if scene.requires_window_masks||scene.requires_media{return Err("scene requires per-window mask publication".into());}
     let t=crate::fixture_preview::clip_transform(&scene.geometry,viewport,panel,scale)?;
     let mut out=Vec::new();out.try_reserve_exact(scene.geometry.triangles.len()).map_err(|_|"preview allocation failed")?;
     for p in &scene.geometry.triangles {let mut p=*p;p.color[0]=p.x/scene.geometry.canvas[0].ceil();p.color[1]=p.y/scene.geometry.canvas[1].ceil();p.x=p.x*t[0]+t[2];p.y=p.y*t[1]+t[3];if !p.x.is_finite()||!p.y.is_finite(){return Err("invalid projection".into());}out.push(p);}
@@ -230,6 +255,24 @@ pub fn from_bytes_at(bytes:&[u8],path:Option<&std::path::Path>)->Result<StaticPr
 pub fn from_bytes_at_with_window_masks(bytes:&[u8],path:Option<&std::path::Path>)->Result<StaticProject,String>{let inspection=project_inspect::inspect_reader(bytes).map_err(|e|format!("project inspection: {e:?}"))?;from_inspection_at_with_window_masks(&inspection,path)}
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn window_only_scene_defers_all_mask_surfaces_even_when_feather_is_last(){
+    use crate::window_playback::{WindowPlaybackMasks,WindowViewSpec};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+    let mut a=raw["objects"][0].clone();a.as_object_mut().unwrap().remove("artMesh");a["id"]="polygon".into();a["script"]="".into();a["base"]["x"]=10.into();a["base"]["y"]=10.into();a["width"]=20.into();a["height"]=20.into();a["pivot"]=serde_json::json!({"x":0,"y":0});a["mask"]=serde_json::json!({"kind":"points","points":[{"x":0,"y":0},{"x":20,"y":0},{"x":0,"y":20}],"feather":0});
+    let mut b=a.clone();b["id"]="file".into();b["mask"]=serde_json::json!({"kind":"file","file":a["image"].clone(),"feather":0});
+    let mut c=a.clone();c["id"]="feather".into();c["mask"]["feather"]=2.into();
+    raw["canvas"]=serde_json::json!({"width":20000,"height":100});raw["objects"]=serde_json::json!([a,b,c]);
+    let bytes=serde_json::to_vec(&raw).unwrap();let inspection=project_inspect::inspect_reader(bytes.as_slice()).unwrap();
+    assert!(from_inspection(&inspection).is_err());let scene=Rc::new(from_inspection_at_with_window_masks(&inspection,None).unwrap());assert!(scene.requires_window_masks);assert_eq!(scene.draws.len(),3);
+    let mut indices=std::collections::HashSet::new();for draw in &scene.draws {assert_ne!(draw.mask,0);assert!(indices.insert(draw.mask));let image=&scene.images[draw.mask as usize];assert_eq!((image.width,image.height),(1,1));assert_eq!(image.rgba,[0,0,0,0]);}
+    let file=scene.draw_ids.iter().position(|id|id=="file").unwrap();assert!(scene.mask_sources.contains_key(&scene.draws[file].mask));
+    assert!(project(&scene,[100.,100.],crate::fixture_preview::Panel{x:0.,y:0.,width:100.,height:100.},1.).is_err());
+    let mut playback=crate::project_playback::ProjectPlayback::new(scene,inspection).unwrap();let frame=playback.prepare(0.,Default::default()).unwrap();assert!(frame.masks.is_empty());
+    let windows=WindowPlaybackMasks::new(&playback,&[1,2]).unwrap();let view=|id,scale|WindowViewSpec{id,width:100,height:100,scale:[scale,scale],offset:[0.,0.],clip:[0.,0.,100.,100.]};let candidate=windows.stage(&playback,&frame,&[view(1,1.),view(2,2.)]).unwrap();for view in candidate.payload().views(){assert_eq!(view.masks.len(),3);assert!(view.masks.iter().any(|m|m.image.rgba.len()>4));}
+    // Disabling the only feathered mask must retain the legacy full-canvas
+    // safety limit, rather than accidentally exposing placeholder textures.
+    raw["objects"][2]["enabled"]=false.into();let ordinary=project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();assert!(from_inspection_at_with_window_masks(&ordinary,None).is_err());
+ }
  #[test] fn static_mask_surface_budget_is_checked_before_rasterization(){
     let mut used=0;reserve_mask_surface(&mut used,[10.1,20.],1760).unwrap();assert_eq!(used,880);reserve_mask_surface(&mut used,[10.1,20.],1760).unwrap();assert_eq!(used,1760);assert!(reserve_mask_surface(&mut used,[1.,1.],1760).is_err());assert_eq!(used,1760);assert!(reserve_mask_surface(&mut used,[f32::NAN,1.],usize::MAX).is_err());assert_eq!(used,1760);
  }
