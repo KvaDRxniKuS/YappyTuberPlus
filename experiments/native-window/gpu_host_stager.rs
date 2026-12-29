@@ -60,3 +60,13 @@ unsafe impl native_window_rig_demo::draft_gpu_transaction::GpuCommitter for SdlG
         if unsafe{host_commit_project_gpu(*token)}==0{Err("GPU candidate commit failed".into())}else{Ok(())}
     }
 }
+
+impl native_window_rig_demo::window_playback::WindowGpuStager for SdlGpuStager {
+    type Token=u64;
+    fn stage(&mut self,payload:&native_window_rig_demo::window_gpu_payload::WindowGpuPayload,revision:u64,frame_revision:u64)->Result<u64,String>{unsafe{stage_window_payload(payload,revision,frame_revision)}}
+    fn is_pending(&self,token:&u64)->bool{unsafe{host_project_gpu_pending(*token)!=0}}
+    fn abort(&mut self,token:u64){unsafe{host_abort_project_gpu(token);}}
+}
+unsafe impl native_window_rig_demo::window_playback::WindowGpuCommitter for SdlGpuStager {
+    fn commit(&mut self,token:&u64)->Result<(),String>{if unsafe{host_commit_project_gpu(*token)}==0{Err("window GPU candidate commit failed".into())}else{Ok(())}}
+}

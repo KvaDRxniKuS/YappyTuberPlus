@@ -92,6 +92,9 @@ impl WindowMaskLayout {
     Ok(WindowMaskFrame{points,images,batch})
  }
  pub fn commit(&mut self,frame:WindowMaskFrame)->Result<(),String>{self.validate(&frame)?;self.masks.commit(frame.batch)}
+ /// Internal no-fail transfer after validating all window batches. Caller
+ /// guarantees that no cache or candidate changes before this operation.
+ pub(crate) fn commit_prevalidated(&mut self,frame:WindowMaskFrame){self.masks.commit_prevalidated(frame.batch)}
 }
 /// Preflight a whole set of independent window candidates before asking the
 /// GPU to publish. Duplicate windows and cross-cache/stale frames fail closed.

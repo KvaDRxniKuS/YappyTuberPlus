@@ -59,6 +59,11 @@ impl WindowPlaybackMasks {
         if !Rc::ptr_eq(&self.scene,playback.scene_owner())||!frame.is_current(playback)||frame.points!=candidate.source_points||frame.order!=candidate.source_order||candidate.frames.len()!=self.windows.len(){return Err("window playback: stale frame".into());}
         let pairs:Vec<_>=self.windows.iter().zip(&candidate.frames).map(|(cache,frame)|(&cache.layout,frame)).collect();validate_window_frames(&pairs)
     }
+    // Caller validated every candidate and prevents re-entry. No allocations,
+    // callbacks or fallible work may occur after a successful GPU commit.
+    fn commit_prevalidated(&mut self,candidate:WindowPlaybackCandidate)->WindowGpuPayload{
+        let WindowPlaybackCandidate{frames,payload,..}=candidate;for (cache,frame) in self.windows.iter_mut().zip(frames){cache.layout.commit_prevalidated(frame);}payload
+    }
     /// Commit CPU caches only, e.g. after a separately guarded synchronous GPU
     /// commit. This method does not publish GPU state or recover device loss.
     pub fn commit_cpu(&mut self,playback:&ProjectPlayback,frame:&PreparedFrame,candidate:WindowPlaybackCandidate)->Result<WindowGpuPayload,String>{
@@ -67,8 +72,58 @@ impl WindowPlaybackMasks {
     }
 }
 
+/// Event-thread backend; staging copies mask bytes, geometry and transforms.
+/// Draw/order arrays are borrowed through abort and after successful commit.
+pub trait WindowGpuStager {
+    type Token;
+    fn stage(&mut self,payload:&WindowGpuPayload,revision:u64,frame_revision:u64)->Result<Self::Token,String>;
+    fn is_pending(&self,token:&Self::Token)->bool;
+    fn abort(&mut self,token:Self::Token);
+}
+/// The backend commits all windows synchronously or leaves every old resource
+/// active. It must not re-enter host code or mutate a playback/mask candidate.
+/// # Safety
+/// Implementors must uphold these transactional and no-reentry guarantees.
+pub unsafe trait WindowGpuCommitter:WindowGpuStager {fn commit(&mut self,token:&Self::Token)->Result<(),String>;}
+/// Owns all borrowed arrays until abort, or transfers them to the caller on
+/// successful publish. HostEpoch requires explicit invalidation by the host.
+pub struct PendingWindowGpu<'a,B:WindowGpuStager>{candidate:Option<WindowPlaybackCandidate>,backend:&'a mut B,token:Option<B::Token>,host:crate::draft_gpu_transaction::HostSnapshot}
+impl<'a,B:WindowGpuStager> PendingWindowGpu<'a,B>{
+    pub fn prepare(cache:&WindowPlaybackMasks,playback:&ProjectPlayback,frame:&PreparedFrame,candidate:WindowPlaybackCandidate,host:&crate::draft_gpu_transaction::HostEpoch,revision:u64,frame_revision:u64,backend:&'a mut B)->Result<Self,String>{
+        if revision==0||frame_revision==0{return Err("window GPU: invalid revision".into());}
+        let snapshot=host.snapshot();cache.validate(playback,frame,&candidate)?;let token=backend.stage(candidate.payload(),revision,frame_revision)?;
+        if !snapshot.is_current(host)||!backend.is_pending(&token)||cache.validate(playback,frame,&candidate).is_err(){backend.abort(token);return Err("window GPU: stale staging".into());}
+        Ok(Self{candidate:Some(candidate),backend,token:Some(token),host:snapshot})
+    }
+    pub fn is_current(&self,cache:&WindowPlaybackMasks,playback:&ProjectPlayback,frame:&PreparedFrame,host:&crate::draft_gpu_transaction::HostEpoch)->bool{
+        self.host.is_current(host)&&self.token.as_ref().is_some_and(|t|self.backend.is_pending(t))&&self.candidate.as_ref().is_some_and(|c|cache.validate(playback,frame,c).is_ok())
+    }
+    pub fn cancel(self){}
+}
+impl<B:WindowGpuStager> Drop for PendingWindowGpu<'_,B>{fn drop(&mut self){if let Some(token)=self.token.take(){self.backend.abort(token);}}}
+impl<B:WindowGpuCommitter> PendingWindowGpu<'_,B>{
+    /// # Safety
+    /// The caller must run on the event thread, invalidate `host` for every
+    /// camera/window/project/input change, prevent re-entry or concurrent GPU
+    /// changes, and keep the returned payload alive while any surface borrows
+    /// it. Async errors/device loss and visual parity are not covered.
+    pub unsafe fn publish(mut self,cache:&mut WindowPlaybackMasks,playback:&ProjectPlayback,frame:&PreparedFrame,host:&crate::draft_gpu_transaction::HostEpoch)->Result<WindowGpuPayload,String>{
+        if !self.is_current(cache,playback,frame,host){return Err("window GPU: stale publication".into());}
+        let token=self.token.as_ref().ok_or("window GPU: missing token")?;self.backend.commit(token)?;
+        self.token.take();let candidate=self.candidate.take().expect("pending window candidate");Ok(cache.commit_prevalidated(candidate))
+    }
+}
+
 #[cfg(test)] mod tests {
  use super::*;
+ #[derive(Default)] struct FakeGpu{pending:bool,fail_stage:bool,fail_commit:bool,stages:usize,aborts:usize,commits:usize,draws:*const crate::static_project::Draw}
+ impl WindowGpuStager for FakeGpu {
+    type Token=u64;
+    fn stage(&mut self,payload:&WindowGpuPayload,_:u64,_:u64)->Result<u64,String>{if self.fail_stage{return Err("injected stage failure".into());}assert!(!self.pending);self.pending=true;self.stages+=1;self.draws=payload.draws().as_ptr();Ok(self.stages as u64)}
+    fn is_pending(&self,token:&u64)->bool{self.pending&&*token==self.stages as u64}
+    fn abort(&mut self,token:u64){assert!(self.is_pending(&token));self.pending=false;self.aborts+=1;}
+ }
+ unsafe impl WindowGpuCommitter for FakeGpu {fn commit(&mut self,token:&u64)->Result<(),String>{assert!(self.is_pending(token));if self.fail_commit{return Err("injected commit failure".into());}self.pending=false;self.commits+=1;Ok(())}}
  #[test] fn playback_frame_prepares_distinct_windows_without_advancing_rig(){
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
     let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["id"]="masked".into();sprite["base"]["x"]=10.into();sprite["base"]["y"]=10.into();sprite["width"]=20.into();sprite["height"]=20.into();sprite["pivot"]=serde_json::json!({"x":0,"y":0});sprite["mask"]=serde_json::json!({"kind":"points","points":[{"x":0,"y":0},{"x":20,"y":0},{"x":0,"y":20}],"feather":0});raw["canvas"]=serde_json::json!({"width":100,"height":100});raw["objects"]=serde_json::json!([sprite]);
@@ -82,6 +137,11 @@ impl WindowPlaybackMasks {
     let stale=cache.stage(&live,&frame,&views).unwrap();frame.points[0].x+=1.;assert!(cache.validate(&live,&frame,&candidate).is_err());frame.points[0].x-=1.;
     assert!(cache.validate(&live,&frame,&candidate).is_ok());let owner=cache.commit_cpu(&live,&frame,candidate).unwrap();assert_eq!(owner.views().len(),2);assert!(cache.validate(&live,&frame,&stale).is_err());
     let pending=cache.stage(&live,&frame,&views).unwrap();let next=live.prepare(1.,Default::default()).unwrap();assert!(!frame.is_current(&live));assert!(next.is_current(&live));assert!(cache.validate(&live,&frame,&pending).is_err());
+    let mut gpu=FakeGpu::default();let mut epoch=crate::draft_gpu_transaction::HostEpoch::new();
+    gpu.fail_stage=true;let candidate=cache.stage(&live,&next,&views).unwrap();assert!(PendingWindowGpu::prepare(&cache,&live,&next,candidate,&epoch,2,2,&mut gpu).is_err());assert_eq!(gpu.aborts,0);gpu.fail_stage=false;
+    let candidate=cache.stage(&live,&next,&views).unwrap();let pending=PendingWindowGpu::prepare(&cache,&live,&next,candidate,&epoch,2,2,&mut gpu).unwrap();assert!(pending.is_current(&cache,&live,&next,&epoch));epoch.invalidate();assert!(!pending.is_current(&cache,&live,&next,&epoch));drop(pending);assert_eq!(gpu.aborts,1);
+    gpu.fail_commit=true;let candidate=cache.stage(&live,&next,&views).unwrap();let pending=PendingWindowGpu::prepare(&cache,&live,&next,candidate,&epoch,2,2,&mut gpu).unwrap();assert!(unsafe{pending.publish(&mut cache,&live,&next,&epoch)}.is_err());assert_eq!(gpu.aborts,2);gpu.fail_commit=false;
+    let candidate=cache.stage(&live,&next,&views).unwrap();let pending=PendingWindowGpu::prepare(&cache,&live,&next,candidate,&epoch,2,2,&mut gpu).unwrap();let owner=unsafe{pending.publish(&mut cache,&live,&next,&epoch)}.unwrap();assert_eq!(gpu.commits,1);assert_eq!(owner.draws().as_ptr(),gpu.draws);assert!(!gpu.pending);
     let other=ProjectPlayback::new(scene,inspection).unwrap();assert!(!next.is_current(&other));assert!(cache.stage(&other,&next,&views).is_err());
  }
 }
