@@ -46,6 +46,13 @@ impl WindowMaskFrame {
 impl WindowMaskLayout {
  pub fn draws(&self)->&[crate::static_project::Draw]{&self.draws}
  pub fn masks(&self)->&WindowMasks{&self.masks}
+ // Test-only seam for exercising the existing transactional pipeline without
+ // enabling mesh-mask loading or publication in the actual application.
+ #[cfg(test)]
+ pub(crate) fn inject_mesh_source(&mut self,inspection:Rc<crate::project_inspect::Inspection>,index:usize)->Result<(),String>{
+    if self.masks.revision!=0||self.masks.entries.len()!=1{return Err("window masks: invalid test layout".into());}
+    let object=inspection.raw()["objects"].as_array().and_then(|v|v.get(index)).ok_or("window masks: missing test mesh")?;let id=object["id"].as_str().ok_or("window masks: missing test mesh id")?.to_owned();let entry=&self.masks.entries[0];let source=WindowMaskSource{index:entry.source.index,object_id:id,geometry:WindowMaskGeometry::MeshShape(inspection,index),feather:entry.source.feather};self.masks=WindowMasks::new(vec![source])?;Ok(())
+ }
  /// Check that the prepared candidate is still bound to this exact cache.
  /// The host must also guard window/device/project lifetimes and asynchronous
  /// GPU failures; this check alone does not publish anything.
