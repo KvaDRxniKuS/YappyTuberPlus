@@ -1,7 +1,7 @@
 //! Per-window CPU mask preparation from an actual playback evaluation.
 //! No GPU, event loop, window lifecycle or visual parity is implied.
 use crate::{fixture_preview::Point,project_playback::{PreparedFrame,ProjectPlayback},static_project::StaticProject,window_gpu_payload::{WindowFrameInput,WindowGpuPayload},window_masks::{WindowMaskFrame,WindowMaskLayout,WindowMasks,validate_window_frames,commit_window_frames}};
-use std::{collections::HashSet,rc::Rc};
+use std::{collections::{HashMap,HashSet},rc::Rc};
 
 #[derive(Clone,Copy)]
 pub struct WindowViewSpec {pub id:u32,pub width:i32,pub height:i32,pub scale:[f64;2],pub offset:[f64;2],pub clip:[f64;4]}
@@ -21,7 +21,7 @@ impl WindowViewSpec {
 }
 struct WindowCache {id:u32,layout:WindowMaskLayout}
 pub struct WindowPlaybackMasks {scene:Rc<StaticProject>,windows:Vec<WindowCache>}
-pub struct WindowPlaybackCandidate {frames:Vec<WindowMaskFrame>,payload:WindowGpuPayload,source_points:Vec<Point>,source_order:Vec<u32>}
+pub struct WindowPlaybackCandidate {frames:Vec<WindowMaskFrame>,payload:WindowGpuPayload,source_points:Vec<Point>,source_order:Vec<u32>,media_unpublished:bool}
 impl WindowPlaybackCandidate {pub fn payload(&self)->&WindowGpuPayload{&self.payload}}
 impl WindowPlaybackMasks {
     /// Window membership is fixed for this cache generation. Rebuild on any
@@ -36,7 +36,12 @@ impl WindowPlaybackMasks {
     /// The rig is not advanced here. Every view uses the immutable evaluation
     /// that produced `frame` geometry and order. Host view/epoch guards still
     /// have to cover resizes, camera and input changes until GPU publication.
-    pub fn stage(&self,playback:&ProjectPlayback,frame:&PreparedFrame,views:&[WindowViewSpec])->Result<WindowPlaybackCandidate,String>{
+    pub fn stage(&self,playback:&ProjectPlayback,frame:&PreparedFrame,views:&[WindowViewSpec])->Result<WindowPlaybackCandidate,String>{self.stage_inner(playback,frame,views,&HashMap::new(),&HashMap::new(),false)}
+    /// CPU-only experimental media preparation. This candidate cannot be
+    /// committed or sent to a GPU until timeline, textures and mask caches
+    /// share a single guarded publication transaction.
+    pub(crate) fn stage_with_media(&self,playback:&ProjectPlayback,frame:&PreparedFrame,views:&[WindowViewSpec],textures:&HashMap<u32,Rc<crate::project_images::Image>>,masks:&HashMap<u32,Rc<crate::project_images::Image>>)->Result<WindowPlaybackCandidate,String>{self.stage_inner(playback,frame,views,textures,masks,true)}
+    fn stage_inner(&self,playback:&ProjectPlayback,frame:&PreparedFrame,views:&[WindowViewSpec],textures:&HashMap<u32,Rc<crate::project_images::Image>>,masks:&HashMap<u32,Rc<crate::project_images::Image>>,media_unpublished:bool)->Result<WindowPlaybackCandidate,String>{
         if !Rc::ptr_eq(&self.scene,playback.scene_owner())||!frame.is_current(playback)||views.len()!=self.windows.len(){return Err("window playback: stale scene, frame or windows".into());}
         let mut frames=Vec::new();frames.try_reserve_exact(views.len()).map_err(|_|"window playback: allocation failed")?;
         let mut transforms=Vec::new();transforms.try_reserve_exact(views.len()).map_err(|_|"window playback: allocation failed")?;
@@ -47,11 +52,11 @@ impl WindowPlaybackMasks {
             // Match the f32 uniform actually uploaded to the shader, instead
             // of calculating masks using a higher precision camera transform.
             let scale=[t[0] as f64*w/2.,-t[1] as f64*h/2.];let offset=[(t[2] as f64+1.)*w/2.,(1.-t[3] as f64)*h/2.];
-            frames.push(cache.layout.stage_for_view(frame.evaluated(),&frame.points,scale,offset,view.clip)?);transforms.push(t);
+            frames.push(cache.layout.stage_for_view_with_sources(frame.evaluated(),&frame.points,scale,offset,view.clip,masks)?);transforms.push(t);
         }
         let inputs:Vec<_>=self.windows.iter().zip(views).zip(&frames).zip(transforms).map(|(((cache,view),candidate),transform)|WindowFrameInput{id:view.id,width:view.width,height:view.height,transform,layout:&cache.layout,frame:candidate}).collect();
-        let mut payload=WindowGpuPayload::build(&inputs,&frame.order)?;payload.set_pick_modes(&frame.pick_modes)?;
-        Ok(WindowPlaybackCandidate{frames,payload,source_points:frame.points.clone(),source_order:frame.order.clone()})
+        let mut payload=WindowGpuPayload::build(&inputs,&frame.order)?;payload.set_pick_modes(&frame.pick_modes)?;payload.replace_shared_images(textures)?;
+        Ok(WindowPlaybackCandidate{frames,payload,source_points:frame.points.clone(),source_order:frame.order.clone(),media_unpublished})
     }
     /// Call immediately before GPU staging/commit, on the event thread, in
     /// addition to host window/camera/project/input guards. No callbacks may
@@ -68,7 +73,7 @@ impl WindowPlaybackMasks {
     /// Commit CPU caches only, e.g. after a separately guarded synchronous GPU
     /// commit. This method does not publish GPU state or recover device loss.
     pub fn commit_cpu(&mut self,playback:&ProjectPlayback,frame:&PreparedFrame,candidate:WindowPlaybackCandidate)->Result<WindowGpuPayload,String>{
-        self.validate(playback,frame,&candidate)?;let WindowPlaybackCandidate{frames,payload,..}=candidate;
+        if candidate.media_unpublished{return Err("window playback: media transaction is not connected".into());}self.validate(playback,frame,&candidate)?;let WindowPlaybackCandidate{frames,payload,..}=candidate;
         let pairs=self.windows.iter_mut().zip(frames).map(|(cache,frame)|(&mut cache.layout,frame)).collect();commit_window_frames(pairs)?;Ok(payload)
     }
 }
@@ -92,6 +97,7 @@ pub struct PendingWindowGpu<'a,B:WindowGpuStager>{candidate:Option<WindowPlaybac
 impl<'a,B:WindowGpuStager> PendingWindowGpu<'a,B>{
     pub fn prepare(cache:&WindowPlaybackMasks,playback:&ProjectPlayback,frame:&PreparedFrame,candidate:WindowPlaybackCandidate,host:&crate::draft_gpu_transaction::HostEpoch,revision:u64,frame_revision:u64,backend:&'a mut B)->Result<Self,String>{
         if revision==0||frame_revision==0{return Err("window GPU: invalid revision".into());}
+        if candidate.media_unpublished{return Err("window GPU: media transaction is not connected".into());}
         let snapshot=host.snapshot();cache.validate(playback,frame,&candidate)?;let token=backend.stage(candidate.payload(),revision,frame_revision)?;
         if !snapshot.is_current(host)||!backend.is_pending(&token)||cache.validate(playback,frame,&candidate).is_err(){backend.abort(token);return Err("window GPU: stale staging".into());}
         Ok(Self{candidate:Some(candidate),backend,token:Some(token),host:snapshot})
@@ -125,6 +131,17 @@ impl<B:WindowGpuCommitter> PendingWindowGpu<'_,B>{
     fn abort(&mut self,token:u64){assert!(self.is_pending(&token));self.pending=false;self.aborts+=1;}
  }
  unsafe impl WindowGpuCommitter for FakeGpu {fn commit(&mut self,token:&u64)->Result<(),String>{assert!(self.is_pending(token));if self.fail_commit{return Err("injected commit failure".into());}self.pending=false;self.commits+=1;Ok(())}}
+ #[test] fn media_candidates_include_texture_and_every_window_mask_but_cannot_publish(){
+    use base64::{engine::general_purpose::STANDARD,Engine as _};use crate::gif_bindings::{GifBindings,GifTarget};
+    let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();let src=format!("data:image/gif;base64,{}",STANDARD.encode(include_bytes!("../tests/fixtures/media-loop.gif")));
+    let mut item=raw["objects"][0].clone();item.as_object_mut().unwrap().remove("artMesh");item["id"]="animated".into();item["image"]=src.clone().into();item["mask"]=serde_json::json!({"kind":"file","file":src,"feather":0});raw["canvas"]=serde_json::json!({"width":100,"height":100});raw["objects"]=serde_json::json!([item]);
+    let data=crate::project_inspect::inspect_reader(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();let (scene,animations)=crate::static_project::from_inspection_at_with_gifs(&data,None).unwrap();let scene=Rc::new(scene);let image_slot=scene.draws[0].image;let mask_slot=scene.draws[0].mask;
+    let media=GifBindings::compile(&animations,&scene.images,&scene.mask_sources,0.).unwrap();let batch=media.prepare(150.).unwrap();let mut textures=HashMap::new();let mut masks=HashMap::new();for update in batch.snapshot(){match update.target(){GifTarget::Texture(id)=>{textures.insert(id,update.image().clone());},GifTarget::MaskSource(id)=>{masks.insert(id,update.image().clone());}}}assert!(textures.contains_key(&image_slot));assert!(masks.contains_key(&mask_slot));
+    let mut playback=ProjectPlayback::new(scene.clone(),data).unwrap();let frame=playback.prepare(0.,Default::default()).unwrap();let mut cache=WindowPlaybackMasks::new(&playback,&[1,2]).unwrap();let view=|id,scale|WindowViewSpec{id,width:800,height:600,scale:[scale,scale],offset:[0.,0.],clip:[0.,0.,100.,100.]};let views=[view(1,1.),view(2,2.)];
+    let candidate=cache.stage_with_media(&playback,&frame,&views,&textures,&masks).unwrap();assert!(Rc::ptr_eq(&candidate.payload().images()[image_slot as usize],textures.get(&image_slot).unwrap()));assert_eq!(&candidate.payload().images()[image_slot as usize].rgba[..4],&[0,0,255,255]);assert_eq!(candidate.payload().views().len(),2);for view in candidate.payload().views(){assert_eq!(view.masks.len(),1);}assert!(cache.commit_cpu(&playback,&frame,candidate).is_err());
+    let candidate=cache.stage_with_media(&playback,&frame,&views,&textures,&masks).unwrap();let mut backend=FakeGpu::default();let host=crate::draft_gpu_transaction::HostEpoch::new();assert!(PendingWindowGpu::prepare(&cache,&playback,&frame,candidate,&host,2,2,&mut backend).is_err());assert_eq!(backend.stages,0);
+    let invalid=HashMap::from([(image_slot,Rc::new(crate::project_images::Image{width:1,height:1,rgba:vec![0;4]}))]);assert!(cache.stage_with_media(&playback,&frame,&views,&invalid,&masks).is_err());let invalid=HashMap::from([(999,masks.get(&mask_slot).unwrap().clone())]);assert!(cache.stage_with_media(&playback,&frame,&views,&textures,&invalid).is_err());assert!(media.validate(&batch).is_ok());
+ }
  #[test] fn playback_frame_prepares_distinct_windows_without_advancing_rig(){
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
     let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["id"]="masked".into();sprite["base"]["x"]=10.into();sprite["base"]["y"]=10.into();sprite["width"]=20.into();sprite["height"]=20.into();sprite["pivot"]=serde_json::json!({"x":0,"y":0});sprite["mask"]=serde_json::json!({"kind":"points","points":[{"x":0,"y":0},{"x":20,"y":0},{"x":0,"y":20}],"feather":0});raw["canvas"]=serde_json::json!({"width":100,"height":100});raw["objects"]=serde_json::json!([sprite]);

@@ -34,6 +34,18 @@ impl WindowGpuPayload {
     }
     Ok(Self{images:images.to_vec(),draws:draws.to_vec(),order:order.to_vec(),views,pick_modes:None})
  }
+ /// CPU-only preparation for media experiments. The caller must separately
+ /// guard timeline identity and coordinate publication of every consumer.
+ pub(crate) fn replace_shared_images(&mut self,replacements:&std::collections::HashMap<u32,Rc<Image>>)->Result<(),String>{
+    let mut assigned=std::collections::HashSet::new();for draw in &self.draws {if draw.mask!=0 {assigned.insert(draw.mask);}}
+    for (&index,image) in replacements {
+        if index==0||assigned.contains(&index)||!self.draws.iter().any(|draw|draw.image==index){return Err("window GPU: invalid media texture slot".into());}
+        let original=self.images.get(index as usize).ok_or("window GPU: missing media texture")?;
+        let len=(image.width as usize).checked_mul(image.height as usize).and_then(|n|n.checked_mul(4)).ok_or("window GPU: invalid media image")?;
+        if image.width==0||image.height==0||image.width!=original.width||image.height!=original.height||image.rgba.len()!=len{return Err("window GPU: invalid media image".into());}
+    }
+    for (&index,image) in replacements {self.images[index as usize]=image.clone();}Ok(())
+ }
  pub fn images(&self)->&[Rc<Image>]{&self.images}
  pub fn draws(&self)->&[Draw]{&self.draws}
  pub fn order(&self)->&[u32]{&self.order}
