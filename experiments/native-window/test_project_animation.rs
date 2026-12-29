@@ -696,7 +696,8 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     assert!(dispatch(&mut windows,&mut workspace,id,&pump_manual(0,0,0,40)));assert!(manual_status().unwrap().contains("mode = 0 (idle)"));
     assert!(dispatch(&mut windows,&mut workspace,id,&pump_manual(1,0,0,41)));assert!(manual_status().unwrap().contains("mode = 1 (walk)"));
     assert!(dispatch(&mut windows,&mut workspace,id,&pump_manual(2,0,0,44)));assert!(manual_status().unwrap().contains("toggle = 1"));
-    let status=project_status();for expected in ["Ручные входы: доступны 3", "manual: число", "toggle: флаг", "mode: состояние 1: walk", "не сохраняются", "toggle = 1"] {assert!(status.contains(expected),"missing {expected}: {status}");}
+    PROJECT_ANIMATION.with(|s|s.borrow_mut().as_mut().unwrap().costs.record(native_window_rig_demo::playback_diagnostics::FrameCost::default(),1.));
+    let status=project_status();assert!(status.contains("Маски legacy-пути"));assert!(status.contains("Подготовка оконных масок и GPU здесь не измеряется"));for expected in ["Ручные входы: доступны 3", "manual: число", "toggle: флаг", "mode: состояние 1: walk", "не сохраняются", "toggle = 1"] {assert!(status.contains(expected),"missing {expected}: {status}");}
     // Non-modal panel: SDL shortcut, paint and actual down/up routing. It
     // modifies playback only; cancellation and a stale press never apply.
     assert_ne!(unsafe{host_select(id)},0);assert_eq!(unsafe{test_rust_push_manual_panel()},1);let mut open=None;for _ in 0..100 {let mut e=Event::default();if unsafe{host_event(&mut e,100)}!=0 && e.kind==45 && e.window_id==id{open=Some(e);break;}}

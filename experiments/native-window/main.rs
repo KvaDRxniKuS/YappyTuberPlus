@@ -1291,7 +1291,7 @@ fn project_status()->String {
     let active=PROJECT_ANIMATION.with(|slot|{
         let mut slot=slot.borrow_mut();let a=slot.as_mut()?;
         let mode=if a.failed{"остановлена из-за ошибки"}else if a.running{"вычисляет кадры"}else{"на паузе"};
-        let costs=&a.costs;let perf=if costs.samples>0 {let n=costs.samples as f64;format!("CPU общего тика: среднее {:.2} мс, максимум {:.2} мс ({} тиков)\nИз среднего: входы {:.2}, rig {:.2}, геометрия {:.2}, маски {:.2} мс\nCPU подготовил масок: {} в {} тиках, всего {:.1} МиБ\n",costs.total_ms/n,costs.max_ms,costs.samples,costs.inputs_ms/n,costs.rig_ms/n,costs.geometry_ms/n,costs.masks_ms/n,costs.masks_updated,costs.frames_with_masks,costs.bytes_updated as f64/(1024.*1024.))}else{String::new()};
+        let costs=&a.costs;let perf=if costs.samples>0 {let n=costs.samples as f64;format!("CPU общего тика: среднее {:.2} мс, максимум {:.2} мс ({} тиков)\nИз среднего: входы {:.2}, rig {:.2}, геометрия {:.2}, маски {:.2} мс\nМаски legacy-пути в общем тике: {} в {} тиках, всего {:.1} МиБ\nПодготовка оконных масок и GPU здесь не измеряется.\n",costs.total_ms/n,costs.max_ms,costs.samples,costs.inputs_ms/n,costs.rig_ms/n,costs.geometry_ms/n,costs.masks_ms/n,costs.masks_updated,costs.frames_with_masks,costs.bytes_updated as f64/(1024.*1024.))}else{String::new()};
         let result=format!("Анимация: {mode}\nПодготовленных кадров: {}\nМышь: {}\nМикрофон: {}\nVTube Studio: {} приёмников\nTwitch: {}\n{perf}",a.revision,
             if a.mouse.is_some(){"источник открыт"}else{"не открыт"},if a.microphone.is_some(){"источник открыт"}else{"не открыт"},a.trackers.len(),
             if a.twitch.is_some(){"worker сообщил Live"}else{"не подключён"});
