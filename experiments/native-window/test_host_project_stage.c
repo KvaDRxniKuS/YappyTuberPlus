@@ -71,7 +71,14 @@ void *surface_stage_project(void *const *contexts,uint32_t count,const ProjectIm
 }
 void *surface_stage_project_windows(void *const *contexts,uint32_t count,const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const ProjectWindowInput *inputs,uint32_t point_count,uint64_t revision,uint64_t frame_revision){
     assert(count==2&&contexts[0]==expected_window_surfaces[0]&&contexts[1]==expected_window_surfaces[1]);
-    assert(inputs&&inputs[0].points&&inputs[1].points&&inputs[0].points[0]==10.f&&inputs[1].points[0]==20.f);window_stage_calls++;
+    assert(inputs&&inputs[0].points&&inputs[1].points);
+#ifdef HOST_STAGE_RUST_TEST
+    assert(inputs[0].mask_count==1&&inputs[1].mask_count==1&&inputs[0].masks&&inputs[1].masks);
+    assert(inputs[0].masks[0].index==inputs[1].masks[0].index&&inputs[0].masks[0].rgba!=inputs[1].masks[0].rgba);
+#else
+    assert(inputs[0].points[0]==10.f&&inputs[1].points[0]==20.f);
+#endif
+    window_stage_calls++;
     return surface_stage_project(contexts,count,images,image_count,draws,order,draw_count,inputs[0].points,point_count,revision,frame_revision);
 }
 int surface_commit_staged_project(void *p){assert(p);if(commit_fail)return 0;
@@ -108,6 +115,11 @@ int test_rust_host_start(void){
     if(windows || surfaces)return 0;stages=commits=aborts=stage_fail=commit_fail=last_count=forgotten=checking_close=0;text_uploads=text_lines=0;
     SDL_SetMainReady();SDL_setenv("SDL_VIDEODRIVER","dummy",1);if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)!=0)return 0;return new_window("a",0,0)&&new_window("b",0,0);
 }
+int test_rust_expect_window_order(uint32_t *ids){
+    if(!ids||!windows||!windows->next||windows->next->next)return 0;
+    ids[0]=windows->next->id;ids[1]=windows->id;expected_window_surfaces[0]=windows->next->surface;expected_window_surfaces[1]=windows->surface;return 1;
+}
+void test_rust_reset_stage_counters(void){assert(!host_project_stage.candidate&&!active_count);stages=commits=aborts=forgotten=last_count=window_stage_calls=0;}
 int test_rust_text_uploads(void){return text_uploads;}
 int test_rust_text_lines(void){return text_lines;}
 uint32_t test_rust_host_add(void){return new_window("c",0,0);}

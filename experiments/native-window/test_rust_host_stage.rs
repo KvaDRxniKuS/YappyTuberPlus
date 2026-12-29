@@ -4,6 +4,7 @@
 use native_window_rig_demo::{draft_gpu_transaction::{PendingGpu,PendingPreparedGpu,HostEpoch,HostBoundEdit,HistoryBoundEdit,GpuStager},draft_scene_stage,project_properties::{Draft,Field,BindingField},project_playback::ProjectPlayback};
 use std::rc::Rc;
 unsafe extern "C" {
+    fn test_rust_expect_window_order(ids:*mut u32)->i32;fn test_rust_reset_stage_counters();
     fn test_rust_host_start()->i32;fn test_rust_host_add()->u32;fn test_rust_host_end();
     fn test_rust_push_copy_key(repeat:i32)->i32;
     fn test_rust_push_inspector_key(enter:i32,repeat:i32)->i32;fn test_rust_push_inspector_navigation(key:i32,shift:i32)->i32;fn host_test_text(text:*const i8,editing:i32,start:i32,length:i32)->i32;fn host_test_mouse_clicks(x:i32,y:i32,clicks:i32)->i32;fn host_event(event:*mut TestEvent,timeout:i32)->i32;
@@ -21,6 +22,25 @@ impl Drop for Host {fn drop(&mut self){self.close()}}
 #[test]
 fn rust_payload_crosses_sdl_host_and_aborts_before_owner_is_dropped(){
     assert_eq!(unsafe{test_rust_host_start()},1);let mut host=Host(true);
+    // Two independently cropped CPU masks -> owned Rust payload -> SDL ID
+    // mapping -> fake GPU staging -> guarded commit -> both CPU caches.
+    // This exercises the bridge, not the real GPU or application playback.
+    {
+        use native_window_rig_demo::{window_masks::{WindowMasks,validate_window_frames,commit_window_frames},window_gpu_payload::{WindowFrameInput,WindowGpuPayload}};
+        let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+        let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["id"]="mask-test".into();sprite["base"]["x"]=10.into();sprite["base"]["y"]=10.into();sprite["width"]=20.into();sprite["height"]=20.into();sprite["pivot"]=serde_json::json!({"x":0,"y":0});sprite["mask"]=serde_json::json!({"kind":"points","points":[{"x":0,"y":0},{"x":20,"y":0},{"x":0,"y":20}],"feather":0});raw["canvas"]=serde_json::json!({"width":100,"height":100});raw["objects"]=serde_json::json!([sprite]);
+        let bytes=serde_json::to_vec(&raw).unwrap();let inspection=native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let scene=native_window_rig_demo::static_project::from_inspection(&inspection).unwrap();
+        let mut motion=native_window_rig_demo::project_motion::ProjectMotion::from_inspection(&inspection).unwrap();let frame=motion.tick(0.,Default::default()).unwrap();
+        let mut a=WindowMasks::independent_layout(&scene,&inspection).unwrap();let mut b=WindowMasks::independent_layout(&scene,&inspection).unwrap();
+        let fa=a.stage_for_view(&frame,&scene.geometry.triangles,[1.,1.],[0.,0.],[0.,0.,100.,100.]).unwrap();
+        let fb=b.stage_for_view(&frame,&scene.geometry.triangles,[2.,2.],[0.,0.],[0.,0.,100.,100.]).unwrap();
+        let mut ids=[0u32;2];assert_eq!(unsafe{test_rust_expect_window_order(ids.as_mut_ptr())},1);
+        let views=[WindowFrameInput{id:ids[0],width:800,height:600,layout:&a,frame:&fa},WindowFrameInput{id:ids[1],width:800,height:600,layout:&b,frame:&fb}];
+        let order=[0u32];let payload=WindowGpuPayload::build(&views,&order).unwrap();assert_ne!(payload.views()[0].masks[0].image.width,payload.views()[1].masks[0].image.width);
+        let token=unsafe{gpu_host_stager::stage_window_payload(&payload,50,50)}.unwrap();assert_eq!(unsafe{test_rust_window_count()},2);
+        validate_window_frames(&[(&a,&fa),(&b,&fb)]).unwrap();assert_eq!(unsafe{host_commit_project_gpu(token)},1);commit_window_frames(vec![(&mut a,fa),(&mut b,fb)]).unwrap();
+        assert_eq!(unsafe{test_rust_active_valid()},1);unsafe{host_forget_project_gpu();test_rust_reset_stage_counters();}
+    }
     let mut raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
     let mut sprite=raw["objects"][0].clone();sprite.as_object_mut().unwrap().remove("artMesh");sprite["script"]="y = time".into();raw["objects"]=serde_json::json!([sprite]);
     let bytes=serde_json::to_vec(&raw).unwrap();let inspect=||native_window_rig_demo::project_inspect::inspect_reader(bytes.as_slice()).unwrap();let original=inspect();
