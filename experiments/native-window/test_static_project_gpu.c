@@ -124,6 +124,25 @@ int main(int argc,char **argv){
    assert(result[31*4]==255&&result[31*4+1]==0);wgpuBufferUnmap(read);
    wgpuCommandBufferRelease(finished);wgpuCommandEncoderRelease(pass);
   }
+  /* Real offscreen readback: independent masks in two windows on the same
+   * device, with the same scene and revision, must yield different pixels. */
+  uint8_t opposite_mask[8]={0,0,0,0,255,255,255,255};
+  ProjectMaskUpdate per_mask[2]={{2,mask,2,1},{2,opposite_mask,2,1}};
+  ProjectWindowInput per_window[2]={{&per_mask[0],1,all+3*8},{&per_mask[1],1,all+3*8}};
+  candidate=surface_stage_project_windows(surfaces,2,inputs,3,draws,order,2,per_window,6,3,3);assert(candidate&&surface_commit_staged_project(candidate));
+  assert(g.project_window_images&&g2.project_window_images&&g.project_window_images[2].texture!=g2.project_window_images[2].texture);
+  for(int i=0;i<2;i++){
+   WGPUCommandEncoder pass=wgpuDeviceCreateCommandEncoder(dev,NULL);assert(encode(pair[i],pass,v,3));
+   wgpuCommandEncoderCopyTextureToBuffer(pass,&src,&dst,&extent);WGPUCommandBuffer finished=wgpuCommandEncoderFinish(pass,NULL);wgpuQueueSubmit(g.queue,1,&finished);
+   int mapped=0;wgpuBufferMapAsync(read,WGPUMapMode_Read,0,256,(WGPUBufferMapCallbackInfo){.callback=map_cb,.userdata1=&mapped});wgpuDevicePoll(dev,1,NULL);assert(mapped);
+   const uint8_t *result=wgpuBufferGetConstMappedRange(read,0,256);
+   if(i==0){assert(result[0]>=190&&result[0]<=192&&result[1]>=63&&result[1]<=65);assert(result[31*4]==255&&result[31*4+1]==0);}
+   else {assert(result[0]==255&&result[1]==0);assert(result[31*4]>=190&&result[31*4]<=192&&result[31*4+1]>=63&&result[31*4+1]<=65);}
+   wgpuBufferUnmap(read);wgpuCommandBufferRelease(finished);wgpuCommandEncoderRelease(pass);
+  }
+  /* Restore the original staged setup for the existing diagnostic cases. */
+  candidate=surface_stage_project(surfaces,2,inputs,3,draws,order,2,all+3*8,6,2,2);assert(candidate&&surface_commit_staged_project(candidate));
+  assert(!g.project_window_images&&!g2.project_window_images);
   /* A floating inspector popup must be painted after the project, and may
    * extend outside the scene clip. Verify actual pixels on the selected GPU. */
   float overlay[6*8]={0};const float full[6]={-1,-1,3,-1,-1,3};

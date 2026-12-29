@@ -29,6 +29,9 @@ typedef struct {const uint8_t *rgba;uint32_t width,height;} ProjectImageInput;
 typedef struct {WGPUTexture texture;WGPUTextureView view;uint32_t width,height;} ProjectImage;
 typedef struct {uint32_t index;const uint8_t *rgba;uint32_t width,height;} ProjectMaskUpdate;
 typedef struct {uint32_t first,count,image,mask;} ProjectDraw;
+/* Experimental, event-thread-only staging input. Bytes and points are copied
+ * during staging; draws/order retain the existing borrowed-lifetime contract. */
+typedef struct {const ProjectMaskUpdate *masks;uint32_t mask_count;const float *points;} ProjectWindowInput;
 typedef struct SharedGpu {
     WGPUInstance instance; WGPUAdapter adapter; WGPUDevice device; WGPUQueue queue;
     size_t refs;
@@ -83,6 +86,7 @@ typedef struct {
     WGPUBindGroupLayout fixture_layout;WGPUBindGroup fixture_group;
     WGPUShaderModule project_shader;WGPURenderPipeline project_pipeline;WGPUBindGroupLayout project_layout;
     WGPUBindGroup *project_groups;uint32_t project_group_count;uint64_t project_revision;
+    ProjectImage *project_window_images;uint32_t project_window_image_count;
     WGPUBuffer project_transform;WGPUBindGroupLayout project_transform_layout;WGPUBindGroup project_transform_group;
     WGPUBuffer project_vertices;uint32_t project_vertex_capacity;uint64_t project_frame_revision;
     uint32_t project_frame_count;int project_has_frame;
@@ -127,6 +131,8 @@ static void release_project_images(ProjectImage *images,uint32_t count) {
 static void clear_project_groups(Gpu *g) {
     if(g->project_groups){for(uint32_t i=0;i<g->project_group_count;i++)if(g->project_groups[i])wgpuBindGroupRelease(g->project_groups[i]);free(g->project_groups);}
     g->project_groups=NULL;g->project_group_count=0;g->project_revision=0;
+    release_project_images(g->project_window_images,g->project_window_image_count);
+    g->project_window_images=NULL;g->project_window_image_count=0;
 }
 static void gpu_close(Gpu *g) {
     if(g->surface && g->configured) wgpuSurfaceUnconfigure(g->surface);
@@ -641,7 +647,7 @@ int surface_project_masks(void *ctx,const ProjectMaskUpdate *updates,uint32_t co
 #ifdef NATIVE_GPU_FAULT_MONITOR
     if(native_gpu_fault_read(&monitored_fault)!=NATIVE_GPU_HEALTHY)return 0;
 #endif
-    Gpu *g=ctx;if(!g||!g->shared||!g->project_enabled||!revision||(count&&!updates))return 0;
+    Gpu *g=ctx;if(!g||!g->shared||!g->project_enabled||g->project_window_images||!revision||(count&&!updates))return 0;
     SharedGpu *s=g->shared;if(s->project_mask_revision==revision)return 1;
     for(uint32_t i=0;i<count;i++){
         const ProjectMaskUpdate *u=&updates[i];if(u->index>=s->project_count||!u->rgba)return 0;
@@ -665,7 +671,7 @@ static NativeScopeBarrier stage_barrier;
 #endif
 /* Host adapter. The host owns window and borrowed array lifetimes; staging
  * must be aborted before any participating surface is destroyed. */
-void *surface_stage_project(void *const *contexts,uint32_t n,const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const float *points,uint32_t point_count,uint64_t revision,uint64_t frame_revision) {
+static void *surface_stage_project_impl(void *const *contexts,uint32_t n,const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const float *points,uint32_t point_count,uint64_t revision,uint64_t frame_revision,const ProjectWindowInput *inputs) {
     if(!contexts||!n||n>64)return NULL;Gpu *surfaces[64];for(uint32_t i=0;i<n;i++)surfaces[i]=(Gpu*)contexts[i];
 #ifdef NATIVE_GPU_FAULT_MONITOR
     if(native_gpu_fault_read(&monitored_fault)!=NATIVE_GPU_HEALTHY)return NULL;
@@ -673,7 +679,7 @@ void *surface_stage_project(void *const *contexts,uint32_t n,const ProjectImageI
 #ifndef NATIVE_PROBE_QUEUE_GATE
     Gpu *first=surfaces[0];if(!first||!first->device||!first->instance)return NULL;
     if(!native_scope_begin(&stage_barrier,first->device))return NULL;
-    StagedProjectGpu *candidate=stage_project_gpu(surfaces,n,images,image_count,draws,order,draw_count,points,point_count,revision,frame_revision);
+    StagedProjectGpu *candidate=stage_project_gpu_impl(surfaces,n,images,image_count,draws,order,draw_count,points,point_count,revision,frame_revision,inputs);
     /* Pinned wgpu-native 29 invokes pop callbacks synchronously. Never pump
      * events or wait inside the host's non-reentrant staging transaction; if
      * callbacks are unexpectedly deferred, poison and fail closed instead. */
@@ -684,8 +690,17 @@ void *surface_stage_project(void *const *contexts,uint32_t n,const ProjectImageI
 #endif
     return candidate;
 #else
-    return stage_project_gpu(surfaces,n,images,image_count,draws,order,draw_count,points,point_count,revision,frame_revision);
+    return stage_project_gpu_impl(surfaces,n,images,image_count,draws,order,draw_count,points,point_count,revision,frame_revision,inputs);
 #endif
+}
+void *surface_stage_project(void *const *contexts,uint32_t n,const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const float *points,uint32_t point_count,uint64_t revision,uint64_t frame_revision){
+    return surface_stage_project_impl(contexts,n,images,image_count,draws,order,draw_count,points,point_count,revision,frame_revision,NULL);
+}
+/* Experimental only: callers own lifetime invalidation and CPU cache commit.
+ * Per-window masks and vertices are copied; all surfaces must participate. */
+void *surface_stage_project_windows(void *const *contexts,uint32_t n,const ProjectImageInput *images,uint32_t image_count,const ProjectDraw *draws,const uint32_t *order,uint32_t draw_count,const ProjectWindowInput *inputs,uint32_t point_count,uint64_t revision,uint64_t frame_revision){
+    if(!inputs||!n)return NULL;
+    return surface_stage_project_impl(contexts,n,images,image_count,draws,order,draw_count,inputs[0].points,point_count,revision,frame_revision,inputs);
 }
 int surface_commit_staged_project(void *candidate){
 #ifdef NATIVE_GPU_FAULT_MONITOR
