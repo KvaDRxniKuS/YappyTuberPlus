@@ -15,7 +15,7 @@
 | `media`, тип `video` | кадр видео | отказ: `only static image media supported` | `webview_kinds_outside_native_contract_fail_closed` |
 | `media`, тип `audio` | плейсхолдер в редакторе | отказ: тот же текст | тот же тест |
 | `text` | рисует текст | отказ: `object kind text not supported` | тот же тест |
-| `light` | рисует свет | отказ: `object kind light not supported` | тест `window_only_scene_...` и предыдущие |
+| `light` | рисует свет | отказ: `object kind light not supported` | `neutral_sprite_transform_order_and_disabled_parent` и тест `webview_kinds_outside_native_contract_fail_closed` |
 | `group` | не рисует, только родитель | пропускается | тесты иерархии |
 
 Неизвестный тип также отклоняется. Отключённые объекты и их потомки не
