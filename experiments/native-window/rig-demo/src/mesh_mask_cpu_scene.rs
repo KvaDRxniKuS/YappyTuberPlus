@@ -74,24 +74,26 @@ impl MeshCpuScene {
     let mut bad_view=physical;bad_view[0].scale[0]=0.;assert!(scene.prepare_for_views(0.,InputValues::default(),&bad_view).is_err());bad_view=physical;bad_view[0].clip[0]=0.5;assert!(scene.prepare_for_views(0.,InputValues::default(),&bad_view).is_err());assert!(scene.prepare_for_views(0.,InputValues::default(),&[physical[1],physical[0]]).is_err());assert_eq!(scene.revision,0);
     let first=scene.prepare(0.,InputValues::default(),&views).unwrap();assert_eq!(first.evaluated().vars["shape"]["states_art_w0_0"],0.);assert_eq!(first.windows().len(),2);assert_eq!(first.windows()[0].updates().len(),2);assert_eq!(first.windows()[1].updates().len(),2);assert!(other.validate(&first).is_err());let old=first.windows()[0].updates()[0].image.rgba.clone();let stale=scene.prepare(0.,InputValues::default(),&views).unwrap();scene.commit_cpu(first).unwrap();assert!(scene.commit_cpu(stale).is_err());assert_eq!(scene.revision,1);
     let bad=[MeshCpuView{id:1,regions:&a[..1]},MeshCpuView{id:2,regions:&b}];assert!(scene.prepare(1.,InputValues::default(),&bad).is_err());assert_eq!(scene.revision,1);let next=scene.prepare(1.,InputValues::default(),&views).unwrap();assert_eq!(next.evaluated().vars["shape"]["states_art_w0_0"],1.);assert_ne!(next.windows()[0].updates()[0].image.rgba,old);assert_eq!(scene.inspection.raw(),&raw);scene.commit_cpu(next).unwrap();assert_eq!(scene.revision,2);
-    // Populate physical-view caches, then verify an unchanged frame reuses
-    // the complete images rather than returning only empty update lists.
-    let populated=scene.prepare_for_views(1.,InputValues::default(),&physical).unwrap();scene.commit_cpu(populated).unwrap();
+    // Mesh dependencies do not yet have a proven cache identity: every
+    // candidate rerasterizes, even if the projection and pose are unchanged.
+    let populated=scene.prepare_for_views(1.,InputValues::default(),&physical).unwrap();
+    let original:Vec<_>=populated.windows().iter().map(|frame|frame.updates().iter().map(|u|(u.index,u.region,u.image.rgba.clone())).collect::<Vec<_>>()).collect();
+    scene.commit_cpu(populated).unwrap();
     let stable=scene.prepare_for_views(1.,InputValues::default(),&physical).unwrap();
-    assert!(stable.windows().iter().all(|frame|frame.updates().is_empty()));
-    for (window,frame) in scene.windows.iter().zip(stable.windows()){
+    for (i,(window,frame)) in scene.windows.iter().zip(stable.windows()).enumerate(){
+        assert_eq!(frame.updates().len(),2);
+        for (j,update) in frame.updates().iter().enumerate(){assert_eq!(update.index,original[i][j].0);assert_eq!(update.region,original[i][j].1);assert_eq!(update.image.rgba,original[i][j].2);}
         let uploads=window.1.upload_masks(frame).unwrap();assert_eq!(uploads.len(),2);
         for (slot,image) in uploads{assert!(std::ptr::eq(image,frame.images()[slot as usize].as_ref()));}
     }
-    let first_images:Vec<_>=stable.windows()[0].images().iter().cloned().collect();
     let mut resized=physical;resized[1].scale=[1.5,1.5];
     let changed=scene.prepare_for_views(1.,InputValues::default(),&resized).unwrap();
-    assert!(changed.windows()[0].updates().is_empty());assert!(!changed.windows()[1].updates().is_empty());
-    for (before,after) in first_images.iter().zip(changed.windows()[0].images()){assert!(Rc::ptr_eq(before,after));}
+    for (j,update) in changed.windows()[0].updates().iter().enumerate(){assert_eq!(update.region,original[0][j].1);assert_eq!(update.image.rgba,original[0][j].2);}
+    assert!(changed.windows()[1].updates().iter().enumerate().any(|(j,u)|u.region!=original[1][j].1));
     // A failed second window must not commit the first window or the clock.
     let mut invalid=resized;invalid[1].clip[2]=0.;assert!(scene.prepare_for_views(2.,InputValues::default(),&invalid).is_err());assert_eq!(scene.revision,3);
-    let again=scene.prepare_for_views(1.,InputValues::default(),&physical).unwrap();assert!(again.windows().iter().all(|frame|frame.updates().is_empty()));
+    let again=scene.prepare_for_views(1.,InputValues::default(),&physical).unwrap();for (i,frame) in again.windows().iter().enumerate(){for (j,u) in frame.updates().iter().enumerate(){assert_eq!(u.region,original[i][j].1);assert_eq!(u.image.rgba,original[i][j].2);}}
     scene.commit_cpu(changed).unwrap();assert_eq!(scene.revision,4);assert!(scene.commit_cpu(stable).is_err());
-    let after=scene.prepare_for_views(1.,InputValues::default(),&resized).unwrap();assert!(after.windows().iter().all(|frame|frame.updates().is_empty()));
+    let after=scene.prepare_for_views(1.,InputValues::default(),&resized).unwrap();assert!(after.windows().iter().all(|frame|frame.updates().len()==2));
  }
 }
