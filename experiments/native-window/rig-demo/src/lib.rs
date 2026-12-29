@@ -14,6 +14,7 @@ pub mod window_gpu_payload;
 pub mod window_playback;
 pub mod gif_media;
 pub mod gif_bindings;
+pub mod gif_scene;
 pub mod shape_content;
 #[cfg(test)] mod shader_tests;
 pub mod fixture_preview;

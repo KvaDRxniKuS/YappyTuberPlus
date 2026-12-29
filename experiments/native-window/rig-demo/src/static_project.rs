@@ -60,12 +60,16 @@ fn frontness(a:&[usize],b:&[usize])->Ordering{
     a.len().cmp(&b.len())
 }
 pub fn from_inspection(inspection:&Inspection)->Result<StaticProject,String>{from_inspection_at(inspection,None)}
-pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path>)->Result<StaticProject,String>{from_inspection_at_inner(inspection,project,false)}
+pub fn from_inspection_at(inspection:&Inspection,project:Option<&std::path::Path>)->Result<StaticProject,String>{from_inspection_at_inner(inspection,project,false,false).map(|(scene,_)|scene)}
 /// Experimental scene compilation only: feathered masks are placeholders
 /// until the per-window playback path stages and publishes the matching frame.
 /// Callers must never display this scene through the static/legacy GPU path.
-pub fn from_inspection_at_with_window_masks(inspection:&Inspection,project:Option<&std::path::Path>)->Result<StaticProject,String>{from_inspection_at_inner(inspection,project,true)}
-fn from_inspection_at_inner(inspection:&Inspection,project:Option<&std::path::Path>,allow_window_masks:bool)->Result<StaticProject,String>{
+pub fn from_inspection_at_with_window_masks(inspection:&Inspection,project:Option<&std::path::Path>)->Result<StaticProject,String>{from_inspection_at_inner(inspection,project,true,false).map(|(scene,_)|scene)}
+/// Experimental CPU-only scene compilation. The returned first-frame scene is
+/// intentionally crate-private and must never be given to any renderer before
+/// every GIF texture and dependent mask can be published atomically.
+pub(crate) fn from_inspection_at_with_gifs(inspection:&Inspection,project:Option<&std::path::Path>)->Result<(StaticProject,HashMap<String,Rc<crate::gif_media::GifMedia>>),String>{from_inspection_at_inner(inspection,project,true,true)}
+fn from_inspection_at_inner(inspection:&Inspection,project:Option<&std::path::Path>,allow_window_masks:bool,allow_gif:bool)->Result<(StaticProject,HashMap<String,Rc<crate::gif_media::GifMedia>>),String>{
     let mut requires_window_masks=false;
     let schema=if inspection.summary().version==Some(crate::draft_export::NATIVE_COPY_VERSION){
         crate::draft_export::validate_native_discriminator(inspection.raw())?
@@ -84,7 +88,7 @@ fn from_inspection_at_inner(inspection:&Inspection,project:Option<&std::path::Pa
     // if their actual image or file mask is unavailable. Only still image
     // media can use this path: animated files are rejected by the decoder.
     let drawable:Vec<_>=objects.iter().enumerate().map(|(i,o)|paths[i].1 && (o["kind"].as_str()==Some("sprite") || (o["kind"].as_str()==Some("media") && !matches!(o["media"]["type"].as_str(),Some("video"|"audio"))))).collect();
-    let images=project_images::drawable_images(inspection,project,&drawable).map_err(|e|format!("image object {}: {}",e.object,e.reason))?;
+    let images=if allow_gif {project_images::experimental_drawable_images_with_gifs(inspection,project,&drawable)}else{project_images::drawable_images(inspection,project,&drawable)}.map_err(|e|format!("image object {}: {}",e.object,e.reason))?;
     let mut items=Vec::new();let mut shape_images:Vec<Option<Rc<Image>>>=vec![None;objects.len()];let mut shape_rects:Vec<Option<[f64;4]>>=vec![None;objects.len()];let mut shape_bytes=0usize;
     for (i,o) in objects.iter().enumerate(){
         let kind=o["kind"].as_str().ok_or("invalid object kind")?;
@@ -204,7 +208,8 @@ fn from_inspection_at_inner(inspection:&Inspection,project:Option<&std::path::Pa
         draw_ids.push(o["id"].as_str().ok_or("invalid object id")?.to_owned());local_rects.push(shape_rects[i]);
         draws.push(Draw{first,count,image:u32::try_from(image_index).map_err(|_|"too many images")?,mask:u32::try_from(mask_index).map_err(|_|"too many masks")?});
     }
-    Ok(StaticProject{requires_window_masks,geometry:FixtureGeometry{canvas:[cw as f32,ch as f32],triangles,meshes:draws.len()},draws,images:unique,draw_ids,local_rects,mask_sources})
+    let scene=StaticProject{requires_window_masks,geometry:FixtureGeometry{canvas:[cw as f32,ch as f32],triangles,meshes:draws.len()},draws,images:unique,draw_ids,local_rects,mask_sources};
+    Ok((scene,images.animations))
 }
 pub fn project(scene:&StaticProject,viewport:[f32;2],panel:crate::fixture_preview::Panel,scale:f64)->Result<Vec<Point>,String>{
     let t=crate::fixture_preview::clip_transform(&scene.geometry,viewport,panel,scale)?;

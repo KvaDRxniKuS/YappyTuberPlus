@@ -74,6 +74,12 @@ impl GifFrameState {
   if !origin_ms.is_finite()||origin_ms<0.||sources.len()>MAX_FRAMES{return Err("GIF: invalid frame sources".into());}sources.sort_by_key(|v|v.0);if sources.windows(2).any(|w|w[0].0==w[1].0){return Err("GIF: duplicate texture index".into());}
   Ok(Self{entries:sources.into_iter().map(|(index,gif)|GifEntry{index,gif,current:None}).collect(),origin_ms,last_ms:origin_ms,revision:0,token:Rc::new(())})
  }
+ /// Resolve every source, including unchanged ones, for a newly created
+ /// window or GPU cache. This snapshot does not advance the timeline.
+ pub(crate) fn snapshot(&self,now_ms:f64)->Result<Vec<(u32,Rc<Image>)>,String>{
+  if !now_ms.is_finite()||now_ms<self.last_ms{return Err("GIF: invalid or backward time".into());}let mut images=Vec::new();let mut bytes=0usize;
+  for entry in &self.entries {let frame=entry.gif.frame_at(now_ms-self.origin_ms)?;let image=entry.gif.frames.get(frame).ok_or("GIF: missing frame")?.clone();bytes=bytes.checked_add(image.rgba.len()).filter(|n|*n<=MAX_RGBA).ok_or("GIF: snapshot budget exceeded")?;images.push((entry.index,image));}Ok(images)
+ }
  pub fn prepare(&self,now_ms:f64)->Result<GifFrameBatch,String>{
   if !now_ms.is_finite()||now_ms<self.last_ms{return Err("GIF: invalid or backward time".into());}let mut updates=Vec::new();let mut bytes=0usize;
   for entry in &self.entries {let after=entry.gif.frame_at(now_ms-self.origin_ms)?;if entry.current==Some(after){continue;}let image=entry.gif.frames.get(after).ok_or("GIF: missing frame")?.clone();bytes=bytes.checked_add(image.rgba.len()).filter(|n|*n<=MAX_RGBA).ok_or("GIF: update budget exceeded")?;updates.push(GifFrameUpdate{index:entry.index,image,before:entry.current,after});}

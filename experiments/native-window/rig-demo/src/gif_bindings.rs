@@ -11,8 +11,13 @@ struct Binding {targets:Vec<GifTarget>}
 pub struct GifBindings {state:GifFrameState,bindings:Vec<Binding>}
 pub struct GifBindingUpdate {target:GifTarget,image:Rc<Image>}
 impl GifBindingUpdate {pub fn target(&self)->GifTarget{self.target} pub fn image(&self)->&Rc<Image>{&self.image}}
-pub struct GifBindingBatch {frames:GifFrameBatch,updates:Vec<GifBindingUpdate>}
-impl GifBindingBatch {pub fn updates(&self)->&[GifBindingUpdate]{&self.updates}}
+pub struct GifBindingBatch {frames:GifFrameBatch,updates:Vec<GifBindingUpdate>,snapshot:Vec<GifBindingUpdate>}
+impl GifBindingBatch {
+ pub fn updates(&self)->&[GifBindingUpdate]{&self.updates}
+ /// Complete source table for new windows or reconstructed GPU resources.
+ /// Includes unchanged animations; never infer completeness from updates().
+ pub fn snapshot(&self)->&[GifBindingUpdate]{&self.snapshot}
+}
 impl GifBindings {
  /// Texture slots and mask-source slots occupy separate namespaces. Resource
  /// identity is the exact first-frame Rc from the same image decode; equal
@@ -41,7 +46,9 @@ impl GifBindings {
   let frames=self.state.prepare(now_ms)?;let mut updates=Vec::new();
   for frame in frames.updates(){let binding=self.bindings.get(frame.index as usize).ok_or("GIF bindings: unknown source")?;
    for target in &binding.targets{updates.push(GifBindingUpdate{target:*target,image:frame.image.clone()});}}
-  Ok(GifBindingBatch{frames,updates})
+  let mut snapshot=Vec::new();for (id,image) in self.state.snapshot(now_ms)? {let binding=self.bindings.get(id as usize).ok_or("GIF bindings: unknown source")?;
+   for target in &binding.targets{snapshot.push(GifBindingUpdate{target:*target,image:image.clone()});}}
+  Ok(GifBindingBatch{frames,updates,snapshot})
  }
  pub fn validate(&self,batch:&GifBindingBatch)->Result<(),String>{self.state.validate(&batch.frames)}
  /// Call only after every texture and dependent mask, all windows and the GPU
@@ -56,7 +63,7 @@ impl GifBindings {
   let mut state=GifBindings::compile(&animations,&textures,&masks,10.).unwrap();let stale=state.prepare(10.).unwrap();let first=state.prepare(10.).unwrap();
   assert_eq!(first.updates().iter().map(|u|u.target()).collect::<Vec<_>>(),[GifTarget::Texture(1),GifTarget::Texture(2),GifTarget::MaskSource(3),GifTarget::MaskSource(7)]);
   for update in first.updates(){assert!(Rc::ptr_eq(update.image(),&gif.frames[0]));}assert!(state.validate(&first).is_ok());state.commit(first).unwrap();assert!(state.validate(&stale).is_err());assert!(state.commit(stale).is_err());
-  let same=state.prepare(159.).unwrap();assert!(same.updates().is_empty());state.commit(same).unwrap();let next=state.prepare(160.).unwrap();for update in next.updates(){assert!(Rc::ptr_eq(update.image(),&gif.frames[1]));}assert_eq!(next.updates().len(),4);state.commit(next).unwrap();assert!(state.prepare(159.).is_err());
+  let same=state.prepare(159.).unwrap();assert!(same.updates().is_empty());assert_eq!(same.snapshot().len(),4);for update in same.snapshot(){assert!(Rc::ptr_eq(update.image(),&gif.frames[0]));}state.commit(same).unwrap();let next=state.prepare(160.).unwrap();for update in next.updates(){assert!(Rc::ptr_eq(update.image(),&gif.frames[1]));}assert_eq!(next.updates().len(),4);assert_eq!(next.snapshot().len(),4);state.commit(next).unwrap();let restored=state.prepare(161.).unwrap();assert!(restored.updates().is_empty());for update in restored.snapshot(){assert!(Rc::ptr_eq(update.image(),&gif.frames[1]));}assert!(state.prepare(159.).is_err());
  }
  #[test] fn rejects_unmatched_reserved_and_foreign_batches(){
   let gif=Rc::new(GifMedia::decode(include_bytes!("../tests/fixtures/media-loop.gif")).unwrap());let white=Rc::new(Image{width:1,height:1,rgba:vec![255;4]});let animations=HashMap::from([("gif".to_owned(),gif.clone())]);
