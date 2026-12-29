@@ -768,7 +768,7 @@ struct View { ratio:f32, router:Router, width:i32, height:i32, text:std::rc::Rc<
     #[cfg(surface)] list_scroll:std::cell::Cell<usize>,
     #[cfg(surface)] manual_panel:bool,
     #[cfg(surface)] manual_scroll:std::cell::Cell<usize>,
-    #[cfg(surface)] manual_press:Option<(manual_panel::Hit,u64,f64)>,
+    #[cfg(surface)] manual_press:Option<ManualPress>,
     #[cfg(surface)] list_press:Option<(native_ui_core::object_list::Hit,u64)>,
     #[cfg(surface)] canvas_press:Option<(i32,i32)>,
     #[cfg(surface)] inspector:std::cell::RefCell<Option<inspector_coordinator::InspectorCoordinator>>,
@@ -1399,6 +1399,22 @@ fn manual_shortcut(kind:i32,shift:bool)->Result<String,String>{
     manual_status().ok_or("Ручной вход больше недоступен".into())
 }
 
+#[cfg(surface)]
+struct ManualPress {hit:manual_panel::Hit,revision:u64,value:f64,track:Option<Rect>}
+/// Publish temporary slider values only while the project, geometry and
+/// previously observed runtime value remain exactly the ones captured.
+#[cfg(surface)]
+fn manual_slider_update(panel:&manual_panel::Panel,controls:&[native_window_rig_demo::manual_input::ManualControl],revision:u64,running:bool,press:&mut ManualPress,x:f32)->Result<(),String>{
+    if !running||press.revision!=revision||press.track.is_none()||panel.slider_rect(controls,&press.hit.name)!=press.track{return Err("manual slider: stale capture".into());}
+    let control=controls.iter().find(|c|c.name==press.hit.name && c.value==press.value).ok_or("manual slider: value changed")?;
+    let value=panel.slider_value(controls,&control.name,x).ok_or("manual slider: invalid range")?;
+    PROJECT_ANIMATION.with(|slot|->Result<(),String>{let mut slot=slot.borrow_mut();let a=slot.as_mut().ok_or("manual slider: project closed")?;
+        if a.project_revision!=revision||a.failed||!a.running||!a.playback.manual_controls().iter().any(|c|c.name==control.name&&c.value==press.value){return Err("manual slider: project changed".into());}
+        if value!=press.value{a.host_epoch.invalidate();a.playback.set_manual(&control.name,value)?;}Ok(())
+    })?;
+    press.value=value;MANUAL_SELECTION.with(|s|*s.borrow_mut()=Some(control.name.clone()));Ok(())
+}
+
 // Returns false only when the owner window or the application closes.
 fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:&Event)->bool {
     // Host events may affect windows, visibility or pending external state.
@@ -1466,7 +1482,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
             PROJECT_STATIC.with(|source|*source.borrow_mut()=None);PROJECT_ANIMATION.with(|s|*s.borrow_mut()=None);PROJECT_PENDING.with(|s|*s.borrow_mut()=None);
             PROJECT_PREVIEW.store(false,std::sync::atomic::Ordering::Relaxed);MANUAL_SELECTION.with(|s|*s.borrow_mut()=None);set_project_status("Проект закрыт");
             cancel_inspectors(windows);
-            for w in windows.iter_mut() {if (w.view.list_press.is_some()||w.view.canvas_press.is_some()) && unsafe{host_select(w.id)}!=0 {unsafe{host_capture(0)};}w.view.list_press=None;w.view.canvas_press=None;w.view.manual_press=None;w.view.manual_panel=false;w.view.manual_scroll.set(0);w.view.fixture_mode=false;w.view.fixture_scale.set(None);*w.view.fixture_cache.borrow_mut()=None;w.dirty=true;}
+            for w in windows.iter_mut() {if (w.view.list_press.is_some()||w.view.canvas_press.is_some()||w.view.manual_press.is_some()) && unsafe{host_select(w.id)}!=0 {unsafe{host_capture(0)};}w.view.list_press=None;w.view.canvas_press=None;w.view.manual_press=None;w.view.manual_panel=false;w.view.manual_scroll.set(0);w.view.fixture_mode=false;w.view.fixture_scale.set(None);*w.view.fixture_cache.borrow_mut()=None;w.dirty=true;}
             return true;
         }
         if unsafe{host_select(e.window_id)}==0 {return true;}
@@ -1612,6 +1628,8 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         if unsafe{host_select(e.window_id)}==0{return true;}
         if unsafe{host_confirm_discard_draft()}==0 {unsafe{host_discard_queued_action(e.window_id,39)};return true;}
     }
+    #[cfg(surface)]
+    if e.kind==3 {for owner in windows.iter_mut().filter(|w|w.id!=e.window_id && w.view.manual_press.is_some()){if unsafe{host_select(owner.id)}!=0 {unsafe{host_capture(0)};}owner.view.manual_press=None;}}
     if e.kind==3 {
         if let Some(owner)=windows.iter_mut().find(|w|w.id!=e.window_id && w.view.active_tab==Some(101) && w.view.text.borrow().focused()) {
             if unsafe{host_select(owner.id)}!=0 {unsafe{host_text_focus(0)};}
@@ -1675,11 +1693,20 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
             if e.kind==24 && manual_panel_bounds(&windows[index].view).contains(e.x as f32,e.y as f32) {windows[index].view.manual_scroll.set(panel.scroll(e.start.saturating_mul(3)));windows[index].view.manual_press=None;unsafe{host_capture(0)};windows[index].dirty=true;return true;}
             if e.kind==3 && manual_panel_bounds(&windows[index].view).contains(e.x as f32,e.y as f32) {
                 if windows.iter().any(|w|w.view.inspector.borrow().as_ref().is_some_and(|c|c.active()) || (w.view.active_tab==Some(101)&&w.view.text.borrow().focused())) {set_project_status("Сначала завершите ввод в текстовом поле.");return true;}
-                windows[index].view.manual_press=panel.hit(&controls,e.x as f32,e.y as f32).and_then(|h|controls.iter().find(|c|c.name==h.name).map(|c|(h,revision,c.value)));if windows[index].view.manual_press.is_some(){unsafe{host_capture(1)};}return true;
+                let mut press=panel.hit(&controls,e.x as f32,e.y as f32).and_then(|hit|controls.iter().find(|c|c.name==hit.name).map(|c|{let track=if hit.action==manual_panel::Action::Slider{panel.slider_rect(&controls,&hit.name)}else{None};ManualPress{hit,revision,value:c.value,track}}));
+                if let Some(p)=press.as_mut(){if p.hit.action==manual_panel::Action::Slider {if manual_slider_update(&panel,&controls,revision,running,p,e.x as f32).is_err(){press=None;}else{for w in windows.iter_mut(){w.dirty=true;}}}}
+                windows[index].view.manual_press=press;if windows[index].view.manual_press.is_some(){unsafe{host_capture(1)};}return true;
+            }
+            if matches!(e.kind,4|5) && windows[index].view.manual_press.as_ref().is_some_and(|p|p.hit.action==manual_panel::Action::Slider) {
+                let mut press=windows[index].view.manual_press.take().expect("slider capture");
+                let editing=windows.iter().any(|w|w.view.inspector.borrow().as_ref().is_some_and(|c|c.active()) || (w.view.active_tab==Some(101)&&w.view.text.borrow().focused()));
+                let valid=!editing&&manual_slider_update(&panel,&controls,revision,running,&mut press,e.x as f32).is_ok();
+                if valid {for w in windows.iter_mut(){w.dirty=true;}if let Some(status)=manual_status(){set_project_status(status);}}
+                if valid && e.kind==4 {windows[index].view.manual_press=Some(press);}else{unsafe{host_capture(0)};}return true;
             }
             if e.kind==5 && windows[index].view.manual_press.is_some() {
                 let pressed=windows[index].view.manual_press.take();unsafe{host_capture(0)};let hit=panel.hit(&controls,e.x as f32,e.y as f32);
-                if let (Some((old,old_revision,old_value)),Some(hit))=(pressed,hit) {if old==hit && old_revision==revision && running && controls.iter().any(|c|c.name==hit.name && c.value==old_value) && !windows.iter().any(|w|w.view.inspector.borrow().as_ref().is_some_and(|c|c.active()) || (w.view.active_tab==Some(101)&&w.view.text.borrow().focused())) {
+                if let (Some(old),Some(hit))=(pressed,hit) {if old.hit==hit && old.revision==revision && running && controls.iter().any(|c|c.name==hit.name && c.value==old.value) && !windows.iter().any(|w|w.view.inspector.borrow().as_ref().is_some_and(|c|c.active()) || (w.view.active_tab==Some(101)&&w.view.text.borrow().focused())) {
                     MANUAL_SELECTION.with(|s|*s.borrow_mut()=Some(hit.name));
                     if hit.action!=manual_panel::Action::Select {let kind=match hit.action {manual_panel::Action::Down=>42,manual_panel::Action::Up=>41,manual_panel::Action::Reset=>43,_=>unreachable!()};if let Err(error)=manual_shortcut(kind,false){set_project_status(error);}}
                     else if let Some(status)=manual_status(){set_project_status(status);}

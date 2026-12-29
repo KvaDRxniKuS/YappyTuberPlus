@@ -8,6 +8,19 @@ struct Manual {name:String,mode:String,states:Vec<String>,value:f64,disabled:Has
 pub struct ManualControl {pub name:String,pub mode:String,pub states:Vec<String>,pub value:f64,pub min:f64,pub max:f64,pub step:f64}
 impl ManualControl {
     pub fn initial(&self)->f64 {if self.mode=="enum"{0.}else{self.min}}
+    /// Slider snaps to the nearest step anchored at min, like an HTML range.
+    /// Extremely large/ill-conditioned ranges remain accessible via buttons.
+    fn slider_steps(&self)->Option<f64> {
+        if self.mode!="number"||![self.min,self.max,self.step,self.value].iter().all(|v|v.is_finite())||self.step<=0. {return None;}
+        let span=self.max-self.min;let steps=span/self.step;
+        if !span.is_finite()||span<=0.||!steps.is_finite()||steps<1.||steps>4_503_599_627_370_496. {return None;}Some(steps)
+    }
+    pub fn slider_fraction(&self)->Option<f64>{self.slider_steps()?;Some(((self.value.clamp(self.min,self.max)-self.min)/(self.max-self.min)).clamp(0.,1.))}
+    pub fn slider_value(&self,fraction:f64)->Option<f64>{
+        let steps=self.slider_steps()?;if !fraction.is_finite(){return None;}
+        let index=(fraction.clamp(0.,1.)*steps).round().min(steps.floor());
+        let value=self.min+index*self.step;if value.is_finite(){Some(value.clamp(self.min,self.max))}else{None}
+    }
     /// Adjacent temporary runtime value. A reversed range is normalized;
     /// flags and enum states jump, numeric controls use configured steps.
     pub fn adjusted(&self,up:bool,coarse:bool)->f64 {
@@ -86,6 +99,14 @@ impl ManualInputs {
 }
 #[cfg(test)] mod tests {
  use super::*;
+ #[test] fn slider_snaps_to_min_anchored_steps_and_rejects_unsafe_ranges(){
+    let mut c=ManualControl{name:"n".into(),mode:"number".into(),states:vec![],value:-1.,min:-1.,max:2.,step:0.25};
+    for (p,expected) in [(-1.,-1.),(0.,-1.),(0.5,0.5),(1.,2.),(2.,2.)]{assert_eq!(c.slider_value(p),Some(expected));}
+    assert_eq!(c.slider_fraction(),Some(0.));c.value=0.5;assert_eq!(c.slider_fraction(),Some(0.5));assert_eq!(c.slider_value(f64::NAN),None);
+    c.min=0.;c.max=1.;c.step=0.3;c.value=0.6;assert!((c.slider_value(1.).unwrap()-0.9).abs()<1e-12);
+    c.mode="flag".into();assert_eq!(c.slider_value(0.5),None);c.mode="number".into();c.step=0.;assert_eq!(c.slider_fraction(),None);
+    c.step=1.;c.min=-1e308;c.max=1e308;assert_eq!(c.slider_fraction(),None);c.min=0.;c.max=1.;c.step=1e-20;assert_eq!(c.slider_value(0.5),None);
+ }
  #[test] fn temporary_controls_handle_ranges_steps_modes_and_disabled_outputs(){
     let p=serde_json::json!({"modules":[
         {"type":"manual","name":"num","enabled":true,"config":{"mode":"number","min":2,"max":-1,"step":0.25}},

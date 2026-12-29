@@ -710,6 +710,15 @@ fn opt_in_inspector_routes_real_dispatch_and_draws_with_fake_gpu(){
     let reset_x=bounds.x+bounds.width-16.;assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(3,reset_x,row_y)));assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(5,reset_x,row_y)));assert!(manual_status().unwrap().contains("manual = -1"));
     // A focus loss cancels a held button, including when the pointer returns.
     assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(3,up_x,row_y)));assert!(dispatch(&mut windows,&mut workspace,id,&key(6,"")));assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(5,up_x,row_y)));assert!(manual_status().unwrap().contains("manual = -1"));
+    // Numeric slider publishes live during capture, clamps outside the track,
+    // cancels on focus loss or external changes and never edits the draft.
+    let controls=PROJECT_ANIMATION.with(|s|s.borrow().as_ref().unwrap().playback.manual_controls());let panel=manual_panel::Panel::new(bounds,controls.len(),windows[0].view.manual_scroll.get()).unwrap();let track=panel.slider_rect(&controls,"manual").unwrap();let sy=track.y+7.;let mid=track.x+track.width*0.5;
+    assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(3,mid,sy)));assert!(manual_status().unwrap().contains("manual = 0"));
+    assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(4,track.x+track.width+80.,sy)));assert!(manual_status().unwrap().contains("manual = 1"));
+    assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(5,track.x-80.,sy)));assert!(manual_status().unwrap().contains("manual = -1"));
+    assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(3,mid,sy)));assert!(dispatch(&mut windows,&mut workspace,id,&key(6,"")));assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(5,track.x+track.width+80.,sy)));assert!(manual_status().unwrap().contains("manual = 0"));
+    assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(3,mid,sy)));PROJECT_ANIMATION.with(|s|s.borrow_mut().as_mut().unwrap().playback.set_manual("manual",0.25).unwrap());assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(4,track.x+track.width+80.,sy)));assert!(manual_status().unwrap().contains("manual = 0.25"));assert!(windows[0].view.manual_press.is_none());
+    assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(3,reset_x,row_y)));assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(5,reset_x,row_y)));assert!(manual_status().unwrap().contains("manual = -1"));
     // Mouse buttons support the discrete flag and enum modes as well.
     let flag_y=row_y+52.;let mode_y=row_y+104.;
     assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(3,up_x,flag_y)));assert!(dispatch(&mut windows,&mut workspace,id,&panel_mouse(5,up_x,flag_y)));assert!(manual_status().unwrap().contains("toggle = 1"));
