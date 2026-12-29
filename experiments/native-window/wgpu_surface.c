@@ -36,7 +36,7 @@ typedef struct SharedGpu {
     WGPUTexture fixture_texture;WGPUTextureView fixture_view;int fixture_ready;
     WGPUBuffer fixture_vertices;uint64_t fixture_revision;
     ProjectImage *project_images;uint32_t project_count;uint64_t project_revision;
-    WGPUBuffer project_vertices;uint32_t project_vertex_capacity;uint64_t project_frame_revision,project_mask_revision,project_order_revision;
+    uint64_t project_mask_revision,project_order_revision;
     const uint32_t *project_order_source;uint32_t project_order_count;
 #ifdef NATIVE_PROBE_QUEUE_GATE
     ProbeQueueGate queue_gate;
@@ -84,6 +84,7 @@ typedef struct {
     WGPUShaderModule project_shader;WGPURenderPipeline project_pipeline;WGPUBindGroupLayout project_layout;
     WGPUBindGroup *project_groups;uint32_t project_group_count;uint64_t project_revision;
     WGPUBuffer project_transform;WGPUBindGroupLayout project_transform_layout;WGPUBindGroup project_transform_group;
+    WGPUBuffer project_vertices;uint32_t project_vertex_capacity;uint64_t project_frame_revision;
     uint32_t project_frame_count;int project_has_frame;
     const ProjectDraw *project_draws;const uint32_t *project_order;uint32_t project_draw_count;int project_enabled;
     double acquire_wall_ms,present_wall_ms;
@@ -130,6 +131,7 @@ static void clear_project_groups(Gpu *g) {
 static void gpu_close(Gpu *g) {
     if(g->surface && g->configured) wgpuSurfaceUnconfigure(g->surface);
     clear_fixture(g);clear_project_groups(g);
+    if(g->project_vertices)wgpuBufferRelease(g->project_vertices);
     if(g->project_transform_group)wgpuBindGroupRelease(g->project_transform_group);
     if(g->project_transform_layout)wgpuBindGroupLayoutRelease(g->project_transform_layout);
     if(g->project_transform)wgpuBufferRelease(g->project_transform);
@@ -160,7 +162,6 @@ static void gpu_close(Gpu *g) {
         SharedGpu *s=g->shared;g->shared=NULL;
         if(--s->refs==0) {
             clear_shared_fixture(s);
-            if(s->project_vertices)wgpuBufferRelease(s->project_vertices);
             release_project_images(s->project_images,s->project_count);
             if(s->queue)wgpuQueueRelease(s->queue);
             if(s->device)wgpuDeviceRelease(s->device);
@@ -592,8 +593,8 @@ int surface_project(void *ctx,const ProjectImageInput *images,uint32_t count,uin
     }
     /* Publish only once synchronous preparation has completed. Other windows
        still need their own bind groups; this is not an all-window transaction. */
-    if(replace_images){release_project_images(s->project_images,s->project_count);s->project_images=next;next=NULL;s->project_count=count;s->project_revision=revision;s->project_frame_revision=0;s->project_mask_revision=0;s->project_order_revision=0;s->project_order_source=NULL;s->project_order_count=0;}
-    if(replace_groups){clear_project_groups(g);g->project_groups=groups;groups=NULL;g->project_group_count=draw_count;g->project_revision=revision;}
+    if(replace_images){release_project_images(s->project_images,s->project_count);s->project_images=next;next=NULL;s->project_count=count;s->project_revision=revision;s->project_mask_revision=0;s->project_order_revision=0;s->project_order_source=NULL;s->project_order_count=0;}
+    if(replace_groups){clear_project_groups(g);g->project_groups=groups;groups=NULL;g->project_group_count=draw_count;g->project_revision=revision;g->project_frame_revision=0;}
     const float identity[4]={1.f,1.f,0.f,0.f};wgpuQueueWriteBuffer(g->queue,g->project_transform,0,identity,sizeof(identity));
     g->project_draws=draws;g->project_order=NULL;g->project_draw_count=draw_count;g->project_has_frame=0;g->project_enabled=1;return 1;
 fail:
@@ -609,14 +610,15 @@ int surface_project_frame(void *ctx,const float *points,uint32_t count,uint64_t 
     Gpu *g=ctx;if(!g||!g->shared||!g->project_enabled||!points||!count||!revision||!transform||count%3)return 0;
     for(int i=0;i<4;i++)if(!isfinite(transform[i]))return 0;
     for(uint32_t i=0;i<g->project_draw_count;i++){const ProjectDraw *d=&g->project_draws[i];if(d->first>count||d->count>count-d->first)return 0;}
-    SharedGpu *s=g->shared;
-    if(!s->project_vertices||s->project_vertex_capacity<count){
+    /* Geometry is window-local: later screen-space mask UVs can differ by
+     * viewport. Equal revision numbers across windows must not skip uploads. */
+    if(!g->project_vertices||g->project_vertex_capacity<count){
         WGPUBufferDescriptor bd=WGPU_BUFFER_DESCRIPTOR_INIT;bd.size=(uint64_t)count*32;bd.usage=WGPUBufferUsage_Vertex|WGPUBufferUsage_CopyDst;
         WGPUBuffer next=wgpuDeviceCreateBuffer(g->device,&bd);if(!next)return 0;
-        if(s->project_vertices)wgpuBufferRelease(s->project_vertices);
-        s->project_vertices=next;s->project_vertex_capacity=count;s->project_frame_revision=0;
+        if(g->project_vertices)wgpuBufferRelease(g->project_vertices);
+        g->project_vertices=next;g->project_vertex_capacity=count;g->project_frame_revision=0;
     }
-    if(s->project_frame_revision!=revision){wgpuQueueWriteBuffer(g->queue,s->project_vertices,0,points,(size_t)count*32);s->project_frame_revision=revision;}
+    if(g->project_frame_revision!=revision){wgpuQueueWriteBuffer(g->queue,g->project_vertices,0,points,(size_t)count*32);g->project_frame_revision=revision;}
     wgpuQueueWriteBuffer(g->queue,g->project_transform,0,transform,16);g->project_frame_count=count;g->project_has_frame=1;return 1;
 }
 /* order borrows a complete permutation until the next draw on this window. */
@@ -763,7 +765,7 @@ static int encode(Gpu *g,WGPUCommandEncoder encoder,WGPUTextureView view,uint32_
                 } else if(g->project_enabled) {
                     wgpuRenderPassEncoderSetPipeline(pass,g->project_pipeline);
                     wgpuRenderPassEncoderSetBindGroup(pass,1,g->project_transform_group,0,NULL);
-                    if(g->project_has_frame){if(first!=scene_end||!g->shared->project_vertices){wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);return 0;}wgpuRenderPassEncoderSetVertexBuffer(pass,0,g->shared->project_vertices,0,(uint64_t)g->project_frame_count*32);}
+                    if(g->project_has_frame){if(first!=scene_end||!g->project_vertices){wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);return 0;}wgpuRenderPassEncoderSetVertexBuffer(pass,0,g->project_vertices,0,(uint64_t)g->project_frame_count*32);}
                     uint32_t available=g->project_has_frame?g->project_frame_count:scene_end-first;
                     for(uint32_t i=0;i<g->project_draw_count;i++) {
                         uint32_t j=g->project_order?g->project_order[i]:i;

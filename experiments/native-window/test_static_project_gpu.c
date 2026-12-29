@@ -100,12 +100,12 @@ int main(int argc,char **argv){
   }
   project_test_fail_stage=0;
   void *candidate=surface_stage_project(surfaces,2,inputs,3,draws,order,2,all+3*8,6,2,2);assert(candidate);
-  uint64_t saved_frame=shared.project_frame_revision;shared.project_frame_revision=99;
-  assert(!surface_commit_staged_project(candidate));shared.project_frame_revision=saved_frame;
+  uint64_t saved_frame=g.project_frame_revision;g.project_frame_revision=99;
+  assert(!surface_commit_staged_project(candidate));g.project_frame_revision=saved_frame;
   /* Mutate one snapshot field at a time without touching any real GPU object.
      A rejected commit must retain the candidate for a later abort. */
   uint32_t saved_count=shared.project_count;shared.project_count=saved_count+1;assert(!surface_commit_staged_project(candidate));shared.project_count=saved_count;
-  uint32_t saved_capacity=shared.project_vertex_capacity;shared.project_vertex_capacity=saved_capacity+1;assert(!surface_commit_staged_project(candidate));shared.project_vertex_capacity=saved_capacity;
+  uint32_t saved_capacity=g2.project_vertex_capacity;g2.project_vertex_capacity=saved_capacity+1;assert(!surface_commit_staged_project(candidate));g2.project_vertex_capacity=saved_capacity;
   uint32_t saved_groups=g2.project_group_count;g2.project_group_count=saved_groups+1;assert(!surface_commit_staged_project(candidate));g2.project_group_count=saved_groups;
   WGPUBindGroupLayout saved_layout=g2.project_layout;g2.project_layout=NULL;assert(!surface_commit_staged_project(candidate));g2.project_layout=saved_layout;
   WGPUBuffer saved_transform=g2.project_transform;g2.project_transform=NULL;assert(!surface_commit_staged_project(candidate));g2.project_transform=saved_transform;
