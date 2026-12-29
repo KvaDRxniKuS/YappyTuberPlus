@@ -357,7 +357,7 @@ jobs:
           Write-Output $output
           if ($LASTEXITCODE -ne 0) { throw 'mesh boundary diagnostic failed' }
           $lines = @($output -split "`n" | ForEach-Object { if ($_ -match 'mesh boundary .*') { $matches[0].Trim() } })
-          if ($lines.Count -ne 24) { throw "Expected 24 mesh boundary measurements, got $($lines.Count)" }
+          if ($lines.Count -ne 30) { throw "Expected 30 mesh boundary measurements, got $($lines.Count)" }
           $report = ($lines -join "`n").Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')
           Write-Output ("::notice title=Mesh boundary comparison::$report")
       - name: Package legacy and full distributions
