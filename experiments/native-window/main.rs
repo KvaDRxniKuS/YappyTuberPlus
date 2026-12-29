@@ -64,6 +64,7 @@ unsafe extern "C" {
     #[cfg(surface)] fn host_gpu_fixture_frame(points:*const f32,count:u32,revision:u64,transform:*const f32)->c_int;
     #[cfg(surface)] fn host_gpu_project(images:*const ProjectImageInput,count:u32,revision:u64,draws:*const native_window_rig_demo::static_project::Draw,draw_count:u32)->c_int;
     #[cfg(surface)] fn host_forget_project_gpu();
+    #[cfg(surface)] fn host_prepare_project_windows()->c_int;
     #[cfg(surface)] fn host_gpu_project_frame(points:*const f32,count:u32,revision:u64,transform:*const f32)->c_int;
     #[cfg(surface)] fn host_gpu_project_order(order:*const u32,count:u32,revision:u64)->c_int;
     #[cfg(surface)] fn host_gpu_project_masks(updates:*const ProjectMaskInput,count:u32,revision:u64)->c_int;
@@ -151,6 +152,10 @@ struct ProjectAnimation {playback:native_window_rig_demo::project_playback::Proj
     // Surfaces borrow this payload's order/draw buffers after publication.
     // host_forget_project_gpu must run before dropping it on replacement/exit.
     published_gpu:Option<native_window_rig_demo::draft_gpu_payload::GpuPayload>,
+    window_masks:Option<native_window_rig_demo::window_playback::WindowPlaybackMasks>,
+    // Same borrowed-array lifetime rule as published_gpu. Kept across window
+    // destruction until a replacement is committed or host_forget returns.
+    window_gpu:Option<native_window_rig_demo::window_gpu_payload::WindowGpuPayload>,
 }
 #[cfg(surface)]
 fn snapshot_error_text(reason:native_window_rig_demo::draft_sidecar_snapshot::SnapshotError)->String {
@@ -636,7 +641,7 @@ impl ProjectAnimation {
         // held, there is no dispatch/re-entry, and SDL validates every surface.
         // The payload is installed below before control can return to drawing.
         let published=unsafe{pending.publish(draft,&mut self.playback,self.project_revision,&self.host_epoch)}?;
-        self.frame=published.frame;self.published_gpu=Some(published.payload);self.selection_history=Some(next_history);
+        self.frame=published.frame;self.published_gpu=Some(published.payload);self.window_gpu=None;self.window_masks=None;self.selection_history=Some(next_history);
         self.revision=next_frame;self.project_revision=next_revision;*static_slot=Some((next_revision,next_scene));
         drop(frozen);Ok(())
     }
@@ -667,6 +672,39 @@ thread_local! {
 thread_local! {
     static PROJECT_STATIC:std::cell::RefCell<Option<(u64,std::rc::Rc<native_window_rig_demo::static_project::StaticProject>)>>=const {std::cell::RefCell::new(None)};
     static PROJECT_REVISION:std::cell::Cell<u64>=const {std::cell::Cell::new(0)};
+}
+#[cfg(surface)]
+impl ProjectAnimation {
+    /// Experimental opt-in event-thread path. All windows participate, even
+    /// hidden ones; scene owners remain alive until the replacement succeeds.
+    fn publish_window_masks(&mut self,windows:&mut [WindowView])->Result<(),String>{
+        use native_window_rig_demo::{fixture_preview::{self,Panel},window_playback::{PendingWindowGpu,WindowPlaybackMasks,WindowViewSpec}};
+        if windows.is_empty()||windows.len()>64{return Err("invalid project window count".into());}
+        let scene=self.playback.scene_owner().clone();let mut ids=Vec::new();let mut views=Vec::new();
+        for window in windows.iter_mut(){
+            if unsafe{host_select(window.id)}==0{return Err("window disappeared".into());}
+            let previous=(window.view.width,window.view.height);window.view.refresh_size();if previous!=(window.view.width,window.view.height){window.dirty=true;}
+            let (layout,_)=window.view.layout();let bounds=layout.clip(2).filter(|b|b.width>0.&&b.height>0.).unwrap_or(rect(0.,0.,window.view.width.max(0) as f32,window.view.height.max(0) as f32));
+            let panel=Panel{x:bounds.x,y:bounds.y,width:bounds.width,height:bounds.height};
+            let scale=window.view.fixture_scale.get().or_else(||fixture_preview::initial_scale(&scene.geometry,panel)).unwrap_or(1.);
+            if window.view.fixture_mode{window.view.fixture_scale.set(Some(scale));}
+            views.push(WindowViewSpec::from_preview(window.id,window.view.width,window.view.height,&scene.geometry,panel,scale)?);ids.push(window.id);
+        }
+        if !self.window_masks.as_ref().is_some_and(|cache|cache.compatible(&self.playback,&ids)){self.window_masks=Some(WindowPlaybackMasks::new(&self.playback,&ids)?);}
+        let cache=self.window_masks.as_mut().ok_or("window mask cache missing")?;
+        let candidate=cache.stage(&self.playback,&self.frame,&views)?;
+        if unsafe{host_prepare_project_windows()}==0{return Err("window GPU pipeline initialization failed".into());}
+        // Project and GPU staging share a monotonic allocator to prevent ABA
+        // with editor publication. Reserve even when later GPU staging fails.
+        let revision=PROJECT_REVISION.with(|r|{let n=r.get().checked_add(1).ok_or("GPU revision exhausted")?;r.set(n);Ok::<_,String>(n)})?;
+        let mut gpu=gpu_host_stager::SdlGpuStager;
+        let pending=PendingWindowGpu::prepare(cache,&self.playback,&self.frame,candidate,&self.host_epoch,revision,self.revision,&mut gpu)?;
+        // No event dispatch, external callbacks or host re-entry between these
+        // guards and commit. The returned owner is installed immediately.
+        let payload=unsafe{pending.publish(cache,&self.playback,&self.frame,&self.host_epoch)}?;
+        self.window_gpu=Some(payload);self.published_gpu=None;
+        Ok(())
+    }
 }
 #[cfg(surface)]
 fn prepare_project_gpu(revision:u64,project:&native_window_rig_demo::static_project::StaticProject)->Result<(),String>{
@@ -946,8 +984,9 @@ impl View {
         let mut scene_clip=(0,0,0,0);
         let mut scene_overlay=Vec::new();
         let static_project=if self.fixture_mode {PROJECT_STATIC.with(|p|p.borrow().clone())} else {None};
+        let window_staged=self.fixture_mode && PROJECT_ANIMATION.with(|slot|slot.borrow().as_ref().is_some_and(|a|a.window_gpu.is_some()));
         if let Some((revision,ref project))=static_project {
-            prepare_project_gpu(revision,project)?;
+            if !window_staged{prepare_project_gpu(revision,project)?;}
         } else if unsafe{host_gpu_project(std::ptr::null(),0,0,std::ptr::null(),0)}==0{return Err("project GPU reset failed".into());}
         let textured=self.fixture_mode && !PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed);
         if unsafe{host_gpu_fixture_textures(FIXTURE_RGBA.as_ptr(),FIXTURE_RGBA.len(),textured as c_int)}==0 {return Err("fixture texture initialization failed".into());}
@@ -965,7 +1004,8 @@ impl View {
                 let scale=self.fixture_scale.get().or_else(||fixture_preview::initial_scale(fixture,panel));
                 if let Some(scale)=scale {self.fixture_scale.set(Some(scale));}
                 let scale=scale.unwrap_or(1.);
-                let project_animated=if static_project.is_some() && panel.width>0. && panel.height>0. {
+                let project_animated=if window_staged && static_project.is_some() && panel.width>0. && panel.height>0. {true}
+                else if static_project.is_some() && panel.width>0. && panel.height>0. {
                     PROJECT_ANIMATION.with(|slot|->Result<bool,String>{
                         let mut slot=slot.borrow_mut();let Some(animation)=slot.as_mut() else{return Ok(false)};
                         let transform=fixture_preview::clip_transform(fixture,viewport,panel,scale)?;
@@ -1449,7 +1489,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                                 else {match native_window_rig_demo::twitch_worker::TwitchWorker::start(module){Ok(worker)=>Some(worker),Err(e)=>{twitch_offline=Some(e.chars().filter(|c|*c!='\0').take(1000).collect());None}}}
                             }else{None};
                             #[cfg(not(windows))] let twitch={if !twitch_modules.is_empty(){twitch_offline=Some("подключение доступно только на Windows".into());}None};
-                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse,twitch,diagnostic_sample:None,costs:Default::default(),project_revision:revision,project_path,host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,copy_origin:None,selection_history:None,published_gpu:None})
+                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse,twitch,diagnostic_sample:None,costs:Default::default(),project_revision:revision,project_path,host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,copy_origin:None,selection_history:None,published_gpu:None,window_masks:None,window_gpu:None})
                         })();
                         let animation_error=animation_result.as_ref().err().cloned();
                         if let Some(reason)=&animation_error{set_project_status(reason.clone());}else if let Some(reason)=&twitch_offline{set_project_status(format!("Twitch не подключён: {reason}"));}else if !twitch_modules.is_empty(){set_project_status("Twitch: ожидание кода и подписки");}else{set_project_status("Ограниченный просмотр подготовлен");}
@@ -1837,6 +1877,11 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
         let pose=demo.tick(now.duration_since(started).as_secs_f64())?;
         for w in windows.iter_mut().filter(|w|w.active()) {w.view.pose_x=pose;w.dirty=true;}
         *next_tick=now+Duration::from_nanos(16_666_667);
+    }
+    // Explicit opt-in until real-device rendering, input and parity are
+    // verified. Publication covers all windows before any one is drawn.
+    if std::env::var("NATIVE_WINDOW_MASKS").as_deref()==Ok("1") && windows.iter().any(|w|w.active()&&w.dirty&&w.view.fixture_mode) {
+        PROJECT_ANIMATION.with(|slot|->Result<(),String>{if let Some(a)=slot.borrow_mut().as_mut(){a.publish_window_masks(windows)?;}Ok(())})?;
     }
     for w in windows.iter_mut().filter(|w|w.active() && w.dirty) {
         if unsafe{host_select(w.id)}==0 {return Err("window disappeared".into());}

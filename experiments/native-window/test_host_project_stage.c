@@ -99,6 +99,7 @@ void surface_forget_project(void *c){assert(c);if(checking_close)assert(aborts==
     assert(active_valid());active_draws=NULL;active_order=NULL;active_count=0;
 #endif
 }
+int surface_prepare_project(void *c){return c!=NULL;}
 int surface_project(void *c,const ProjectImageInput *p,uint32_t n,uint64_t r,const ProjectDraw *d,uint32_t dn){(void)c;(void)p;(void)n;(void)r;(void)d;(void)dn;return 1;}
 int surface_project_order(void *c,const uint32_t *p,uint32_t n,uint64_t r){(void)c;(void)p;(void)n;(void)r;project_order_writes++;return 1;}
 int surface_project_masks(void *c,const ProjectMaskUpdate *p,uint32_t n,uint64_t r){(void)c;(void)p;(void)n;(void)r;project_mask_writes++;return 1;}
@@ -179,7 +180,8 @@ int main(void){
     views[1].id=a;assert(!host_stage_project_windows(NULL,0,NULL,NULL,0,views,2,3,1,1));views[1].id=b;
     views[1].width=799;assert(!host_stage_project_windows(NULL,0,NULL,NULL,0,views,2,3,1,1));views[1].width=800;
     assert(window_stage_calls==0);
-    uint64_t q=host_stage_project_windows(NULL,0,NULL,NULL,0,views,2,3,1,1);assert(q&&window_stage_calls==1&&host_project_gpu_pending(q));
+    assert(host_prepare_project_windows());
+    uint64_t q=host_stage_project_windows(NULL,0,NULL,NULL,0,views,2,3,1,1);assert(q&&window_stage_calls==1&&host_project_gpu_pending(q));assert(!host_prepare_project_windows());
     assert(!host_commit_project_gpu(q+1)&&host_project_gpu_pending(q));
     SDL_SetWindowSize(find_window(b)->window,640,480);assert(!host_commit_project_gpu(q)&&!host_project_gpu_pending(q)&&aborts==1&&commits==0);
     SDL_SetWindowSize(find_window(b)->window,800,600);

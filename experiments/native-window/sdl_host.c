@@ -239,6 +239,14 @@ uint64_t host_stage_project_gpu(const ProjectImageInput *images,uint32_t image_c
     void *candidate=surface_stage_project(surfaces,count,images,image_count,draws,order,draw_count,points,point_count,revision,frame_revision);if(!candidate)return 0;
     uint64_t token=host_stage_install(&host_project_stage,candidate);if(!token)surface_abort_staged_project(candidate);return token;
 }
+int surface_prepare_project(void *ctx);
+/* Allocate only missing per-window pipelines. An error leaves every current
+ * project frame alone; already initialized windows remain initialized. */
+int host_prepare_project_windows(void){
+    if(host_project_stage.candidate)return 0;uint32_t count=0;
+    for(WindowSlot *w=windows;w;w=w->next){if(!w->surface||++count>64||!surface_prepare_project(w->surface))return 0;}
+    return count!=0;
+}
 /* Stage an exact set of live windows; never rely on linked-list order. The
  * caller must retain immutable draws/order after commit and independently
  * guard project epoch, CPU masks, camera/clip and asynchronous device loss.

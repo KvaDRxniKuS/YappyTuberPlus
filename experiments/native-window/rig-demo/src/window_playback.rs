@@ -32,6 +32,7 @@ impl WindowPlaybackMasks {
         for &id in ids{if id==0||!seen.insert(id){return Err("window playback: invalid window id".into());}windows.push(WindowCache{id,layout:WindowMasks::independent_layout(playback.scene_owner(),playback.inspection())?});}
         Ok(Self{scene:playback.scene_owner().clone(),windows})
     }
+    pub fn compatible(&self,playback:&ProjectPlayback,ids:&[u32])->bool{Rc::ptr_eq(&self.scene,playback.scene_owner())&&self.windows.len()==ids.len()&&self.windows.iter().zip(ids).all(|(window,id)|window.id==*id)}
     /// The rig is not advanced here. Every view uses the immutable evaluation
     /// that produced `frame` geometry and order. Host view/epoch guards still
     /// have to cover resizes, camera and input changes until GPU publication.

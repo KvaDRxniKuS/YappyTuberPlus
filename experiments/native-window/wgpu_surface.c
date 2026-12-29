@@ -530,6 +530,23 @@ static int create_project_pipeline(Gpu *g) {
     WGPUBindGroupDescriptor ud=WGPU_BIND_GROUP_DESCRIPTOR_INIT;ud.layout=g->project_transform_layout;ud.entryCount=1;ud.entries=&ue;
     g->project_transform_group=wgpuDeviceCreateBindGroup(g->device,&ud);return g->project_transform_group!=NULL;
 }
+/* Initialize only the window-local project pipeline, without publishing a
+ * scene or touching existing project textures/draw pointers. */
+int surface_prepare_project(void *ctx){
+#ifdef NATIVE_GPU_FAULT_MONITOR
+    if(native_gpu_fault_read(&monitored_fault)!=NATIVE_GPU_HEALTHY)return 0;
+#endif
+    Gpu *g=ctx;if(!g||!g->shared||!g->device||!g->queue||!g->text_sampler)return 0;
+    if(g->project_layout)return g->project_transform&&g->project_transform_layout&&g->project_transform_group&&g->project_pipeline&&g->project_shader;
+    if(create_project_pipeline(g))return 1;
+    if(g->project_transform_group)wgpuBindGroupRelease(g->project_transform_group);
+    if(g->project_transform_layout)wgpuBindGroupLayoutRelease(g->project_transform_layout);
+    if(g->project_transform)wgpuBufferRelease(g->project_transform);
+    if(g->project_layout)wgpuBindGroupLayoutRelease(g->project_layout);
+    if(g->project_pipeline)wgpuRenderPipelineRelease(g->project_pipeline);
+    if(g->project_shader)wgpuShaderModuleRelease(g->project_shader);
+    g->project_transform_group=NULL;g->project_transform_layout=NULL;g->project_transform=NULL;g->project_layout=NULL;g->project_pipeline=NULL;g->project_shader=NULL;return 0;
+}
 #ifdef PROJECT_TEST_FAILURES
 /* Test-only deterministic synchronous failure injection. Never enabled in app. */
 static int project_test_fail_stage;
@@ -576,16 +593,7 @@ int surface_project(void *ctx,const ProjectImageInput *images,uint32_t count,uin
     if(project_test_fail_stage==1)goto fail;
 #endif
     if(replace_groups) {
-        if(!g->project_layout && !create_project_pipeline(g)) {
-            if(g->project_transform_group)wgpuBindGroupRelease(g->project_transform_group);
-            if(g->project_transform_layout)wgpuBindGroupLayoutRelease(g->project_transform_layout);
-            if(g->project_transform)wgpuBufferRelease(g->project_transform);
-            g->project_transform_group=NULL;g->project_transform_layout=NULL;g->project_transform=NULL;
-            if(g->project_layout)wgpuBindGroupLayoutRelease(g->project_layout);
-            if(g->project_pipeline)wgpuRenderPipelineRelease(g->project_pipeline);
-            if(g->project_shader)wgpuShaderModuleRelease(g->project_shader);
-            g->project_layout=NULL;g->project_pipeline=NULL;g->project_shader=NULL;goto fail;
-        }
+        if(!surface_prepare_project(g))goto fail;
         groups=draw_count?calloc(draw_count,sizeof(*groups)):NULL;if(draw_count&&!groups)goto fail;
         ProjectImage *candidate=replace_images?next:s->project_images;
         for(uint32_t i=0;i<draw_count;i++) {
