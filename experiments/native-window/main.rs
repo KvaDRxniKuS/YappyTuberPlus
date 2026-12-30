@@ -1497,7 +1497,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         let chosen=unsafe{host_choose_project(path.as_mut_ptr().cast(),path.len() as c_int)};
         if chosen==0 {return true;}
         if chosen>0 && !confirm_discard_session(windows,e.window_id){unsafe{host_discard_queued_action(e.window_id,17)};return true;}
-        enum Loaded {Fixture,Static(std::rc::Rc<native_window_rig_demo::static_project::StaticProject>,Option<native_window_rig_demo::gif_bindings::GifBindings>,native_window_rig_demo::project_inspect::Inspection,std::path::PathBuf),Legacy(native_window_rig_demo::fixture_preview::FixtureGeometry)}
+        enum Loaded {Fixture,Static(std::rc::Rc<native_window_rig_demo::static_project::StaticProject>,Option<native_window_rig_demo::gif_bindings::GifBindings>,native_window_rig_demo::project_inspect::Inspection,std::path::PathBuf),#[allow(dead_code)] Legacy(native_window_rig_demo::fixture_preview::FixtureGeometry)}
         let result=if chosen<0 {Err("Не удалось открыть системный выбор файла.".to_string())} else {
             let cpath=unsafe{std::ffi::CStr::from_ptr(path.as_ptr().cast())};
             match cpath.to_str() {
@@ -1509,7 +1509,9 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                     let decoded=decode_project_scene(&bytes,project_path,masks,gifs);
                     match decoded {
                         Ok((scene,media,inspection))=>Ok(Loaded::Static(scene,media,inspection,std::path::PathBuf::from(path))),
-                        Err(static_error)=>native_window_rig_demo::fixture_preview::from_bytes(&bytes).map(Loaded::Legacy).map_err(|legacy|format!("Изображения: {static_error}. Геометрия: {legacy}")),
+                        // MVP rule: an unsupported project is refused as a whole. The old
+                        // geometry-only fallback silently dropped text, light, shapes and media.
+                        Err(static_error)=>Err(format!("Проект не открыт: {static_error}. Файл проекта не изменён.")),
                     }
                 }),
                 Err(_)=>Err("Недопустимый путь к файлу.".into()),
