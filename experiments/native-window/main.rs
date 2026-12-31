@@ -144,6 +144,7 @@ impl Drop for GlobalMouse {fn drop(&mut self){unsafe{host_mouse_release()}}}
 /// Native autosave preferences (F4 on/off, F5 interval). Off by default. Stored as
 /// JSON under %APPDATA%\YappyTuberPlus; in memory only if APPDATA is missing.
 /// Autosave writes the open project in WebView format, like Ctrl+S, without a dialog.
+#[cfg(surface)]
 thread_local!{static NATIVE_PREFS:std::cell::RefCell<Option<native_window_rig_demo::native_preferences::NativePrefs>>=const{std::cell::RefCell::new(None)};}
 #[cfg(surface)]
 fn native_prefs_path()->Option<std::path::PathBuf> {
@@ -153,7 +154,15 @@ fn native_prefs_path()->Option<std::path::PathBuf> {
 fn native_prefs()->native_window_rig_demo::native_preferences::NativePrefs {
     NATIVE_PREFS.with(|slot|{
         let mut slot=slot.borrow_mut();
-        *slot.get_or_insert_with(||native_prefs_path().and_then(|p|std::fs::read(p).ok()).map(|b|native_window_rig_demo::native_preferences::NativePrefs::parse(&b)).unwrap_or_default())
+        if slot.is_none() {
+            let loaded=native_prefs_path().and_then(|p|std::fs::read(p).ok());
+            let prefs=match loaded {
+                Some(bytes)=>native_window_rig_demo::native_preferences::NativePrefs::parse(&bytes),
+                None=>native_window_rig_demo::native_preferences::NativePrefs::default(),
+            };
+            *slot=Some(prefs);
+        }
+        slot.as_ref().copied().unwrap_or_default()
     })
 }
 /// Memory is updated first, so the setting applies even if the file cannot be written.
@@ -2069,7 +2078,9 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
                 let due=a.autosave.as_mut().is_some_and(|schedule|schedule.tick(now_ms,revision,dirty));
                 if due {
                     match a.autosave_attempt() {
-                        Ok(())=>set_project_status("Автосохранение: проект записан в формате WebView."),
+                        // Same rule as Ctrl+S: after one overwrite the window still shows the
+                        // pre-save state, so later edits are not written until reopen.
+                        Ok(())=>{a.autosave=None;set_project_status("Автосохранение: проект записан в формате WebView. Правки после этого не сохраняются автоматически: переоткройте проект.");},
                         Err(error)=>set_project_status(format!("Автосохранение не выполнено: {error}")),
                     }
                 }

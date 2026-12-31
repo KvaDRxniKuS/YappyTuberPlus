@@ -1,7 +1,7 @@
 //! Autosave timing (stage 3 of the MVP plan). WebView offers 1, 3, 5, 10, 15,
 //! 30 or 60 minutes, default 5. This module decides only WHEN an attempt is due;
-//! it never writes files. The window keeps autosave switched off (`AUTOSAVE_ENABLED`
-//! in main.rs) until there is a settings control to turn it back off.
+//! it never writes files. The window turns autosave on or off with F4 (native
+//! preferences); after one successful write it stops until the project is reopened.
 pub const ALLOWED_MINUTES:[u32;7]=[1,3,5,10,15,30,60];
 pub const DEFAULT_MINUTES:u32=5;
 

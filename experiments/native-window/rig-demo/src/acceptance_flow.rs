@@ -24,7 +24,7 @@ fn temp_dir(name:&str)->std::path::PathBuf {
 
     // Open and play one frame.
     let opened=project_inspect::inspect_file(&path).unwrap();
-    let scene=Rc::new(static_project::from_inspection_at(&opened,Some(&path)).unwrap());
+    let scene=Rc::new(static_project::from_inspection_at(&opened,Some(path.as_path())).unwrap());
     let mut playback=ProjectPlayback::new(scene,opened.clone()).unwrap();
     assert!(playback.prepare(0.,Default::default()).is_ok());
 
@@ -43,7 +43,7 @@ fn temp_dir(name:&str)->std::path::PathBuf {
     assert_eq!(reopened.raw()["objects"][0]["base"]["x"].as_f64(),Some(base_x+25.));
     assert_eq!(reopened.raw()["acceptanceNote"],json!({"kept":[1,2,3]}));
     assert_eq!(reopened.raw()["objects"][0]["acceptanceTag"],json!("kept"));
-    let reopened_scene=Rc::new(static_project::from_inspection_at(&reopened,Some(&path)).unwrap());
+    let reopened_scene=Rc::new(static_project::from_inspection_at(&reopened,Some(path.as_path())).unwrap());
     let mut again=ProjectPlayback::new(reopened_scene,reopened.clone()).unwrap();
     assert!(again.prepare(0.,Default::default()).is_ok());
 
