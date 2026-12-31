@@ -22,6 +22,7 @@ unsafe extern "C" {
     #[cfg(surface)] fn host_choose_copy_directory(out:*mut i8,cap:c_int)->c_int;
     #[cfg(surface)] fn host_copy_notice(failed:c_int,message:*const i8);
     #[cfg(surface)] fn host_confirm_native_copy()->c_int;
+    #[cfg(surface)] fn host_confirm_overwrite_project()->c_int;
     #[cfg(surface)] fn host_confirm_discard_draft()->c_int;
     #[cfg(surface)] fn host_discard_queued_action(window:u32,action:c_int);
     #[cfg(surface)] fn host_preview_notice(failed:c_int,message:*const i8);
@@ -177,6 +178,20 @@ fn snapshot_error_text(reason:native_window_rig_demo::draft_sidecar_snapshot::Sn
     }
 }
 #[cfg(surface)]
+/// Text for Ctrl+S (overwrite of the open file). Every message says what
+/// happened to the file on disk.
+fn overwrite_error_text(error:native_window_rig_demo::draft_overwrite_save::SaveError)->String{
+    use native_window_rig_demo::draft_overwrite_save::SaveError;
+    match error {
+        SaveError::SourceChanged=>"Файл на диске не совпадает с открытым проектом: он изменён извне или уже сохранён этим окном. Переоткройте проект. Файл не изменён.".into(),
+        SaveError::StageExists=>"Рядом с проектом уже есть временный файл .partial. Удалите его вручную и повторите. Файл проекта не изменён.".into(),
+        SaveError::Read(kind)=>format!("Не удалось прочитать файл проекта ({kind:?}). Файл не изменён."),
+        SaveError::Write(kind)=>format!("Не удалось записать временный файл ({kind:?}). Файл проекта не изменён."),
+        SaveError::Verification=>"Временный файл не совпал с записанными данными при повторном чтении. Файл проекта не изменён.".into(),
+        SaveError::Publish(kind)=>format!("Не удалось заменить файл проекта ({kind:?}). Файл проекта не изменён."),
+        SaveError::Unverified=>"Файл проекта заменён, но повторное чтение не совпало с записанными данными. Прежняя версия не сохранена; проверьте файл вручную.".into(),
+    }
+}
 fn copy_error_text(error:native_window_rig_demo::draft_copy_session::CopyError)->String{
     use native_window_rig_demo::{draft_copy_session::CopyError,draft_copy_create::{Failure,Reason}};
     match error {
@@ -184,6 +199,7 @@ fn copy_error_text(error:native_window_rig_demo::draft_copy_session::CopyError)-
         CopyError::InvalidRevision|CopyError::StaleView=>"Черновик изменился. Повторите создание копии.".into(),
         CopyError::Path(kind)=>format!("Не удалось проверить папку ресурсов: {kind:?}"),
         CopyError::Snapshot(reason)=>snapshot_error_text(reason),
+        CopyError::Overwrite(error)=>overwrite_error_text(error),
         CopyError::Write(Failure{reason:Reason::Destination(std::io::ErrorKind::AlreadyExists),created_directory:false})=>"Выбранная папка уже существует. Создание копии требует НОВУЮ папку, даже если файл предыдущей копии удалён: в папке могли остаться ресурсы. Выберите другое имя папки. Существующие файлы не перезаписаны.".into(),
         CopyError::Write(failure)=>{
             let detail=match failure.reason {
@@ -1647,6 +1663,36 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         }
     }
     if unsafe{host_select(e.window_id)}==0 {return true;}
+    #[cfg(surface)]
+    if e.kind==47 && std::env::var("NATIVE_INSPECTOR_EXPERIMENT").as_deref()==Ok("1") {
+        if windows.iter().any(|w|w.view.inspector.borrow().as_ref().is_some_and(|c|c.active())||(w.view.active_tab==Some(101)&&w.view.text.borrow().focused())) {
+            copy_notice(true,"Сначала завершите ввод в инспекторе или текстовом поле.");return true;
+        }
+        // Read-only preparation; the candidate is an in-memory WebView-format copy.
+        let plan=PROJECT_ANIMATION.with(|slot|{
+            let slot=slot.borrow();let a=slot.as_ref().ok_or_else(||"Сначала откройте проект".to_owned())?;
+            let draft=a.editor_draft.as_ref().ok_or_else(||"Нет изменений для сохранения.".to_owned())?;
+            let origin=a.copy_origin.as_ref().ok_or_else(||"Нет изменений для сохранения.".to_owned())?;
+            if !origin.differs_from(draft){return Err("Нет изменений для сохранения.".to_owned());}
+            a.prepare_copy()
+        });
+        let plan=match plan {Ok(plan)=>plan,Err(error)=>{copy_notice(true,&format!("{error}\n\nФайл проекта не изменён."));return true;}};
+        if unsafe{host_confirm_overwrite_project()}==0 {return true;}
+        let result=PROJECT_ANIMATION.with(|slot|{
+            let slot=slot.borrow();let a=slot.as_ref().ok_or_else(||"Проект больше не открыт".to_owned())?;
+            let draft=a.editor_draft.as_ref().ok_or_else(||"Черновик больше недоступен".to_owned())?;
+            plan.overwrite_source(a.playback.inspection(),draft,a.project_revision).map_err(|error|{
+                let mut message=copy_error_text(error);
+                message.push_str(&format!("\n\nФайл проекта: {}",a.project_path.display()));
+                message
+            })
+        });
+        match result {
+            Ok(())=>copy_notice(false,"Проект сохранён в формате WebView. Окно показывает состояние до сохранения: переоткройте проект, чтобы продолжить редактирование."),
+            Err(error)=>copy_notice(true,&error),
+        }
+        return true;
+    }
     #[cfg(surface)]
     if e.kind==36 && std::env::var("NATIVE_INSPECTOR_EXPERIMENT").as_deref()==Ok("1") {
         if windows.iter().any(|w|w.view.inspector.borrow().as_ref().is_some_and(|c|c.active())) {

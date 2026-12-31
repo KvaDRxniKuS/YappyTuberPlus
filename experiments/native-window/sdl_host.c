@@ -100,6 +100,23 @@ int host_confirm_native_copy(void) {
         "Формат экспериментальный: сохраняйте исходный проект и проверяйте копию после повторного открытия.",2,buttons,NULL};
     int choice=0;return SDL_ShowMessageBox(&data,&choice)==0&&choice==1;
 }
+/* Overwrite of the OPEN project file (Ctrl+S). Cancel is the default; closing
+   the dialog or any failure returns 0. The Rust side still checks the file. */
+int host_confirm_overwrite_project(void) {
+#ifdef HOST_STAGE_RUST_TEST
+    if(copy_test_mode)return 0;
+#endif
+    if(!selected)return 0;
+    const SDL_MessageBoxButtonData buttons[]={
+        {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT,0,"Отмена"},
+        {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT,1,"Перезаписать"}
+    };
+    const SDL_MessageBoxData data={SDL_MESSAGEBOX_WARNING,selected->window,
+        "Сохранить проект",
+        "Открытый файл проекта будет заменён версией с изменениями в формате, который открывает прежний WebView. "
+        "Перед заменой проверяется, что файл не менялся после открытия. Продолжить?",2,buttons,NULL};
+    int choice=0;return SDL_ShowMessageBox(&data,&choice)==0&&choice==1;
+}
 /* A copied project is separate; this confirms discarding the current session,
    not deletion of any file. Failure or closing the dialog always cancels. */
 int host_confirm_discard_draft(void) {
@@ -605,6 +622,7 @@ int host_event(HostEvent *out,int timeout) {
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_z && (e.key.keysym.mod & KMOD_CTRL))out->kind=(e.key.keysym.mod & KMOD_SHIFT)?33:32;
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_y && (e.key.keysym.mod & KMOD_CTRL))out->kind=33;
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_s && (e.key.keysym.mod & KMOD_CTRL) && (e.key.keysym.mod & KMOD_SHIFT))out->kind=36;
+        else if(!e.key.repeat && e.key.keysym.sym==SDLK_s && (e.key.keysym.mod & KMOD_CTRL) && !(e.key.keysym.mod & (KMOD_SHIFT|KMOD_ALT|KMOD_GUI)))out->kind=47;
 #endif
 #ifdef HOST_WGPU
         else if(!(e.key.keysym.mod & (KMOD_ALT|KMOD_GUI|KMOD_SHIFT)) && (e.key.keysym.mod & KMOD_CTRL) && !e.key.repeat && e.key.keysym.sym==SDLK_m)out->kind=45;

@@ -4,7 +4,7 @@ use std::{io,path::{Path,PathBuf}};
 use crate::{draft_copy_create::{self,CreatedCopy,Failure},draft_export::{self,PreparedDraftCopy},draft_sidecar_snapshot::{self,SnapshotError},project_inspect::{self,Inspection},project_properties::Draft};
 
 #[derive(Debug)]
-pub enum CopyError { InvalidRevision,StaleView,Preflight(String),Path(io::ErrorKind),Snapshot(SnapshotError),Write(Failure) }
+pub enum CopyError { InvalidRevision,StaleView,Preflight(String),Path(io::ErrorKind),Snapshot(SnapshotError),Write(Failure),Overwrite(crate::draft_overwrite_save::SaveError) }
 #[derive(Clone,Copy)] enum Mode {Embedded,Sidecar}
 /// Must be constructed from the inspection used at initial open, not from a
 /// later edited playback inspection. Stores a snapshot, not a live file handle.
@@ -40,6 +40,18 @@ impl CopyOrigin {
 }
 impl CopyPlan {
     pub fn format(&self)->draft_export::CopyFormat{self.candidate.format()}
+    /// Replace the opened source with the WebView-format candidate. Native
+    /// (unreadable by WebView) candidates are refused. The source is written
+    /// only if its JSON still equals the opened inspection (see
+    /// `draft_overwrite_save`). Not connected to the UI as the default save.
+    pub fn overwrite_source(&self,current:&Inspection,draft:&Draft,revision:u64)->Result<(),CopyError>{
+        if revision==0{return Err(CopyError::InvalidRevision);}
+        if self.candidate.format()!=draft_export::CopyFormat::Legacy{return Err(CopyError::Preflight("Перезапись возможна только в формате WebView.".into()));}
+        if current.raw()!=draft.raw()||!self.candidate.is_current(&self.original,draft,revision)||revision!=self.revision{return Err(CopyError::StaleView);}
+        let opened=self.original.raw();
+        let still_opened=|bytes:&[u8]|serde_json::from_slice::<serde_json::Value>(bytes).is_ok_and(|value|&value==opened);
+        crate::draft_overwrite_save::save_over_source(&self.source,still_opened,self.candidate.bytes()).map_err(CopyError::Overwrite)
+    }
     /// Execute only into an exclusively new directory, rechecking view, draft,
     /// source and resources. This remains experimental; see writer limitations.
     pub fn create(&self,current:&Inspection,draft:&Draft,revision:u64,new_directory:&Path)->Result<CreatedCopy,CopyError>{
@@ -125,6 +137,14 @@ impl CopyPlan {
     assert!(!root.join("recovered").exists());std::fs::create_dir(&folder).unwrap();std::fs::write(folder.join("index.json"),index).unwrap();std::fs::write(folder.join("one.png"),b"png").unwrap();
     let plan=origin.prepare_native(&current,&draft,1).unwrap();let copy=plan.create(&current,&draft,1,&root.join("recovered")).unwrap();
     assert_eq!(project_inspect::inspect_file(copy.path()).unwrap().raw()["objects"][0]["baseBindings"]["x"],"manual.value*200");assert_eq!(std::fs::read(&source).unwrap(),bytes);std::fs::remove_dir_all(root).unwrap();
+ }
+ #[test] fn overwrite_replaces_opened_source_once_then_refuses(){
+    let(root,source,_raw,original,mut draft)=setup();let origin=CopyOrigin::new(&source,&original);draft.set("a",crate::project_properties::Field::X,5.).unwrap();let current=inspect(draft.raw());
+    let plan=origin.prepare(&current,&draft,1).unwrap();plan.overwrite_source(&current,&draft,1).unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(&source).unwrap()).unwrap(),*draft.raw());assert!(!root.join("source.yappy.json.partial").exists());
+    // The open project no longer matches the file: a second overwrite must not proceed.
+    assert!(matches!(plan.overwrite_source(&current,&draft,1),Err(CopyError::Overwrite(crate::draft_overwrite_save::SaveError::SourceChanged))));
+    std::fs::remove_dir_all(root).unwrap();
  }
  #[test] fn rejects_native_formula_without_touching_disk(){
     let(root,source,raw,original,mut draft)=setup();let origin=CopyOrigin::new(&source,&original);draft.set_binding("a",crate::project_properties::BindingField::X,"mouse.x*200").unwrap();let current=inspect(draft.raw());assert!(matches!(origin.prepare(&current,&draft,7),Err(CopyError::Preflight(_))));assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(&source).unwrap()).unwrap(),raw);assert_eq!(std::fs::read_dir(&root).unwrap().count(),1);std::fs::remove_dir_all(root).unwrap();
