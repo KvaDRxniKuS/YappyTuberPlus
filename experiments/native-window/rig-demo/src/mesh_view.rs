@@ -101,13 +101,19 @@ mod tests {
         assert_eq!(quads.len(),2);
         assert!(near(centre(&quads[0]),[1.,1.]));
     }
-    #[test] fn benchmark_mesh_is_not_drawn_above_the_limit(){
+    #[test] fn benchmark_mesh_is_drawn_within_the_limit(){
+        // mesh-stress-100x100 has 100 objects of 162 triangles each: well under the limit.
         let raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
         let inspection=crate::project_inspect::inspect_value(raw).unwrap();
-        let id=inspection.raw()["objects"].as_array().unwrap().iter().find(|o|o.get("artMesh").is_some_and(|m|!m.is_null())).and_then(|o|o["id"].as_str()).unwrap().to_owned();
+        let object=inspection.raw()["objects"].as_array().unwrap().iter().find(|o|o.get("artMesh").is_some_and(|m|!m.is_null())).unwrap();
+        let id=object["id"].as_str().unwrap().to_owned();
+        let triangles=object["artMesh"]["triangles"].as_array().unwrap().len();
+        assert_eq!(triangles,162);
         assert!(has_mesh(&inspection,&id));
         let scene=Rc::new(crate::static_project::from_inspection(&inspection).unwrap());
         let frame=crate::project_playback::ProjectPlayback::new(scene.clone(),inspection.clone()).unwrap().prepare(0.,Default::default()).unwrap();
-        assert!(matches!(selected_quads(&scene,&inspection,&frame.points,&id,|v|v),Err(MeshViewError::TooLarge(n)) if n>MAX_TRIANGLES));
+        let quads=selected_quads(&scene,&inspection,&frame.points,&id,|v|v).unwrap();
+        // Each triangle gives three vertex squares plus up to three edge quads.
+        assert!(quads.len()>=3*triangles && quads.len()<=6*triangles,"{}",quads.len());
     }
 }
