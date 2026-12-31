@@ -192,6 +192,7 @@ fn overwrite_error_text(error:native_window_rig_demo::draft_overwrite_save::Save
         SaveError::Unverified=>"Файл проекта заменён, но повторное чтение не совпало с записанными данными. Прежняя версия не сохранена; проверьте файл вручную.".into(),
     }
 }
+#[cfg(surface)]
 fn copy_error_text(error:native_window_rig_demo::draft_copy_session::CopyError)->String{
     use native_window_rig_demo::{draft_copy_session::CopyError,draft_copy_create::{Failure,Reason}};
     match error {
