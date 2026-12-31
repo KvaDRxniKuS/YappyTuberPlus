@@ -141,7 +141,7 @@ impl GlobalMouse {
 }
 #[cfg(surface)]
 impl Drop for GlobalMouse {fn drop(&mut self){unsafe{host_mouse_release()}}}
-/// Native autosave preferences (F4 on/off, F5 interval). Off by default. Stored as
+/// Native autosave preferences (F5 on/off, Shift+F5 interval). Off by default. Stored as
 /// JSON under %APPDATA%\YappyTuberPlus; in memory only if APPDATA is missing.
 /// Autosave writes the open project in WebView format, like Ctrl+S, without a dialog.
 #[cfg(surface)]
@@ -1734,12 +1734,12 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         }
     }
     if unsafe{host_select(e.window_id)}==0 {return true;}
-    // F4 toggles native autosave, F5 cycles its WebView interval. Applies to the open
-    // project at once and to the next project opened.
+    // F5 toggles native autosave; Shift+F5 cycles its WebView interval. Applies to the
+    // open project at once and to the next project opened. F3/F4 stay reserved.
     #[cfg(surface)]
-    if e.kind==48 || e.kind==49 {
+    if e.kind==49 {
         let current=native_prefs();
-        let changed=if e.kind==48 {current.toggled()} else {current.cycled()};
+        let changed=if e.shift!=0 {current.cycled()} else {current.toggled()};
         let saved=store_native_prefs(changed);
         PROJECT_ANIMATION.with(|slot|{
             if let Some(a)=slot.borrow_mut().as_mut() {

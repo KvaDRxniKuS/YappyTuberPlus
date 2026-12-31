@@ -31,9 +31,9 @@ impl NativePrefs {
     }
     pub fn status_text(&self)->String {
         if self.autosave {
-            format!("Автосохранение включено: каждые {} мин. Файл перезаписывается без диалога. F4 — выкл, F5 — интервал.",self.autosave_minutes)
+            format!("Автосохранение включено: каждые {} мин. Файл перезаписывается без диалога. F5 — выкл, Shift+F5 — интервал.",self.autosave_minutes)
         } else {
-            format!("Автосохранение выключено (интервал {} мин). F4 — вкл, F5 — интервал.",self.autosave_minutes)
+            format!("Автосохранение выключено (интервал {} мин). F5 — вкл, Shift+F5 — интервал.",self.autosave_minutes)
         }
     }
 }
