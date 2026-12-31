@@ -74,6 +74,7 @@ pub mod draft_binding_compile;
 pub mod draft_gpu_payload;
 pub mod draft_gpu_transaction;
 pub mod selection_frame;
+pub mod mesh_view;
 use rig_core::{instances::{InstanceId,Instances},InputValues,RigPreset};
 
 pub struct Demo {instances:Instances,id:InstanceId}

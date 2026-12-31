@@ -215,6 +215,16 @@ fn copy_error_text(error:native_window_rig_demo::draft_copy_session::CopyError)-
         },
     }
 }
+/// Two triangles per screen-space quad (corners 0-1-2 and 0-2-3), in the
+/// overlay's clip space. Mesh overlay colour is distinct from the yellow selection.
+#[cfg(surface)]
+fn mesh_quad_vertices(quads:&[[[f32;2];4]],viewport:[f32;2])->Vec<native_ui_core::paint::Vertex> {
+    use native_ui_core::paint::Vertex;
+    let point=|p:[f32;2]|Vertex{x:p[0]/viewport[0]*2.-1.,y:1.-p[1]/viewport[1]*2.,r:0.2,g:0.9,b:1.,a:1.,u:0.5,v:0.5};
+    let mut out=Vec::with_capacity(quads.len()*6);
+    for q in quads {let (p0,p1,p2,p3)=(point(q[0]),point(q[1]),point(q[2]),point(q[3]));out.extend([p0,p1,p2,p0,p2,p3]);}
+    out
+}
 #[cfg(surface)]
 fn copy_notice(failed:bool,message:&str){
     if let Ok(message)=std::ffi::CString::new(message){unsafe{host_copy_notice(i32::from(failed),message.as_ptr())};}
@@ -1099,6 +1109,17 @@ impl View {
                         // Approximate selection overlay; clipping is applied by the GPU.
                         scene_overlay=native_ui_core::selection::oriented_outline(rect(0.,0.,viewport[0],viewport[1]),mapped).unwrap_or_default();
                     }
+                    // Read-only mesh view (stage 4): vertices and edges of the selected
+                    // object's current triangles. Oversized or non-mesh objects draw nothing.
+                    let mesh=PROJECT_ANIMATION.with(|slot|{
+                        let mut slot=slot.borrow_mut();let a=slot.as_mut()?;
+                        let (_,scene)=static_project.as_ref()?;
+                        let selected=a.playback.preview_visibility().selected_id(scene)?.to_owned();
+                        let tr=fixture_preview::clip_transform(fixture,viewport,panel,scale).ok()?;
+                        let map=|p:[f32;2]|[(p[0]*tr[0]+tr[2]+1.)*viewport[0]*0.5,(1.-(p[1]*tr[1]+tr[3]))*viewport[1]*0.5];
+                        native_window_rig_demo::mesh_view::selected_quads(scene,a.playback.inspection(),&a.frame.points,&selected,map).ok()
+                    });
+                    if let Some(quads)=mesh {scene_overlay.extend(mesh_quad_vertices(&quads,viewport));}
                 } else if PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {
                     let mut cache=self.fixture_cache.borrow_mut();
                     if !cache.as_ref().is_some_and(|v|v.viewport==viewport && v.panel==panel) {
