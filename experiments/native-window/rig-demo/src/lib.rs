@@ -76,6 +76,9 @@ pub mod draft_gpu_transaction;
 pub mod selection_frame;
 pub mod mesh_view;
 pub mod autosave_schedule;
+pub mod native_preferences;
+#[cfg(test)]
+mod acceptance_flow;
 use rig_core::{instances::{InstanceId,Instances},InputValues,RigPreset};
 
 pub struct Demo {instances:Instances,id:InstanceId}

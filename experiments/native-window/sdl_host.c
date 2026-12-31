@@ -638,6 +638,8 @@ int host_event(HostEvent *out,int timeout) {
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_F10)out->kind=21;
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_F11)out->kind=22;
         else if(!e.key.repeat && e.key.keysym.sym==SDLK_F12)out->kind=23;
+        else if(!e.key.repeat && e.key.keysym.sym==SDLK_F4)out->kind=48;
+        else if(!e.key.repeat && e.key.keysym.sym==SDLK_F5)out->kind=49;
 #endif
     } else if(e.type==SDL_TEXTINPUT) {out->kind=10;memcpy(out->text,e.text.text,sizeof(out->text));}
     else if(e.type==SDL_TEXTEDITING) {out->kind=11;memcpy(out->text,e.edit.text,sizeof(out->text));out->start=e.edit.start;out->length=e.edit.length;}

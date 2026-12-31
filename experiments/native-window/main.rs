@@ -141,12 +141,37 @@ impl GlobalMouse {
 }
 #[cfg(surface)]
 impl Drop for GlobalMouse {fn drop(&mut self){unsafe{host_mouse_release()}}}
-/// Autosave writes the open project in WebView format (same rules as Ctrl+S,
-/// without the dialog). It is implemented but OFF: there is no settings control
-/// to turn it back off, so it must not be enabled until one exists.
-/// The interval is the WebView default; WebView settings are not readable here.
-const AUTOSAVE_ENABLED:bool=false;
-const AUTOSAVE_MINUTES:u32=native_window_rig_demo::autosave_schedule::DEFAULT_MINUTES;
+/// Native autosave preferences (F4 on/off, F5 interval). Off by default. Stored as
+/// JSON under %APPDATA%\YappyTuberPlus; in memory only if APPDATA is missing.
+/// Autosave writes the open project in WebView format, like Ctrl+S, without a dialog.
+thread_local!{static NATIVE_PREFS:std::cell::RefCell<Option<native_window_rig_demo::native_preferences::NativePrefs>>=const{std::cell::RefCell::new(None)};}
+#[cfg(surface)]
+fn native_prefs_path()->Option<std::path::PathBuf> {
+    std::env::var_os("APPDATA").map(|dir|std::path::PathBuf::from(dir).join("YappyTuberPlus").join("native-preferences.json"))
+}
+#[cfg(surface)]
+fn native_prefs()->native_window_rig_demo::native_preferences::NativePrefs {
+    NATIVE_PREFS.with(|slot|{
+        let mut slot=slot.borrow_mut();
+        *slot.get_or_insert_with(||native_prefs_path().and_then(|p|std::fs::read(p).ok()).map(|b|native_window_rig_demo::native_preferences::NativePrefs::parse(&b)).unwrap_or_default())
+    })
+}
+/// Memory is updated first, so the setting applies even if the file cannot be written.
+#[cfg(surface)]
+fn store_native_prefs(prefs:native_window_rig_demo::native_preferences::NativePrefs)->Result<(),String> {
+    NATIVE_PREFS.with(|slot|*slot.borrow_mut()=Some(prefs));
+    let path=native_prefs_path().ok_or("переменная APPDATA не задана")?;
+    let dir=path.parent().ok_or("неверный путь настроек")?;
+    std::fs::create_dir_all(dir).map_err(|e|e.to_string())?;
+    let stage=path.with_extension("json.partial");
+    std::fs::write(&stage,prefs.to_json()).map_err(|e|e.to_string())?;
+    std::fs::rename(&stage,&path).map_err(|e|e.to_string())
+}
+#[cfg(surface)]
+fn autosave_schedule_for_open(now_ms:u64)->Option<native_window_rig_demo::autosave_schedule::Schedule> {
+    let prefs=native_prefs();
+    if prefs.autosave {native_window_rig_demo::autosave_schedule::Schedule::new(prefs.autosave_minutes,now_ms)} else {None}
+}
 #[cfg(surface)]
 struct ProjectAnimation {playback:native_window_rig_demo::project_playback::ProjectPlayback,frame:native_window_rig_demo::project_playback::PreparedFrame,revision:u64,started:Instant,running:bool,failed:bool,microphone:Option<Microphone>,trackers:Vec<native_window_rig_demo::vtube_udp::VtubeUdp>,mouse:Option<GlobalMouse>,twitch:Option<native_window_rig_demo::twitch_worker::TwitchWorker>,diagnostic_sample:Option<Vec<native_window_rig_demo::fixture_preview::Point>>,costs:native_window_rig_demo::playback_diagnostics::CostStats,
     // Path identifies the original source; copy creation never overwrites it.
@@ -1613,7 +1638,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                                 else {match native_window_rig_demo::twitch_worker::TwitchWorker::start(module){Ok(worker)=>Some(worker),Err(e)=>{twitch_offline=Some(e.chars().filter(|c|*c!='\0').take(1000).collect());None}}}
                             }else{None};
                             #[cfg(not(windows))] let twitch={if !twitch_modules.is_empty(){twitch_offline=Some("подключение доступно только на Windows".into());}None};
-                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse,twitch,diagnostic_sample:None,costs:Default::default(),project_revision:revision,project_path,host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,copy_origin:None,selection_history:None,autosave:native_window_rig_demo::autosave_schedule::Schedule::new(AUTOSAVE_MINUTES,0),published_gpu:None,window_masks:None,window_gpu:None,window_masks_failed:false,media})
+                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse,twitch,diagnostic_sample:None,costs:Default::default(),project_revision:revision,project_path,host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,copy_origin:None,selection_history:None,autosave:autosave_schedule_for_open(0),published_gpu:None,window_masks:None,window_gpu:None,window_masks_failed:false,media})
                         })();
                         let animation_error=animation_result.as_ref().err().cloned();
                         if let Some(reason)=&animation_error{set_project_status(reason.clone());}else if let Some(reason)=&twitch_offline{set_project_status(format!("Twitch не подключён: {reason}"));}else if !twitch_modules.is_empty(){set_project_status("Twitch: ожидание кода и подписки");}else{set_project_status("Ограниченный просмотр подготовлен");}
@@ -1700,6 +1725,24 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
         }
     }
     if unsafe{host_select(e.window_id)}==0 {return true;}
+    // F4 toggles native autosave, F5 cycles its WebView interval. Applies to the open
+    // project at once and to the next project opened.
+    #[cfg(surface)]
+    if e.kind==48 || e.kind==49 {
+        let current=native_prefs();
+        let changed=if e.kind==48 {current.toggled()} else {current.cycled()};
+        let saved=store_native_prefs(changed);
+        PROJECT_ANIMATION.with(|slot|{
+            if let Some(a)=slot.borrow_mut().as_mut() {
+                let now_ms=u64::try_from(a.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                a.autosave=if changed.autosave {native_window_rig_demo::autosave_schedule::Schedule::new(changed.autosave_minutes,now_ms)} else {None};
+            }
+        });
+        let mut text=changed.status_text();
+        if let Err(error)=saved {text.push_str(&format!(" Настройка не записана на диск: {error}."));}
+        set_project_status(text);
+        return true;
+    }
     #[cfg(surface)]
     if e.kind==47 && std::env::var("NATIVE_INSPECTOR_EXPERIMENT").as_deref()==Ok("1") {
         if windows.iter().any(|w|w.view.inspector.borrow().as_ref().is_some_and(|c|c.active())||(w.view.active_tab==Some(101)&&w.view.text.borrow().focused())) {
@@ -2016,10 +2059,10 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
                     Err(e)=>{set_project_status(format!("Анимация остановлена: {e}"));a.failed=true;a.diagnostic_sample=None;a.mouse.take();a.microphone.take();a.trackers.clear();a.twitch.take();PROJECT_ANIMATION_ERROR.with(|slot|*slot.borrow_mut()=Some(format!("Анимация остановлена; сохранён последний кадр. {e}")));}
                 }
             }
-            // Autosave check (off while AUTOSAVE_ENABLED is false). The dirty test runs
+            // Autosave check: only with a schedule (preference on). The dirty test runs
             // only when the schedule is due, so idle frames stay cheap.
             #[cfg(surface)]
-            if AUTOSAVE_ENABLED {
+            if a.autosave.is_some() {
                 let now_ms=u64::try_from(now.saturating_duration_since(a.started).as_millis()).unwrap_or(u64::MAX);
                 let revision=a.project_revision;
                 let dirty=|| a.copy_origin.as_ref().zip(a.editor_draft.as_ref()).is_some_and(|(origin,draft)|origin.differs_from(draft));
