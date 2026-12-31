@@ -75,6 +75,7 @@ pub mod draft_gpu_payload;
 pub mod draft_gpu_transaction;
 pub mod selection_frame;
 pub mod mesh_view;
+pub mod autosave_schedule;
 use rig_core::{instances::{InstanceId,Instances},InputValues,RigPreset};
 
 pub struct Demo {instances:Instances,id:InstanceId}

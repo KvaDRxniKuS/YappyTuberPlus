@@ -141,10 +141,17 @@ impl GlobalMouse {
 }
 #[cfg(surface)]
 impl Drop for GlobalMouse {fn drop(&mut self){unsafe{host_mouse_release()}}}
+/// Autosave writes the open project in WebView format (same rules as Ctrl+S,
+/// without the dialog). It is implemented but OFF: there is no settings control
+/// to turn it back off, so it must not be enabled until one exists.
+/// The interval is the WebView default; WebView settings are not readable here.
+const AUTOSAVE_ENABLED:bool=false;
+const AUTOSAVE_MINUTES:u32=native_window_rig_demo::autosave_schedule::DEFAULT_MINUTES;
 #[cfg(surface)]
 struct ProjectAnimation {playback:native_window_rig_demo::project_playback::ProjectPlayback,frame:native_window_rig_demo::project_playback::PreparedFrame,revision:u64,started:Instant,running:bool,failed:bool,microphone:Option<Microphone>,trackers:Vec<native_window_rig_demo::vtube_udp::VtubeUdp>,mouse:Option<GlobalMouse>,twitch:Option<native_window_rig_demo::twitch_worker::TwitchWorker>,diagnostic_sample:Option<Vec<native_window_rig_demo::fixture_preview::Point>>,costs:native_window_rig_demo::playback_diagnostics::CostStats,
     // Path identifies the original source; copy creation never overwrites it.
     project_revision:u64,project_path:std::path::PathBuf,
+    autosave:Option<native_window_rig_demo::autosave_schedule::Schedule>,
     host_epoch:native_window_rig_demo::draft_gpu_transaction::HostEpoch,
     catalog_epoch:native_window_rig_demo::parameter_picker::CatalogEpoch,
     editor_draft:Option<native_window_rig_demo::project_properties::Draft>,
@@ -532,6 +539,14 @@ impl ProjectAnimation {
     /// Reset clears selection as well as visibility. Invalidate outstanding
     /// picker snapshots even if the user later selects the same object again.
     fn reset_preview(&mut self){self.catalog_epoch.invalidate();self.playback.preview_visibility().reset();}
+    /// Same overwrite as Ctrl+S, without the confirmation. Called only when the
+    /// autosave schedule is due and the draft differs from the opened project.
+    #[cfg(surface)]
+    fn autosave_attempt(&self)->Result<(),String> {
+        let plan=self.prepare_copy()?;
+        let draft=self.editor_draft.as_ref().ok_or_else(||"Черновик больше недоступен".to_owned())?;
+        plan.overwrite_source(self.playback.inspection(),draft,self.project_revision).map_err(copy_error_text)
+    }
     /// Preparation is read-only; the plan must be rechecked after any dialog.
     fn prepare_copy(&self)->Result<native_window_rig_demo::draft_copy_session::CopyPlan,String>{
         // Saving the authored draft does not advance playback or touch GPU.
@@ -1598,7 +1613,7 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                                 else {match native_window_rig_demo::twitch_worker::TwitchWorker::start(module){Ok(worker)=>Some(worker),Err(e)=>{twitch_offline=Some(e.chars().filter(|c|*c!='\0').take(1000).collect());None}}}
                             }else{None};
                             #[cfg(not(windows))] let twitch={if !twitch_modules.is_empty(){twitch_offline=Some("подключение доступно только на Windows".into());}None};
-                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse,twitch,diagnostic_sample:None,costs:Default::default(),project_revision:revision,project_path,host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,copy_origin:None,selection_history:None,published_gpu:None,window_masks:None,window_gpu:None,window_masks_failed:false,media})
+                            Ok(ProjectAnimation{playback,frame,revision:1,started:Instant::now(),running:true,failed:false,microphone,trackers,mouse,twitch,diagnostic_sample:None,costs:Default::default(),project_revision:revision,project_path,host_epoch:Default::default(),catalog_epoch:Default::default(),editor_draft:None,copy_origin:None,selection_history:None,autosave:native_window_rig_demo::autosave_schedule::Schedule::new(AUTOSAVE_MINUTES,0),published_gpu:None,window_masks:None,window_gpu:None,window_masks_failed:false,media})
                         })();
                         let animation_error=animation_result.as_ref().err().cloned();
                         if let Some(reason)=&animation_error{set_project_status(reason.clone());}else if let Some(reason)=&twitch_offline{set_project_status(format!("Twitch не подключён: {reason}"));}else if !twitch_modules.is_empty(){set_project_status("Twitch: ожидание кода и подписки");}else{set_project_status("Ограниченный просмотр подготовлен");}
@@ -1999,6 +2014,21 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
                     Ok(Some(reason))=>{a.twitch.take();a.playback.disconnect_twitch();set_project_status(format!("Twitch не подключён: {reason}"));PROJECT_INFO_NOTICE.with(|slot|*slot.borrow_mut()=Some(format!("Twitch отключён: {reason}\n\nАнимация продолжится без событий Twitch. Для повторного входа откройте проект заново.")));}
                     Ok(None)=>{},
                     Err(e)=>{set_project_status(format!("Анимация остановлена: {e}"));a.failed=true;a.diagnostic_sample=None;a.mouse.take();a.microphone.take();a.trackers.clear();a.twitch.take();PROJECT_ANIMATION_ERROR.with(|slot|*slot.borrow_mut()=Some(format!("Анимация остановлена; сохранён последний кадр. {e}")));}
+                }
+            }
+            // Autosave check (off while AUTOSAVE_ENABLED is false). The dirty test runs
+            // only when the schedule is due, so idle frames stay cheap.
+            #[cfg(surface)]
+            if AUTOSAVE_ENABLED {
+                let now_ms=u64::try_from(now.saturating_duration_since(a.started).as_millis()).unwrap_or(u64::MAX);
+                let revision=a.project_revision;
+                let dirty=|| a.copy_origin.as_ref().zip(a.editor_draft.as_ref()).is_some_and(|(origin,draft)|origin.differs_from(draft));
+                let due=a.autosave.as_mut().is_some_and(|schedule|schedule.tick(now_ms,revision,dirty));
+                if due {
+                    match a.autosave_attempt() {
+                        Ok(())=>set_project_status("Автосохранение: проект записан в формате WebView."),
+                        Err(error)=>set_project_status(format!("Автосохранение не выполнено: {error}")),
+                    }
                 }
             }
             if a.running && !project_active {a.playback.pause()?;a.running=false;}
