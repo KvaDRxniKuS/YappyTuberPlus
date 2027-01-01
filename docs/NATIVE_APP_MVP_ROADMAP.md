@@ -1814,7 +1814,7 @@ copy; if that is impossible but the native candidate passes, the user must
 explicitly confirm a warning that the old WebView will not open it. The native
 copy has a reserved version and exact schema marker; the current WebView loader
 is tested to reject it rather than silently dropping formulas. The native
-loader accepts the marker only with supported source schemas (6 or 9).
+loader accepts the marker only with supported source schemas (6, 9 or 10).
 
 Synthetic tests cover an expression-driven manual input, editing and copying a
 reopened native copy, a PNG sidecar, multiple bindings, digit-leading object

@@ -89,12 +89,45 @@ pub(crate) fn from_inspection_at_with_gifs(inspection:&Inspection,project:Option
 /// loader; any mesh source forces per-window placeholders and the ordinary
 /// playback/cache constructors continue to reject the scene.
 pub(crate) fn from_inspection_for_mesh_cpu(inspection:&Inspection,project:Option<&std::path::Path>)->Result<StaticProject,String>{from_inspection_at_inner(inspection,project,true,false,true).map(|(scene,_)|scene)}
+/// Program-minimum refusals for the whole project, checked before any object
+/// is drawn. Disabled objects are not exempt: a refused feature must never be
+/// dropped silently, so the whole project is refused instead.
+fn reject_unsupported_in_native(raw:&serde_json::Value)->Result<(),String>{
+    for (i,o) in raw["objects"].as_array().into_iter().flatten().enumerate() {
+        if o["kind"].as_str()==Some("text") {return Err(format!("object {i}: text objects are not supported in the native preview"));}
+        if let Some(name)=o["script"].as_str().and_then(media_command) {return Err(format!("object {i}: media command {name}() is not supported in the native preview"));}
+    }
+    if let Some(name)=raw["globals"].as_str().and_then(media_command) {return Err(format!("globals: media command {name}() is not supported in the native preview"));}
+    for m in raw["modules"].as_array().into_iter().flatten() {
+        if m["type"].as_str()==Some("twitch") && m["enabled"].as_bool()==Some(true) {return Err("module twitch is not supported in the native preview yet".into());}
+    }
+    Ok(())
+}
+
+/// First bare play/seek/pause/stop call in a script. `replay(` or `stopped(`
+/// do not match; `play (` with spaces does. Errs on the side of refusing.
+fn media_command(script:&str)->Option<&'static str> {
+    const NAMES:[&str;4]=["play","seek","pause","stop"];
+    let bytes=script.as_bytes();
+    for name in NAMES {
+        let mut from=0;
+        while let Some(pos)=script[from..].find(name) {
+            let start=from+pos;let end=start+name.len();
+            let word_start=start==0||!(bytes[start-1].is_ascii_alphanumeric()||bytes[start-1]==b'_');
+            let mut j=end;while j<bytes.len()&&bytes[j]==b' '{j+=1;}
+            if word_start&&j<bytes.len()&&bytes[j]==b'('{return Some(name);}
+            from=end;
+        }
+    }
+    None
+}
 fn from_inspection_at_inner(inspection:&Inspection,project:Option<&std::path::Path>,allow_window_masks:bool,allow_gif:bool,allow_mesh_cpu:bool)->Result<(StaticProject,HashMap<String,Rc<crate::gif_media::GifMedia>>),String>{
     let mut requires_window_masks=false;
     let schema=if inspection.summary().version==Some(crate::draft_export::NATIVE_COPY_VERSION){
         crate::draft_export::validate_native_discriminator(inspection.raw())?
     }else{inspection.summary().version};
-    if !matches!(schema,Some(6|9)){return Err("static preview supports project format 6 or 9".into());}
+    if !matches!(schema,Some(6|9|10)){return Err("static preview supports project format 6, 9 or 10".into());}
+    reject_unsupported_in_native(inspection.raw())?;
     let raw=inspection.raw();let cw=num(&raw["canvas"],"width")?;let ch=num(&raw["canvas"],"height")?;
     if cw<=0.||ch<=0.||cw>f32::MAX as f64||ch>f32::MAX as f64{return Err("invalid canvas".into());}
     let objects=raw["objects"].as_array().ok_or("missing objects")?;
@@ -440,4 +473,53 @@ pub fn from_bytes_at_with_window_masks(bytes:&[u8],path:Option<&std::path::Path>
     }
  }
 
+}
+
+#[cfg(test)]
+mod version10_tests {
+    use super::*;
+    fn base(x:f64,y:f64)->serde_json::Value{serde_json::json!({"x":x,"y":y,"rotation":0,"sizeX":1,"sizeY":1,"skewX":0,"skewY":0,"opacity":1,"visible":1,"layer":1})}
+    fn sprite(id:&str,script:&str)->serde_json::Value {
+        let p:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../benchmarks/mesh-stress-100x100.yappy.json")).unwrap();
+        serde_json::json!({"id":id,"kind":"sprite","enabled":true,"parentId":null,"image":p["objects"][0]["image"].clone(),"width":10,"height":20,"pivot":{"x":0.5,"y":0.5},"base":base(10.,20.),"script":script})
+    }
+    fn bytes(version:u64,objects:serde_json::Value,modules:serde_json::Value,globals:Option<&str>)->Vec<u8> {
+        let mut raw=serde_json::json!({"version":version,"canvas":{"width":100,"height":100},"objects":objects,"modules":modules});
+        if let Some(g)=globals {raw["globals"]=g.into();}
+        serde_json::to_vec(&raw).unwrap()
+    }
+    fn refusal(input:&[u8])->String {
+        from_bytes(input).err().expect("project must be refused")
+    }
+    #[test]
+    fn version_10_sprite_project_opens() {
+        assert!(from_bytes(&bytes(10,serde_json::json!([sprite("a","")]),serde_json::json!([]),None)).is_ok());
+        assert!(from_bytes(&bytes(9,serde_json::json!([sprite("a","")]),serde_json::json!([]),None)).is_ok());
+    }
+    #[test]
+    fn unknown_versions_stay_refused() {
+        assert!(refusal(&bytes(11,serde_json::json!([sprite("a","")]),serde_json::json!([]),None)).contains("6, 9 or 10"));
+        assert!(refusal(&bytes(7,serde_json::json!([sprite("a","")]),serde_json::json!([]),None)).contains("6, 9 or 10"));
+    }
+    #[test]
+    fn text_objects_refuse_the_whole_project() {
+        let mut text=sprite("t","");text["kind"]="text".into();text["enabled"]=false.into();
+        assert!(refusal(&bytes(10,serde_json::json!([sprite("a",""),text]),serde_json::json!([]),None)).contains("text objects"));
+    }
+    #[test]
+    fn media_commands_refuse_in_scripts_and_globals() {
+        for cmd in ["play(1)","seek (0)","pause()","stop()","x = 1 stop()"] {
+            assert!(refusal(&bytes(10,serde_json::json!([sprite("a",cmd)]),serde_json::json!([]),None)).contains("media command"), "{cmd}");
+        }
+        assert!(refusal(&bytes(10,serde_json::json!([sprite("a","")]),serde_json::json!([]),Some("play(0)"))).contains("globals"));
+        // Names that only contain a command word are ordinary identifiers.
+        assert!(from_bytes(&bytes(10,serde_json::json!([sprite("a","replay(1)+stopped(2)+player = seek_time")]),serde_json::json!([]),None)).is_ok());
+    }
+    #[test]
+    fn enabled_twitch_module_refuses_and_disabled_one_does_not() {
+        let on=serde_json::json!([{"type":"twitch","name":"twitch","enabled":true,"config":{}}]);
+        let off=serde_json::json!([{"type":"twitch","name":"twitch","enabled":false,"config":{}}]);
+        assert!(refusal(&bytes(10,serde_json::json!([sprite("a","")]),on,None)).contains("twitch"));
+        assert!(from_bytes(&bytes(10,serde_json::json!([sprite("a","")]),off,None)).is_ok());
+    }
 }

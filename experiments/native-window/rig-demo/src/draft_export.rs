@@ -17,7 +17,7 @@ pub(crate) fn validate_native_discriminator(root:&Value)->Result<Option<u64>,Str
     let version=root.get("version").and_then(Value::as_u64);
     if version==Some(NATIVE_COPY_VERSION) {
         let marker=root.get(MARKER_KEY).and_then(Value::as_object).ok_or("native copy: missing format marker")?;
-        let source=marker.get("sourceFormat").and_then(Value::as_u64).filter(|v|matches!(*v,6|9)).ok_or("native copy: unsupported source schema")?;
+        let source=marker.get("sourceFormat").and_then(Value::as_u64).filter(|v|matches!(*v,6|9|10)).ok_or("native copy: unsupported source schema")?;
         if marker.len()!=2||marker.get("kind").and_then(Value::as_str)!=Some(NATIVE_COPY_MARKER){return Err("native copy: unsupported format marker".into());}
         Ok(Some(source))
     } else if root.get(MARKER_KEY).is_some(){Err("native copy: marker requires experimental format version".into())}else{Ok(None)}
@@ -110,7 +110,7 @@ fn prepare_format(original:&Inspection,draft:&Draft,revision:u64,format:CopyForm
         CopyFormat::Legacy=>{if !(2..=10).contains(&source_version){return Err("legacy export: unsupported project version".into());}None},
         CopyFormat::NativeExperimental=>{
             let marked=validate_native_discriminator(draft.raw())?;
-            let schema=marked.or_else(||if matches!(source_version,6|9){Some(source_version)}else{None}).ok_or("native copy: unsupported source version")?;
+            let schema=marked.or_else(||if matches!(source_version,6|9|10){Some(source_version)}else{None}).ok_or("native copy: unsupported source version")?;
             Some(schema)
         }
     };
