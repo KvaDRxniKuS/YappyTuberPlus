@@ -91,16 +91,15 @@ pub(crate) fn from_inspection_at_with_gifs(inspection:&Inspection,project:Option
 pub(crate) fn from_inspection_for_mesh_cpu(inspection:&Inspection,project:Option<&std::path::Path>)->Result<StaticProject,String>{from_inspection_at_inner(inspection,project,true,false,true).map(|(scene,_)|scene)}
 /// Program-minimum refusals for the whole project, checked before any object
 /// is drawn. Disabled objects are not exempt: a refused feature must never be
-/// dropped silently, so the whole project is refused instead.
+/// dropped silently, so the whole project is refused instead. Enabled Twitch
+/// modules are refused by the playback constructor, not here, because the
+/// Twitch tests build static projects with synthetic input.
 fn reject_unsupported_in_native(raw:&serde_json::Value)->Result<(),String>{
     for (i,o) in raw["objects"].as_array().into_iter().flatten().enumerate() {
-        if o["kind"].as_str()==Some("text") {return Err(format!("object {i}: text objects are not supported in the native preview"));}
+        if o["kind"].as_str()==Some("text") {return Err(format!("object {i}: object kind text not supported in the native preview (text is refused, not dropped)"));}
         if let Some(name)=o["script"].as_str().and_then(media_command) {return Err(format!("object {i}: media command {name}() is not supported in the native preview"));}
     }
     if let Some(name)=raw["globals"].as_str().and_then(media_command) {return Err(format!("globals: media command {name}() is not supported in the native preview"));}
-    for m in raw["modules"].as_array().into_iter().flatten() {
-        if m["type"].as_str()==Some("twitch") && m["enabled"].as_bool()==Some(true) {return Err("module twitch is not supported in the native preview yet".into());}
-    }
     Ok(())
 }
 
@@ -514,12 +513,5 @@ mod version10_tests {
         assert!(refusal(&bytes(10,serde_json::json!([sprite("a","")]),serde_json::json!([]),Some("play(0)"))).contains("globals"));
         // Names that only contain a command word are ordinary identifiers.
         assert!(from_bytes(&bytes(10,serde_json::json!([sprite("a","replay(1)+stopped(2)+player = seek_time")]),serde_json::json!([]),None)).is_ok());
-    }
-    #[test]
-    fn enabled_twitch_module_refuses_and_disabled_one_does_not() {
-        let on=serde_json::json!([{"type":"twitch","name":"twitch","enabled":true,"config":{}}]);
-        let off=serde_json::json!([{"type":"twitch","name":"twitch","enabled":false,"config":{}}]);
-        assert!(refusal(&bytes(10,serde_json::json!([sprite("a","")]),on,None)).contains("twitch"));
-        assert!(from_bytes(&bytes(10,serde_json::json!([sprite("a","")]),off,None)).is_ok());
     }
 }
