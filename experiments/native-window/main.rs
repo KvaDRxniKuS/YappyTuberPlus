@@ -176,6 +176,18 @@ fn store_native_prefs(prefs:native_window_rig_demo::native_preferences::NativePr
     std::fs::write(&stage,prefs.to_json()).map_err(|e|e.to_string())?;
     std::fs::rename(&stage,&path).map_err(|e|e.to_string())
 }
+/// Window-title text for the open project's autosave state. Empty without a project.
+#[cfg(surface)]
+fn autosave_title_status()->String {
+    let prefs=native_prefs();
+    let open=PROJECT_ANIMATION.with(|p|p.borrow().as_ref().map(|a|a.autosave.is_some()));
+    match (open,prefs.autosave) {
+        (None,_)=>String::new(),
+        (Some(_),false)=>"Автосохранение выкл (F5)".into(),
+        (Some(true),true)=>format!("Автосохранение вкл: каждые {} мин (F5 выкл, Shift+F5 интервал)",prefs.autosave_minutes),
+        (Some(false),true)=>"Автосохранение: записано, переоткройте проект".into(),
+    }
+}
 #[cfg(surface)]
 fn autosave_schedule_for_open(now_ms:u64)->Option<native_window_rig_demo::autosave_schedule::Schedule> {
     let prefs=native_prefs();
@@ -2134,6 +2146,8 @@ fn surface_frame(windows:&mut [WindowView],demo:&mut native_window_rig_demo::Dem
             let value=|v:Option<f64>|v.map(|x|format!("{x:.2}")).unwrap_or_else(||"n/a".into());
             let backend=unsafe{std::ffi::CStr::from_ptr(host_gpu_backend())}.to_string_lossy();
             let visibility=if w.view.fixture_mode {PROJECT_ANIMATION.with(|p|p.borrow_mut().as_mut().and_then(|a|a.playback.preview_visibility().status()).unwrap_or_default())}else{String::new()};
+            let autosave=if w.view.fixture_mode {autosave_title_status()} else {String::new()};
+            let visibility=match (autosave.is_empty(),visibility.is_empty()) {(true,_)=>visibility,(false,true)=>autosave,(false,false)=>format!("{autosave} | {visibility}")};
             let manual=if w.view.fixture_mode && std::env::var("NATIVE_INSPECTOR_EXPERIMENT").as_deref()==Ok("1") {manual_status().or_else(||PROJECT_ANIMATION.with(|p|p.borrow().as_ref().and_then(|a|if a.playback.manual_controls().is_empty(){None}else{Some("Ctrl+PgUp/PgDn: ручной вход".to_owned())}))).map(|s|format!("{s} | ")).unwrap_or_default()}else{String::new()};
             let title=format!("{}{}{}{} | {} {}| Window {} | present {:.1}/s | draw avg/max {:.2}/{:.2} ms | acquire {} ms | present {} ms | retries {}",manual,visibility,if visibility.is_empty(){""}else{" | "},BUILD_VERSION,backend,if w.view.fixture_mode && PROJECT_ANIMATION.with(|p|p.borrow().as_ref().is_some_and(|a|a.failed)) {"PROJECT ANIMATION STOPPED "} else if w.view.fixture_mode && PROJECT_ANIMATION.with(|p|p.borrow().is_some()) {"PROJECT ANIMATION (LIMITED) "} else if w.view.fixture_mode && PROJECT_STATIC.with(|p|p.borrow().is_some()) {"PROJECT STATIC (NO ANIMATION) "} else if w.view.fixture_mode && PROJECT_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {"PROJECT REST (NO ASSETS) "} else if w.view.fixture_mode {"MESH STATES + TEXTURES "} else {""},w.id,report.presents_per_second,report.mean_draw_ms,report.max_draw_ms,value(a),value(p),report.retries);
             if let Ok(title)=std::ffi::CString::new(title) {unsafe{host_set_title(title.as_ptr())};}
