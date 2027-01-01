@@ -1,5 +1,7 @@
 //! Experimental Twitch worker. Authentication and network operations run off
-//! the UI thread. It is deliberately NOT connected to project playback yet.
+//! the UI thread. The window opens it only for a project with one enabled Twitch
+//! module, after the user confirms the login dialog; the events reach playback
+//! through ProjectPlayback::new_with_twitch. Plain ProjectPlayback::new refuses.
 //! Tokens remain memory-only, and are never included in status messages.
 use crate::{twitch_device_flow::{DeviceFlow,Reply,State},twitch_notifications::NotificationGate,twitch_plan::TwitchPlan};
 use serde_json::Value;

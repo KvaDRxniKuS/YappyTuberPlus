@@ -490,6 +490,33 @@ mod version10_tests {
     fn refusal(input:&[u8])->String {
         from_bytes(input).err().expect("project must be refused")
     }
+    /// Synthetic twitch module with the same shape as a real project's (names,
+    /// ids and channel are placeholders). Pins what the native path accepts.
+    fn twitch_module()->serde_json::Value {
+        serde_json::json!({"type":"twitch","name":"twitch","enabled":true,"source":"manual","config":{"source":{"transport":"twitch","url":"","intervalMs":1000,"reconnect":true,"clientId":"example-client-id","channel":"example_channel","text":{"path":"$.payload.event.message.text","authorPath":"$.payload.event.chatter_user_name","input":"chat","history":12,"retainSeconds":300,"showAuthor":true},"mapping":[{"input":"redeem_example","path":"$.payload.event.reward.title","label":"Example","kind":"flag","min":0,"max":1,"holdMs":300000,"rewardMode":"timed-toggle","event":"channel.channel_points_custom_reward_redemption.add","when":{"path":"$.payload.event.reward.title","equals":"Example"},"fallback":1}],"host":"","trackerStaleMs":3000}}})
+    }
+    #[test]
+    fn twitch_module_opens_only_through_the_twitch_constructor() {
+        let data=bytes(10,serde_json::json!([sprite("a","")]),serde_json::json!([twitch_module()]),None);
+        let inspect=||crate::project_inspect::inspect_reader(data.as_slice()).unwrap();
+        let scene=std::rc::Rc::new(from_inspection(&inspect()).expect("static loader accepts the module"));
+        let refused=crate::project_playback::ProjectPlayback::new(scene.clone(),inspect()).err().expect("plain constructor refuses");
+        assert!(refused.contains("twitch"));
+        assert!(crate::project_playback::ProjectPlayback::new_with_twitch(scene,inspect()).is_ok());
+    }
+    #[test]
+    fn twitch_plan_subscribes_only_to_selected_events() {
+        let module=twitch_module();
+        let plan=crate::twitch_plan::TwitchPlan::compile(&module).unwrap();
+        assert_eq!(plan.len(),1);
+        assert_eq!(plan.scopes(),vec!["channel:read:redemptions"]);
+        // Chat text is only fed when a mapping selects channel.chat.message.
+        assert!(!plan.scopes().contains(&"user:read:chat"));
+        let mut events=crate::twitch_events::TwitchEvents::compile(&module).unwrap();
+        assert!(events.provides_numeric_input("twitch.redeem_example"));
+        assert!(!events.provides_numeric_input("twitch.redeem_missing"));
+        assert!(events.ingest(&serde_json::json!({"payload":{"event":{"reward":{"title":"Example"}}}}),1.).is_ok());
+    }
     #[test]
     fn version_10_sprite_project_opens() {
         assert!(from_bytes(&bytes(10,serde_json::json!([sprite("a","")]),serde_json::json!([]),None)).is_ok());
