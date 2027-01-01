@@ -503,7 +503,7 @@ mod version10_tests {
     #[test]
     fn text_objects_refuse_the_whole_project() {
         let mut text=sprite("t","");text["kind"]="text".into();text["enabled"]=false.into();
-        assert!(refusal(&bytes(10,serde_json::json!([sprite("a",""),text]),serde_json::json!([]),None)).contains("text objects"));
+        assert!(refusal(&bytes(10,serde_json::json!([sprite("a",""),text]),serde_json::json!([]),None)).contains("object kind text not supported"));
     }
     #[test]
     fn media_commands_refuse_in_scripts_and_globals() {
