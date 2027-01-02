@@ -1641,7 +1641,9 @@ fn dispatch(windows:&mut Vec<WindowView>,workspace:&mut Workspace,main_id:u32,e:
                             let mut playback=if twitch_modules.is_empty(){native_window_rig_demo::project_playback::ProjectPlayback::new(scene.clone(),inspection)?}else{native_window_rig_demo::project_playback::ProjectPlayback::new_with_twitch(scene.clone(),inspection)?};
                             let mouse=if playback.needs_mouse(){Some(GlobalMouse::open()?)}else{None};
                             let microphone=if playback.needs_microphone(){Some(Microphone::open()?)}else{None};
-                            let endpoints=playback.vtube_endpoints();
+                            #[cfg(surface)] let vtube_host=native_prefs().vtube_host;
+                            #[cfg(not(surface))] let vtube_host:Option<std::net::Ipv4Addr>=None;
+                            let endpoints:Vec<_>=playback.vtube_endpoints().into_iter().map(|e|native_window_rig_demo::native_preferences::vtube_endpoint(e,vtube_host)).collect();
                             // The existing project keeps its sockets while the candidate is
                             // prepared. Identical endpoints share a lease for the transition.
                             let old=PROJECT_ANIMATION.with(|slot|slot.borrow().as_ref().map(|a|a.trackers.clone()).unwrap_or_default());
